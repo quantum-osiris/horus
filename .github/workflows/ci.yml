@@ -1,0 +1,42 @@
+name: HORUS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install HORUS (editable with dev dependencies)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run CPU-only offline test suite
+        run: |
+          python -m pytest -q
+
+      - name: Verify CLI smoke workflow
+        env:
+          HORUS_HOME: ${{ runner.temp }}/horus_ci_home
+        run: |
+          horus --help
+          horus init --db "$HORUS_HOME/horus.db"
+          horus doctor --db "$HORUS_HOME/horus.db" --json
+          horus infer --provider fixture --db "$HORUS_HOME/horus.db" --prompt "CI smoke check" --json

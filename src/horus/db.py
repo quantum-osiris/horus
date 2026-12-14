@@ -1,0 +1,851 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Cohesive SQLite persistence, FTS5 search, and anti-fixture-laundering triggers."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from horus.config import default_db_path
+
+SCHEMA_SQL = """
+-- ---------------------------------------------------------------------------
+-- 5.1 Inference Receipts & Capability Provenance
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS inference_receipts (
+    receipt_id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL CHECK (provider IN ('ollama','litert_lm','fixture','deterministic')),
+    model TEXT NOT NULL,
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    prompt_sha256 TEXT NOT NULL,
+    response_sha256 TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    response_text TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL CHECK (latency_ms >= 0),
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0)),
+    CHECK ((provider = 'fixture' AND capability_class = 'fixture_driven' AND is_fixture = 1) OR provider != 'fixture')
+);
+
+-- ---------------------------------------------------------------------------
+-- 5.2 THOTH Educational Progression Tables
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS thoth_knowledge (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS thoth_skills (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    knowledge_id TEXT NOT NULL REFERENCES thoth_knowledge(id),
+    level TEXT NOT NULL,
+    description TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS thoth_courses (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    compiled_digest TEXT NOT NULL DEFAULT '',
+    manifest_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS thoth_lessons (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL REFERENCES thoth_courses(id),
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    order_index INTEGER NOT NULL,
+    skill_id TEXT NOT NULL REFERENCES thoth_skills(id),
+    content TEXT NOT NULL,
+    UNIQUE(course_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS thoth_laboratories (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL REFERENCES thoth_courses(id),
+    lesson_id TEXT NOT NULL REFERENCES thoth_lessons(id),
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    instruction_md TEXT NOT NULL,
+    starter_code TEXT NOT NULL,
+    test_suite_code TEXT NOT NULL,
+    held_out_test_code TEXT NOT NULL,
+    reference_solution TEXT NOT NULL,
+    bundle_dir TEXT NOT NULL DEFAULT '',
+    bundle_digest TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS thoth_lab_runs (
+    id TEXT PRIMARY KEY,
+    lab_id TEXT NOT NULL REFERENCES thoth_laboratories(id),
+    subject_id TEXT NOT NULL,
+    submission_code TEXT NOT NULL,
+    submission_sha256 TEXT NOT NULL,
+    passed INTEGER NOT NULL CHECK (passed IN (0,1)),
+    tests_passed INTEGER NOT NULL CHECK (tests_passed >= 0),
+    tests_total INTEGER NOT NULL CHECK (tests_total >= 0),
+    stdout TEXT NOT NULL DEFAULT '',
+    stderr TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    receipt_id TEXT NOT NULL REFERENCES inference_receipts(receipt_id),
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_lab_run_receipt_insert
+BEFORE INSERT ON thoth_lab_runs
+BEGIN
+    SELECT RAISE(ABORT, 'fixture receipt cannot be laundered into non-fixture lab run')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND (r.is_fixture = 1 OR r.capability_class = 'fixture_driven')
+    )
+    AND (NEW.is_fixture = 0 OR NEW.capability_class != 'fixture_driven');
+
+    SELECT RAISE(ABORT, 'unverified receipt cannot back verified lab run')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.capability_class = 'unverified'
+    )
+    AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_lab_run_receipt_update
+BEFORE UPDATE ON thoth_lab_runs
+BEGIN
+    SELECT RAISE(ABORT, 'fixture receipt cannot be laundered into non-fixture lab run')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND (r.is_fixture = 1 OR r.capability_class = 'fixture_driven')
+    )
+    AND (NEW.is_fixture = 0 OR NEW.capability_class != 'fixture_driven');
+
+    SELECT RAISE(ABORT, 'unverified receipt cannot back verified lab run')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.capability_class = 'unverified'
+    )
+    AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
+END;
+
+CREATE TABLE IF NOT EXISTS thoth_examinations (
+    id TEXT PRIMARY KEY,
+    course_id TEXT NOT NULL REFERENCES thoth_courses(id),
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    pass_threshold REAL NOT NULL CHECK (pass_threshold >= 0.0 AND pass_threshold <= 1.0),
+    held_out_lab_ids_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS thoth_exam_attempts (
+    id TEXT PRIMARY KEY,
+    exam_id TEXT NOT NULL REFERENCES thoth_examinations(id),
+    subject_id TEXT NOT NULL,
+    score REAL NOT NULL CHECK (score >= 0.0 AND score <= 1.0),
+    passed INTEGER NOT NULL CHECK (passed IN (0,1)),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    receipt_id TEXT NOT NULL REFERENCES inference_receipts(receipt_id),
+    grading_report_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_exam_attempt_receipt_insert
+BEFORE INSERT ON thoth_exam_attempts
+BEGIN
+    SELECT RAISE(ABORT, 'fixture receipt provenance cannot be laundered to non-fixture exam attempt')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND (r.is_fixture = 1 OR r.capability_class = 'fixture_driven')
+    )
+    AND (NEW.is_fixture = 0 OR NEW.capability_class != 'fixture_driven');
+
+    SELECT RAISE(ABORT, 'unverified receipt cannot back verified exam attempt')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.capability_class = 'unverified'
+    )
+    AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_exam_attempt_receipt_update
+BEFORE UPDATE ON thoth_exam_attempts
+BEGIN
+    SELECT RAISE(ABORT, 'fixture receipt provenance cannot be laundered to non-fixture exam attempt')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND (r.is_fixture = 1 OR r.capability_class = 'fixture_driven')
+    )
+    AND (NEW.is_fixture = 0 OR NEW.capability_class != 'fixture_driven');
+
+    SELECT RAISE(ABORT, 'unverified receipt cannot back verified exam attempt')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.capability_class = 'unverified'
+    )
+    AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
+END;
+
+CREATE TABLE IF NOT EXISTS thoth_qualifications (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    skill_id TEXT NOT NULL REFERENCES thoth_skills(id),
+    exam_attempt_id TEXT NOT NULL REFERENCES thoth_exam_attempts(id),
+    credential_tier TEXT NOT NULL CHECK (credential_tier IN ('verified_credential','non_credentialed_fixture')),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    score REAL NOT NULL CHECK (score >= 0.0 AND score <= 1.0),
+    awarded_at TEXT NOT NULL,
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_qual_block_fixture_insert
+BEFORE INSERT ON thoth_qualifications
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'fixture_driven or unverified run cannot award verified_credential qualification')
+    WHERE NEW.is_fixture = 1
+       OR NEW.capability_class IN ('fixture_driven', 'unverified');
+
+    SELECT RAISE(ABORT, 'verified_credential qualification requires passed non-fixture exam attempt for subject')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM thoth_exam_attempts a
+        WHERE a.id = NEW.exam_attempt_id
+          AND a.subject_id = NEW.subject_id
+          AND a.passed = 1
+          AND a.is_fixture = 0
+          AND a.capability_class IN ('deterministic_verification', 'live_inference')
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_qual_block_fixture_update
+BEFORE UPDATE ON thoth_qualifications
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'fixture_driven or unverified run cannot award verified_credential qualification')
+    WHERE NEW.is_fixture = 1
+       OR NEW.capability_class IN ('fixture_driven', 'unverified');
+
+    SELECT RAISE(ABORT, 'verified_credential qualification requires passed non-fixture exam attempt for subject')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM thoth_exam_attempts a
+        WHERE a.id = NEW.exam_attempt_id
+          AND a.subject_id = NEW.subject_id
+          AND a.passed = 1
+          AND a.is_fixture = 0
+          AND a.capability_class IN ('deterministic_verification', 'live_inference')
+    );
+END;
+
+CREATE TABLE IF NOT EXISTS thoth_degrees (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    course_id TEXT NOT NULL REFERENCES thoth_courses(id),
+    exam_attempt_id TEXT NOT NULL REFERENCES thoth_exam_attempts(id),
+    qualification_ids_json TEXT NOT NULL,
+    title TEXT NOT NULL,
+    credential_tier TEXT NOT NULL CHECK (credential_tier IN ('verified_credential','non_credentialed_fixture')),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    awarded_at TEXT NOT NULL,
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_degree_block_fixture_insert
+BEFORE INSERT ON thoth_degrees
+BEGIN
+    SELECT RAISE(ABORT, 'degree qualification_ids_json must be a non-empty JSON array')
+    WHERE json_valid(NEW.qualification_ids_json) != 1
+       OR json_type(NEW.qualification_ids_json) != 'array'
+       OR json_array_length(NEW.qualification_ids_json) = 0;
+
+    SELECT RAISE(ABORT, 'every qualification_id in degree must resolve to a qualification for subject')
+    WHERE EXISTS (
+        SELECT 1 FROM json_each(NEW.qualification_ids_json) j
+        WHERE NOT EXISTS (
+            SELECT 1 FROM thoth_qualifications q
+            WHERE q.id = j.value
+              AND q.subject_id = NEW.subject_id
+        )
+    );
+
+    SELECT RAISE(ABORT, 'fixture_driven or unverified run cannot award verified_credential degree')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND (
+          NEW.is_fixture = 1
+          OR NEW.capability_class IN ('fixture_driven', 'unverified')
+      );
+
+    SELECT RAISE(ABORT, 'verified_credential degree requires passed non-fixture exam attempt for subject')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND NOT EXISTS (
+          SELECT 1 FROM thoth_exam_attempts a
+          WHERE a.id = NEW.exam_attempt_id
+            AND a.subject_id = NEW.subject_id
+            AND a.passed = 1
+            AND a.is_fixture = 0
+            AND a.capability_class IN ('deterministic_verification', 'live_inference')
+      );
+
+    SELECT RAISE(ABORT, 'verified_credential degree requires all referenced qualifications to be verified_credential')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND EXISTS (
+          SELECT 1 FROM json_each(NEW.qualification_ids_json) j
+          WHERE NOT EXISTS (
+              SELECT 1 FROM thoth_qualifications q
+              WHERE q.id = j.value
+                AND q.subject_id = NEW.subject_id
+                AND q.credential_tier = 'verified_credential'
+                AND q.is_fixture = 0
+          )
+      );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_degree_block_fixture_update
+BEFORE UPDATE ON thoth_degrees
+BEGIN
+    SELECT RAISE(ABORT, 'degree qualification_ids_json must be a non-empty JSON array')
+    WHERE json_valid(NEW.qualification_ids_json) != 1
+       OR json_type(NEW.qualification_ids_json) != 'array'
+       OR json_array_length(NEW.qualification_ids_json) = 0;
+
+    SELECT RAISE(ABORT, 'every qualification_id in degree must resolve to a qualification for subject')
+    WHERE EXISTS (
+        SELECT 1 FROM json_each(NEW.qualification_ids_json) j
+        WHERE NOT EXISTS (
+            SELECT 1 FROM thoth_qualifications q
+            WHERE q.id = j.value
+              AND q.subject_id = NEW.subject_id
+        )
+    );
+
+    SELECT RAISE(ABORT, 'fixture_driven or unverified run cannot award verified_credential degree')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND (
+          NEW.is_fixture = 1
+          OR NEW.capability_class IN ('fixture_driven', 'unverified')
+      );
+
+    SELECT RAISE(ABORT, 'verified_credential degree requires passed non-fixture exam attempt for subject')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND NOT EXISTS (
+          SELECT 1 FROM thoth_exam_attempts a
+          WHERE a.id = NEW.exam_attempt_id
+            AND a.subject_id = NEW.subject_id
+            AND a.passed = 1
+            AND a.is_fixture = 0
+            AND a.capability_class IN ('deterministic_verification', 'live_inference')
+      );
+
+    SELECT RAISE(ABORT, 'verified_credential degree requires all referenced qualifications to be verified_credential')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND EXISTS (
+          SELECT 1 FROM json_each(NEW.qualification_ids_json) j
+          WHERE NOT EXISTS (
+              SELECT 1 FROM thoth_qualifications q
+              WHERE q.id = j.value
+                AND q.subject_id = NEW.subject_id
+                AND q.credential_tier = 'verified_credential'
+                AND q.is_fixture = 0
+          )
+      );
+END;
+
+-- ---------------------------------------------------------------------------
+-- 5.3 Workforce Lifecycle Tables
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS workforce_agents (
+    agent_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    role_specialization TEXT NOT NULL,
+    base_model TEXT NOT NULL,
+    provider_hint TEXT NOT NULL DEFAULT 'auto',
+    synthesis_config_json TEXT NOT NULL DEFAULT '{}',
+    lifecycle_stage TEXT NOT NULL,
+    identity_sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workforce_assessments (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
+    assessment_type TEXT NOT NULL,
+    score REAL NOT NULL CHECK (score >= 0.0 AND score <= 1.0),
+    passed INTEGER NOT NULL CHECK (passed IN (0,1)),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    receipt_id TEXT NOT NULL REFERENCES inference_receipts(receipt_id),
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_assessment_receipt_insert
+BEFORE INSERT ON workforce_assessments
+BEGIN
+    SELECT RAISE(ABORT, 'fixture receipt provenance cannot be laundered to non-fixture assessment')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND (r.is_fixture = 1 OR r.capability_class = 'fixture_driven')
+    )
+    AND (NEW.is_fixture = 0 OR NEW.capability_class != 'fixture_driven');
+
+    SELECT RAISE(ABORT, 'unverified receipt cannot back verified assessment')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.capability_class = 'unverified'
+    )
+    AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_assessment_receipt_update
+BEFORE UPDATE ON workforce_assessments
+BEGIN
+    SELECT RAISE(ABORT, 'fixture receipt provenance cannot be laundered to non-fixture assessment')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND (r.is_fixture = 1 OR r.capability_class = 'fixture_driven')
+    )
+    AND (NEW.is_fixture = 0 OR NEW.capability_class != 'fixture_driven');
+
+    SELECT RAISE(ABORT, 'unverified receipt cannot back verified assessment')
+    WHERE EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.capability_class = 'unverified'
+    )
+    AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
+END;
+
+CREATE TABLE IF NOT EXISTS workforce_competencies (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
+    skill_slug TEXT NOT NULL,
+    proficiency REAL NOT NULL CHECK (proficiency >= 0.0 AND proficiency <= 1.0),
+    qualification_id TEXT NOT NULL REFERENCES thoth_qualifications(id),
+    credential_tier TEXT NOT NULL CHECK (credential_tier IN ('verified_credential','non_credentialed_fixture')),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL CHECK (is_fixture IN (0,1)),
+    established_at TEXT NOT NULL,
+    UNIQUE(agent_id, skill_slug, credential_tier),
+    CHECK ((capability_class = 'fixture_driven' AND is_fixture = 1) OR (capability_class != 'fixture_driven' AND is_fixture = 0))
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_comp_block_fixture_insert
+BEFORE INSERT ON workforce_competencies
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'fixture_driven or unverified competency cannot be verified_credential')
+    WHERE NEW.is_fixture = 1
+       OR NEW.capability_class IN ('fixture_driven', 'unverified');
+
+    SELECT RAISE(ABORT, 'verified_credential competency requires verified_credential qualification')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM thoth_qualifications q
+        WHERE q.id = NEW.qualification_id
+          AND q.credential_tier = 'verified_credential'
+          AND q.is_fixture = 0
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_comp_block_fixture_update
+BEFORE UPDATE ON workforce_competencies
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'fixture_driven or unverified competency cannot be verified_credential')
+    WHERE NEW.is_fixture = 1
+       OR NEW.capability_class IN ('fixture_driven', 'unverified');
+
+    SELECT RAISE(ABORT, 'verified_credential competency requires verified_credential qualification')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM thoth_qualifications q
+        WHERE q.id = NEW.qualification_id
+          AND q.credential_tier = 'verified_credential'
+          AND q.is_fixture = 0
+    );
+END;
+
+CREATE TABLE IF NOT EXISTS workforce_positions (
+    position_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    required_skills_json TEXT NOT NULL,
+    min_proficiency REAL NOT NULL CHECK (min_proficiency >= 0.0 AND min_proficiency <= 1.0),
+    allow_fixture_hire INTEGER NOT NULL DEFAULT 0 CHECK (allow_fixture_hire IN (0,1)),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workforce_hires (
+    hire_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
+    position_id TEXT NOT NULL REFERENCES workforce_positions(position_id),
+    hire_tier TEXT NOT NULL CHECK (hire_tier IN ('production_qualified','fixture_sandbox_only')),
+    matched_competencies_json TEXT NOT NULL,
+    hired_at TEXT NOT NULL,
+    status TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_hire_block_fixture_insert
+BEFORE INSERT ON workforce_hires
+BEGIN
+    SELECT RAISE(ABORT, 'position requires production_qualified hire when allow_fixture_hire=0')
+    WHERE EXISTS (
+        SELECT 1 FROM workforce_positions p
+        WHERE p.position_id = NEW.position_id
+          AND p.allow_fixture_hire = 0
+    )
+    AND NEW.hire_tier != 'production_qualified';
+
+    SELECT RAISE(ABORT, 'matched_competencies_json must be a non-empty JSON array')
+    WHERE json_valid(NEW.matched_competencies_json) != 1
+       OR json_type(NEW.matched_competencies_json) != 'array'
+       OR json_array_length(NEW.matched_competencies_json) = 0;
+
+    SELECT RAISE(ABORT, 'every matched competency ID must belong to the hired agent')
+    WHERE EXISTS (
+        SELECT 1 FROM json_each(NEW.matched_competencies_json) j
+        WHERE NOT EXISTS (
+            SELECT 1 FROM workforce_competencies c
+            WHERE c.id = j.value
+              AND c.agent_id = NEW.agent_id
+        )
+    );
+
+    SELECT RAISE(ABORT, 'production_qualified hire requires verified_credential non-fixture competencies')
+    WHERE NEW.hire_tier = 'production_qualified'
+      AND EXISTS (
+          SELECT 1 FROM json_each(NEW.matched_competencies_json) j
+          WHERE NOT EXISTS (
+              SELECT 1 FROM workforce_competencies c
+              WHERE c.id = j.value
+                AND c.agent_id = NEW.agent_id
+                AND c.credential_tier = 'verified_credential'
+                AND c.is_fixture = 0
+          )
+      );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_hire_block_fixture_update
+BEFORE UPDATE ON workforce_hires
+BEGIN
+    SELECT RAISE(ABORT, 'position requires production_qualified hire when allow_fixture_hire=0')
+    WHERE EXISTS (
+        SELECT 1 FROM workforce_positions p
+        WHERE p.position_id = NEW.position_id
+          AND p.allow_fixture_hire = 0
+    )
+    AND NEW.hire_tier != 'production_qualified';
+
+    SELECT RAISE(ABORT, 'matched_competencies_json must be a non-empty JSON array')
+    WHERE json_valid(NEW.matched_competencies_json) != 1
+       OR json_type(NEW.matched_competencies_json) != 'array'
+       OR json_array_length(NEW.matched_competencies_json) = 0;
+
+    SELECT RAISE(ABORT, 'every matched competency ID must belong to the hired agent')
+    WHERE EXISTS (
+        SELECT 1 FROM json_each(NEW.matched_competencies_json) j
+        WHERE NOT EXISTS (
+            SELECT 1 FROM workforce_competencies c
+            WHERE c.id = j.value
+              AND c.agent_id = NEW.agent_id
+        )
+    );
+
+    SELECT RAISE(ABORT, 'production_qualified hire requires verified_credential non-fixture competencies')
+    WHERE NEW.hire_tier = 'production_qualified'
+      AND EXISTS (
+          SELECT 1 FROM json_each(NEW.matched_competencies_json) j
+          WHERE NOT EXISTS (
+              SELECT 1 FROM workforce_competencies c
+              WHERE c.id = j.value
+                AND c.agent_id = NEW.agent_id
+                AND c.credential_tier = 'verified_credential'
+                AND c.is_fixture = 0
+          )
+      );
+END;
+
+CREATE TABLE IF NOT EXISTS workforce_execution_permissions (
+    permission_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
+    hire_id TEXT NOT NULL REFERENCES workforce_hires(hire_id),
+    scope TEXT NOT NULL CHECK (scope IN ('read_workspace','run_lab_sandbox','propose_patch','execute_assignment','none')),
+    granted_by TEXT NOT NULL,
+    is_active INTEGER NOT NULL CHECK (is_active IN (0,1)),
+    granted_at TEXT NOT NULL,
+    revoked_at TEXT
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_perm_block_fixture_insert
+BEFORE INSERT ON workforce_execution_permissions
+WHEN NEW.scope IN ('propose_patch', 'execute_assignment')
+BEGIN
+    SELECT RAISE(ABORT, 'fixture_sandbox_only hire cannot hold propose_patch or execute_assignment permission')
+    WHERE EXISTS (
+        SELECT 1 FROM workforce_hires h
+        WHERE h.hire_id = NEW.hire_id
+          AND h.hire_tier = 'fixture_sandbox_only'
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_perm_block_fixture_update
+BEFORE UPDATE ON workforce_execution_permissions
+WHEN NEW.scope IN ('propose_patch', 'execute_assignment')
+BEGIN
+    SELECT RAISE(ABORT, 'fixture_sandbox_only hire cannot hold propose_patch or execute_assignment permission')
+    WHERE EXISTS (
+        SELECT 1 FROM workforce_hires h
+        WHERE h.hire_id = NEW.hire_id
+          AND h.hire_tier = 'fixture_sandbox_only'
+    );
+END;
+
+CREATE TABLE IF NOT EXISTS workforce_assignments (
+    assignment_id TEXT PRIMARY KEY,
+    hire_id TEXT NOT NULL REFERENCES workforce_hires(hire_id),
+    agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
+    project_slug TEXT NOT NULL,
+    task_description TEXT NOT NULL,
+    pre_work_memory_ids_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL,
+    assigned_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS workforce_evaluations (
+    eval_id TEXT PRIMARY KEY,
+    assignment_id TEXT NOT NULL REFERENCES workforce_assignments(assignment_id),
+    agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
+    passed INTEGER NOT NULL CHECK (passed IN (0,1)),
+    score REAL NOT NULL CHECK (score >= 0.0 AND score <= 1.0),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    feedback TEXT NOT NULL DEFAULT '',
+    improvement_action TEXT NOT NULL DEFAULT '',
+    evaluated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS thoth_professional_experience (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    role_title TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    artifact_digest TEXT NOT NULL DEFAULT '',
+    verified_by_eval_id TEXT REFERENCES workforce_evaluations(eval_id),
+    recorded_at TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------------------
+-- 5.4 Institutional Memory & Experience Tables
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS memory_entries (
+    id TEXT PRIMARY KEY,
+    category TEXT NOT NULL CHECK (category IN (
+        'repository_architecture',
+        'operator_objectives',
+        'engineering_decisions',
+        'successful_solutions',
+        'failed_approaches',
+        'scientific_knowledge',
+        'educational_material',
+        'professional_experience'
+    )),
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_ref TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    confidence REAL NOT NULL DEFAULT 1.0 CHECK (confidence >= 0.0 AND confidence <= 1.0),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','stale','superseded','deleted')),
+    stale_after_s INTEGER CHECK (stale_after_s IS NULL OR stale_after_s >= 0),
+    revalidated_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+    entry_id UNINDEXED,
+    category UNINDEXED,
+    title,
+    content,
+    tags,
+    tokenize='porter unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_memory_fts_insert
+AFTER INSERT ON memory_entries
+WHEN NEW.status IN ('active', 'stale')
+BEGIN
+    INSERT INTO memory_fts(entry_id, category, title, content, tags)
+    VALUES (NEW.id, NEW.category, NEW.title, NEW.content, NEW.tags_json);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_memory_fts_update
+AFTER UPDATE ON memory_entries
+BEGIN
+    DELETE FROM memory_fts WHERE entry_id = OLD.id;
+    INSERT INTO memory_fts(entry_id, category, title, content, tags)
+    SELECT NEW.id, NEW.category, NEW.title, NEW.content, NEW.tags_json
+    WHERE NEW.status IN ('active', 'stale');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_memory_fts_delete
+AFTER DELETE ON memory_entries
+BEGIN
+    DELETE FROM memory_fts WHERE entry_id = OLD.id;
+END;
+
+CREATE TABLE IF NOT EXISTS memory_history (
+    id TEXT PRIMARY KEY,
+    entry_id TEXT NOT NULL,
+    old_content TEXT,
+    new_content TEXT,
+    event TEXT NOT NULL,
+    actor_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    is_deleted INTEGER NOT NULL DEFAULT 0 CHECK (is_deleted IN (0,1)),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS experience_records (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    task_type TEXT NOT NULL,
+    context_summary TEXT NOT NULL,
+    action_summary TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    score REAL NOT NULL CHECK (score >= 0.0 AND score <= 1.0),
+    capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    lesson_learned TEXT NOT NULL,
+    promoted_memory_id TEXT,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp in ISO-8601 format."""
+    return datetime.now(timezone.utc).isoformat()
+
+
+def sha256_text(text: str) -> str:
+    """Compute SHA-256 hex digest of UTF-8 text."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def resolve_db_path(db_path: str | Path | None = None) -> Path | str:
+    """Resolve database path, preserving ':memory:' if supplied."""
+    if db_path is None:
+        return default_db_path()
+    if str(db_path) == ":memory:":
+        return ":memory:"
+    return Path(db_path).expanduser().resolve()
+
+
+def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
+    """Open a SQLite connection with mandatory foreign_keys and busy_timeout pragmas."""
+    resolved = resolve_db_path(db_path)
+    if isinstance(resolved, Path):
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    return conn
+
+
+def init_db(db_path: str | Path | None = None) -> Path | str:
+    """Initialize SQLite schema with WAL journaling and integrity triggers."""
+    resolved = resolve_db_path(db_path)
+    conn = connect(resolved)
+    try:
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.executescript(SCHEMA_SQL)
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        conn.commit()
+    finally:
+        conn.close()
+    return resolved
+
+
+def record_inference_receipt(
+    conn: sqlite3.Connection,
+    *,
+    provider: str,
+    model: str,
+    capability_class: str,
+    is_fixture: bool,
+    request_payload: dict[str, Any],
+    response_text: str,
+    latency_ms: int,
+    metadata: dict[str, Any] | None = None,
+    receipt_id: str | None = None,
+    created_at: str | None = None,
+) -> str:
+    """Persist an inference or deterministic verification receipt row."""
+    rid = receipt_id or f"rcpt_{uuid.uuid4().hex[:16]}"
+    req_json = json.dumps(request_payload, sort_keys=True)
+    prompt_src = str(request_payload.get("prompt", req_json))
+    prompt_hash = sha256_text(prompt_src)
+    resp_hash = sha256_text(response_text)
+    meta_json = json.dumps(metadata or {}, sort_keys=True)
+    ts = created_at or utc_now_iso()
+
+    conn.execute(
+        """
+        INSERT INTO inference_receipts (
+            receipt_id, provider, model, capability_class, is_fixture,
+            prompt_sha256, response_sha256, request_json, response_text,
+            latency_ms, metadata_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            rid,
+            provider,
+            model,
+            capability_class,
+            1 if is_fixture else 0,
+            prompt_hash,
+            resp_hash,
+            req_json,
+            response_text,
+            max(0, int(latency_ms)),
+            meta_json,
+            ts,
+        ),
+    )
+    conn.commit()
+    return rid

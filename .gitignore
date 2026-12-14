@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.db*
+.pytest_cache/
+upstream/*/
+!upstream/UPSTREAM_LOCK.json
+.horus/
+dist/
+build/
+*.egg-info/

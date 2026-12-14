@@ -1,0 +1,273 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Top-level `horus` CLI and modular subparser registration hook."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import platform
+import sqlite3
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from horus import __version__
+from horus.config import (
+    DEFAULT_SERVE_HOST,
+    DEFAULT_SERVE_PORT,
+    default_db_path,
+    ensure_horus_home,
+    get_horus_home,
+)
+from horus.db import connect, init_db
+from horus.inference.base import InferenceRequest, ProviderUnavailableError
+from horus.inference.fixture import FixtureInferenceProvider
+from horus.inference.litert import LiteRTLMProvider
+from horus.inference.ollama import OllamaInferenceProvider
+from horus.inference.router import InferenceRouter
+from horus.server import run_server
+
+SubparserBuilder = Callable[[Any], None]
+
+_SUBPARSER_BUILDERS: dict[str, SubparserBuilder] = {}
+
+_OPTIONAL_CLI_MODULES: tuple[str, ...] = (
+    "horus.thoth.cli",
+    "horus.workforce.cli",
+    "horus.memory.cli",
+    "horus.datasets.cli",
+    "horus.demo.cli",
+)
+
+
+def register_subparser(name: str, builder: SubparserBuilder) -> None:
+    """Register an optional subsystem CLI subparser builder."""
+    _SUBPARSER_BUILDERS[name] = builder
+
+
+def _load_optional_subsystems(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    for mod_name in _OPTIONAL_CLI_MODULES:
+        try:
+            mod = importlib.import_module(mod_name)
+        except ModuleNotFoundError as exc:
+            # Gracefully skip unbuilt optional milestones (M3-M5), but re-raise internal errors.
+            missing = exc.name or ""
+            pkg_prefix = mod_name.rsplit(".", 1)[0]
+            if missing in (mod_name, pkg_prefix):
+                continue
+            raise
+        register_fn = getattr(mod, "register_cli", None) or getattr(mod, "register_subparsers", None)
+        if callable(register_fn):
+            register_fn(subparsers)
+
+    for builder in _SUBPARSER_BUILDERS.values():
+        builder(subparsers)
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    home = ensure_horus_home()
+    db_path = init_db(args.db)
+    payload = {
+        "status": "initialized",
+        "horus_home": str(home),
+        "db_path": str(db_path),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(f"Initialized HORUS_HOME at {home}")
+        print(f"Database ready at {db_path}")
+    return 0
+
+
+def _check_fts5() -> bool:
+    conn = sqlite3.connect(":memory:")
+    try:
+        row = conn.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()
+        return bool(row and row[0] == 1)
+    finally:
+        conn.close()
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    horus_home = get_horus_home()
+    db_target = Path(args.db).expanduser().resolve() if args.db else default_db_path()
+    db_exists = db_target.is_file()
+    table_count = 0
+    wal_mode = "unknown"
+    if db_exists:
+        conn = connect(db_target)
+        try:
+            table_count = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'"
+            ).fetchone()[0]
+            wal_row = conn.execute("PRAGMA journal_mode;").fetchone()
+            wal_mode = str(wal_row[0]) if wal_row else "unknown"
+        finally:
+            conn.close()
+
+    ollama = OllamaInferenceProvider(allow_gpu_contend=args.allow_gpu_contend, timeout_s=1.5)
+    litert = LiteRTLMProvider()
+    fixture = FixtureInferenceProvider()
+
+    report: dict[str, Any] = {
+        "horus_version": __version__,
+        "python_version": platform.python_version(),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "sqlite_version": sqlite3.sqlite_version,
+        "fts5_enabled": _check_fts5(),
+        "horus_home": str(horus_home),
+        "horus_home_exists": horus_home.exists(),
+        "db_path": str(db_target),
+        "db_exists": db_exists,
+        "db_table_count": table_count,
+        "db_journal_mode": wal_mode,
+        "providers": {
+            "ollama": asdict(ollama.health()),
+            "litert_lm": asdict(litert.health()),
+            "fixture": asdict(fixture.health()),
+        },
+    }
+
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(f"HORUS v{report['horus_version']} (Python {report['python_version']}, {report['machine']})")
+        print(f"SQLite {report['sqlite_version']} | FTS5={report['fts5_enabled']} | WAL={wal_mode}")
+        print(f"HORUS_HOME={horus_home} | DB={db_target} (exists={db_exists}, tables={table_count})")
+        for name, pdata in report["providers"].items():
+            print(
+                f"Provider [{name}]: available={pdata['available']} "
+                f"capability_class={pdata['capability_class']} reason={pdata['reason']}"
+            )
+    return 0
+
+
+def _cmd_infer(args: argparse.Namespace) -> int:
+    db_path = init_db(args.db)
+    conn = connect(db_path)
+    try:
+        router = InferenceRouter(conn, allow_gpu_contend=args.allow_gpu_contend)
+        req = InferenceRequest(
+            prompt=args.prompt,
+            model=args.model,
+            system_prompt=args.system,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens,
+        )
+        try:
+            resp = router.infer(req, provider=args.provider, with_memory=args.with_memory)
+        except (ProviderUnavailableError, ValueError) as exc:
+            if args.json:
+                print(json.dumps({"error": str(exc), "capability_class": "unverified"}, indent=2))
+            else:
+                print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+
+        payload = {
+            "receipt_id": resp.receipt_id,
+            "provider": resp.provider,
+            "model": resp.model,
+            "capability_class": resp.capability_class,
+            "is_fixture": resp.is_fixture,
+            "latency_ms": resp.latency_ms,
+            "text": resp.text,
+            "metadata": resp.metadata,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            print(resp.text)
+            print(
+                f"\n[receipt={resp.receipt_id} provider={resp.provider} "
+                f"model={resp.model} capability_class={resp.capability_class} "
+                f"is_fixture={resp.is_fixture} latency_ms={resp.latency_ms}]"
+            )
+        return 0
+    finally:
+        conn.close()
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        run_server(
+            host=args.host,
+            port=args.port,
+            db_path=args.db,
+            allow_gpu_contend=args.allow_gpu_contend,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct the root `horus` argument parser with core and optional subparsers."""
+    parser = argparse.ArgumentParser(
+        prog="horus",
+        description=(
+            "HORUS — Local-first intelligence development, THOTH computational education, "
+            "workforce lifecycle, and institutional memory."
+        ),
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    p_init = subparsers.add_parser("init", help="Initialize HORUS_HOME and SQLite database")
+    p_init.add_argument("--db", default=None, help="Path to SQLite database (default: $HORUS_HOME/horus.db)")
+    p_init.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_init.set_defaults(func=_cmd_init)
+
+    p_doc = subparsers.add_parser("doctor", help="Inspect runtime, SQLite FTS5, and providers")
+    p_doc.add_argument("--db", default=None, help="Path to SQLite database")
+    p_doc.add_argument("--allow-gpu-contend", action="store_true", help="Check Ollama allowing GPU contention")
+    p_doc.add_argument("--json", action="store_true", help="Emit JSON diagnostic report")
+    p_doc.set_defaults(func=_cmd_doctor)
+
+    p_infer = subparsers.add_parser("infer", help="Run inference through unified provider router")
+    p_infer.add_argument(
+        "--provider",
+        choices=("auto", "ollama", "litert", "fixture"),
+        default="auto",
+        help="Inference provider (auto never falls back to fixture)",
+    )
+    p_infer.add_argument("--model", default=None, help="Target model identifier")
+    p_infer.add_argument("--system", default=None, help="Optional system prompt")
+    p_infer.add_argument("--prompt", required=True, help="Prompt text")
+    p_infer.add_argument("--allow-gpu-contend", action="store_true", help="Allow contending with active Ollama VRAM model")
+    p_infer.add_argument("--with-memory", action="store_true", help="Inject pre-work institutional memory")
+    p_infer.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature")
+    p_infer.add_argument("--max-tokens", type=int, default=512, help="Maximum generated tokens")
+    p_infer.add_argument("--db", default=None, help="Path to SQLite database")
+    p_infer.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_infer.set_defaults(func=_cmd_infer)
+
+    p_serve = subparsers.add_parser("serve", help="Start loopback-only HORUS HTTP API server")
+    p_serve.add_argument("--host", default=DEFAULT_SERVE_HOST, help="Loopback bind host (default: 127.0.0.1)")
+    p_serve.add_argument("--port", type=int, default=DEFAULT_SERVE_PORT, help="Bind port (default: 8775)")
+    p_serve.add_argument("--db", default=None, help="Path to SQLite database")
+    p_serve.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_serve.set_defaults(func=_cmd_serve)
+
+    _load_optional_subsystems(subparsers)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint."""
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    func = getattr(args, "func", None)
+    if not callable(func):
+        parser.print_help()
+        return 1
+    return int(func(args))

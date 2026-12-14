@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "horus"
+version = "0.1.0"
+description = "HORUS  The evolutionary successor to OSIRIS. Local-first intelligence development, computational education, autonomous engineering, scientific research and continual agent learning."
+readme = "README.md"
+license = "Apache-2.0"
+authors = [
+    { name = "Devin Phillip Davis", email = "quantumosiris@yahoo.com" },
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+yaml = ["PyYAML>=6.0"]
+rich = ["rich>=13.0"]
+
+[project.scripts]
+horus = "horus.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
