@@ -36,6 +36,8 @@ from horus.workforce.service import (
     recruit_agent,
 )
 
+from authorship_helpers import live_receipts_for
+
 
 def _fixture_router(conn) -> InferenceRouter:
     fixture_map = {f"lab-{ex.slug}": ex.reference_solution for ex in PYTHON_FOUNDATIONS_EXERCISES}
@@ -237,8 +239,16 @@ def test_hiring_grants_zero_permissions_and_enforces_proficiency_and_revocation(
         # Score ~0.875 (7/8 labs passed, 1 missing) -> passes exam (threshold 0.85).
         partial_sols = dict(sols)
         partial_sols.pop("lab-binary-search")
-        attempt = examine_agent(conn, agent.agent_id, PYTHON_FOUNDATIONS_EXAM_SLUG, code_by_lab=partial_sols)
+        # Model-authored submissions bound to TEST-CONSTRUCTED live_inference receipts.
+        attempt = examine_agent(
+            conn,
+            agent.agent_id,
+            PYTHON_FOUNDATIONS_EXAM_SLUG,
+            code_by_lab=partial_sols,
+            source_receipt_ids_by_lab=live_receipts_for(conn, partial_sols),
+        )
         assert attempt.passed is True
+        assert attempt.capability_class == "live_inference"
         assert 0.85 <= attempt.score < 0.99
         comps = qualify_agent(conn, agent.agent_id, attempt.id)
         assert all(c.credential_tier == "verified_credential" for c in comps)

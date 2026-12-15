@@ -235,7 +235,10 @@ def assess_agent(
     inference_router: InferenceRouter | None = None,
     details: dict[str, Any] | None = None,
 ) -> Assessment:
-    """Stage 2 (Assess): Record a baseline capability assessment preserving fixture taint."""
+    """Stage 2 (Assess): Record a baseline capability assessment preserving fixture taint.
+
+    Without ``provider`` the score is operator-asserted and recorded as ``unverified``.
+    """
     agent_row = _require_agent(conn, agent_id)
     threshold = validate_normalized_score(pass_threshold, field_name="pass_threshold")
     clean_type = (assessment_type or "baseline").strip() or "baseline"
@@ -280,18 +283,21 @@ def assess_agent(
             if score is not None
             else (0.0 if passed is False else 1.0)
         )
-        cap_class = "deterministic_verification"
+        # Operator-asserted score: nothing was computed or model-generated, so the
+        # assessment (and its receipt) is unverified, never deterministic_verification.
+        cap_class = "unverified"
         is_fixture = False
         receipt_id = record_inference_receipt(
             conn,
             provider="deterministic",
-            model="deterministic-verifier",
+            model="operator-asserted",
             capability_class=cap_class,
             is_fixture=False,
             request_payload={
                 "kind": "workforce_assessment",
                 "agent_id": agent_id,
                 "assessment_type": clean_type,
+                "score_source": "operator_asserted",
             },
             response_text=json.dumps({"score": resolved_score, "details": detail_payload}, sort_keys=True),
             latency_ms=0,
@@ -409,8 +415,13 @@ def educate_agent(
     inference_router: InferenceRouter | None = None,
     bundle_root: Path | str | None = None,
     use_reference_solutions: bool = False,
+    code_is_fixture: bool = False,
 ) -> dict[str, Any]:
-    """Stage 4 (Educate): Compile THOTH course bundles and execute course laboratories for agent."""
+    """Stage 4 (Educate): Compile THOTH course bundles and execute course laboratories for agent.
+
+    Reference solutions are always recorded as test fixtures (``fixture_driven``); operator
+    ``code_dir``/``code_by_lab`` is ``unverified`` unless ``code_is_fixture`` labels it a fixture.
+    """
     agent_row = _require_agent(conn, agent_id)
     clean_slug = (course_slug or "").strip()
     if not clean_slug:
@@ -481,9 +492,22 @@ def educate_agent(
         )
         candidate = resolved_codes.get(l_slug) or resolved_codes.get(mod_name)
         if candidate is not None:
-            lab_run = run_lab(conn, l_slug, subject_id=agent_id, code=candidate)
+            lab_run = run_lab(
+                conn,
+                l_slug,
+                subject_id=agent_id,
+                code=candidate,
+                submission_is_fixture=code_is_fixture,
+            )
         elif use_reference_solutions:
-            lab_run = run_lab(conn, l_slug, subject_id=agent_id, code=str(lab["reference_solution"]))
+            # Reference solutions are fixtures and must never be represented as earned work.
+            lab_run = run_lab(
+                conn,
+                l_slug,
+                subject_id=agent_id,
+                code=str(lab["reference_solution"]),
+                submission_is_fixture=True,
+            )
         elif provider is not None:
             lab_run = run_lab(
                 conn,
@@ -539,8 +563,14 @@ def examine_agent(
     model: str | None = None,
     allow_gpu_contend: bool = False,
     inference_router: InferenceRouter | None = None,
+    submission_is_fixture: bool = False,
+    source_receipt_ids_by_lab: dict[str, str] | None = None,
 ) -> ExamAttempt:
-    """Stage 5 (Examine): Independently grade agent against THOTH held-out functional exam."""
+    """Stage 5 (Examine): Independently grade agent against THOTH held-out functional exam.
+
+    Only model-authored submissions (``provider`` or receipts bound per lab) can be
+    credential-eligible; operator submissions are ``unverified`` or, if flagged, ``fixture_driven``.
+    """
     agent_row = _require_agent(conn, agent_id)
     attempt = grade_exam(
         conn,
@@ -552,6 +582,8 @@ def examine_agent(
         model=(model or str(agent_row["base_model"])) if provider is not None else None,
         allow_gpu_contend=allow_gpu_contend,
         inference_router=inference_router,
+        source_is_fixture=True if submission_is_fixture else None,
+        source_receipt_ids_by_lab=source_receipt_ids_by_lab,
     )
     ts = utc_now_iso()
     conn.execute(
@@ -827,8 +859,16 @@ def assign_agent(
     hire_id: str,
     project_slug: str,
     task_description: str,
+    *,
+    sandbox_only: bool = False,
 ) -> Assignment:
-    """Stage 8 (Assign): Enforce execute_assignment permission, retrieve pre-work memory, and assign task."""
+    """Stage 8 (Assign): Enforce execution permission, retrieve pre-work memory, and assign task.
+
+    Production assignments require a ``production_qualified`` hire holding ``execute_assignment``.
+    ``sandbox_only`` assignments (status ``sandbox_assigned``) are isolated sandbox exercises that
+    require only ``run_lab_sandbox`` and are the sole assignments a ``fixture_sandbox_only`` hire
+    may receive.
+    """
     hire_row = conn.execute(
         "SELECT * FROM workforce_hires WHERE hire_id = ?",
         (hire_id,),
@@ -841,11 +881,16 @@ def assign_agent(
         )
 
     agent_id = str(hire_row["agent_id"])
-    if str(hire_row["hire_tier"]) == "fixture_sandbox_only":
-        raise PermissionDeniedError(
-            f"Hire {hire_id!r} is 'fixture_sandbox_only' and cannot execute project assignments"
-        )
-    require_permission(conn, agent_id, "execute_assignment")
+    if sandbox_only:
+        require_permission(conn, agent_id, "run_lab_sandbox")
+        assign_status = "sandbox_assigned"
+    else:
+        if str(hire_row["hire_tier"]) == "fixture_sandbox_only":
+            raise PermissionDeniedError(
+                f"Hire {hire_id!r} is 'fixture_sandbox_only' and cannot execute project assignments"
+            )
+        require_permission(conn, agent_id, "execute_assignment")
+        assign_status = "assigned"
 
     clean_project = (project_slug or "").strip()
     clean_task = (task_description or "").strip()
@@ -865,9 +910,9 @@ def assign_agent(
         INSERT INTO workforce_assignments (
             assignment_id, hire_id, agent_id, project_slug, task_description,
             pre_work_memory_ids_json, status, assigned_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'assigned', ?, NULL)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
         """,
-        (assign_id, hire_id, agent_id, clean_project, clean_task, memory_ids_json, ts),
+        (assign_id, hire_id, agent_id, clean_project, clean_task, memory_ids_json, assign_status, ts),
     )
     conn.execute(
         "UPDATE workforce_agents SET lifecycle_stage = 'assigned', updated_at = ? WHERE agent_id = ?",
@@ -881,7 +926,7 @@ def assign_agent(
         project_slug=clean_project,
         task_description=clean_task,
         pre_work_memory_ids_json=memory_ids_json,
-        status="assigned",
+        status=assign_status,
         assigned_at=ts,
         completed_at=None,
     )
@@ -908,7 +953,7 @@ def evaluate_assignment(
 
     assign_row = conn.execute(
         """
-        SELECT a.*, p.title AS position_title, ag.role_specialization
+        SELECT a.*, p.title AS position_title, ag.role_specialization, h.hire_tier
         FROM workforce_assignments a
         JOIN workforce_hires h ON h.hire_id = a.hire_id
         JOIN workforce_positions p ON p.position_id = h.position_id
@@ -919,6 +964,14 @@ def evaluate_assignment(
     ).fetchone()
     if assign_row is None:
         raise ValueError(f"Unknown workforce assignment_id: {assignment_id!r}")
+    if str(assign_row["hire_tier"]) == "fixture_sandbox_only" and clean_cap not in (
+        "fixture_driven",
+        "unverified",
+    ):
+        raise FixtureCredentialBlockedError(
+            f"Assignment {assignment_id!r} belongs to a 'fixture_sandbox_only' hire and must be "
+            f"evaluated as 'fixture_driven' or 'unverified', not {clean_cap!r}"
+        )
 
     agent_id = str(assign_row["agent_id"])
     retrieve_pre_work_context(

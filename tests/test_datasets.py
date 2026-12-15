@@ -29,6 +29,8 @@ from horus.workforce.service import (
     recruit_agent,
 )
 
+from authorship_helpers import live_receipts_for
+
 
 def _seed_mixed_provenance_db(db_path: Path) -> None:
     conn = connect(init_db(db_path))
@@ -42,7 +44,8 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             tags=["datasets", "provenance"],
         )
 
-        # Deterministic verified THOTH lab + exam + workforce evaluation.
+        # Operator lab run (unverified authorship) + model-authored exam backed by
+        # TEST-CONSTRUCTED live_inference receipts + workforce evaluation.
         sols = {f"lab-{ex.slug}": ex.reference_solution for ex in PYTHON_FOUNDATIONS_EXERCISES}
         agent = recruit_agent(conn, name="ds-prod-agent", role_specialization="dev", base_model="gemma3:1b")
         run_lab(conn, "lab-two-fer", subject_id=agent.agent_id, code=sols["lab-two-fer"])
@@ -51,6 +54,7 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             agent.agent_id,
             PYTHON_FOUNDATIONS_EXAM_SLUG,
             code_by_lab=sols,
+            source_receipt_ids_by_lab=live_receipts_for(conn, sols),
         )
         comps = qualify_agent(conn, agent.agent_id, attempt.id)
         pos = create_position(

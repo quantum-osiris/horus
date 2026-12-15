@@ -116,6 +116,7 @@ def _cmd_run_lab(args: argparse.Namespace) -> int:
                 provider=args.provider,
                 model=args.model,
                 allow_gpu_contend=args.allow_gpu_contend,
+                submission_is_fixture=args.fixture_submission,
             )
         except (ValueError, FileNotFoundError, ProviderUnavailableError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -148,6 +149,7 @@ def _cmd_grade_exam(args: argparse.Namespace) -> int:
                 provider=args.provider,
                 model=args.model,
                 allow_gpu_contend=args.allow_gpu_contend,
+                source_is_fixture=True if args.fixture_submission else None,
             )
             awarded_quals: list[dict[str, Any]] = []
             if args.award_qualifications and attempt.passed:
@@ -155,6 +157,7 @@ def _cmd_grade_exam(args: argparse.Namespace) -> int:
                     conn,
                     subject_id=args.subject,
                     exam_attempt_id=attempt.id,
+                    allow_non_credentialed_fixture=args.allow_non_credentialed_fixture,
                 )
                 awarded_quals = [asdict(q) for q in quals]
         except FixtureCredentialBlockedError as exc:
@@ -196,6 +199,7 @@ def _cmd_award_degree(args: argparse.Namespace) -> int:
                 course_slug=args.course,
                 exam_attempt_id=args.exam_attempt,
                 title=args.title,
+                allow_non_credentialed_fixture=args.allow_non_credentialed_fixture,
             )
         except FixtureCredentialBlockedError as exc:
             if args.json:
@@ -279,6 +283,11 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Generate submission via inference provider",
     )
     p_lab.add_argument("--model", default=None, help="Model override when --provider is set")
+    p_lab.add_argument(
+        "--fixture-submission",
+        action="store_true",
+        help="Label the --code-file submission as a test fixture (fixture_driven; never credential-eligible)",
+    )
     p_lab.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_lab.add_argument("--db", default=None, help="Path to SQLite database")
     p_lab.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -300,7 +309,17 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_exam.add_argument(
         "--award-qualifications",
         action="store_true",
-        help="Issue skill qualifications if exam passes with non-fixture provenance",
+        help="Issue skill qualifications if exam passes with model-authored (live_inference) provenance",
+    )
+    p_exam.add_argument(
+        "--fixture-submission",
+        action="store_true",
+        help="Label --submission-dir files as test fixtures (fixture_driven; never credential-eligible)",
+    )
+    p_exam.add_argument(
+        "--allow-non-credentialed-fixture",
+        action="store_true",
+        help="With --award-qualifications, record non-model-authored passes as non_credentialed_fixture",
     )
     p_exam.add_argument("--db", default=None, help="Path to SQLite database")
     p_exam.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -311,6 +330,11 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_deg.add_argument("--course", required=True, help="Course slug")
     p_deg.add_argument("--exam-attempt", default=None, help="Specific passed exam attempt ID")
     p_deg.add_argument("--title", default=None, help="Optional custom degree title")
+    p_deg.add_argument(
+        "--allow-non-credentialed-fixture",
+        action="store_true",
+        help="Record a non-model-authored pass as a non_credentialed_fixture degree (never verified_credential)",
+    )
     p_deg.add_argument("--db", default=None, help="Path to SQLite database")
     p_deg.add_argument("--json", action="store_true", help="Emit JSON output")
     p_deg.set_defaults(func=_cmd_award_degree)

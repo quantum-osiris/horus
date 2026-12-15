@@ -20,6 +20,7 @@ from horus.thoth.catalog import (
 )
 from horus.thoth.catalog_data.python_foundations import PYTHON_FOUNDATIONS_EXERCISES
 from horus.thoth.service import (
+    FixtureCredentialBlockedError,
     award_degree,
     compile_course,
     create_course,
@@ -29,6 +30,8 @@ from horus.thoth.service import (
     record_professional_experience,
     run_lab,
 )
+
+from authorship_helpers import live_receipts_for
 
 
 def test_thoth_full_progression_builtin_python_foundations(tmp_path: Path) -> None:
@@ -84,21 +87,36 @@ def test_thoth_full_progression_builtin_python_foundations(tmp_path: Path) -> No
             assert lab_run.passed is True
             assert lab_run.tests_passed == lab_run.tests_total
             assert lab_run.tests_total >= 2
-            assert lab_run.capability_class == "deterministic_verification"
+            # Operator-supplied code has no authorship receipt: graded honestly, never credentialed.
+            assert lab_run.capability_class == "unverified"
             assert lab_run.is_fixture is False
             meta = json.loads(lab_run.metadata_json)
             assert meta["score"] == pytest.approx(1.0)
 
-        # Grade held-out functional examination across all 8 Exercism test suites.
-        attempt = grade_exam(
+        # Operator/reference code graded against the held-out exam: scored, but not credentialable.
+        operator_attempt = grade_exam(
             conn,
             PYTHON_FOUNDATIONS_EXAM_SLUG,
             subject_id=subject_id,
             code_by_lab=code_by_lab,
         )
+        assert operator_attempt.passed is True
+        assert operator_attempt.score == pytest.approx(1.0)
+        assert operator_attempt.capability_class == "unverified"
+        with pytest.raises(FixtureCredentialBlockedError):
+            issue_course_qualifications(conn, subject_id=subject_id, exam_attempt_id=operator_attempt.id)
+
+        # Model-authored attempt: each lab bound to a TEST-CONSTRUCTED live_inference receipt.
+        attempt = grade_exam(
+            conn,
+            PYTHON_FOUNDATIONS_EXAM_SLUG,
+            subject_id=subject_id,
+            code_by_lab=code_by_lab,
+            source_receipt_ids_by_lab=live_receipts_for(conn, code_by_lab),
+        )
         assert attempt.passed is True
         assert attempt.score == pytest.approx(1.0)
-        assert attempt.capability_class == "deterministic_verification"
+        assert attempt.capability_class == "live_inference"
         assert attempt.is_fixture is False
         report = json.loads(attempt.grading_report_json)
         assert report["tests_total"] >= 60
@@ -149,7 +167,7 @@ def test_thoth_full_progression_builtin_python_foundations(tmp_path: Path) -> No
     conn2 = connect(db_path)
     try:
         creds = list_credentials(conn2, subject_id="agent_scholar_1")
-        assert len(creds["exam_attempts"]) == 1
+        assert len(creds["exam_attempts"]) == 2
         assert len(creds["qualifications"]) == 8
         assert len(creds["degrees"]) == 1
         assert creds["degrees"][0]["credential_tier"] == "verified_credential"
@@ -158,7 +176,9 @@ def test_thoth_full_progression_builtin_python_foundations(tmp_path: Path) -> No
         conn2.close()
 
 
-def test_thoth_manifest_create_compile_and_cli_e2e(tmp_path: Path, capsys) -> None:
+def test_thoth_manifest_create_compile_and_cli_e2e(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch, mock_ollama_factory
+) -> None:
     db_path = tmp_path / "thoth_cli.db"
     manifest = {
         "schema_version": "horus.thoth.manifest.v1",
@@ -301,9 +321,10 @@ def test_thoth_manifest_create_compile_and_cli_e2e(tmp_path: Path, capsys) -> No
     )
     lab_res = json.loads(capsys.readouterr().out)
     assert lab_res["passed"] is True
-    assert lab_res["capability_class"] == "deterministic_verification"
+    assert lab_res["capability_class"] == "unverified"
 
-    # 5. grade-exam --submission-dir --award-qualifications
+    # 5a. grade-exam --submission-dir --award-qualifications: operator code is graded, but
+    #     qualification issuance is blocked (rc=3) because nothing attests model authorship.
     assert (
         horus_cli_main(
             [
@@ -320,12 +341,36 @@ def test_thoth_manifest_create_compile_and_cli_e2e(tmp_path: Path, capsys) -> No
                 "--json",
             ]
         )
-        == 0
+        == 3
     )
+    assert json.loads(capsys.readouterr().out)["blocked_fixture_credential"] is True
+
+    # 5b. grade-exam --provider ollama against a loopback MOCK Ollama server (no real model):
+    #     the model-authored submission is bound to its live receipt and earns a qualification.
+    with mock_ollama_factory(generate_text="def add(a, b):\n    return a + b\n") as srv:
+        monkeypatch.setenv("HORUS_OLLAMA_HOST", srv.base_url)
+        rc_live = horus_cli_main(
+            [
+                "thoth",
+                "grade-exam",
+                "exam-mini-arith",
+                "--subject",
+                "cli_learner",
+                "--provider",
+                "ollama",
+                "--award-qualifications",
+                "--db",
+                str(db_path),
+                "--json",
+            ]
+        )
+    assert rc_live == 0
     exam_res = json.loads(capsys.readouterr().out)
     assert exam_res["passed"] is True
     assert exam_res["score"] == pytest.approx(1.0)
+    assert exam_res["capability_class"] == "live_inference"
     assert len(exam_res["awarded_qualifications"]) == 1
+    assert exam_res["awarded_qualifications"][0]["credential_tier"] == "verified_credential"
 
     # 6. award-degree
     assert (
@@ -363,6 +408,7 @@ def test_thoth_manifest_create_compile_and_cli_e2e(tmp_path: Path, capsys) -> No
         == 0
     )
     creds_res = json.loads(capsys.readouterr().out)
+    assert len(creds_res["exam_attempts"]) == 2
     assert len(creds_res["qualifications"]) == 1
     assert len(creds_res["degrees"]) == 1
 

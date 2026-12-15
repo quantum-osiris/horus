@@ -45,6 +45,12 @@ def _cmd_section15(args: argparse.Namespace) -> int:
             f"({report['thoth']['degree_tier']})"
         )
         print(
+            f"  Credentials: earned={report['credentials_earned']} "
+            f"authorship={report['submission_authorship']} grading={report['grading']}"
+        )
+        if not report["credentials_earned"]:
+            print(f"  NOTE: {report['credential_note']}")
+        print(
             f"  Workforce: agent={report['workforce']['agent_id']} "
             f"stage={report['workforce']['final_lifecycle_stage']} "
             f"hire_tier={report['workforce']['hire_tier']} "
@@ -82,7 +88,10 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         "--provider",
         choices=("deterministic", "ollama"),
         default="deterministic",
-        help="Verification/inference provider (default: deterministic CPU-only)",
+        help=(
+            "deterministic: CPU-only, grades reference solutions labelled as test fixtures "
+            "(no credentials); ollama: model-authored submissions (can earn credentials)"
+        ),
     )
     p_sec15.add_argument(
         "--verify-fixture-guard",

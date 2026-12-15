@@ -158,6 +158,7 @@ def _cmd_educate(args: argparse.Namespace) -> int:
                 allow_gpu_contend=args.allow_gpu_contend,
                 bundle_root=args.bundle_root,
                 use_reference_solutions=args.use_reference_solutions,
+                code_is_fixture=args.fixture_submission,
             )
         except (ValueError, FileNotFoundError, ProviderUnavailableError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -188,6 +189,7 @@ def _cmd_examine(args: argparse.Namespace) -> int:
                 provider=args.provider,
                 model=args.model,
                 allow_gpu_contend=args.allow_gpu_contend,
+                submission_is_fixture=args.fixture_submission,
             )
         except (ValueError, FileNotFoundError, ProviderUnavailableError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -348,6 +350,7 @@ def _cmd_assign(args: argparse.Namespace) -> int:
                 args.hire,
                 args.project,
                 args.task,
+                sandbox_only=args.sandbox_only,
             )
         except PermissionDeniedError as exc:
             if args.json:
@@ -492,7 +495,12 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Optional inference provider for assessment",
     )
     p_ass.add_argument("--model", default=None, help="Optional model override")
-    p_ass.add_argument("--score", type=float, default=None, help="Normalized score in [0.0, 1.0]")
+    p_ass.add_argument(
+        "--score",
+        type=float,
+        default=None,
+        help="Operator-asserted normalized score in [0.0, 1.0] (recorded as unverified)",
+    )
     p_ass.add_argument("--passed", nargs="?", const=True, default=None, help="Assessment pass boolean")
     p_ass.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_ass.add_argument("--db", default=None, help="Path to SQLite database")
@@ -526,6 +534,11 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Run course labs deterministically with reference solutions",
     )
     p_edu.add_argument("--model", default=None, help="Optional model override")
+    p_edu.add_argument(
+        "--fixture-submission",
+        action="store_true",
+        help="Label --code-dir files as test fixtures (fixture_driven; never credential-eligible)",
+    )
     p_edu.add_argument("--bundle-root", default=None, help="Optional compiled bundle directory")
     p_edu.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_edu.add_argument("--db", default=None, help="Path to SQLite database")
@@ -544,6 +557,11 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Generate exam solutions via inference provider",
     )
     p_exm.add_argument("--model", default=None, help="Optional model override")
+    p_exm.add_argument(
+        "--fixture-submission",
+        action="store_true",
+        help="Label --submission-dir files as test fixtures (fixture_driven; never credential-eligible)",
+    )
     p_exm.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_exm.add_argument("--db", default=None, help="Path to SQLite database")
     p_exm.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -587,10 +605,18 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_grant.add_argument("--json", action="store_true", help="Emit JSON output")
     p_grant.set_defaults(func=_cmd_grant_permission)
 
-    p_asn = wf_sub.add_parser("assign", help="Stage 8: Assign project task (requires execute_assignment)")
+    p_asn = wf_sub.add_parser(
+        "assign",
+        help="Stage 8: Assign project task (requires execute_assignment, or run_lab_sandbox with --sandbox-only)",
+    )
     p_asn.add_argument("--hire", required=True, help="Hire ID")
     p_asn.add_argument("--project", required=True, help="Project slug")
     p_asn.add_argument("--task", required=True, help="Task description")
+    p_asn.add_argument(
+        "--sandbox-only",
+        action="store_true",
+        help="Isolated sandbox assignment (requires run_lab_sandbox; allowed for fixture_sandbox_only hires)",
+    )
     p_asn.add_argument("--db", default=None, help="Path to SQLite database")
     p_asn.add_argument("--json", action="store_true", help="Emit JSON output")
     p_asn.set_defaults(func=_cmd_assign)

@@ -47,14 +47,16 @@ Every inference receipt, lab run, exam attempt, qualification, degree, workforce
 
 | `capability_class` | Meaning | Can Issue Verified Credentials? |
 | :--- | :--- | :--- |
-| `live_inference` | Real local model execution (`ollama`, `litert_lm`) | Yes (when paired with independent held-out deterministic tests) |
-| `deterministic_verification` | Direct executable verification against held-out functional tests | Yes |
-| `fixture_driven` | Deterministic CPU test fixture (`is_fixture=1`) | **Never** (`non_credentialed_fixture` / `fixture_sandbox_only` only) |
-| `unverified` | Unavailable or unattested runtime/probe | **Never** |
+| `live_inference` | Real local model execution (`ollama`, `litert_lm`) | Yes — only for exam submissions bound to a non-fixture `ollama`/`litert_lm` receipt whose recorded output is the graded code, graded by independent held-out deterministic tests |
+| `deterministic_verification` | Direct executable verification against held-out functional tests (labels grading receipts, not authorship) | **Never** on its own — grading is deterministic, but credentials depend on who *authored* the graded code |
+| `fixture_driven` | Deterministic CPU test fixture (`is_fixture=1`), including reference solutions flagged with `--fixture-submission` | **Never** (`non_credentialed_fixture` / `fixture_sandbox_only` only) |
+| `unverified` | Unavailable or unattested runtime/probe, or operator-supplied code with no authorship receipt | **Never** (`non_credentialed_fixture` / `fixture_sandbox_only` only) |
 
 ### Defense-in-Depth Enforcement
 
 - **Receipt Provenance Invariant:** `inference_receipts` enforces `CHECK` constraints guaranteeing `provider='fixture'` always has `capability_class='fixture_driven'` and `is_fixture=1`.
 - **Anti-Laundering Triggers:** `BEFORE INSERT` and `BEFORE UPDATE` triggers on `thoth_lab_runs`, `thoth_exam_attempts`, and `workforce_assessments` block referencing a fixture receipt while marking the attempt/run non-fixture.
 - **Credential & Hire Blocking Triggers:** `BEFORE INSERT` and `BEFORE UPDATE` triggers on `thoth_qualifications`, `thoth_degrees`, `workforce_competencies`, `workforce_hires`, and `workforce_execution_permissions` block fixture or unverified runs from earning `verified_credential`, `production_qualified`, `propose_patch`, or `execute_assignment` — including `UPDATE` escalation attempts.
+- **Model-Authorship Gates:** additional separately named triggers (installed on existing databases by re-running `init_db`) require a `verified_credential` qualification/degree/competency to carry `capability_class='live_inference'` and reference a `live_inference` exam attempt, and require every `live_inference` exam attempt to reference a non-fixture `live_inference` receipt from `ollama`/`litert_lm`. A deterministic grading receipt can therefore never be laundered into authorship.
+- **Sandbox-Only Assignments:** a `fixture_sandbox_only` hire may receive only `--sandbox-only` assignments (status `sandbox_assigned`, requires `run_lab_sandbox`), and their evaluations must be `fixture_driven`/`unverified`, so they never produce `thoth_professional_experience`.
 - **Permission Separation:** Creating a `workforce_hires` row grants zero execution permissions; permissions must be explicitly granted via `workforce_execution_permissions`.

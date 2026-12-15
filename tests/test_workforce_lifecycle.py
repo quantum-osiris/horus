@@ -41,6 +41,8 @@ from horus.workforce.service import (
     synthesize_agent,
 )
 
+from authorship_helpers import live_receipts_for
+
 
 def _solution_map() -> dict[str, str]:
     return {f"lab-{ex.slug}": ex.reference_solution for ex in PYTHON_FOUNDATIONS_EXERCISES}
@@ -188,7 +190,8 @@ def test_workforce_full_10_stage_lifecycle_and_restart_persistence(
         )
         assert assessment.passed is True
         assert assessment.score == pytest.approx(0.9)
-        assert assessment.capability_class == "deterministic_verification"
+        # Operator-asserted score (no provider): recorded honestly as unverified.
+        assert assessment.capability_class == "unverified"
         assert assessment.is_fixture is False
         assert get_status(conn, agent_id=agent.agent_id)["agent"]["lifecycle_stage"] == "assessed"
 
@@ -220,16 +223,17 @@ def test_workforce_full_10_stage_lifecycle_and_restart_persistence(
         assert edu_res["passed_count"] == 8
         assert edu_res["total_count"] == 8
 
-        # 5. Examine
+        # 5. Examine (model-authored: each lab bound to a TEST-CONSTRUCTED live_inference receipt)
         attempt = examine_agent(
             conn,
             agent.agent_id,
             PYTHON_FOUNDATIONS_EXAM_SLUG,
             code_by_lab=sols,
+            source_receipt_ids_by_lab=live_receipts_for(conn, sols),
         )
         assert attempt.passed is True
         assert attempt.score == pytest.approx(1.0)
-        assert attempt.capability_class == "deterministic_verification"
+        assert attempt.capability_class == "live_inference"
         assert attempt.is_fixture is False
         assert get_status(conn, agent_id=agent.agent_id)["agent"]["lifecycle_stage"] == "examined"
 
@@ -455,7 +459,19 @@ def test_multiple_agents_share_base_model_and_retake_max_proficiency(tmp_path: P
         full_code = "def add(a, b):\n    return a + b\n"
 
         educate_agent(conn, alice.agent_id, course_slug, code_by_lab={"lab-mini-add": full_code}, bundle_root=tmp_path / "b")
-        att1 = examine_agent(conn, alice.agent_id, exam_slug, code_by_lab={"lab-mini-add": partial_code})
+
+        def live_exam(code: str):
+            # Model-authored attempt bound to a TEST-CONSTRUCTED live_inference receipt.
+            code_by_lab = {"lab-mini-add": code}
+            return examine_agent(
+                conn,
+                alice.agent_id,
+                exam_slug,
+                code_by_lab=code_by_lab,
+                source_receipt_ids_by_lab=live_receipts_for(conn, code_by_lab),
+            )
+
+        att1 = live_exam(partial_code)
         assert att1.passed is True
         assert att1.score == pytest.approx(0.5)
         comps1 = qualify_agent(conn, alice.agent_id, att1.id, skill_slug=skill_slug)
@@ -463,7 +479,7 @@ def test_multiple_agents_share_base_model_and_retake_max_proficiency(tmp_path: P
         first_qual_id = comps1[0].qualification_id
 
         # Retake with higher score -> upgrades proficiency and qualification_id.
-        att2 = examine_agent(conn, alice.agent_id, exam_slug, code_by_lab={"lab-mini-add": full_code})
+        att2 = live_exam(full_code)
         assert att2.score == pytest.approx(1.0)
         comps2 = qualify_agent(conn, alice.agent_id, att2.id, skill_slug=skill_slug)
         assert comps2[0].proficiency == pytest.approx(1.0)
@@ -471,7 +487,7 @@ def test_multiple_agents_share_base_model_and_retake_max_proficiency(tmp_path: P
         assert high_qual_id != first_qual_id
 
         # Retake with lower score -> MAX(proficiency) preserves 1.0 and high_qual_id!
-        att3 = examine_agent(conn, alice.agent_id, exam_slug, code_by_lab={"lab-mini-add": partial_code})
+        att3 = live_exam(partial_code)
         assert att3.score == pytest.approx(0.5)
         comps3 = qualify_agent(conn, alice.agent_id, att3.id, skill_slug=skill_slug)
         assert comps3[0].proficiency == pytest.approx(1.0)
@@ -485,7 +501,9 @@ def test_multiple_agents_share_base_model_and_retake_max_proficiency(tmp_path: P
         conn.close()
 
 
-def test_workforce_cli_full_lifecycle(tmp_path: Path, capsys) -> None:
+def test_workforce_cli_full_lifecycle(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch, mock_ollama_factory
+) -> None:
     db_path = tmp_path / "wf_cli.db"
     conn = connect(init_db(db_path))
     try:
@@ -513,9 +531,20 @@ def test_workforce_cli_full_lifecycle(tmp_path: Path, capsys) -> None:
     assert horus_cli_main(["workforce", "educate", "--agent", agent_id, "--course", course_slug, "--code-dir", str(sub_dir), "--bundle-root", str(tmp_path / "bundles"), "--db", str(db_path), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["passed_count"] == 1
 
-    # 5. examine
+    # 5. examine: operator --submission-dir is graded but cannot be qualified (rc=3) ...
     assert horus_cli_main(["workforce", "examine", "--agent", agent_id, "--exam", exam_slug, "--submission-dir", str(sub_dir), "--db", str(db_path), "--json"]) == 0
-    attempt_id = json.loads(capsys.readouterr().out)["id"]
+    operator_attempt = json.loads(capsys.readouterr().out)
+    assert operator_attempt["capability_class"] == "unverified"
+    assert horus_cli_main(["workforce", "qualify", "--agent", agent_id, "--attempt", operator_attempt["id"], "--skill", skill_slug, "--db", str(db_path), "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["blocked_fixture_credential"] is True
+
+    # ... while --provider ollama (loopback MOCK Ollama server, no real model) is model-authored.
+    with mock_ollama_factory(generate_text="def add(a, b):\n    return a + b\n") as srv:
+        monkeypatch.setenv("HORUS_OLLAMA_HOST", srv.base_url)
+        assert horus_cli_main(["workforce", "examine", "--agent", agent_id, "--exam", exam_slug, "--provider", "ollama", "--db", str(db_path), "--json"]) == 0
+    live_attempt = json.loads(capsys.readouterr().out)
+    assert live_attempt["capability_class"] == "live_inference"
+    attempt_id = live_attempt["id"]
 
     # 6. qualify
     assert horus_cli_main(["workforce", "qualify", "--agent", agent_id, "--attempt", attempt_id, "--skill", skill_slug, "--db", str(db_path), "--json"]) == 0

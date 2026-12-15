@@ -131,6 +131,17 @@ def test_sqlite_anti_fixture_and_update_bypass_triggers(tmp_path: Path) -> None:
             response_text="ok",
             latency_ms=1,
         )
+        # TEST-CONSTRUCTED live_inference authorship receipt (no real model involved).
+        r_live = record_inference_receipt(
+            conn,
+            provider="ollama",
+            model="gemma3:1b",
+            capability_class="live_inference",
+            is_fixture=False,
+            request_payload={"prompt": "test-constructed live receipt", "test_constructed": True},
+            response_text="ok",
+            latency_ms=1,
+        )
 
         # Fixture receipt cannot be laundered into deterministic lab_run or exam_attempt.
         with pytest.raises(sqlite3.IntegrityError):
@@ -173,6 +184,22 @@ def test_sqlite_anti_fixture_and_update_bypass_triggers(tmp_path: Path) -> None:
             """,
             (r_det, ts),
         )
+        # A live_inference attempt must be backed by a live authorship receipt, not a grader receipt.
+        with pytest.raises(sqlite3.IntegrityError, match="authorship receipt"):
+            conn.execute(
+                """
+                INSERT INTO thoth_exam_attempts VALUES
+                ('att_live_forged','ex1','subj1',1.0,1,'live_inference',0,?,'{}',?)
+                """,
+                (r_det, ts),
+            )
+        conn.execute(
+            """
+            INSERT INTO thoth_exam_attempts VALUES
+            ('att_live_pass','ex1','subj1',1.0,1,'live_inference',0,?,'{}',?)
+            """,
+            (r_live, ts),
+        )
         conn.commit()
 
         # Fixture attempt cannot issue verified_credential qualification.
@@ -213,11 +240,24 @@ def test_sqlite_anti_fixture_and_update_bypass_triggers(tmp_path: Path) -> None:
             )
         conn.rollback()
 
-        # Insert valid verified qualification.
+        # Passed non-fixture but NON-live (deterministically graded operator) attempt cannot
+        # back a verified_credential qualification or degree, whatever class the row claims.
+        for claimed_cap in ("deterministic_verification", "live_inference"):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    """
+                    INSERT INTO thoth_qualifications VALUES
+                    ('q_det_bad','subj1','s1','att_det_pass','verified_credential',?,0,1.0,?)
+                    """,
+                    (claimed_cap, ts),
+                )
+        conn.rollback()
+
+        # Insert valid verified qualification (model-authored live_inference attempt).
         conn.execute(
             """
             INSERT INTO thoth_qualifications VALUES
-            ('q_ok','subj1','s1','att_det_pass','verified_credential','deterministic_verification',0,1.0,?)
+            ('q_ok','subj1','s1','att_live_pass','verified_credential','live_inference',0,1.0,?)
             """,
             (ts,),
         )
@@ -228,6 +268,14 @@ def test_sqlite_anti_fixture_and_update_bypass_triggers(tmp_path: Path) -> None:
                 """
                 INSERT INTO thoth_degrees VALUES
                 ('d_bad','subj1','c1','att_det_pass','["q_fix"]','Python Cert','verified_credential','deterministic_verification',0,?)
+                """,
+                (ts,),
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="live_inference"):
+            conn.execute(
+                """
+                INSERT INTO thoth_degrees VALUES
+                ('d_det_bad','subj1','c1','att_det_pass','["q_ok"]','Python Cert','verified_credential','live_inference',0,?)
                 """,
                 (ts,),
             )
@@ -294,7 +342,7 @@ def test_sqlite_anti_fixture_and_update_bypass_triggers(tmp_path: Path) -> None:
         conn.execute(
             """
             INSERT INTO workforce_competencies VALUES
-            ('comp_ok','subj1','two-fer',1.0,'q_ok','verified_credential','deterministic_verification',0,?)
+            ('comp_ok','subj1','two-fer',1.0,'q_ok','verified_credential','live_inference',0,?)
             """,
             (ts,),
         )

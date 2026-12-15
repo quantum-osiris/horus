@@ -36,16 +36,20 @@ from horus.thoth.service import (
     award_degree,
     grade_exam,
     issue_qualification,
+    list_credentials,
 )
 from horus.workforce.permissions import PermissionDeniedError, grant_permission, require_permission
 from horus.workforce.service import (
     assign_agent,
     create_position,
+    evaluate_assignment,
     examine_agent,
     hire_agent,
     qualify_agent,
     recruit_agent,
 )
+
+from authorship_helpers import live_receipts_for
 
 
 def _two_fer_test_code() -> str:
@@ -249,13 +253,14 @@ def test_sqlite_blocks_cross_agent_qualification_and_permission_theft(tmp_path: 
         agent_a = recruit_agent(conn, name="AgentA", role_specialization="dev", base_model="gemma3:1b")
         agent_b = recruit_agent(conn, name="AgentB", role_specialization="dev", base_model="gemma3:1b")
 
-        r_det = record_inference_receipt(
+        # TEST-CONSTRUCTED live_inference authorship receipt (no real model involved).
+        r_live = record_inference_receipt(
             conn,
-            provider="deterministic",
-            model="deterministic-verifier",
-            capability_class="deterministic_verification",
+            provider="ollama",
+            model="gemma3:1b",
+            capability_class="live_inference",
             is_fixture=False,
-            request_payload={"prompt": "det"},
+            request_payload={"prompt": "test-constructed live receipt", "test_constructed": True},
             response_text="ok",
             latency_ms=1,
         )
@@ -264,14 +269,14 @@ def test_sqlite_blocks_cross_agent_qualification_and_permission_theft(tmp_path: 
         conn.execute(
             """
             INSERT INTO thoth_exam_attempts VALUES
-            ('att_detA', ?, ?, 1.0, 1, 'deterministic_verification', 0, ?, '{}', ?)
+            ('att_detA', ?, ?, 1.0, 1, 'live_inference', 0, ?, '{}', ?)
             """,
-            (exam_id, agent_a.agent_id, r_det, ts),
+            (exam_id, agent_a.agent_id, r_live, ts),
         )
         conn.execute(
             """
             INSERT INTO thoth_qualifications VALUES
-            ('qual_detA', ?, ?, 'att_detA', 'verified_credential', 'deterministic_verification', 0, 1.0, ?)
+            ('qual_detA', ?, ?, 'att_detA', 'verified_credential', 'live_inference', 0, 1.0, ?)
             """,
             (agent_a.agent_id, skill_id, ts),
         )
@@ -282,7 +287,7 @@ def test_sqlite_blocks_cross_agent_qualification_and_permission_theft(tmp_path: 
             conn.execute(
                 """
                 INSERT INTO workforce_competencies VALUES
-                ('comp_stolen', ?, ?, 1.0, 'qual_detA', 'verified_credential', 'deterministic_verification', 0, ?)
+                ('comp_stolen', ?, ?, 1.0, 'qual_detA', 'verified_credential', 'live_inference', 0, ?)
                 """,
                 (agent_b.agent_id, skill_slug, ts),
             )
@@ -292,7 +297,7 @@ def test_sqlite_blocks_cross_agent_qualification_and_permission_theft(tmp_path: 
         conn.execute(
             """
             INSERT INTO workforce_competencies VALUES
-            ('comp_A', ?, ?, 1.0, 'qual_detA', 'verified_credential', 'deterministic_verification', 0, ?)
+            ('comp_A', ?, ?, 1.0, 'qual_detA', 'verified_credential', 'live_inference', 0, ?)
             """,
             (agent_a.agent_id, skill_slug, ts),
         )
@@ -381,7 +386,14 @@ def test_permission_separation_and_fixture_sandbox_restrictions(tmp_path: Path) 
         seed_python_foundations(conn, compile_bundles=False)
         sols = {f"lab-{ex.slug}": ex.reference_solution for ex in PYTHON_FOUNDATIONS_EXERCISES}
         prod_agent = recruit_agent(conn, name="prod", role_specialization="dev", base_model="gemma3:1b")
-        prod_att = examine_agent(conn, prod_agent.agent_id, PYTHON_FOUNDATIONS_EXAM_SLUG, code_by_lab=sols)
+        # Model-authored attempt backed by TEST-CONSTRUCTED live_inference receipts.
+        prod_att = examine_agent(
+            conn,
+            prod_agent.agent_id,
+            PYTHON_FOUNDATIONS_EXAM_SLUG,
+            code_by_lab=sols,
+            source_receipt_ids_by_lab=live_receipts_for(conn, sols),
+        )
         prod_comps = qualify_agent(conn, prod_agent.agent_id, prod_att.id)
         prod_pos = create_position(
             conn,
@@ -421,6 +433,27 @@ def test_permission_separation_and_fixture_sandbox_restrictions(tmp_path: Path) 
                 grant_permission(conn, fix_agent.agent_id, sbx_hire.hire_id, denied_scope)
         with pytest.raises(PermissionDeniedError):
             require_permission(conn, fix_agent.agent_id, "none")
+
+        # Fixture sandbox hire: production assignment always denied; sandbox-only assignment
+        # requires run_lab_sandbox and its evaluation can never count as verified experience.
+        with pytest.raises(PermissionDeniedError):
+            assign_agent(conn, sbx_hire.hire_id, "proj", "Production task", sandbox_only=False)
+        with pytest.raises(PermissionDeniedError):
+            assign_agent(conn, sbx_hire.hire_id, "proj", "Sandbox task", sandbox_only=True)
+        grant_permission(conn, fix_agent.agent_id, sbx_hire.hire_id, "run_lab_sandbox")
+        with pytest.raises(PermissionDeniedError):
+            assign_agent(conn, sbx_hire.hire_id, "proj", "Production task")
+        sbx_assign = assign_agent(conn, sbx_hire.hire_id, "proj", "Sandbox task", sandbox_only=True)
+        assert sbx_assign.status == "sandbox_assigned"
+        for laundered_cap in ("deterministic_verification", "live_inference"):
+            with pytest.raises(FixtureCredentialBlockedError):
+                evaluate_assignment(
+                    conn, sbx_assign.assignment_id, passed=True, score=1.0, capability_class=laundered_cap
+                )
+        evaluate_assignment(
+            conn, sbx_assign.assignment_id, passed=True, score=1.0, capability_class="fixture_driven"
+        )
+        assert list_credentials(conn, subject_id=fix_agent.agent_id)["professional_experience"] == []
     finally:
         conn.close()
 

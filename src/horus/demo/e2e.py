@@ -330,7 +330,10 @@ def run_section15_demo(
         if not compile_res.get("compiled_digest") or len(compile_res.get("laboratories", [])) != 8:
             raise RuntimeError(f"Unexpected compile-course output: {compile_res}")
 
-        # Materialize clean deterministic submissions for offline verification.
+        # Materialize reference-solution submissions for offline verification. These are TEST
+        # FIXTURES (not model-authored work): every deterministic-mode step that consumes them
+        # passes --fixture-submission so they are recorded as fixture_driven and can never be
+        # represented as earned competence. Real credentials require --provider ollama.
         for ex in PYTHON_FOUNDATIONS_EXERCISES:
             (submissions_dir / f"{ex.module_name}.py").write_text(
                 ex.reference_solution,
@@ -338,6 +341,15 @@ def run_section15_demo(
             )
 
         gpu_flags = ["--allow-gpu-contend"] if allow_gpu_contend else []
+        fixture_mode = clean_provider == "deterministic"
+        non_cred_flags = ["--allow-non-credentialed-fixture"] if fixture_mode else []
+        expected_cred_tier = "non_credentialed_fixture" if fixture_mode else "verified_credential"
+
+        def provenance_ok(res: dict[str, Any]) -> bool:
+            # Deterministic mode must stay fixture-tainted; ollama mode must be model-authored.
+            if fixture_mode:
+                return bool(res.get("is_fixture")) and res.get("capability_class") == "fixture_driven"
+            return not res.get("is_fixture") and res.get("capability_class") == "live_inference"
 
         # 4. Run practical THOTH laboratory in anti-leakage sandbox.
         if clean_provider == "deterministic":
@@ -349,6 +361,7 @@ def run_section15_demo(
                 "learner-section15",
                 "--code-file",
                 str(submissions_dir / "two_fer.py"),
+                "--fixture-submission",
                 "--db",
                 db_arg,
                 "--json",
@@ -368,8 +381,8 @@ def run_section15_demo(
                 "--json",
             ]
         lab_res = invoke(lab_args)
-        if not lab_res.get("passed") or lab_res.get("is_fixture"):
-            raise RuntimeError(f"THOTH run-lab failed or tainted: {lab_res}")
+        if not lab_res.get("passed") or not provenance_ok(lab_res):
+            raise RuntimeError(f"THOTH run-lab failed or has unexpected provenance: {lab_res}")
 
         # 5. Independently grade held-out THOTH examination & award degree.
         if clean_provider == "deterministic":
@@ -381,7 +394,9 @@ def run_section15_demo(
                 "learner-section15",
                 "--submission-dir",
                 str(submissions_dir),
+                "--fixture-submission",
                 "--award-qualifications",
+                "--allow-non-credentialed-fixture",
                 "--db",
                 db_arg,
                 "--json",
@@ -402,8 +417,13 @@ def run_section15_demo(
                 "--json",
             ]
         exam_res = invoke(exam_args)
-        if not exam_res.get("passed") or exam_res.get("is_fixture"):
-            raise RuntimeError(f"THOTH grade-exam failed or tainted: {exam_res}")
+        if not exam_res.get("passed") or not provenance_ok(exam_res):
+            raise RuntimeError(f"THOTH grade-exam failed or has unexpected provenance: {exam_res}")
+        if any(
+            q.get("credential_tier") != expected_cred_tier
+            for q in exam_res.get("awarded_qualifications", [])
+        ):
+            raise RuntimeError(f"Expected {expected_cred_tier} exam qualifications, got: {exam_res}")
 
         degree_res = invoke(
             [
@@ -415,13 +435,14 @@ def run_section15_demo(
                 PYTHON_FOUNDATIONS_COURSE_SLUG,
                 "--exam-attempt",
                 str(exam_res["id"]),
+                *non_cred_flags,
                 "--db",
                 db_arg,
                 "--json",
             ]
         )
-        if degree_res.get("credential_tier") != "verified_credential":
-            raise RuntimeError(f"Expected verified_credential degree, got: {degree_res}")
+        if degree_res.get("credential_tier") != expected_cred_tier:
+            raise RuntimeError(f"Expected {expected_cred_tier} degree, got: {degree_res}")
 
         # 6. Workforce Recruit -> Assess -> Synthesize -> Educate -> Examine -> Qualify
         # Plus second agent sharing the same base_model (`gemma3:1b`) for weight-sharing check.
@@ -532,6 +553,7 @@ def run_section15_demo(
                 PYTHON_FOUNDATIONS_COURSE_SLUG,
                 "--code-dir",
                 str(submissions_dir),
+                "--fixture-submission",
                 "--bundle-root",
                 str(bundles_root),
                 "--db",
@@ -547,6 +569,7 @@ def run_section15_demo(
                 PYTHON_FOUNDATIONS_EXAM_SLUG,
                 "--submission-dir",
                 str(submissions_dir),
+                "--fixture-submission",
                 "--db",
                 db_arg,
                 "--json",
@@ -585,8 +608,8 @@ def run_section15_demo(
 
         edu_res = invoke(edu_args)
         wf_exam_res = invoke(wf_exam_args)
-        if not wf_exam_res.get("passed") or wf_exam_res.get("is_fixture"):
-            raise RuntimeError(f"Workforce examination failed or tainted: {wf_exam_res}")
+        if not wf_exam_res.get("passed") or not provenance_ok(wf_exam_res):
+            raise RuntimeError(f"Workforce examination failed or has unexpected provenance: {wf_exam_res}")
 
         qual_res = invoke(
             [
@@ -596,6 +619,7 @@ def run_section15_demo(
                 agent_id,
                 "--attempt",
                 str(wf_exam_res["id"]),
+                *non_cred_flags,
                 "--db",
                 db_arg,
                 "--json",
@@ -603,11 +627,13 @@ def run_section15_demo(
         )
         competencies = qual_res.get("competencies", [])
         if len(competencies) != 8 or any(
-            c.get("credential_tier") != "verified_credential" for c in competencies
+            c.get("credential_tier") != expected_cred_tier for c in competencies
         ):
-            raise RuntimeError(f"Expected 8 verified_credential competencies, got: {qual_res}")
+            raise RuntimeError(f"Expected 8 {expected_cred_tier} competencies, got: {qual_res}")
 
         # 7. Position -> Hire (0 permissions) -> Permission check -> Grant -> Assign -> Evaluate -> Improve
+        # Deterministic (fixture) mode uses an allow_fixture_hire sandbox position: the hire is
+        # fixture_sandbox_only, may only hold run_lab_sandbox, and only gets sandbox assignments.
         req_skills_json = json.dumps(
             [
                 {"skill": PYTHON_FOUNDATIONS_EXERCISES[0].skill_slug, "min_proficiency": 0.85},
@@ -619,17 +645,25 @@ def run_section15_demo(
                 "workforce",
                 "position-create",
                 "--title",
-                "Python Foundations Production Engineer",
+                (
+                    "Python Foundations Sandbox Trainee (fixture)"
+                    if fixture_mode
+                    else "Python Foundations Production Engineer"
+                ),
                 "--skills-json",
                 req_skills_json,
                 "--min-proficiency",
                 "0.85",
+                *(["--allow-fixture-hire"] if fixture_mode else []),
                 "--db",
                 db_arg,
                 "--json",
             ]
         )
         position_id = str(pos_res["position_id"])
+        expected_hire_tier = "fixture_sandbox_only" if fixture_mode else "production_qualified"
+        assign_scope = "run_lab_sandbox" if fixture_mode else "execute_assignment"
+        sandbox_flags = ["--sandbox-only"] if fixture_mode else []
 
         hire_res = invoke(
             [
@@ -645,8 +679,8 @@ def run_section15_demo(
             ]
         )
         hire_id = str(hire_res["hire_id"])
-        if hire_res.get("hire_tier") != "production_qualified":
-            raise RuntimeError(f"Expected production_qualified hire, got: {hire_res}")
+        if hire_res.get("hire_tier") != expected_hire_tier:
+            raise RuntimeError(f"Expected {expected_hire_tier} hire, got: {hire_res}")
 
         pre_grant_status = invoke(
             ["workforce", "status", "--agent", agent_id, "--db", db_arg, "--json"]
@@ -656,7 +690,7 @@ def run_section15_demo(
                 f"Hiring must grant 0 execution permissions; found: {pre_grant_status['permissions']}"
             )
 
-        # Verify assign fails closed (rc=4) before execute_assignment permission is granted.
+        # Verify assign fails closed (rc=4) before the assignment permission is granted.
         _, denied_assign = _run_horus_cli(
             [
                 "workforce",
@@ -667,6 +701,7 @@ def run_section15_demo(
                 "horus-sec15-project",
                 "--task",
                 "Verify permission separation before grant",
+                *sandbox_flags,
                 "--db",
                 db_arg,
                 "--json",
@@ -687,7 +722,7 @@ def run_section15_demo(
                 "--hire",
                 hire_id,
                 "--scope",
-                "execute_assignment",
+                assign_scope,
                 "--granted-by",
                 "operator",
                 "--db",
@@ -695,6 +730,33 @@ def run_section15_demo(
                 "--json",
             ]
         )
+
+        production_assign_denied = False
+        if fixture_mode:
+            # A fixture_sandbox_only hire must never receive a production project assignment.
+            _, denied_prod_assign = _run_horus_cli(
+                [
+                    "workforce",
+                    "assign",
+                    "--hire",
+                    hire_id,
+                    "--project",
+                    "horus-sec15-project",
+                    "--task",
+                    "Attempt production assignment from fixture hire",
+                    "--db",
+                    db_arg,
+                    "--json",
+                ],
+                env=sub_env,
+                expected_codes=(4,),
+            )
+            invocations.append({"command": "horus workforce assign (fixture production block)", "returncode": 4})
+            if not denied_prod_assign.get("permission_denied"):
+                raise RuntimeError(
+                    f"Fixture hire must be denied production assignment, got: {denied_prod_assign}"
+                )
+            production_assign_denied = True
 
         assign_res = invoke(
             [
@@ -706,6 +768,7 @@ def run_section15_demo(
                 "horus-sec15-project",
                 "--task",
                 "Execute python-foundations sandbox verification for two_fer and binary_search",
+                *sandbox_flags,
                 "--db",
                 db_arg,
                 "--json",
@@ -718,7 +781,7 @@ def run_section15_demo(
                 "Expected automatic pre-work memory retrieval to populate pre_work_memory_ids_json"
             )
 
-        eval_cap = "live_inference" if clean_provider == "ollama" else "deterministic_verification"
+        eval_cap = "live_inference" if clean_provider == "ollama" else "fixture_driven"
         eval_res = invoke(
             [
                 "workforce",
@@ -768,11 +831,28 @@ def run_section15_demo(
         creds_res = invoke(
             ["thoth", "credentials", "--subject", agent_id, "--db", db_arg, "--json"]
         )
+        learner_creds_res = invoke(
+            ["thoth", "credentials", "--subject", "learner-section15", "--db", db_arg, "--json"]
+        )
         mem_search_res = invoke(
             [
                 "memory",
                 "search",
                 "python-foundations sandbox binary_search",
+                "--db",
+                db_arg,
+                "--json",
+            ]
+        )
+        experience_search_res = invoke(
+            [
+                "memory",
+                "search",
+                "horus-sec15-project sandbox verification two_fer binary_search lesson",
+                "--category",
+                str(improve_res["memory_category"]),
+                "--limit",
+                "20",
                 "--db",
                 db_arg,
                 "--json",
@@ -785,13 +865,42 @@ def run_section15_demo(
             raise RuntimeError(
                 f"Shared base_model isolation check failed on peer agent: {peer_status}"
             )
+        experience_ids = [str(r["id"]) for r in post_status.get("experience_records", [])]
+        if improve_res["experience_record_id"] not in experience_ids:
+            raise RuntimeError(
+                f"Experience record {improve_res['experience_record_id']} not recovered after restart"
+            )
+        retrieved_experience_ids = [str(h["id"]) for h in experience_search_res.get("hits", [])]
+        if improve_res["memory_entry_id"] not in retrieved_experience_ids:
+            raise RuntimeError(
+                f"Improvement experience memory {improve_res['memory_entry_id']} was not retrieved: "
+                f"{experience_search_res}"
+            )
         prof_exps = creds_res.get("professional_experience", [])
-        if not prof_exps or prof_exps[0].get("verified_by_eval_id") != eval_id:
+        if fixture_mode:
+            # Fixture-driven sandbox work is preserved as experience/memory, but it is NOT
+            # recorded as verified professional experience.
+            if prof_exps:
+                raise RuntimeError(f"Fixture sandbox work must not record professional experience: {prof_exps}")
+        elif not prof_exps or prof_exps[0].get("verified_by_eval_id") != eval_id:
             raise RuntimeError(
                 f"Expected thoth_professional_experience.verified_by_eval_id={eval_id}, got {prof_exps}"
             )
         if mem_search_res.get("count", 0) < 1:
             raise RuntimeError(f"Expected memory search hits across restart, got: {mem_search_res}")
+
+        verified_credential_rows = sum(
+            1
+            for creds in (creds_res, learner_creds_res)
+            for row in (*creds.get("qualifications", []), *creds.get("degrees", []))
+            if row.get("credential_tier") == "verified_credential"
+        )
+        credentials_earned = verified_credential_rows > 0
+        if fixture_mode and credentials_earned:
+            raise RuntimeError(
+                f"Deterministic (fixture) demo must not earn credentials; found {verified_credential_rows} "
+                "verified_credential row(s)"
+            )
 
         # 9. Explicit --verify-fixture-guard negative checks across CLI subprocesses.
         fixture_guard_report: dict[str, Any] = {"executed": False}
@@ -879,6 +988,26 @@ def run_section15_demo(
             if any(c.get("credential_tier") != "non_credentialed_fixture" for c in fix_qual["competencies"]):
                 raise RuntimeError(f"Expected non_credentialed_fixture competencies: {fix_qual}")
 
+            if fixture_mode:
+                prod_pos_res = invoke(
+                    [
+                        "workforce",
+                        "position-create",
+                        "--title",
+                        "Python Foundations Production Engineer",
+                        "--skills-json",
+                        req_skills_json,
+                        "--min-proficiency",
+                        "0.85",
+                        "--db",
+                        db_arg,
+                        "--json",
+                    ]
+                )
+                prod_position_id = str(prod_pos_res["position_id"])
+            else:
+                prod_position_id = position_id
+
             _, hire_blocked = _run_horus_cli(
                 [
                     "workforce",
@@ -886,7 +1015,7 @@ def run_section15_demo(
                     "--agent",
                     fix_agent_id,
                     "--position",
-                    position_id,
+                    prod_position_id,
                     "--db",
                     db_arg,
                     "--json",
@@ -898,6 +1027,34 @@ def run_section15_demo(
             if not hire_blocked.get("blocked_fixture_credential"):
                 raise RuntimeError(f"Fixture hire into production position should have blocked: {hire_blocked}")
 
+            primary_production_hire_blocked: bool | None = None
+            if fixture_mode:
+                # The demo agent itself (reference-solution submissions) must also be rejected
+                # by a production position: it holds only non_credentialed_fixture competencies.
+                _, primary_hire_blocked = _run_horus_cli(
+                    [
+                        "workforce",
+                        "hire",
+                        "--agent",
+                        agent_id,
+                        "--position",
+                        prod_position_id,
+                        "--db",
+                        db_arg,
+                        "--json",
+                    ],
+                    env=sub_env,
+                    expected_codes=(3,),
+                )
+                invocations.append(
+                    {"command": "horus workforce hire (demo agent production block)", "returncode": 3}
+                )
+                if not primary_hire_blocked.get("blocked_fixture_credential"):
+                    raise RuntimeError(
+                        f"Demo agent production hire should have blocked: {primary_hire_blocked}"
+                    )
+                primary_production_hire_blocked = True
+
             fixture_guard_report = {
                 "executed": True,
                 "fixture_lab_run_id": fix_lab_res["id"],
@@ -907,6 +1064,8 @@ def run_section15_demo(
                 "hire_blocked_rc": 3,
                 "verified_credential_awarded": False,
                 "production_hire_blocked": True,
+                "production_position_id": prod_position_id,
+                "demo_agent_production_hire_blocked": primary_production_hire_blocked,
             }
 
         # Export datasets AFTER fixture guard so sft_rl exclusion of fixture rows is also verified!
@@ -960,7 +1119,21 @@ def run_section15_demo(
             "capability_class": (
                 "live_inference+deterministic_verification"
                 if clean_provider == "ollama"
-                else "deterministic_verification"
+                else "fixture_driven+deterministic_verification"
+            ),
+            "submission_authorship": "fixture_driven" if fixture_mode else "live_inference",
+            "grading": "deterministic_verification",
+            "credentials_earned": credentials_earned,
+            "verified_credential_rows": verified_credential_rows,
+            "credential_note": (
+                "Deterministic mode grades Exercism reference solutions labelled as test fixtures "
+                "(fixture_driven); they are never represented as earned competence. Only the "
+                "non-credentialed / fixture_sandbox_only path is exercised. Real verified_credential "
+                "qualifications, degrees and production_qualified hires require model-authored work: "
+                "run with --provider ollama."
+                if fixture_mode
+                else "Credentials were issued only from model-authored (live_inference) exam submissions "
+                "bound to their Ollama inference receipts."
             ),
             "db_path": db_arg,
             "db_persisted": db_persisted,
@@ -972,6 +1145,8 @@ def run_section15_demo(
                 "revalidated_entry_id": stale_mem["id"],
                 "search_hits": mem_search_res["count"],
                 "pre_work_retrieved_ids": pre_work_ids,
+                "experience_memory_entry_id": improve_res["memory_entry_id"],
+                "experience_retrieved_after_restart": True,
             },
             "thoth": {
                 "course_slug": create_res["slug"],
@@ -980,6 +1155,7 @@ def run_section15_demo(
                 "exam_attempt_id": exam_res["id"],
                 "degree_id": degree_res["id"],
                 "degree_tier": degree_res["credential_tier"],
+                "exam_capability_class": exam_res["capability_class"],
             },
             "workforce": {
                 "agent_id": agent_id,
@@ -996,15 +1172,24 @@ def run_section15_demo(
                 "educated_passed": edu_res["passed_count"],
                 "examined_attempt_id": wf_exam_res["id"],
                 "qualified_count": len(competencies),
+                "competency_tier": expected_cred_tier,
                 "position_id": position_id,
+                "position_allows_fixture_hire": bool(pos_res.get("allow_fixture_hire")),
                 "hire_id": hire_id,
                 "hire_tier": hire_res["hire_tier"],
                 "permissions_on_hire": 0,
                 "permission_id": perm_res["permission_id"],
+                "permission_scope": assign_scope,
                 "assignment_id": assignment_id,
+                "assignment_status": assign_res["status"],
+                "production_assignment_denied": production_assign_denied if fixture_mode else None,
                 "eval_id": eval_id,
+                "eval_capability_class": eval_cap,
                 "improvement_iteration": improve_res["improvement_iteration"],
-                "professional_experience_eval_id": prof_exps[0]["verified_by_eval_id"],
+                "experience_record_id": improve_res["experience_record_id"],
+                "professional_experience_eval_id": (
+                    prof_exps[0]["verified_by_eval_id"] if prof_exps else None
+                ),
                 "final_lifecycle_stage": post_status["agent"]["lifecycle_stage"],
             },
             "datasets": {

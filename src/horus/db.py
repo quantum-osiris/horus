@@ -797,6 +797,114 @@ CREATE TABLE IF NOT EXISTS experience_records (
     promoted_memory_id TEXT,
     created_at TEXT NOT NULL
 );
+
+-- ---------------------------------------------------------------------------
+-- 5.5 Model-Authorship Credential Gates (defense in depth)
+-- Credentials require model-authored work: a verified_credential qualification or
+-- degree must reference an exam attempt whose capability_class is live_inference, and
+-- a live_inference attempt must be backed by a non-fixture live_inference receipt from
+-- a live local inference provider. Deterministic GRADING never attests AUTHORSHIP.
+-- Separately named IF NOT EXISTS triggers so re-running init_db upgrades existing DBs.
+-- ---------------------------------------------------------------------------
+CREATE TRIGGER IF NOT EXISTS trg_exam_attempt_live_authorship_insert
+BEFORE INSERT ON thoth_exam_attempts
+WHEN NEW.capability_class = 'live_inference'
+BEGIN
+    SELECT RAISE(ABORT, 'live_inference exam attempt requires a live_inference authorship receipt (ollama/litert_lm)')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.provider IN ('ollama', 'litert_lm')
+          AND r.capability_class = 'live_inference'
+          AND r.is_fixture = 0
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_exam_attempt_live_authorship_update
+BEFORE UPDATE ON thoth_exam_attempts
+WHEN NEW.capability_class = 'live_inference'
+BEGIN
+    SELECT RAISE(ABORT, 'live_inference exam attempt requires a live_inference authorship receipt (ollama/litert_lm)')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM inference_receipts r
+        WHERE r.receipt_id = NEW.receipt_id
+          AND r.provider IN ('ollama', 'litert_lm')
+          AND r.capability_class = 'live_inference'
+          AND r.is_fixture = 0
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_qual_require_live_attempt_insert
+BEFORE INSERT ON thoth_qualifications
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'verified_credential qualification requires a live_inference (model-authored) exam attempt')
+    WHERE NEW.capability_class != 'live_inference'
+       OR NOT EXISTS (
+           SELECT 1 FROM thoth_exam_attempts a
+           WHERE a.id = NEW.exam_attempt_id
+             AND a.capability_class = 'live_inference'
+             AND a.is_fixture = 0
+       );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_qual_require_live_attempt_update
+BEFORE UPDATE ON thoth_qualifications
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'verified_credential qualification requires a live_inference (model-authored) exam attempt')
+    WHERE NEW.capability_class != 'live_inference'
+       OR NOT EXISTS (
+           SELECT 1 FROM thoth_exam_attempts a
+           WHERE a.id = NEW.exam_attempt_id
+             AND a.capability_class = 'live_inference'
+             AND a.is_fixture = 0
+       );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_degree_require_live_attempt_insert
+BEFORE INSERT ON thoth_degrees
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'verified_credential degree requires a live_inference (model-authored) exam attempt')
+    WHERE NEW.capability_class != 'live_inference'
+       OR NOT EXISTS (
+           SELECT 1 FROM thoth_exam_attempts a
+           WHERE a.id = NEW.exam_attempt_id
+             AND a.capability_class = 'live_inference'
+             AND a.is_fixture = 0
+       );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_degree_require_live_attempt_update
+BEFORE UPDATE ON thoth_degrees
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'verified_credential degree requires a live_inference (model-authored) exam attempt')
+    WHERE NEW.capability_class != 'live_inference'
+       OR NOT EXISTS (
+           SELECT 1 FROM thoth_exam_attempts a
+           WHERE a.id = NEW.exam_attempt_id
+             AND a.capability_class = 'live_inference'
+             AND a.is_fixture = 0
+       );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_comp_require_live_capability_insert
+BEFORE INSERT ON workforce_competencies
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'verified_credential competency requires live_inference (model-authored) provenance')
+    WHERE NEW.capability_class != 'live_inference';
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_comp_require_live_capability_update
+BEFORE UPDATE ON workforce_competencies
+WHEN NEW.credential_tier = 'verified_credential'
+BEGIN
+    SELECT RAISE(ABORT, 'verified_credential competency requires live_inference (model-authored) provenance')
+    WHERE NEW.capability_class != 'live_inference';
+END;
 """
 
 

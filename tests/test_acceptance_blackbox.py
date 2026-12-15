@@ -15,6 +15,9 @@ from typing import Any, Sequence
 
 from horus import __version__
 from horus.db import connect
+from horus.workforce.service import examine_agent
+
+from authorship_helpers import live_receipts_for
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROHIBITED_TOKENS = ("51.843", "0.97871", "0.7734", "agent_profile.py")
@@ -281,6 +284,7 @@ def test_workforce_hires_to_professional_experience_cross_restart_cli_recovery(t
     # Export reference solutions into a clean submission directory for held-out exam grading.
     sub_dir = tmp_path / "exam_submissions"
     sub_dir.mkdir()
+    reference_code_by_lab: dict[str, str] = {}
     conn = connect(db_path)
     try:
         rows = conn.execute(
@@ -290,10 +294,11 @@ def test_workforce_hires_to_professional_experience_cross_restart_cli_recovery(t
         for row in rows:
             mod_name = str(row["slug"]).removeprefix("lab-").replace("-", "_")
             (sub_dir / f"{mod_name}.py").write_text(str(row["reference_solution"]), encoding="utf-8")
+            reference_code_by_lab[str(row["slug"])] = str(row["reference_solution"])
     finally:
         conn.close()
 
-    attempt = _run_cli_json(
+    operator_attempt = _run_cli_json(
         [
             "workforce",
             "examine",
@@ -310,8 +315,42 @@ def test_workforce_hires_to_professional_experience_cross_restart_cli_recovery(t
         cwd=outside_cwd,
         env=env,
     )
+    # Operator-supplied reference code is graded honestly but has no authorship receipt.
+    assert operator_attempt["passed"] == 1
+    assert operator_attempt["capability_class"] == "unverified"
+    blocked = _run_cli(
+        [
+            "workforce",
+            "qualify",
+            "--agent",
+            agent_id,
+            "--attempt",
+            operator_attempt["id"],
+            "--db",
+            str(db_path),
+            "--json",
+        ],
+        cwd=outside_cwd,
+        env=env,
+    )
+    assert blocked.returncode == 3
+    assert json.loads(blocked.stdout)["blocked_fixture_credential"] is True
+
+    # Model-authored exam attempt backed by TEST-CONSTRUCTED live_inference receipts (no real model).
+    conn = connect(db_path)
+    try:
+        live_attempt = examine_agent(
+            conn,
+            agent_id,
+            "python-foundations-final",
+            code_by_lab=reference_code_by_lab,
+            source_receipt_ids_by_lab=live_receipts_for(conn, reference_code_by_lab),
+        )
+    finally:
+        conn.close()
+    attempt = {"id": live_attempt.id, "passed": int(live_attempt.passed)}
     assert attempt["passed"] == 1
-    assert attempt["capability_class"] == "deterministic_verification"
+    assert live_attempt.capability_class == "live_inference"
 
     qual = _run_cli_json(
         [
