@@ -343,6 +343,18 @@ def run_independent_qc_review(
                     "acceptance_criteria": "Remove secret pattern or forbidden file",
                 }
             )
+    if deterministic_report.get("unauthorized_file_changes"):
+        for u_path in deterministic_report["unauthorized_file_changes"]:
+            findings.append(
+                {
+                    "category": "confirmed_defect",
+                    "severity": "P0",
+                    "path": u_path,
+                    "observed": "Unauthorized file modification outside permitted_files scope",
+                    "expected": "Only modify files within permitted_files scope",
+                    "acceptance_criteria": f"Revert unauthorized changes to {u_path}",
+                }
+            )
     if receipt.get("protected_test_tampered"):
         findings.append(
             {
@@ -552,6 +564,8 @@ def run_eqd_pipeline(
     max_iterations: int = 3,
     max_turns_per_step: int = 8,
     use_os_sandbox: bool = True,
+    require_os_sandbox: bool = False,
+    permitted_files: Sequence[str] | None = None,
     candidate_base_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run closed-loop EQD pipeline: Intent -> Context -> PQE -> Deterministic Checks -> QCA -> Corrective Redispatch."""
@@ -625,6 +639,7 @@ def run_eqd_pipeline(
 
                 step_client = OllamaChat(timeout_s=float(step["timeout_s"]))
             step_turns = int(step.get("max_turns") or max_turns_per_step)
+            step_permitted = step.get("permitted_files", permitted_files)
             sess_path = cand_root / ".horus_eqd_session.jsonl"
             _, stats = run_loop(
                 repo=cand_root,
@@ -638,6 +653,8 @@ def run_eqd_pipeline(
                 memory_context=ctx_text,
                 chat_fn=pqe_chat_fn,
                 use_os_sandbox=use_os_sandbox,
+                require_os_sandbox=require_os_sandbox,
+                permitted_files=step_permitted,
             )
             if sess_path.exists():
                 sess_path.unlink()
@@ -662,6 +679,8 @@ def run_eqd_pipeline(
             protected_tests=protected_tests,
             required_new_tests=required_new_tests,
             use_os_sandbox=use_os_sandbox,
+            require_os_sandbox=require_os_sandbox,
+            permitted_files=permitted_files,
         )
         receipt_obj = det.pop("receipt_obj")
         record_verification_receipt(conn, receipt_obj)
@@ -720,7 +739,20 @@ def run_eqd_pipeline(
 
     eval_id: str | None = None
     if pqe_hire_id:
-        asn = assign_agent(conn, pqe_hire_id, str(proj["slug"]), objective)
+        asn = assign_agent(
+            conn,
+            pqe_hire_id,
+            str(proj["slug"]),
+            objective,
+            task_id=task_id,
+            candidate_workspace=cand_root,
+            required_new_tests=required_new_tests,
+            permitted_files=permitted_files,
+        )
+        conn.execute(
+            "UPDATE scheduled_tasks SET assignment_id = ?, updated_at = ? WHERE task_id = ?",
+            (asn.assignment_id, utc_now_iso(), task_id),
+        )
         ev = evaluate_assignment(
             conn,
             asn.assignment_id,
@@ -731,7 +763,8 @@ def run_eqd_pipeline(
             artifact_digest=final_diff,
             verification_receipt_id=final_vrid,
             require_verifier_receipt=True,
-            expected_task_id=str(final_det["receipt"]["task_id"]),
+            require_os_sandbox=require_os_sandbox,
+            expected_task_id=f"{task_id}_it{len(iterations_log)}",
             expected_workspace=cand_root,
             expected_required_tests=required_new_tests,
         )
@@ -1005,4 +1038,49 @@ def register_platform_tools(
                 for h in retrieve_memories(conn, str(args.get("query") or ""), limit=int(args.get("limit") or 5))
             ]
         ),
+    )
+
+    def _handle_self_upgrade(conn: sqlite3.Connection, args: dict[str, Any]) -> dict[str, Any]:
+        from horus.self_state.upgrade import (
+            inspect_and_select_self_deficiency,
+            prepare_recoverable_candidate_upgrade,
+        )
+
+        targets = [str(p).strip() for p in (args.get("target_files") or []) if str(p).strip()]
+        objective = str(args.get("objective") or "").strip()
+        if bool(args.get("inspect_only")) or not targets or not objective:
+            return inspect_and_select_self_deficiency(root, conn)
+        return prepare_recoverable_candidate_upgrade(
+            root,
+            conn,
+            objective=objective,
+            target_files=targets,
+            requirements=[{"id": "R1", "behavior": objective, "mandatory": True}],
+            protected_tests=args.get("protected_tests") or None,
+            required_new_tests=args.get("required_new_tests") or None,
+            model=str(args.get("model") or "qwen3-8b-16k:latest"),
+            require_os_sandbox=True,
+        )
+
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "self_upgrade_prepare",
+                "description": "Inspect operational deficiencies or prepare a recoverable candidate self-upgrade in an isolated worktree.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "inspect_only": {"type": "boolean", "default": False},
+                        "objective": {"type": "string"},
+                        "target_files": {"type": "array", "items": {"type": "string"}},
+                        "protected_tests": {"type": "array", "items": {"type": "string"}},
+                        "required_new_tests": {"type": "array", "items": {"type": "string"}},
+                        "model": {"type": "string", "default": "qwen3-8b-16k:latest"},
+                    },
+                    "required": [],
+                },
+            },
+        },
+        lambda args: _with_conn(lambda conn: _handle_self_upgrade(conn, args)),
     )

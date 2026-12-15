@@ -44,7 +44,9 @@ def _cmd_q_verify(args: argparse.Namespace) -> int:
     res = run_deterministic_quality_checks(
         args.repo,
         use_os_sandbox=not args.no_sandbox,
+        require_os_sandbox=bool(args.require_sandbox),
         required_new_tests=args.require_test or [],
+        permitted_files=args.permit_file or None,
     )
     res.pop("receipt_obj", None)
     _emit(res)
@@ -55,7 +57,12 @@ def _cmd_q_review(args: argparse.Namespace) -> int:
     conn = connect(init_db(args.db))
     try:
         proj = register_project(conn, args.project_slug or Path(args.repo).resolve().name, args.repo)
-        det = run_deterministic_quality_checks(args.repo, use_os_sandbox=not args.no_sandbox)
+        det = run_deterministic_quality_checks(
+            args.repo,
+            use_os_sandbox=not args.no_sandbox,
+            require_os_sandbox=bool(args.require_sandbox),
+            permitted_files=args.permit_file or None,
+        )
         receipt_obj = det.pop("receipt_obj")
         from horus.db import record_verification_receipt, utc_now_iso
         import uuid
@@ -118,6 +125,8 @@ def _cmd_q_repair(args: argparse.Namespace) -> int:
             model=args.model,
             max_iterations=args.max_iterations,
             use_os_sandbox=not args.no_sandbox,
+            require_os_sandbox=bool(args.require_sandbox),
+            permitted_files=args.permit_file or None,
         )
         _emit(res)
         return 0 if res["accepted"] else 1
@@ -189,7 +198,9 @@ def register_cli(subparsers: Any) -> None:
     pv = qsub.add_parser("verify", help="Run deterministic AST, secret, linter, and test verification")
     pv.add_argument("--repo", default=".")
     pv.add_argument("--require-test", action="append", default=[])
+    pv.add_argument("--permit-file", action="append", default=[])
     pv.add_argument("--no-sandbox", action="store_true")
+    pv.add_argument("--require-sandbox", action="store_true")
     pv.add_argument("--json", action="store_true")
     pv.set_defaults(func=_cmd_q_verify)
 
@@ -197,10 +208,12 @@ def register_cli(subparsers: Any) -> None:
     pr.add_argument("--repo", default=".")
     pr.add_argument("--project-slug", default=None)
     pr.add_argument("--objective", required=True)
+    pr.add_argument("--permit-file", action="append", default=[])
     pr.add_argument("--model", default=None)
     pr.add_argument("--host", default="http://127.0.0.1:11434")
     pr.add_argument("--timeout", type=float, default=180.0)
     pr.add_argument("--no-sandbox", action="store_true")
+    pr.add_argument("--require-sandbox", action="store_true")
     _add_db_json(pr)
     pr.set_defaults(func=_cmd_q_review)
 
@@ -214,9 +227,11 @@ def register_cli(subparsers: Any) -> None:
     prep.add_argument("--project-slug", default=None)
     prep.add_argument("--objective", required=True)
     prep.add_argument("--require-test", action="append", default=[])
+    prep.add_argument("--permit-file", action="append", default=[])
     prep.add_argument("--model", default="qwen3-8b-16k:latest")
     prep.add_argument("--max-iterations", type=int, default=2)
     prep.add_argument("--no-sandbox", action="store_true")
+    prep.add_argument("--require-sandbox", action="store_true")
     _add_db_json(prep)
     prep.set_defaults(func=_cmd_q_repair)
 

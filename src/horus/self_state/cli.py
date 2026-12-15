@@ -99,6 +99,50 @@ def _cmd_self_worktree(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_self_upgrade_prepare(args: argparse.Namespace) -> int:
+    from horus.db import connect, init_db
+    from horus.self_state.upgrade import (
+        inspect_and_select_self_deficiency,
+        prepare_recoverable_candidate_upgrade,
+    )
+
+    conn = connect(init_db(args.db))
+    try:
+        if args.inspect_only:
+            res = inspect_and_select_self_deficiency(args.repo, conn)
+            _emit(res, args.json)
+            return 0
+        target_files = [t for t in (args.target_file or []) if str(t).strip()]
+        if not target_files:
+            raise ValueError("--target-file is required unless --inspect-only is specified")
+        if not (args.objective or "").strip():
+            raise ValueError("--objective is required unless --inspect-only is specified")
+        reqs = [{"id": "R1", "behavior": args.objective, "mandatory": True}]
+        if args.require_test:
+            reqs.append({"id": "R2", "behavior": f"Required regression tests pass: {', '.join(args.require_test)}", "mandatory": True})
+        if args.protect_test:
+            reqs.append({"id": "R3", "behavior": f"Protected tests unchanged: {', '.join(args.protect_test)}", "mandatory": True})
+        res = prepare_recoverable_candidate_upgrade(
+            args.repo,
+            conn,
+            objective=args.objective,
+            target_files=target_files,
+            requirements=reqs,
+            protected_tests=args.protect_test or None,
+            required_new_tests=args.require_test or None,
+            model=args.model,
+            branch_name=args.branch,
+            upgrade_dir=args.upgrade_dir,
+            require_os_sandbox=not args.no_require_sandbox,
+            max_iterations=args.max_iterations,
+            max_turns_per_step=args.max_turns,
+        )
+        _emit(res, args.json)
+        return 0 if res["accepted"] else 1
+    finally:
+        conn.close()
+
+
 def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_self = subparsers.add_parser("self", help="Canonical operational source representation & snapshots")
     sub = p_self.add_subparsers(dest="self_cmd")
@@ -136,5 +180,22 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_wt.add_argument("--base", default="HEAD")
     p_wt.add_argument("--json", action="store_true")
     p_wt.set_defaults(func=_cmd_self_worktree)
+
+    p_up = sub.add_parser("upgrade-prepare", help="Prepare a recoverable candidate self-upgrade in an isolated worktree")
+    p_up.add_argument("--repo", default=None)
+    p_up.add_argument("--db", default=None)
+    p_up.add_argument("--inspect-only", action="store_true")
+    p_up.add_argument("--objective", default="")
+    p_up.add_argument("--target-file", action="append", default=[])
+    p_up.add_argument("--protect-test", action="append", default=[])
+    p_up.add_argument("--require-test", action="append", default=[])
+    p_up.add_argument("--model", default="qwen3-8b-16k:latest")
+    p_up.add_argument("--branch", default=None)
+    p_up.add_argument("--upgrade-dir", default=None)
+    p_up.add_argument("--max-iterations", type=int, default=2)
+    p_up.add_argument("--max-turns", type=int, default=6)
+    p_up.add_argument("--no-require-sandbox", action="store_true")
+    p_up.add_argument("--json", action="store_true")
+    p_up.set_defaults(func=_cmd_self_upgrade_prepare)
 
     p_self.set_defaults(func=lambda a: (p_self.print_help() or 0))

@@ -22,7 +22,7 @@ import subprocess
 import tempfile
 import textwrap
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
@@ -59,6 +59,26 @@ def _python_syntax_note(path: Path, text: str) -> str:
     return ""
 
 
+def _normalize_rel_posix(raw_path: str) -> str:
+    norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
+    return "" if norm == "." else norm
+
+
+def _is_path_permitted(rel_posix: str, permitted: Sequence[str]) -> bool:
+    norm_rel = _normalize_rel_posix(rel_posix)
+    if not norm_rel:
+        return False
+    for raw_pat in permitted:
+        raw_str = str(raw_pat).strip().replace("\\", "/").lstrip("./")
+        if raw_str.endswith("/"):
+            prefix = raw_str.rstrip("/")
+            if norm_rel == prefix or norm_rel.startswith(prefix + "/"):
+                return True
+        elif norm_rel == _normalize_rel_posix(raw_str):
+            return True
+    return False
+
+
 class Toolbox:
     def __init__(
         self,
@@ -69,6 +89,7 @@ class Toolbox:
         cmd_timeout_s: int = 120,
         use_os_sandbox: bool = True,
         require_os_sandbox: bool = False,
+        permitted_files: Sequence[str] | None = None,
     ):
         self.root = Path(workspace).resolve()
         self._guard = SafePathGuard(self.root)
@@ -77,6 +98,9 @@ class Toolbox:
         self.cmd_timeout_s = cmd_timeout_s
         self.use_os_sandbox = bool(use_os_sandbox)
         self.require_os_sandbox = bool(require_os_sandbox)
+        self.permitted_files: tuple[str, ...] = tuple(
+            str(p).strip() for p in (permitted_files or ()) if str(p).strip()
+        )
         self.last_sandbox_mode = "uninitialized"
         self._extra_schemas: list[dict[str, Any]] = []
         self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
@@ -100,6 +124,17 @@ class Toolbox:
             if self.allow_new_tests and p not in self._initial_test_files:
                 return
             raise ToolError_(f"modifying test files is not allowed: {rel!r}")
+
+    def _check_permitted(self, rel: str) -> None:
+        if not self.permitted_files:
+            return
+        p = self._resolve(rel, allow_nonexistent=True)
+        rel_posix = p.relative_to(self.root).as_posix()
+        if not _is_path_permitted(rel_posix, self.permitted_files):
+            raise ToolError_(
+                f"Write blocked by permitted_files scope: {rel_posix!r} is outside "
+                f"permitted targets {sorted(self.permitted_files)}"
+            )
 
     def _sanitized_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
@@ -174,6 +209,7 @@ class Toolbox:
 
     def apply_edit(self, path: str, search: str, replace: str) -> str:
         self._protected(path, allow_create_new=not bool(search.strip()))
+        self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
         content = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
         try:
@@ -228,6 +264,7 @@ class Toolbox:
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path, allow_create_new=not overwrite)
+        self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
         if p.exists() and not overwrite:
             old = p.read_text(encoding="utf-8", errors="replace")

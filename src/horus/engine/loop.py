@@ -18,7 +18,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from horus.verifier import run_independent_verification
 
@@ -185,6 +185,7 @@ def run_loop(
     compact_max_chars: int = 28000,
     use_os_sandbox: bool = True,
     require_os_sandbox: bool = False,
+    permitted_files: Sequence[str] | None = None,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
     repo = Path(repo).resolve()
@@ -201,6 +202,7 @@ def run_loop(
         allow_new_tests=allow_new_tests,
         use_os_sandbox=use_os_sandbox,
         require_os_sandbox=require_os_sandbox,
+        permitted_files=permitted_files,
     )
     for schema, handler in extra_tools or ():
         box.register_tool(schema, handler)

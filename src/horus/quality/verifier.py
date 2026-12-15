@@ -14,8 +14,9 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from horus.sandbox_os import run_in_os_sandbox
 from horus.security import is_forbidden_secret_name
-from horus.verifier import run_independent_verification
+from horus.verifier import _isolated_verifier_env, run_independent_verification
 
 _SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "dist"})
 
@@ -38,6 +39,55 @@ def discover_verification_tools() -> dict[str, dict[str, Any]]:
     return tools
 
 
+def _normalize_rel_posix(raw_path: str) -> str:
+    norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
+    return "" if norm == "." else norm
+
+
+def _is_path_permitted(rel_posix: str, permitted: Sequence[str]) -> bool:
+    norm_rel = _normalize_rel_posix(rel_posix)
+    if not norm_rel:
+        return False
+    for raw_pat in permitted:
+        raw_str = str(raw_pat).strip().replace("\\", "/").lstrip("./")
+        if raw_str.endswith("/"):
+            prefix = raw_str.rstrip("/")
+            if norm_rel == prefix or norm_rel.startswith(prefix + "/"):
+                return True
+        elif norm_rel == _normalize_rel_posix(raw_str):
+            return True
+    return False
+
+
+def _detect_workspace_changed_files(ws: Path) -> list[str]:
+    proc = subprocess.run(
+        ["git", "-C", str(ws), "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return []
+    changed: list[str] = []
+    for line in (proc.stdout or "").splitlines():
+        if len(line) < 4:
+            continue
+        entry = line[3:].strip()
+        if " -> " in entry:
+            entry = entry.split(" -> ", 1)[1].strip()
+        if len(entry) >= 2 and entry[0] == '"' and entry[-1] == '"':
+            entry = entry[1:-1]
+        norm = _normalize_rel_posix(entry)
+        if not norm:
+            continue
+        parts = Path(norm).parts
+        if "__pycache__" in parts or Path(norm).name.startswith(".horus_"):
+            continue
+        changed.append(norm)
+    return sorted(set(changed))
+
+
 def run_deterministic_quality_checks(
     workspace: str | Path,
     *,
@@ -45,7 +95,9 @@ def run_deterministic_quality_checks(
     protected_tests: Sequence[str] | None = None,
     required_new_tests: Sequence[str] | None = None,
     use_os_sandbox: bool = True,
+    require_os_sandbox: bool = False,
     run_optional_linters: bool = True,
+    permitted_files: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Execute AST checks, secret scan, optional installed linters, and independent pytest verification."""
     ws = Path(workspace).expanduser().resolve()
@@ -86,15 +138,30 @@ def run_deterministic_quality_checks(
     tools = discover_verification_tools()
     linter_results: dict[str, Any] = {}
     if run_optional_linters and py_files and tools["ruff"]["available"]:
-        proc = subprocess.run(
-            [tools["ruff"]["path"], "check", "--no-fix", "."],
-            cwd=str(ws),
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        linter_results["ruff"] = {"returncode": proc.returncode, "output": (proc.stdout or proc.stderr or "")[:500]}
+        ruff_argv = [tools["ruff"]["path"], "check", "--no-fix", "."]
+        ruff_env = _isolated_verifier_env(ws, sys.executable)
+        if use_os_sandbox:
+            l_rc, l_out, l_err, _ = run_in_os_sandbox(
+                ruff_argv,
+                ws,
+                shell=False,
+                timeout_s=15,
+                env=ruff_env,
+                allow_network=False,
+                require_os_sandbox=require_os_sandbox,
+            )
+            linter_results["ruff"] = {"returncode": l_rc, "output": (l_out or l_err or "")[:500]}
+        else:
+            proc = subprocess.run(
+                ruff_argv,
+                cwd=str(ws),
+                env=ruff_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            linter_results["ruff"] = {"returncode": proc.returncode, "output": (proc.stdout or proc.stderr or "")[:500]}
 
     receipt = run_independent_verification(
         ws,
@@ -102,6 +169,15 @@ def run_deterministic_quality_checks(
         protected_tests=protected_tests,
         required_new_tests=required_new_tests,
         use_os_sandbox=use_os_sandbox,
+        require_os_sandbox=require_os_sandbox,
+    )
+
+    changed_files = _detect_workspace_changed_files(ws)
+    permitted_norm = [str(p) for p in (permitted_files or []) if str(p).strip()]
+    unauthorized_file_changes = (
+        [p for p in changed_files if not _is_path_permitted(p, permitted_norm)]
+        if permitted_norm
+        else []
     )
 
     req_items = list(receipt.required_new_tests or [])
@@ -118,6 +194,7 @@ def run_deterministic_quality_checks(
     all_passed = (
         not ast_errors
         and not secret_hits
+        and not unauthorized_file_changes
         and receipt.outcome_class == "passed"
         and receipt.returncode == 0
         and receipt.collected_tests >= 1
@@ -125,29 +202,15 @@ def run_deterministic_quality_checks(
         and req_all_ok
     )
 
-    failure_excerpt = ""
-    if not all_passed and py_files:
-        try:
-            diag_env = dict(os.environ)
-            diag_env["PYTHONDONTWRITEBYTECODE"] = "1"
-            diag = subprocess.run(
-                [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--tb=short"],
-                cwd=str(ws),
-                env=diag_env,
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            failure_excerpt = ((diag.stdout or "") + ("\n" + diag.stderr if diag.stderr else "")).strip()[:2000]
-        except (OSError, subprocess.TimeoutExpired):
-            failure_excerpt = ""
+    failure_excerpt = "" if all_passed else (receipt.output_excerpt or "")
 
     return {
         "workspace": str(ws),
         "py_file_count": len(py_files),
         "ast_errors": ast_errors,
         "secret_hits": secret_hits,
+        "changed_files": changed_files,
+        "unauthorized_file_changes": unauthorized_file_changes,
         "optional_linters": linter_results,
         "receipt": receipt.to_dict(),
         "receipt_obj": receipt,

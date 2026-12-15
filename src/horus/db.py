@@ -708,6 +708,10 @@ CREATE TABLE IF NOT EXISTS workforce_assignments (
     agent_id TEXT NOT NULL REFERENCES workforce_agents(agent_id),
     project_slug TEXT NOT NULL,
     task_description TEXT NOT NULL,
+    task_id TEXT NOT NULL DEFAULT '',
+    candidate_workspace TEXT NOT NULL DEFAULT '',
+    required_new_tests_json TEXT NOT NULL DEFAULT '[]',
+    permitted_files_json TEXT NOT NULL DEFAULT '[]',
     pre_work_memory_ids_json TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL,
     assigned_at TEXT NOT NULL,
@@ -1159,6 +1163,26 @@ def _ensure_schema_upgrades(conn: sqlite3.Connection) -> None:
             "workforce_evaluations",
             "verification_receipt_id",
             "TEXT",
+        ),
+        (
+            "workforce_assignments",
+            "task_id",
+            "TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "workforce_assignments",
+            "candidate_workspace",
+            "TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "workforce_assignments",
+            "required_new_tests_json",
+            "TEXT NOT NULL DEFAULT '[]'",
+        ),
+        (
+            "workforce_assignments",
+            "permitted_files_json",
+            "TEXT NOT NULL DEFAULT '[]'",
         ),
     )
     for table_name, col_name, col_ddl in upgrades:
