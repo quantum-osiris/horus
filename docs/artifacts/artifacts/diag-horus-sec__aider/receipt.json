@@ -1,0 +1,61 @@
+{
+  "task_id": "diag-horus-sec",
+  "passed": true,
+  "sealed_pytest_passed": true,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/pkg/sec_guard.py",
+    "tests/test_sec_guard_extra.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_a6ea214e4f5f4c",
+    "task_id": "diag-horus-sec",
+    "workspace_path": "/tmp/horus_grade_diag-horus-sec_464qj77c/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 0,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 5,
+    "passed_tests": 5,
+    "failed_tests": 0,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_sec_guard_extra.py",
+        "exists": true,
+        "collected": 2,
+        "passed": 2,
+        "failed": 0,
+        "errors": 0,
+        "returncode": 0
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+    },
+    "protected_tests_after": {
+      "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "d56055a881d333a915b7a0a45da5fa3e2c031966ef7a2fdafc755c53a2d5bee1",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "passed",
+    "stdout_sha256": "9310d484212a1fe2c33b4b8accdf50a2639f09ba039354f8448f8aa8d173e1ff",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:29:01.695921+00:00",
+    "receipt_sha256": "9ada0d6d605fd4f103a5e5b0f543b6697862c22e4ed1e3052ba4e6b1ab34d7dc"
+  }
+}

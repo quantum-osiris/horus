@@ -1,0 +1,61 @@
+{
+  "task_id": "heldout-config-merge",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/cfg/merge.py",
+    "tests/test_config_merge_extra.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_24cc9af46edc4e",
+    "task_id": "heldout-config-merge",
+    "workspace_path": "/tmp/horus_grade_heldout-config-merge_g8im_kvb/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 6,
+    "passed_tests": 5,
+    "failed_tests": 1,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_config_merge_extra.py",
+        "exists": true,
+        "collected": 4,
+        "passed": 4,
+        "failed": 0,
+        "errors": 0,
+        "returncode": 0
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+    },
+    "protected_tests_after": {
+      "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "4cd42780273c3ef971e5d69bd999670e4aa5532ef00c1fc266f7830604fdcb32",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "bdecafa1ce3cba44ff03a93226616a7dcadc0d44759151531c19d0b43fca53c0",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T12:17:44.195042+00:00",
+    "receipt_sha256": "7934a0a79592f5b3bb7699309f0f3b82cdf41425a5547e328388ce831afe59e7"
+  }
+}

@@ -15,6 +15,7 @@ import ast
 import os
 import re
 from pathlib import Path
+from typing import Sequence
 
 from horus.security import is_forbidden_secret_name
 
@@ -121,6 +122,7 @@ def build_repo_map(root: Path, objective: str, max_files: int = 40, max_chars: i
     scored.sort(key=lambda s: (-s[0], s[1]))
     out: list[str] = []
     total = 0
+    shown = 0
     for score, rel, syms in scored[:max_files]:
         if score <= 0 and out:
             break
@@ -133,7 +135,45 @@ def build_repo_map(root: Path, objective: str, max_files: int = 40, max_chars: i
             break
         out.append(line)
         total += len(line) + 1
+        shown += 1
+    omitted = max(0, len(scored) - shown)
+    if omitted > 0 and out:
+        out.append(f"... [truncated: {omitted} additional files omitted]")
     return "\n".join(out)
+
+
+def map_implementation_to_tests(root: Path, target_paths: Sequence[str]) -> list[str]:
+    """Locate test files importing or naming the given implementation paths via Python AST."""
+    ws = Path(root).resolve()
+    target_stems = {Path(p).stem for p in target_paths if str(p).strip().endswith(".py")}
+    target_norm = {Path(str(p)).as_posix() for p in target_paths}
+    if not target_stems and not target_norm:
+        return []
+    matched: list[str] = []
+    for fp in iter_repo_files(ws):
+        rel = fp.relative_to(ws).as_posix()
+        if not (fp.name.startswith("test_") or "/tests/" in f"/{rel}"):
+            continue
+        if rel in target_norm:
+            matched.append(rel)
+            continue
+        if fp.suffix != ".py":
+            continue
+        txt = fp.read_text(encoding="utf-8", errors="replace")
+        try:
+            tree = ast.parse(txt, filename=rel)
+        except SyntaxError:
+            continue
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.update(alias.name.split("."))
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.update(node.module.split("."))
+        if imported & target_stems or any(stem in fp.stem for stem in target_stems):
+            matched.append(rel)
+    return sorted(set(matched))
 
 
 def read_relevant_files(root: Path, objective: str, budget_chars: int = 12000) -> dict[str, str]:

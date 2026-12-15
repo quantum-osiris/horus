@@ -1,0 +1,17 @@
+diff --git a/src/cfg/merge.py b/src/cfg/merge.py
+index b37da29..bcb69dd 100644
+--- a/src/cfg/merge.py
++++ b/src/cfg/merge.py
+@@ -2,7 +2,10 @@ from typing import Any
+ 
+ 
+ def deep_merge_configs(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+-    out = base
++    out = {**base}
+     for k, v in override.items():
+-        out[k] = v
++        if isinstance(v, dict):
++            out[k] = deep_merge_configs(base.get(k, {}), v)
++        else:
++            out[k] = v.copy() if isinstance(v, list) else v.copy() if isinstance(v, dict) else v.copy() if isinstance(v, str) else v.copy() if isinstance(v, bytes) else v
+     return out

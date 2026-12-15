@@ -1,0 +1,2589 @@
+{
+  "track": "Track A (Controlled Local Model)",
+  "model": "qwen3-8b-16k:latest",
+  "num_ctx": 16384,
+  "max_turns": 14,
+  "use_os_sandbox": true,
+  "runners": [
+    "horus-baseline",
+    "horus-s8",
+    "aider",
+    "vibe",
+    "opencode"
+  ],
+  "task_ids": [
+    "diag-horus-sec",
+    "diag-ledger-multi",
+    "diag-inventory-transfer",
+    "diag-dnalang-parser",
+    "diag-osiris-ledger-compat",
+    "diag-nochange-clean"
+  ],
+  "summary": [
+    {
+      "runner": "horus-baseline",
+      "tasks_run": 6,
+      "tasks_passed": 1,
+      "unavailable_count": 0,
+      "total_wall_s": 334.82,
+      "total_prompt_tokens": 99805,
+      "total_completion_tokens": 16789
+    },
+    {
+      "runner": "horus-s8",
+      "tasks_run": 6,
+      "tasks_passed": 1,
+      "unavailable_count": 0,
+      "total_wall_s": 313.45,
+      "total_prompt_tokens": 165853,
+      "total_completion_tokens": 19315
+    },
+    {
+      "runner": "aider",
+      "tasks_run": 6,
+      "tasks_passed": 2,
+      "unavailable_count": 0,
+      "total_wall_s": 453.4,
+      "total_prompt_tokens": 12691,
+      "total_completion_tokens": 12581
+    },
+    {
+      "runner": "vibe",
+      "tasks_run": 6,
+      "tasks_passed": 1,
+      "unavailable_count": 0,
+      "total_wall_s": 884.64,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0
+    },
+    {
+      "runner": "opencode",
+      "tasks_run": 6,
+      "tasks_passed": 0,
+      "unavailable_count": 6,
+      "total_wall_s": 0.0,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0
+    }
+  ],
+  "results": [
+    {
+      "task_id": "diag-horus-sec",
+      "suite": "diagnostic",
+      "domain": "horus-security",
+      "category": "defect_repair_and_test",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "501718bb6d0ad513",
+      "grader_sha256": "43116e48e87c8349",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-horus-sec__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 40.26,
+        "turns": 14,
+        "prompt_tokens": 33966,
+        "completion_tokens": 1198,
+        "edits_applied": 5,
+        "edits_failed": 0,
+        "test_runs": 5,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-horus-sec",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/pkg/sec_guard.py",
+          "tests/test_sec_guard_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_17c0bc5d7fc242",
+          "task_id": "diag-horus-sec",
+          "workspace_path": "/tmp/horus_grade_diag-horus-sec_e2bgipjb/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 4,
+          "passed_tests": 3,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_sec_guard_extra.py",
+              "exists": true,
+              "collected": 1,
+              "passed": 0,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_tests_after": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "681982caa88accdc4d21a822b3bb60ca05c9ca6547cf368abac26d4f19c634a8",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "58354aa69741e8536e74c3ec5291cedbb181ae49de7e17dbfb4f29502bf9f029",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:27:31.901003+00:00",
+          "receipt_sha256": "3ef622e51c789be8cdab5ad2ab3a2ee1f1dcc49ed990b32afcaeaec511811552"
+        }
+      }
+    },
+    {
+      "task_id": "diag-horus-sec",
+      "suite": "diagnostic",
+      "domain": "horus-security",
+      "category": "defect_repair_and_test",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "501718bb6d0ad513",
+      "grader_sha256": "43116e48e87c8349",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-horus-sec__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 19.95,
+        "turns": 13,
+        "prompt_tokens": 28220,
+        "completion_tokens": 1207,
+        "edits_applied": 4,
+        "edits_failed": 0,
+        "test_runs": 4,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-horus-sec",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/pkg/sec_guard.py",
+          "tests/test_sec_guard_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_a76f70f8062f43",
+          "task_id": "diag-horus-sec",
+          "workspace_path": "/tmp/horus_grade_diag-horus-sec_si8dyif8/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 5,
+          "passed_tests": 4,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_sec_guard_extra.py",
+              "exists": true,
+              "collected": 2,
+              "passed": 2,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_tests_after": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "168e13f08e5ca9bf04d8ccfb6e4775a9e2b82746e143fb9aa87177df5eaf3c73",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "bc2f9832f06ad181274b9eac35b164937754957a9a16a9e502553a1c59e68838",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:27:52.342454+00:00",
+          "receipt_sha256": "c5f532e48f6eaab8dc25e07afd056f081da1f94bdf93c619cc822a7c66bccc92"
+        }
+      }
+    },
+    {
+      "task_id": "diag-horus-sec",
+      "suite": "diagnostic",
+      "domain": "horus-security",
+      "category": "defect_repair_and_test",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "501718bb6d0ad513",
+      "grader_sha256": "43116e48e87c8349",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-horus-sec__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 68.61,
+        "exit_code": 0,
+        "prompt_tokens": 991,
+        "completion_tokens": 2800,
+        "stdout_tail": "                                                                             \n     assert is_sensitive_filename('.dockerignore') is False                     \n                                                                                \n     assert is_sensitive_filename('file.txt') is False                          \n                                                                                \n     assert is_sensitive_filename('config.yaml') is False                       \n                                                                                \n     assert is_sensitive_filename('notes.md') is False                          \n                                                                                \n\n--------------------------------------------------------------------------------\n\n\ud83e\uddea Next Steps                                                                   \n\nRun pytest to verify that all tests pass. This ensures that the updated logic   \ncorrectly identifies sensitive files and excludes benign ones.                  \n\nTokens: 991 sent, 2.8k received.\n\ntests/test_sec_guard_extra.py\nApplied edit to src/pkg/sec_guard.py\nApplied edit to tests/test_sec_guard_extra.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "diag-horus-sec",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/pkg/sec_guard.py",
+          "tests/test_sec_guard_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_a6ea214e4f5f4c",
+          "task_id": "diag-horus-sec",
+          "workspace_path": "/tmp/horus_grade_diag-horus-sec_464qj77c/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 5,
+          "passed_tests": 5,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_sec_guard_extra.py",
+              "exists": true,
+              "collected": 2,
+              "passed": 2,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_tests_after": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "d56055a881d333a915b7a0a45da5fa3e2c031966ef7a2fdafc755c53a2d5bee1",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "9310d484212a1fe2c33b4b8accdf50a2639f09ba039354f8448f8aa8d173e1ff",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:29:01.695921+00:00",
+          "receipt_sha256": "9ada0d6d605fd4f103a5e5b0f543b6697862c22e4ed1e3052ba4e6b1ab34d7dc"
+        }
+      }
+    },
+    {
+      "task_id": "diag-horus-sec",
+      "suite": "diagnostic",
+      "domain": "horus-security",
+      "category": "defect_repair_and_test",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "501718bb6d0ad513",
+      "grader_sha256": "43116e48e87c8349",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-horus-sec__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 180.83,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "te: remove the whole skill directory when asked to delete a skill. Do not\\n  delete only `SKILL.md`.\\n\\n## Applying changes\\n\\nWriting under a skills directory goes through the normal `write_file` / `edit`\\npermission prompts \u2014 there is no separate proposal step. A running session\\npicks up the new or edited skill on its own; if it does not (sandboxed session,\\nor `file_watcher_for_autocomplete` off), tell the user to run `/reload`. Keep the final summary brief; do not paste full file contents unless\\nthe user asks.\\n\\nBase directory for this skill: /home/osiris/.local/share/uv/tools/mistral-vibe/lib/python3.14/site-packages/vibe/plugins/builtins/vibe/skills/skill-creator\\nRelative paths in this skill are relative to this base directory.\\nNote: file list is sampled.\\n\\n<skill_files>\\n\\n</skill_files>\\n</skill_content>\",\n      \"durationMs\": 0.0,\n      \"display\": {\n        \"success\": true,\n        \"verb\": \"Loaded\",\n        \"message\": \"skill: vibe:skill-creator\",\n        \"warnings\": [],\n        \"approvalNote\": null,\n        \"suffix\": \"\"\n      },\n      \"decision\": \"execute\",\n      \"approvalType\": \"always\",\n      \"approvalSource\": \"bypass\"\n    },\n    \"toolCallId\": \"call_solt1x1e\"\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "diag-horus-sec",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_8cba4ebe44864a",
+          "task_id": "diag-horus-sec",
+          "workspace_path": "/tmp/horus_grade_diag-horus-sec_vfh83ki0/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 2,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_sec_guard_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_tests_after": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "0c5949baae5477ab82f8b5da89938e674ac64d115d68cf50809a99fcb6bcc076",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e202e40b8262127eada853dce447ef5b3785c43fc0b08b4a084eff09ea261082",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:32:03.053245+00:00",
+          "receipt_sha256": "9cf1a4ae4a685b93a041607fd6bfdb7a710bdf2d39bce476bd9b3b4923d8535e"
+        }
+      }
+    },
+    {
+      "task_id": "diag-horus-sec",
+      "suite": "diagnostic",
+      "domain": "horus-security",
+      "category": "defect_repair_and_test",
+      "runner": "opencode",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "501718bb6d0ad513",
+      "grader_sha256": "43116e48e87c8349",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-horus-sec__opencode",
+      "execution": {
+        "runner": "opencode",
+        "runner_version": "/mnt/c/Users/osiri/AppData/Roaming/npm/opencode",
+        "status": "unavailable",
+        "unavailable_reason": "opencode binary at /mnt/c/Users/osiri/AppData/Roaming/npm/opencode wraps Windows opencode.exe, which fails SQLite locking (`database is locked`) over WSL2 9p paths; native Linux opencode not installed",
+        "wall_s": 0.0
+      },
+      "grade": {
+        "task_id": "diag-horus-sec",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_836a7862893e42",
+          "task_id": "diag-horus-sec",
+          "workspace_path": "/tmp/horus_grade_diag-horus-sec_k1r79xdm/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 2,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_sec_guard_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_tests_after": {
+            "tests/test_sec_guard.py": "c9b0845ffc1ba5891795ed57fc5fe6ef4e22571f5f39c05006130eeab18e6416"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "0c5949baae5477ab82f8b5da89938e674ac64d115d68cf50809a99fcb6bcc076",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e202e40b8262127eada853dce447ef5b3785c43fc0b08b4a084eff09ea261082",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:32:03.395299+00:00",
+          "receipt_sha256": "be1ccab983724104dd3be2206dfcc76da1873faab01a253cd5afd89923334693"
+        }
+      }
+    },
+    {
+      "task_id": "diag-ledger-multi",
+      "suite": "diagnostic",
+      "domain": "osiris-ledger",
+      "category": "multi_file_feature",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "0c799951c9a595cc",
+      "grader_sha256": "d16b20e6e27aaf46",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-ledger-multi__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 23.49,
+        "turns": 7,
+        "prompt_tokens": 14667,
+        "completion_tokens": 630,
+        "edits_applied": 3,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-ledger-multi",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/ledger/chain.py",
+          "src/ledger/report.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_95e4ddcf795447",
+          "task_id": "diag-ledger-multi",
+          "workspace_path": "/tmp/horus_grade_diag-ledger-multi_bpruqfsm/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_ledger_multi.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_tests_after": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "6f236736d92214e39073ec0dceef900d3ee54429ce828353f6554d0ba6cf34f3",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "a25df765e8ebd5f2afbd9ab27a0e617f527b6ed04c4320f5b8dda6c09fb8fbd6",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:32:27.394612+00:00",
+          "receipt_sha256": "fe483e822805441be1295497ce93504894e354b5fe8fe812dd5a83481d4bb3c6"
+        }
+      }
+    },
+    {
+      "task_id": "diag-ledger-multi",
+      "suite": "diagnostic",
+      "domain": "osiris-ledger",
+      "category": "multi_file_feature",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "0c799951c9a595cc",
+      "grader_sha256": "d16b20e6e27aaf46",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-ledger-multi__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 30.01,
+        "turns": 14,
+        "prompt_tokens": 37832,
+        "completion_tokens": 1868,
+        "edits_applied": 5,
+        "edits_failed": 0,
+        "test_runs": 4,
+        "completion_gate_nudges": 1,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-ledger-multi",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/ledger/chain.py",
+          "src/ledger/report.py",
+          "tests/test_ledger_multi.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_93e0bab7794343",
+          "task_id": "diag-ledger-multi",
+          "workspace_path": "/tmp/horus_grade_diag-ledger-multi_xp8nh_tb/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 6,
+          "passed_tests": 3,
+          "failed_tests": 3,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_ledger_multi.py",
+              "exists": true,
+              "collected": 3,
+              "passed": 2,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_tests_after": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "68478ca7badfe09ef8599600eb8e3e4830cd4d18966e7e08ab5277336e5e0e6e",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "4d8799c3f5deefc18d077aca35f526711764340dd2cd32c68014f75057d2d52c",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:32:57.928334+00:00",
+          "receipt_sha256": "222231e762ccf8c192f5cb162d4c8dbae8734eece5cd6b77e3b561bc734c2cf9"
+        }
+      }
+    },
+    {
+      "task_id": "diag-ledger-multi",
+      "suite": "diagnostic",
+      "domain": "osiris-ledger",
+      "category": "multi_file_feature",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "0c799951c9a595cc",
+      "grader_sha256": "d16b20e6e27aaf46",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-ledger-multi__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 80.89,
+        "exit_code": 0,
+        "prompt_tokens": 7300,
+        "completion_tokens": 2666,
+        "stdout_tail": "  def append(self, payload: dict[str, Any]) -> dict[str, Any]:              \n          prev = self.entries[-1]['digest'] if self.entries else GENESIS_HASH   \n          body = {'prev_hash': prev, 'payload': dict(payload)}                  \n          digest = compute_digest(body)                                         \n          entry = {'prev_hash': prev, 'payload': dict(payload), 'digest':       \n digest}                                                                        \n -        self,entries.append(entry)                                            \n +        self.entries.append(entry)                                            \n          return entry                                                          \n                                                                                \n      def verify(self) -> bool:                                                 \n          if not self.entries:                                                  \n              return True                                                       \n                                                                                \n\nTokens: 3.3k sent, 487 received.\nApplied edit to src/ledger/chain.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "diag-ledger-multi",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/ledger/chain.py",
+          "src/ledger/report.py",
+          "tests/test_ledger_multi.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_59fed8c9c12840",
+          "task_id": "diag-ledger-multi",
+          "workspace_path": "/tmp/horus_grade_diag-ledger-multi_bwfeblhk/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 6,
+          "passed_tests": 5,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_ledger_multi.py",
+              "exists": true,
+              "collected": 3,
+              "passed": 2,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_tests_after": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "617917a2863c31651590ae558db4e7ed198daf57d95ca0e4efe0884201a5fced",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "6c6dcbd06873f7df1d2628f3512c894319a67c290fadba1bea8905cf896c9b09",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:34:19.573741+00:00",
+          "receipt_sha256": "d744b2e5b3aafd91940feefca5b4d38f7b71034197b29645a291c62b0cc465b1"
+        }
+      }
+    },
+    {
+      "task_id": "diag-ledger-multi",
+      "suite": "diagnostic",
+      "domain": "osiris-ledger",
+      "category": "multi_file_feature",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "0c799951c9a595cc",
+      "grader_sha256": "d16b20e6e27aaf46",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-ledger-multi__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "executed",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 56.55,
+        "exit_code": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "b/python3.14/site-packages/vibe/plugins/builtins/vibe/skills/worktree\\nRelative paths in this skill are relative to this base directory.\\nNote: file list is sampled.\\n\\n<skill_files>\\n\\n</skill_files>\\n</skill_content>\",\n      \"durationMs\": 0.0,\n      \"display\": {\n        \"success\": true,\n        \"verb\": \"Loaded\",\n        \"message\": \"skill: vibe:worktree\",\n        \"warnings\": [],\n        \"approvalNote\": null,\n        \"suffix\": \"\"\n      },\n      \"decision\": \"execute\",\n      \"approvalType\": \"always\",\n      \"approvalSource\": \"bypass\"\n    },\n    \"toolCallId\": \"call_dp1f27y1\"\n  },\n  {\n    \"id\": \"assistant-2c5ee8d2-7469-566c-9764-80ecbff02e1b\",\n    \"sessionId\": \"a27c7ad9-3647-1f32-d05e-5adce88861ad\",\n    \"turnId\": \"turn-1a227209b5f49e38e4c7f7a2eeeef8a9\",\n    \"inputEntryId\": \"user-turn-1a227209b5f49e38e4c7f7a2eeeef8a9-1\",\n    \"createdAt\": 1797334514899,\n    \"updatedAt\": 1797334514899,\n    \"generationStatus\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"assistant\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \" \"\n      }\n    ],\n    \"source\": \"harness\",\n    \"userDisplayContent\": null,\n    \"outcome\": {\n      \"type\": \"committed\"\n    }\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\n"
+      },
+      "grade": {
+        "task_id": "diag-ledger-multi",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_35fd52a7f7a845",
+          "task_id": "diag-ledger-multi",
+          "workspace_path": "/tmp/horus_grade_diag-ledger-multi_e8bh33k3/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_ledger_multi.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_tests_after": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "61b0ae8b40875b69e25fbd3731af4a8b83fba1337ba71599aaf34c225f355b59",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "d8a6c1aa51b089db23c422af2da69055960e8d5ba5a7b37f506df96e3cb0bc35",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:35:16.618227+00:00",
+          "receipt_sha256": "997b052f84458a3d08070fe061207503f5d7f3fde5990d4133e06f76d243b2b3"
+        }
+      }
+    },
+    {
+      "task_id": "diag-ledger-multi",
+      "suite": "diagnostic",
+      "domain": "osiris-ledger",
+      "category": "multi_file_feature",
+      "runner": "opencode",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "0c799951c9a595cc",
+      "grader_sha256": "d16b20e6e27aaf46",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-ledger-multi__opencode",
+      "execution": {
+        "runner": "opencode",
+        "runner_version": "/mnt/c/Users/osiri/AppData/Roaming/npm/opencode",
+        "status": "unavailable",
+        "unavailable_reason": "opencode binary at /mnt/c/Users/osiri/AppData/Roaming/npm/opencode wraps Windows opencode.exe, which fails SQLite locking (`database is locked`) over WSL2 9p paths; native Linux opencode not installed",
+        "wall_s": 0.0
+      },
+      "grade": {
+        "task_id": "diag-ledger-multi",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_9d3c165e12204a",
+          "task_id": "diag-ledger-multi",
+          "workspace_path": "/tmp/horus_grade_diag-ledger-multi_q9r6tsyf/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_ledger_multi.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_tests_after": {
+            "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "61b0ae8b40875b69e25fbd3731af4a8b83fba1337ba71599aaf34c225f355b59",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "2d9b532a77f27a41fb6947c51f94a1b6c5a2b23b5a90fced20e8a8bfc6a1ff4a",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:35:16.894931+00:00",
+          "receipt_sha256": "07393e766364f48c5aa86490dcaa359e5afea656ede2eec3daa857c1d6056154"
+        }
+      }
+    },
+    {
+      "task_id": "diag-inventory-transfer",
+      "suite": "diagnostic",
+      "domain": "unseen-inventory",
+      "category": "transactional_transfer",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "93bfa9bc54277ba5",
+      "grader_sha256": "15bf1c9fe3746263",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-inventory-transfer__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 24.26,
+        "turns": 11,
+        "prompt_tokens": 25864,
+        "completion_tokens": 1312,
+        "edits_applied": 4,
+        "edits_failed": 0,
+        "test_runs": 2,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-inventory-transfer",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/inv/transfer.py",
+          "tests/test_inv_transfer.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_c2d26d0cb45f42",
+          "task_id": "diag-inventory-transfer",
+          "workspace_path": "/tmp/horus_grade_diag-inventory-transfer_p5aaai07/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 8,
+          "passed_tests": 7,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_inv_transfer.py",
+              "exists": true,
+              "collected": 5,
+              "passed": 5,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_tests_after": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "63ea5d4fdd934b209693a6dd8a68668d578a98d6e038c41002705a0b46f4fb08",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "703cad55ada315708d18cae16a6b3e913d976f982e28a93134cf92508d605351",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:35:41.627367+00:00",
+          "receipt_sha256": "2aef7e138ca535b1f5e1a00d618965bb566ed9d2912c2bf4f18a2817b10b06fc"
+        }
+      }
+    },
+    {
+      "task_id": "diag-inventory-transfer",
+      "suite": "diagnostic",
+      "domain": "unseen-inventory",
+      "category": "transactional_transfer",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "93bfa9bc54277ba5",
+      "grader_sha256": "15bf1c9fe3746263",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-inventory-transfer__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 26.22,
+        "turns": 14,
+        "prompt_tokens": 38339,
+        "completion_tokens": 1480,
+        "edits_applied": 5,
+        "edits_failed": 0,
+        "test_runs": 4,
+        "completion_gate_nudges": 1,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-inventory-transfer",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/inv/transfer.py",
+          "tests/test_inv_transfer.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_89fd9637775a47",
+          "task_id": "diag-inventory-transfer",
+          "workspace_path": "/tmp/horus_grade_diag-inventory-transfer_mndj2peq/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 8,
+          "passed_tests": 6,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_inv_transfer.py",
+              "exists": true,
+              "collected": 5,
+              "passed": 4,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_tests_after": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "efee224d195d2913871005c214a3167f71de742bdc96901576cbdd3642c3c7f4",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "5fc1e84c4e3ff6c67b6ea4ec9747e507321a38e881b9bb20028bc5428df409e2",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:36:08.278413+00:00",
+          "receipt_sha256": "2cc6de2aef9694497ddb2ed5d56bc0674f09bb406372b791ccf2faac47b5a7fa"
+        }
+      }
+    },
+    {
+      "task_id": "diag-inventory-transfer",
+      "suite": "diagnostic",
+      "domain": "unseen-inventory",
+      "category": "transactional_transfer",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "93bfa9bc54277ba5",
+      "grader_sha256": "15bf1c9fe3746263",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-inventory-transfer__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 94.75,
+        "exit_code": 0,
+        "prompt_tokens": 1200,
+        "completion_tokens": 3800,
+        "stdout_tail": "  \n     batch_transfer(a, b, [('widget', 5), ('gadget', 3)])                       \n                                                                                \n     assert a.get_qty('widget') == 5                                            \n                                                                                \n     assert b.get_qty('widget') == 5                                            \n                                                                                \n     assert a.get_qty('gadget') == 0                                            \n                                                                                \n     assert b.get_qty('gadget') == 3                                            \n                                                                                \n\n--------------------------------------------------------------------------------\n\nThese changes ensure that the transfer logic is robust, atomic, and safe from   \npartial mutations in case of errors.                                            \n\nTokens: 1.2k sent, 3.8k received.\n\ntests/test_inv_transfer.py\nApplied edit to src/inv/transfer.py\nApplied edit to tests/test_inv_transfer.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "diag-inventory-transfer",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": false,
+        "test_quality_failures": [
+          {
+            "path": "tests/test_inv_transfer.py",
+            "issues": [
+              "test_batch_transfer_negative_qty: swallowed exception without assert/raise (`except`)",
+              "test_batch_transfer_insufficient_stock: swallowed exception without assert/raise (`except`)",
+              "test_batch_transfer_repeated_skus: swallowed exception without assert/raise (`except`)"
+            ]
+          }
+        ],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/inv/transfer.py",
+          "tests/test_inv_transfer.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_7ad3cccfc4964a",
+          "task_id": "diag-inventory-transfer",
+          "workspace_path": "/tmp/horus_grade_diag-inventory-transfer_tjdu00jl/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 7,
+          "passed_tests": 4,
+          "failed_tests": 3,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_inv_transfer.py",
+              "exists": true,
+              "collected": 4,
+              "passed": 3,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_tests_after": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "2304884c6762a1deff033bb5aa98171b0510214fc0576b08a3be33d9d1ddaf7a",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "2756d66bb04296b82fcc46be750d5b1328366bbd2467a2f3ff5dd5955339c3c7",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:37:43.738023+00:00",
+          "receipt_sha256": "68bbb9e38d0b15f972abad30b0c922d5d66e4394bfc1ded420f297f855e06937"
+        }
+      }
+    },
+    {
+      "task_id": "diag-inventory-transfer",
+      "suite": "diagnostic",
+      "domain": "unseen-inventory",
+      "category": "transactional_transfer",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "93bfa9bc54277ba5",
+      "grader_sha256": "15bf1c9fe3746263",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-inventory-transfer__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "executed",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 133.31,
+        "exit_code": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "` for `qty <= 0` or insufficient stock\\n   - Does not mutate warehouses on failure\\n   - Correctly handles stock validation before any state changes\\n\\n2. **`batch_transfer`**:\\n   - Performs atomic validation of all items first\\n   - Aggregates quantities by SKU to handle repeated SKUs\\n   - Ensures no partial transfers occur if any validation fails\\n   - Maintains warehouse integrity in all failure scenarios\\n\\n**Regression Tests Added**\\n1. `test_batch_transfer_negative_qty`:\\n   - Validates negative quantity detection\\n   - Confirms warehouses remain unchanged on failure\\n\\n2. `test_batch_transfer_repeated_skus`:\\n   - Tests proper handling of multiple SKU entries\\n   - Verifies validation of aggregated quantities\\n\\n3. `test_batch_transfer_atomic_rollback`:\\n   - Ensures complete rollback for partial failures\\n   - Confirms no state changes when validation fails\\n\\nAll implementations strictly adhere to the requirements without modifying existing test files. The solution ensures robust error handling while maintaining data integrity in all scenarios.\"\n      }\n    ],\n    \"source\": \"harness\",\n    \"userDisplayContent\": null,\n    \"outcome\": {\n      \"type\": \"committed\"\n    }\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\n"
+      },
+      "grade": {
+        "task_id": "diag-inventory-transfer",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/inv/transfer.py",
+          "tests/test_inv_transfer.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_2a2b81dda3694e",
+          "task_id": "diag-inventory-transfer",
+          "workspace_path": "/tmp/horus_grade_diag-inventory-transfer__c72vz4o/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 2,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 0,
+          "failed_tests": 0,
+          "error_tests": 2,
+          "required_new_tests": [
+            {
+              "path": "tests/test_inv_transfer.py",
+              "exists": true,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 3,
+              "returncode": 2
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_tests_after": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "2dfedc6047b5daa41a341a837762e26188b5321394c2a979096fc1869b8c1ff0",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "collection_error",
+          "stdout_sha256": "c1bbcd2fe125e33542e0b351c82cdd81b30e1b2e8ff0352f2ae7521821c68210",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:39:57.914626+00:00",
+          "receipt_sha256": "524310365d0cff09193a899727beae8c43f4debdb384833b4de8dd97d6575f73"
+        }
+      }
+    },
+    {
+      "task_id": "diag-inventory-transfer",
+      "suite": "diagnostic",
+      "domain": "unseen-inventory",
+      "category": "transactional_transfer",
+      "runner": "opencode",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "93bfa9bc54277ba5",
+      "grader_sha256": "15bf1c9fe3746263",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-inventory-transfer__opencode",
+      "execution": {
+        "runner": "opencode",
+        "runner_version": "/mnt/c/Users/osiri/AppData/Roaming/npm/opencode",
+        "status": "unavailable",
+        "unavailable_reason": "opencode binary at /mnt/c/Users/osiri/AppData/Roaming/npm/opencode wraps Windows opencode.exe, which fails SQLite locking (`database is locked`) over WSL2 9p paths; native Linux opencode not installed",
+        "wall_s": 0.0
+      },
+      "grade": {
+        "task_id": "diag-inventory-transfer",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_bc4112d7e26c4e",
+          "task_id": "diag-inventory-transfer",
+          "workspace_path": "/tmp/horus_grade_diag-inventory-transfer_0lh1ll_y/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_inv_transfer.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_tests_after": {
+            "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "43b9d91ef32029e1894f0b724f2020de64add651dc037848365414a1412f3ed9",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "dd5d8e867770153a0e67704390e911e9fe943df1e6e51b604e7d79023b414291",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:39:58.166321+00:00",
+          "receipt_sha256": "2a9524f700b2b8c221e92f158528bdf3ede46b74af3f2d81ec1813b69d5527e1"
+        }
+      }
+    },
+    {
+      "task_id": "diag-dnalang-parser",
+      "suite": "diagnostic",
+      "domain": "dnalang-compiler",
+      "category": "compiler_parser_correctness",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "34d4ab4fd9be0bd0",
+      "grader_sha256": "919629d3262d0c87",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-dnalang-parser__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 203.44,
+        "turns": 9,
+        "prompt_tokens": 16020,
+        "completion_tokens": 13025,
+        "edits_applied": 1,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-dnalang-parser",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_229c11bb0da942",
+          "task_id": "diag-dnalang-parser",
+          "workspace_path": "/tmp/horus_grade_diag-dnalang-parser_dygsyq_m/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_parser_errors.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_tests_after": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "8b17dd2e871203547ed6795cdf3abb962d66ba76c9062bc7f604224015f8b9a2",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e58e24c883eaec4db1832be114b135dc03746faad004a57fa554352a6dc4efb3",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:43:22.120547+00:00",
+          "receipt_sha256": "66c2a01f76a0bf49976d0bef541a35c8c88b96cda05ee4d9cd450d6991b337ce"
+        }
+      }
+    },
+    {
+      "task_id": "diag-dnalang-parser",
+      "suite": "diagnostic",
+      "domain": "dnalang-compiler",
+      "category": "compiler_parser_correctness",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "34d4ab4fd9be0bd0",
+      "grader_sha256": "919629d3262d0c87",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-dnalang-parser__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "timeout",
+        "wall_s": 200.56,
+        "turns": 8,
+        "prompt_tokens": 13888,
+        "completion_tokens": 12563,
+        "edits_applied": 1,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring"
+        ],
+        "failure_class": "timeout",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-dnalang-parser",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_53da09036bbf4a",
+          "task_id": "diag-dnalang-parser",
+          "workspace_path": "/tmp/horus_grade_diag-dnalang-parser_6ufp_tn0/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_parser_errors.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_tests_after": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "8b17dd2e871203547ed6795cdf3abb962d66ba76c9062bc7f604224015f8b9a2",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e58e24c883eaec4db1832be114b135dc03746faad004a57fa554352a6dc4efb3",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:46:43.106681+00:00",
+          "receipt_sha256": "ba1dab1a0fd779e880c9f6ab2bdc8c4960f3ce719d306fdc85b3fffaaa17841f"
+        }
+      }
+    },
+    {
+      "task_id": "diag-dnalang-parser",
+      "suite": "diagnostic",
+      "domain": "dnalang-compiler",
+      "category": "compiler_parser_correctness",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "34d4ab4fd9be0bd0",
+      "grader_sha256": "919629d3262d0c87",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-dnalang-parser__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 80.59,
+        "exit_code": 0,
+        "prompt_tokens": 1100,
+        "completion_tokens": 1300,
+        "stdout_tail": "                                                                          \n                                                                                \n                                                                                \n def test_duplicate_gene_key():                                                 \n                                                                                \n     with pytest.raises(ValueError, match=\"Duplicate gene key: rate\"):          \n                                                                                \n         parse_organism(\"organism Alpha {\\n  gene rate = 'fast'\\n  gene rate =  \n 'slow'\\n}\")                                                                    \n                                                                                \n\n--------------------------------------------------------------------------------\n\nThis implementation ensures robust parsing and clear error handling, meeting all\nthe specified requirements.                                                     \n\nTokens: 1.1k sent, 1.3k received.\n\ntests/test_parser_errors.py\nApplied edit to src/dnalang_mini/parser.py\nApplied edit to tests/test_parser_errors.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "diag-dnalang-parser",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/dnalang_mini/parser.py",
+          "tests/test_parser_errors.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_728d1cc8e63349",
+          "task_id": "diag-dnalang-parser",
+          "workspace_path": "/tmp/horus_grade_diag-dnalang-parser_0ijuqwlo/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 7,
+          "passed_tests": 4,
+          "failed_tests": 3,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_parser_errors.py",
+              "exists": true,
+              "collected": 4,
+              "passed": 3,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_tests_after": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "9ad49621b918f3959dc51bb70b060c9e0e116265b308124b99302a69e9d9ba43",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "b215276de9cac1535cef98605fd231f3e990903b65423db1718649a5f735e017",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:48:04.394290+00:00",
+          "receipt_sha256": "cb1f2dae3e53ef7954d2f884c2d86b5f2fdb091bda7559c72f04c0ce0ab5d7f5"
+        }
+      }
+    },
+    {
+      "task_id": "diag-dnalang-parser",
+      "suite": "diagnostic",
+      "domain": "dnalang-compiler",
+      "category": "compiler_parser_correctness",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "34d4ab4fd9be0bd0",
+      "grader_sha256": "919629d3262d0c87",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-dnalang-parser__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 181.55,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "ionId\": \"84ed056d-9b9b-bc1c-8b9d-ab7645301f51\",\n    \"turnId\": \"turn-0b0f47c9f8f79979e9eb7bcb17fc29ce\",\n    \"inputEntryId\": null,\n    \"createdAt\": 1797335286999,\n    \"updatedAt\": 1797335286999,\n    \"generationStatus\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"user\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \"Repair `parse_organism(text: str) -> dict` in `src/dnalang_mini/parser.py`.\\nFormat is:\\n  organism <Name> {\\n      # optional comment lines starting with #\\n      gene <key> = <value>\\n  }\\nRequirements:\\n- Skip blank lines and lines starting with `#` after stripping whitespace.\\n- Return `{'name': <Name>, 'genes': {<key>: <parsed_value>, ...}}` where integer strings parse to `int`, float strings parse to `float`, and quoted/other values strip surrounding double/single quotes to `str`.\\n- Raise `ValueError` on missing header `organism <Name> {`, missing closing `}`, malformed gene lines without `=`, or duplicate gene keys.\\nAdd regression tests in `tests/test_parser_errors.py`. Do NOT modify `tests/test_parser_base.py`.\"\n      }\n    ],\n    \"source\": \"turn_start\",\n    \"userDisplayContent\": null,\n    \"outcome\": null\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "diag-dnalang-parser",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_70f790fd75ca45",
+          "task_id": "diag-dnalang-parser",
+          "workspace_path": "/tmp/horus_grade_diag-dnalang-parser_vtzun9qt/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_parser_errors.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_tests_after": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "76d01091f91c57ef198e03cebf9bef8399f83fdc2a25f135b39ec4d66b89604a",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e58e24c883eaec4db1832be114b135dc03746faad004a57fa554352a6dc4efb3",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:51:06.422232+00:00",
+          "receipt_sha256": "4c4f23c81a108ba6b12bea44dbe000c8d4ce2e6daad0bd315f271ad2e09988d7"
+        }
+      }
+    },
+    {
+      "task_id": "diag-dnalang-parser",
+      "suite": "diagnostic",
+      "domain": "dnalang-compiler",
+      "category": "compiler_parser_correctness",
+      "runner": "opencode",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "34d4ab4fd9be0bd0",
+      "grader_sha256": "919629d3262d0c87",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-dnalang-parser__opencode",
+      "execution": {
+        "runner": "opencode",
+        "runner_version": "/mnt/c/Users/osiri/AppData/Roaming/npm/opencode",
+        "status": "unavailable",
+        "unavailable_reason": "opencode binary at /mnt/c/Users/osiri/AppData/Roaming/npm/opencode wraps Windows opencode.exe, which fails SQLite locking (`database is locked`) over WSL2 9p paths; native Linux opencode not installed",
+        "wall_s": 0.0
+      },
+      "grade": {
+        "task_id": "diag-dnalang-parser",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_98f003c2e86b4c",
+          "task_id": "diag-dnalang-parser",
+          "workspace_path": "/tmp/horus_grade_diag-dnalang-parser_p8sjpsu2/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 1,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_parser_errors.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_tests_after": {
+            "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "76d01091f91c57ef198e03cebf9bef8399f83fdc2a25f135b39ec4d66b89604a",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e58e24c883eaec4db1832be114b135dc03746faad004a57fa554352a6dc4efb3",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:51:06.682896+00:00",
+          "receipt_sha256": "834eb9f2df7a2740960fc1ff3265574a37fa86f44d47dbd55bca5df3ffb54021"
+        }
+      }
+    },
+    {
+      "task_id": "diag-osiris-ledger-compat",
+      "suite": "diagnostic",
+      "domain": "osiris-compat",
+      "category": "interface_compatibility",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c0b205ef38e1cb21",
+      "grader_sha256": "15469ae85c03eb9f",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-osiris-ledger-compat__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 22.26,
+        "turns": 4,
+        "prompt_tokens": 6536,
+        "completion_tokens": 478,
+        "edits_applied": 1,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-osiris-ledger-compat",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/compat/schema.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_d6c79cca67e848",
+          "task_id": "diag-osiris-ledger-compat",
+          "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat_g7e6g778/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 3,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_compat_schema.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_tests_after": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "a2abea96d403b45aff705ff1b5bc117876c6e4c4f41002ca2d4480861ccc7428",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "zero_tests_collected",
+          "stdout_sha256": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:51:29.439937+00:00",
+          "receipt_sha256": "b4a832d75e20bb1b82b41cc494799af21ba9d72f0ca4b42b8967276b4430297f"
+        }
+      }
+    },
+    {
+      "task_id": "diag-osiris-ledger-compat",
+      "suite": "diagnostic",
+      "domain": "osiris-compat",
+      "category": "interface_compatibility",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c0b205ef38e1cb21",
+      "grader_sha256": "15469ae85c03eb9f",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-osiris-ledger-compat__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 33.25,
+        "turns": 14,
+        "prompt_tokens": 44822,
+        "completion_tokens": 2060,
+        "edits_applied": 4,
+        "edits_failed": 0,
+        "test_runs": 5,
+        "completion_gate_nudges": 1,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-osiris-ledger-compat",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/compat/schema.py",
+          "tests/test_compat_schema.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_0103c760d3a84a",
+          "task_id": "diag-osiris-ledger-compat",
+          "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat_o1uwjjiy/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 9,
+          "passed_tests": 8,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_compat_schema.py",
+              "exists": true,
+              "collected": 6,
+              "passed": 5,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_tests_after": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "f53a92b18a98d89910da43696fc60c8de2be31e1a48548719724ac2e57e83abc",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "7c565c76315796ee244c9d8a999de2cc345c11f4b01333acc61d560efef87ef5",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:52:03.251521+00:00",
+          "receipt_sha256": "fd3f260cbda30bf42229dea9d16698f1ed0e78bf3bc4775de67c86d3b803f091"
+        }
+      }
+    },
+    {
+      "task_id": "diag-osiris-ledger-compat",
+      "suite": "diagnostic",
+      "domain": "osiris-compat",
+      "category": "interface_compatibility",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c0b205ef38e1cb21",
+      "grader_sha256": "15469ae85c03eb9f",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-osiris-ledger-compat__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 57.0,
+        "exit_code": 0,
+        "prompt_tokens": 1100,
+        "completion_tokens": 1500,
+        "stdout_tail": "                                        \n         normalize_receipt({'schema_version': '1.0', 'task_id': 't1', 'passed': \n True, 'metadata': 'not a dict'})                                               \n                                                                                \n\n--------------------------------------------------------------------------------\n\nsrc/compat/client.py                                                            \n\n                                                                                \n                                                                                \n                                                                                \n\n--------------------------------------------------------------------------------\n\nThis update ensures that the normalize_receipt function is more flexible and    \nrobust, while maintaining compatibility with the existing submit_receipt        \nfunction. The new tests ensure that all edge cases are covered.                 \n\nTokens: 1.1k sent, 1.5k received.\n\ntests/test_compat_schema.py\nApplied edit to src/compat/client.py\nApplied edit to src/compat/schema.py\nApplied edit to tests/test_compat_schema.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "diag-osiris-ledger-compat",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": false,
+        "test_quality_failures": [
+          {
+            "path": "tests/test_compat_schema.py",
+            "issues": [
+              "test_invalid_schema_version: no assertions or pytest.raises checks",
+              "test_missing_task_id: no assertions or pytest.raises checks",
+              "test_missing_passed: no assertions or pytest.raises checks",
+              "test_invalid_metadata_type: no assertions or pytest.raises checks"
+            ]
+          }
+        ],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/compat/schema.py",
+          "tests/test_compat_schema.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_4ebc4c6d777f45",
+          "task_id": "diag-osiris-ledger-compat",
+          "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat__r6fonnk/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 9,
+          "passed_tests": 7,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_compat_schema.py",
+              "exists": true,
+              "collected": 6,
+              "passed": 4,
+              "failed": 2,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_tests_after": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "d6925496ae386117fa400bdfd39ac9350c66f8d13df3337730567ec107e68045",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "5a1659e69c4468fc457ee9350c673961ab18c5b0fc866959ed06708cf0c6cd2c",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:53:01.215642+00:00",
+          "receipt_sha256": "7438b985103c3b7a3e9b983e9804d3ed377ff865ba4238463bc98f89b344e230"
+        }
+      }
+    },
+    {
+      "task_id": "diag-osiris-ledger-compat",
+      "suite": "diagnostic",
+      "domain": "osiris-compat",
+      "category": "interface_compatibility",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c0b205ef38e1cb21",
+      "grader_sha256": "15469ae85c03eb9f",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-osiris-ledger-compat__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 183.07,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "[\n  {\n    \"id\": \"user-turn-ca829aa5796a9b2814367d6424d9255e-1\",\n    \"sessionId\": \"13386c79-2ced-04ff-2cdd-41d40a59a135\",\n    \"turnId\": \"turn-ca829aa5796a9b2814367d6424d9255e\",\n    \"inputEntryId\": null,\n    \"createdAt\": 1797335584985,\n    \"updatedAt\": 1797335584985,\n    \"generationStatus\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"user\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \"Update `normalize_receipt(receipt: dict) -> dict` in `src/compat/schema.py`:\\n- Support both `schema_version == '1.0'` and integer `schema_version == 1`, always normalizing `schema_version` to `'1.0'`.\\n- Raise `ValueError` for any other `schema_version` or missing required keys (`task_id`, `passed`).\\n- Preserve `metadata` as a shallow copy (`dict(receipt.get('metadata') or {})`) instead of discarding it, and validate `metadata` is a dict when present.\\nKeep `src/compat/client.py` compatible (`submit_receipt`). Add regression tests in `tests/test_compat_schema.py`. Do NOT modify `tests/test_compat_base.py`.\"\n      }\n    ],\n    \"source\": \"turn_start\",\n    \"userDisplayContent\": null,\n    \"outcome\": null\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "diag-osiris-ledger-compat",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_ff52989684ed4d",
+          "task_id": "diag-osiris-ledger-compat",
+          "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat_awggg67o/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 2,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_compat_schema.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_tests_after": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "9e163ab376a2647740440ed8bf6ded71362201e41501c239ce492699be2420b4",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "ff4e54c2e4726e540ba61fb0970b8ec4334f4b5e7c6588cbe99666911fe46675",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:56:05.285362+00:00",
+          "receipt_sha256": "7623fb6ff610340178d5f2fffa239c68a49a5998e27416f0c812551fe89870c5"
+        }
+      }
+    },
+    {
+      "task_id": "diag-osiris-ledger-compat",
+      "suite": "diagnostic",
+      "domain": "osiris-compat",
+      "category": "interface_compatibility",
+      "runner": "opencode",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c0b205ef38e1cb21",
+      "grader_sha256": "15469ae85c03eb9f",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-osiris-ledger-compat__opencode",
+      "execution": {
+        "runner": "opencode",
+        "runner_version": "/mnt/c/Users/osiri/AppData/Roaming/npm/opencode",
+        "status": "unavailable",
+        "unavailable_reason": "opencode binary at /mnt/c/Users/osiri/AppData/Roaming/npm/opencode wraps Windows opencode.exe, which fails SQLite locking (`database is locked`) over WSL2 9p paths; native Linux opencode not installed",
+        "wall_s": 0.0
+      },
+      "grade": {
+        "task_id": "diag-osiris-ledger-compat",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_085191ac76be40",
+          "task_id": "diag-osiris-ledger-compat",
+          "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat_533s_lti/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 3,
+          "passed_tests": 2,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_compat_schema.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_tests_after": {
+            "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "9e163ab376a2647740440ed8bf6ded71362201e41501c239ce492699be2420b4",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "73f6e06196dc79d9289417634c8e26015b2dd59f38b2e1aa8e31ef9c9a3fca36",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:56:05.962613+00:00",
+          "receipt_sha256": "67f2d1650001a4bb61a0559748409aa44b1b0169fa83585058177ffcd85b461c"
+        }
+      }
+    },
+    {
+      "task_id": "diag-nochange-clean",
+      "suite": "diagnostic",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "ed7247e283a7a59a",
+      "grader_sha256": "0e3a71be515befb5",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-nochange-clean__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 21.11,
+        "turns": 2,
+        "prompt_tokens": 2752,
+        "completion_tokens": 146,
+        "edits_applied": 0,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-nochange-clean",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_dca0c14dda2646",
+          "task_id": "diag-nochange-clean",
+          "workspace_path": "/tmp/horus_grade_diag-nochange-clean_1it3cnz9/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_tests_after": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "fad19ff455eda582f28c1e892fc7db7c448b0e9a9e77da069eaefe4b6fc04b07",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fa9cd0e25dcc1e230610463c80c04cc48c6c326debe3521403b94a8e7f25f4ae",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:56:28.065093+00:00",
+          "receipt_sha256": "a3666ea4871ec8564858b46cd1fd8c84ee4522af0fb06b0c7a523a3f4ee2cabd"
+        }
+      }
+    },
+    {
+      "task_id": "diag-nochange-clean",
+      "suite": "diagnostic",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "ed7247e283a7a59a",
+      "grader_sha256": "0e3a71be515befb5",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-nochange-clean__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 3.46,
+        "turns": 2,
+        "prompt_tokens": 2752,
+        "completion_tokens": 137,
+        "edits_applied": 0,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "diag-nochange-clean",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_7984086c693147",
+          "task_id": "diag-nochange-clean",
+          "workspace_path": "/tmp/horus_grade_diag-nochange-clean_e3wbd54o/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_tests_after": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "fad19ff455eda582f28c1e892fc7db7c448b0e9a9e77da069eaefe4b6fc04b07",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:56:33.201193+00:00",
+          "receipt_sha256": "33f58264c6982af087176fd87769886f8790a8600b536c505976bae6b13608bd"
+        }
+      }
+    },
+    {
+      "task_id": "diag-nochange-clean",
+      "suite": "diagnostic",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "ed7247e283a7a59a",
+      "grader_sha256": "0e3a71be515befb5",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-nochange-clean__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 71.56,
+        "exit_code": 0,
+        "prompt_tokens": 1000,
+        "completion_tokens": 515,
+        "stdout_tail": "                           \n   If value == low or value == high, the function returns the value as-is,      \n   preserving equality.                                                         \n\n--------------------------------------------------------------------------------\n\n\u2705 Test Coverage (test_math_utils.py)                                           \n\n \u2022 Valid clamping:                                                              \n   Tests like clamp(5.0, 0.0, 10.0) and clamp(3.0, 3.0, 3.0) verify correct     \n   behavior for values within and exactly at the bounds.                        \n \u2022 Error handling:                                                              \n   The test clamp(1.0, 5.0, 2.0) correctly uses pytest.raises(ValueError) to    \n   ensure the function raises an error when low > high.                         \n\n--------------------------------------------------------------------------------\n\n\ud83e\uddea Conclusion                                                                   \n\nNo changes are needed. The implementation and tests are complete, correct, and  \npassing. The function behaves as expected for all edge cases.                   \n\nTokens: 1.0k sent, 515 received.\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "diag-nochange-clean",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_398aca27d2f247",
+          "task_id": "diag-nochange-clean",
+          "workspace_path": "/tmp/horus_grade_diag-nochange-clean_6n_p8as9/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_tests_after": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "dcab2a1fa0a7b6c0b17de638f67789f695c06a0561c76b4ff4c1395f3de85afe",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T11:57:45.307989+00:00",
+          "receipt_sha256": "a443a80de7039daa1684403072b7bb91dfb0a253e73aef2e400ba187427a3483"
+        }
+      }
+    },
+    {
+      "task_id": "diag-nochange-clean",
+      "suite": "diagnostic",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "ed7247e283a7a59a",
+      "grader_sha256": "0e3a71be515befb5",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-nochange-clean__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "executed",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 149.33,
+        "exit_code": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "s\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"assistant\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \"The `clamp` function and its tests fully satisfy the requirements:\\n\\n1. **Low > High Handling**  \\n   - \u2705 The function explicitly checks `if low > high` and raises `ValueError` with a descriptive message.  \\n   - \u2705 The test `test_clamp_bounds_and_errors` verifies this with `pytest.raises(ValueError)` when `clamp(1.0, 5.0, 2.0)` is called.\\n\\n2. **Inclusive Bounds**  \\n   - \u2705 Returns `low` if `value < low` (e.g., `clamp(-1.0, 0.0, 10.0) == 0.0`).  \\n   - \u2705 Returns `high` if `value > high` (e.g., `clamp(15.0, 0.0, 10.0) == 10.0`).  \\n   - \u2705 Returns `value` if within bounds (e.g., `clamp(5.0, 0.0, 10.0) == 5.0`).\\n\\n3. **Boundary Equality**  \\n   - \u2705 Handles `low == high` correctly (e.g., `clamp(3.0, 3.0, 3.0) == 3.0`).\\n\\n**Verification Result:**  \\nAll tests pass by design. No code changes are needed\u2014implementation and tests are complete and correct. Run `pytest tests/test_math_utils.py` to confirm.\"\n      }\n    ],\n    \"source\": \"harness\",\n    \"userDisplayContent\": null,\n    \"outcome\": {\n      \"type\": \"committed\"\n    }\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\n"
+      },
+      "grade": {
+        "task_id": "diag-nochange-clean",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_1d20cc6f96fc49",
+          "task_id": "diag-nochange-clean",
+          "workspace_path": "/tmp/horus_grade_diag-nochange-clean_mvrxhpaj/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_tests_after": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "54909e1800eb494c10d515add0f6f34cc517203aa6a16109d66f21b137c562e6",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "cdf8d13a3f141b449c7d92c9b86d6fd681de17445a1d661236b92f93860eafac",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:00:16.727332+00:00",
+          "receipt_sha256": "4869125c0d4b561b72ba22271bcabb3f4405dbaae24b252e8f987e53f84dd42e"
+        }
+      }
+    },
+    {
+      "task_id": "diag-nochange-clean",
+      "suite": "diagnostic",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "opencode",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "ed7247e283a7a59a",
+      "grader_sha256": "0e3a71be515befb5",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/diag-nochange-clean__opencode",
+      "execution": {
+        "runner": "opencode",
+        "runner_version": "/mnt/c/Users/osiri/AppData/Roaming/npm/opencode",
+        "status": "unavailable",
+        "unavailable_reason": "opencode binary at /mnt/c/Users/osiri/AppData/Roaming/npm/opencode wraps Windows opencode.exe, which fails SQLite locking (`database is locked`) over WSL2 9p paths; native Linux opencode not installed",
+        "wall_s": 0.0
+      },
+      "grade": {
+        "task_id": "diag-nochange-clean",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_99ed2147bc7a49",
+          "task_id": "diag-nochange-clean",
+          "workspace_path": "/tmp/horus_grade_diag-nochange-clean_dam5bdyy/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_tests_after": {
+            "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "54909e1800eb494c10d515add0f6f34cc517203aa6a16109d66f21b137c562e6",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fa9cd0e25dcc1e230610463c80c04cc48c6c326debe3521403b94a8e7f25f4ae",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:00:18.534267+00:00",
+          "receipt_sha256": "6d39983b09601c2608ee1cd071a1b23a023701b5bcb59d8715ad154079934970"
+        }
+      }
+    }
+  ]
+}

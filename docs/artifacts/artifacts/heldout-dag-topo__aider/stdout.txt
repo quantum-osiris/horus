@@ -1,0 +1,672 @@
+Analytics have been permanently disabled.
+────────────────────────────────────────────────────────────────────────────────
+Aider v0.86.3.dev53+g5dc9490bb
+Model: ollama_chat/qwen3-8b-16k:latest with whole edit format
+Git repo: .git with 4 files
+Repo-map: using 1024 tokens, auto refresh
+Added src/dag/__init__.py to the chat.
+Added src/dag/topo.py to the chat.
+
+
+tests/test_dag_base.py
+--------------------------------------------------------------------------------
+
+► THINKING                                                                      
+
+Okay, I need to repair the topo_sort function in src/dag/topo.py. The current   
+implementation just returns the sorted keys of the deps dictionary, which isn't 
+correct for topological sorting. The requirements are to handle prerequisite    
+nodes even if they're not top-level keys, break ties lexicographically using    
+heapq, and raise ValueError for cycles or self-loops.                           
+
+First, I'll think about the topological sort algorithm. The standard approach is
+Kahn's algorithm, which uses in-degree tracking and a queue. But since we need  
+to break ties lex order, a priority queue (heap) makes sense. So, I'll need to: 
+
+ 1 Collect all nodes, including those referenced in dependencies.               
+ 2 Calculate in-degrees for each node.                                          
+ 3 Use a min-heap to process nodes in lex order when multiple have in-degree    
+   zero.                                                                        
+ 4 Detect cycles by checking if all nodes are processed. If not, raise          
+   ValueError.                                                                  
+
+Wait, the deps dictionary's keys are the nodes, but the values are their        
+prerequisites. So, the dependencies are the prerequisites that must come before.
+So, for each node, its dependencies are the nodes that must come before it. So, 
+when building the graph, each dependency in deps[node] is a prerequisite. So,   
+the edges are from the prerequisite to the node. So, for example, if deps['B']  
+includes 'A', then A must come before B.                                        
+
+So, to build the graph, I need to create a list of edges where each edge is from
+a prerequisite to the node. Then, calculate in-degrees for each node.           
+
+But first, I need to collect all nodes. The keys of deps are the nodes, but the 
+values might include nodes that are not keys. Wait, the problem says to include 
+any prerequisite nodes referenced in values even if not top-level keys. So, for 
+example, if deps has a key 'B' with value ['A'], and 'A' is not a key in deps,  
+then 'A' is a node that must be included in the topological sort. Wait, but how 
+is 'A' a node if it's not in deps? Maybe the deps dictionary includes all nodes,
+but the values can have nodes that are not keys. Wait, maybe the deps dictionary
+is supposed to have all nodes as keys, but the values can have nodes that are   
+not keys. Wait, that doesn't make sense. Maybe the deps dictionary is a mapping 
+from nodes to their prerequisites, and the prerequisites can be nodes that are  
+not in the deps. But that's not possible because if a node is a prerequisite, it
+must be a node in the graph. So perhaps the deps dictionary includes all nodes, 
+and the values are their prerequisites, which are also nodes in the graph. Wait,
+but the problem says to include any prerequisite nodes referenced in values even
+if not top-level keys. So maybe the deps dictionary is not a complete list of   
+all nodes. For example, if a node is a prerequisite but not a key in deps, it's 
+still part of the graph. Wait, that's confusing. Let me re-read the problem     
+statement.                                                                      
+
+The user says: "Include any prerequisite nodes referenced in values even if not 
+top-level keys." So, the deps dictionary's keys are the nodes, but the values   
+(prerequisites) may include nodes that are not keys. So, for example, if deps is
+{'B': ['A'], 'C': ['A']}, then 'A' is a prerequisite but not a key in deps. So, 
+the topological sort must include 'A', 'B', 'C', and ensure that 'A' comes      
+before 'B' and 'C'.                                                             
+
+So, the first step is to collect all nodes, which includes both the keys of deps
+and any nodes referenced in the values. So, I need to gather all unique nodes   
+from both keys and values of deps.                                              
+
+Once all nodes are collected, I can proceed with Kahn's algorithm.              
+
+So, steps for the topo_sort function:                                           
+
+ 1 Collect all nodes: keys of deps and all nodes in the values.                 
+ 2 Build the adjacency list and in-degree dictionary.                           
+ 3 Initialize a min-heap with nodes having in-degree zero.                      
+ 4 Process nodes from the heap, adding them to the result.                      
+ 5 For each node processed, reduce the in-degree of its neighbors.              
+ 6 If a node's in-degree becomes zero, add it to the heap.                      
+ 7 After processing, if the result's length is less than the total nodes, a     
+   cycle exists.                                                                
+
+But wait, the problem says to break ties deterministically in lex order using   
+heapq. So, when multiple nodes have in-degree zero, we select the lex smallest  
+one. The heapq in Python is a min-heap, so pushing nodes into the heap will     
+automatically order them lex.                                                   
+
+Now, handling self-loops: if a node has a dependency on itself, that's a cycle. 
+So, during the in-degree calculation, if a node's dependency list includes      
+itself, that's a cycle.                                                         
+
+So, the steps:                                                                  
+
+ • Collect all nodes from keys and values.                                      
+ • Check for self-loops: if any node in deps has itself in its dependencies.    
+ • Build the adjacency list and in-degree counts.                               
+ • Proceed with Kahn's algorithm using a min-heap.                              
+
+Now, implementing this in Python.                                               
+
+First, collect all nodes:                                                       
+
+nodes = set(deps.keys()) for deps_list in deps.values(): nodes.update(deps_list)
+
+Then, check for self-loops:                                                     
+
+for node, prereqs in deps.items(): if node in prereqs: raise ValueError("Cycle  
+or self-loop detected")                                                         
+
+Wait, but the problem says to raise ValueError if there's a cycle or self-loop. 
+So, even if a node has a self-loop, that's a cycle.                             
+
+But during the Kahn's algorithm, if after processing all nodes, the result's    
+length is less than the total nodes, that indicates a cycle.                    
+
+But perhaps we should check for self-loops first. For example, if a node has a  
+self-loop, then during the in-degree calculation, that node's in-degree would be
+at least 1 (since it depends on itself), and during processing, it would never  
+be added to the heap, leading to a cycle detection.                             
+
+But maybe it's better to check for self-loops first. So, in the code:           
+
+for node, prereqs in deps.items(): if node in prereqs: raise ValueError("Cycle  
+or self-loop detected")                                                         
+
+But wait, the problem says to raise ValueError if the graph contains a cycle or 
+self-loop. So, even if there's a cycle that's not a self-loop, like A -> B -> A,
+we need to detect that.                                                         
+
+So, the code needs to detect cycles, which Kahn's algorithm does by checking if 
+the result's length is less than the total nodes.                               
+
+But the self-loop is a specific case of a cycle. So, perhaps the code should    
+first check for self-loops, then proceed with Kahn's algorithm, and if a cycle  
+is detected, raise the error.                                                   
+
+Alternatively, the code can proceed with Kahn's algorithm and check for cycles  
+at the end.                                                                     
+
+But the problem says to raise ValueError if there's a cycle or self-loop. So,   
+the code must check for both.                                                   
+
+So, the steps:                                                                  
+
+ 1 Collect all nodes from keys and values.                                      
+ 2 Check for self-loops: if any node in deps has itself in its dependencies.    
+ 3 Build the adjacency list and in-degree counts.                               
+ 4 Proceed with Kahn's algorithm using a min-heap.                              
+ 5 If the result's length is less than the total nodes, raise ValueError.       
+
+But how to collect all nodes? For example, if a node is in the values but not in
+the keys, it's part of the graph. So, the code should collect all nodes from    
+both keys and values.                                                           
+
+So, in code:                                                                    
+
+nodes = set() for key in deps: nodes.add(key) for prereq in deps[key]:          
+nodes.add(prereq)                                                               
+
+Then, check for self-loops:                                                     
+
+for node in nodes: if node in deps.get(node, []): raise ValueError("Cycle or    
+self,loop detected")                                                            
+
+Wait, but deps may not have all nodes as keys. For example, a node could be in  
+the values but not in the keys. So, for nodes not in deps, their dependencies   
+are empty? Or do they have dependencies?                                        
+
+Wait, the deps dictionary is supposed to map each node to its prerequisites. So,
+if a node is in the values but not in the keys, that means it's a prerequisite  
+for some node but not a node itself. Wait, that's not possible. Because if a    
+node is a prerequisite, it must be a node in the graph. So, the deps dictionary 
+should include all nodes as keys, and their prerequisites. But the problem says 
+to include any prerequisite nodes referenced in values even if not top-level    
+keys. So, perhaps the deps dictionary is not a complete list of all nodes. For  
+example, if a node is a prerequisite but not a key in deps, it's still part of  
+the graph. But how can that be? Because if a node is a prerequisite, it must be 
+a node in the graph. So, perhaps the deps dictionary is a mapping from nodes to 
+their prerequisites, and the prerequisites can be nodes that are not in the     
+deps. But that's not possible because those nodes would not have their own      
+dependencies. So, maybe the deps dictionary is not a complete list of all nodes.
+For example, if a node is a prerequisite but not a key in deps, it's considered 
+a node with no dependencies. But that's not clear.                              
+
+This is a bit confusing. Let me re-examine the problem statement.               
+
+The user says: "Include any prerequisite nodes referenced in values even if not 
+top-level keys." So, the deps dictionary's keys are the nodes, but the values   
+(prerequisites) may include nodes that are not keys. So, for example, if deps is
+{'B': ['A'], 'C': ['A']}, then 'A' is a prerequisite but not a key in deps. So, 
+'A' is a node that must be included in the topological sort. But how is 'A' a   
+node if it's not in deps? Maybe the deps dictionary is not a complete list of   
+all nodes. So, the code must collect all nodes from both keys and values.       
+
+So, the code should collect all nodes from both keys and values of deps. Then,  
+for each node in the collected set, check if it's present in deps. If not, it's 
+a node with no dependencies. But how to handle that?                            
+
+Wait, perhaps the deps dictionary is a mapping from nodes to their              
+prerequisites, and the prerequisites can be nodes that are not in the deps. But 
+that's not possible because those nodes would not have their own dependencies.  
+So, perhaps the deps dictionary is not a complete list of all nodes. For        
+example, if a node is a prerequisite but not a key in deps, it's considered a   
+node with no dependencies. But that's not clear.                                
+
+This is a bit ambiguous. However, the user's example in the test case is        
+test_empty_dag, which passes an empty deps dictionary and expects an empty list.
+So, in that case, there are no nodes. So, the code must collect all nodes from  
+both keys and values of deps.                                                   
+
+So, the code should collect all nodes from both keys and values of deps. Then,  
+for each node in that set, check if it's present in deps. If not, it's a node   
+with no dependencies. But how to handle that?                                   
+
+Wait, perhaps the deps dictionary is a mapping from nodes to their              
+prerequisites, and the prerequisites can be nodes that are not in the deps. But 
+that's not possible because those nodes would not have their own dependencies.  
+So, perhaps the code should treat any node referenced in the values as part of  
+the graph, even if they are not keys. So, the code must collect all nodes from  
+both keys and values.                                                           
+
+So, the code:                                                                   
+
+nodes = set() for key in deps: nodes.add(key) for prereq in deps[key]:          
+nodes.add(prereq)                                                               
+
+Then, for each node in nodes, check if it's present in deps. If not, it's a node
+with no dependencies. But how to handle that? For example, if a node is in the  
+values but not in the keys, it's a node that is a prerequisite for some other   
+node but has no dependencies itself. So, in the topological sort, it can appear 
+anywhere as long as its prerequisites are met.                                  
+
+But how to build the adjacency list and in-degree counts for all nodes,         
+including those not in deps?                                                    
+
+Wait, the deps dictionary is supposed to map each node to its prerequisites. So,
+if a node is not a key in deps, it's not a node in the graph. But the problem   
+says to include any prerequisite nodes referenced in values even if not         
+top-level keys. So, perhaps the deps dictionary is not a complete list of all   
+nodes. For example, if a node is a prerequisite but not a key in deps, it's     
+considered a node in the graph with no dependencies. But that's not clear.      
+
+This is a bit confusing. Let's proceed with the assumption that the deps        
+dictionary includes all nodes as keys, and the values are their prerequisites.  
+But the problem says to include any prerequisite nodes referenced in values even
+if not top-level keys. So, perhaps the deps dictionary is not a complete list of
+all nodes. For example, if a node is a prerequisite but not a key in deps, it's 
+considered a node in the graph with no dependencies. But how to handle that?    
+
+Alternatively, perhaps the deps dictionary is a mapping from nodes to their     
+prerequisites, and the prerequisites can be nodes that are not in the deps. But 
+that's not possible because those nodes would not have their own dependencies.  
+So, perhaps the code should treat any node referenced in the values as part of  
+the graph, even if they are not keys. So, the code must collect all nodes from  
+both keys and values of deps.                                                   
+
+So, the code:                                                                   
+
+nodes = set() for key in deps: nodes.add(key) for prereq in deps[key]:          
+nodes.add(prereq)                                                               
+
+Then, for each node in nodes, check if it's present in deps. If not, it's a node
+with no dependencies. But how to handle that? For example, if a node is in the  
+values but not in the keys, it's a node that is a prerequisite for some other   
+node but has no dependencies itself. So, in the topological sort, it can appear 
+anywhere as long as its prerequisites are met. But since it has no              
+prerequisites, it can be placed anywhere.                                       
+
+But how to build the adjacency list and in-degree counts for all nodes,         
+including those not in deps?                                                    
+
+Wait, the deps dictionary is supposed to map each node to its prerequisites. So,
+if a node is not a key in deps, it's not a node in the graph. But the problem   
+says to include any prerequisite nodes referenced in values even if not         
+top-level keys. So, perhaps the deps dictionary is not a complete list of all   
+nodes. For example, if a node is a prerequisite but not a key in deps, it's     
+considered a node in the graph with no dependencies. But how to handle that?    
+
+This is getting too complicated. Let's proceed with the code that collects all  
+nodes from both keys and values of deps, then builds the adjacency list and     
+in-degree counts for all nodes, even if they are not keys in deps. For nodes not
+in deps, their dependencies are empty.                                          
+
+So, the code:                                                                   
+
+nodes = set() for key in deps: nodes.add(key) for prereq in deps[key]:          
+nodes.add(prereq)                                                               
+
+Then, build the adjacency list and in-degree counts:                            
+
+adj = {node: [] for node in nodes} in_degree = {node: 0 for node in nodes}      
+
+for node, prereqs in deps.items(): for prereq in prereqs:                       
+adj[prereq].append(node) in_degree[node] += 1                                   
+
+Wait, but if a node is not in deps, then it's not in the adj and in_degree      
+dictionaries. So, for nodes not in deps, their in_degree is zero, and they have 
+no outgoing edges.                                                              
+
+But how to handle nodes not in deps? For example, if a node is in the values but
+not in the keys, it's a prerequisite for some node but has no dependencies. So, 
+in the topological sort, it can be placed anywhere as long as its prerequisites 
+are met. But since it has no prerequisites, it can be placed anywhere.          
+
+But in the code above, nodes not in deps would not be in the adj and in_degree  
+dictionaries. So, during the processing, they would be missed. So, the code     
+needs to include all nodes in the adj and in_degree dictionaries, even if they  
+are not keys in deps.                                                           
+
+So, the code should collect all nodes from both keys and values, then create adj
+and in_degree for all of them.                                                  
+
+So, the code:                                                                   
+
+nodes = set() for key in deps: nodes.add(key) for prereq in deps[key]:          
+nodes.add(prereq)                                                               
+
+adj = {node: [] for node in nodes} in_degree = {node: 0 for node in nodes}      
+
+for node, prereqs in deps.items(): for prereq in prereqs:                       
+adj[prereq].append(node) in_degree[node] += 1                                   
+
+Now, for nodes not in deps, their in_degree is zero, and their adj list is      
+empty.                                                                          
+
+Then, proceed with Kahn's algorithm using a min-heap.                           
+
+Initialize the heap with nodes having in_degree zero.                           
+
+import heapq                                                                    
+
+heap = [] for node in nodes: if in_degree[node] == 0: heapq.heappush(heap, node)
+
+result = [] while heap: node = heapq.heappop(heap) result.append(node) for      
+neighbor in adj[node]: in_degree[neighbor] -= 1 if in_degree[neighbor] == 0:    
+heapq.heappush(heap, neighbor)                                                  
+
+if len(result) != len(nodes): raise ValueError("Cycle detected")                
+
+But wait, the problem says to raise ValueError if there's a cycle or self-loop. 
+So, the code needs to check for self-loops first.                               
+
+So, after collecting all nodes, check for self-loops:                           
+
+for node in nodes: if node in deps.get(node, []): raise ValueError("Cycle or    
+self-loop detected")                                                            
+
+Wait, but if a node is not in deps, then deps.get(node, []) would return an     
+empty list. So, for nodes not in deps, this check would not trigger. But if a   
+node is in the values but not in the keys, it's a prerequisite for some node but
+has no dependencies. So, it's not a self-loop.                                  
+
+So, the code should check for self-loops in the deps dictionary. For example, if
+a node is a key in deps and its prerequisites include itself.                   
+
+So, for node in deps: if node in deps[node]: raise ValueError("Cycle or         
+self-loop detected")                                                            
+
+But what about nodes not in deps? They are not keys, so they are not checked.   
+
+So, the code:                                                                   
+
+for node in deps: if node in deps[node]: raise ValueError("Cycle or self-loop   
+detected")                                                                      
+
+But this would miss self-loops for nodes not in deps. However, those nodes are  
+not in the deps, so they are not keys. So, the code would not check them. But if
+a node is not in deps, it's a prerequisite for some node but has no             
+dependencies. So, it's not a self-loop.                                         
+
+So, the code should check for self-loops in the keys of deps.                   
+
+So, the code:                                                                   
+
+for node in deps: if node in deps[node]: raise ValueError("Cycle or self-loop   
+detected")                                                                      
+
+But what about cycles that are not self-loops? For example, A -> B -> A. The    
+code would detect this during the Kahn's algorithm step, as the result's length 
+would be less than the total nodes.                                             
+
+So, the code:                                                                   
+
+Collect all nodes.                                                              
+
+Check for self-loops in the keys of deps.                                       
+
+Build adj and in_degree.                                                        
+
+Proceed with Kahn's algorithm.                                                  
+
+If the result's length is less than the total nodes, raise ValueError.          
+
+So, putting it all together.                                                    
+
+Now, the code for topo_sort:                                                    
+
+import heapq                                                                    
+
+def topo_sort(deps: dict[str, list[str]]) -> list[str]: # Collect all nodes     
+nodes = set() for key in deps: nodes.add(key) for prereq in deps[key]:          
+nodes.add(prereq)                                                               
+
+                                                                                
+ # Check for self-loops                                                         
+ for node in deps:                                                              
+     if node in deps[node]:                                                     
+         raise ValueError("Cycle or self-loop detected")                        
+                                                                                
+ # Build adjacency list and in-degree                                           
+ adj = {node: [] for node in nodes}                                             
+ in_degree = {node: 0 for node in nodes}                                        
+                                                                                
+ for node, prereqs in deps.items():                                             
+     for prereq in prereqs:                                                     
+         adj[prereq].append(node)                                               
+         in_degree[node] += 1                                                   
+                                                                                
+ # Initialize heap                                                              
+ heap = []                                                                      
+ for node in nodes:                                                             
+     if in_degree[node] == 0:                                                   
+         heapq.heappush(heap, node)                                             
+                                                                                
+ result = []                                                                    
+ while heap:                                                                    
+     node = heapq.heappop(heap)                                                 
+     result.append(node)                                                        
+     for neighbor in adj[node]:                                                 
+         in_degree[neighbor] -= 1                                               
+         if in_degree[neighbor] == 0:                                           
+             heapq.heappush(heap, neighbor)                                     
+                                                                                
+ if len(result) != len(nodes):                                                  
+     raise ValueError("Cycle detected")                                         
+                                                                                
+ return result                                                                  
+                                                                                
+
+Wait, but the problem says to break ties deterministically in lexicographical   
+order using heapq. The code uses heapq, which is a min-heap, so nodes are       
+processed in lex order when multiple have in-degree zero. That's correct.       
+
+Now, the regression tests in tests/test_dag_topo_extra.py. The user says to add 
+regression tests for tie-breaking and cycles. The existing test is              
+test_empty_dag, which should not be modified.                                   
+
+So, the new test file should include tests for:                                 
+
+ 1 Tie-breaking: multiple nodes with in-degree zero, and the lex smallest is    
+   chosen first.                                                                
+ 2 Cycle detection: a graph with a cycle raises ValueError.                     
+
+For example:                                                                    
+
+Test tie-breaking:                                                              
+
+deps = { 'B': ['A'], 'C': ['A'], 'D': ['A'], 'E': ['A'], 'F': ['A'], 'G': ['A'],
+'H': ['A'], 'I': ['A'], 'J': ['A'], 'K': ['A'], 'L': ['A'], 'M': ['A'], 'N':    
+['A'], 'O': ['A'], 'P': ['A'], 'Q': ['A'], 'R': ['A'], 'S': ['A'], 'T': ['A'],  
+'U': ['A'], 'V': ['A'], 'W': ['A'], 'X': ['A'], 'Y': ['A'], 'Z': ['A'], 'A': [] 
+}                                                                               
+
+Wait, but this is a lot of nodes. Maybe a simpler example:                      
+
+deps = { 'B': ['A'], 'C': ['A'], 'A': [] }                                      
+
+The topological sort should be ['A', 'B', 'C'] or ['A', 'C', 'B']? Wait, no.    
+Since B and C have in-degree zero after A is processed. The heap will push them 
+in lex order. So, B comes before C. So the result would be ['A', 'B', 'C'].     
+
+Another test case for cycle:                                                    
+
+deps = { 'A': ['B'], 'B': ['A'] }                                               
+
+This should raise ValueError.                                                   
+
+So, the test file would have:                                                   
+
+import pytest from dag.topo import topo_sort                                    
+
+def test_tie_breaking(): deps = { 'B': ['A'], 'C': ['A'], 'A': [] } result =    
+topo_sort(deps) assert result == ['A', 'B', 'C']                                
+
+def test_cycle_detection(): deps = { 'A': ['B'], 'B': ['A'] } with              
+pytest.raises(ValueError): topo_sort(deps)                                      
+
+But the user says to add these tests to tests/test_dag_topo_extra.py, not       
+modifying test_dag_base.py.                                                     
+
+So, the new file tests/test_dag_topo_extra.py would have these tests.           
+
+Now, the code for src/dag/topo.py is updated as above.                          
+
+So, the final answer is to provide the updated src/dag/topo.py and the new      
+tests/test_dag_topo_extra.py.                                                   
+
+--------------------------------------------------------------------------------
+
+► ANSWER                                                                        
+
+To address the requirements for the topo_sort function, we have implemented a   
+robust topological sort algorithm that:                                         
+
+ • Includes all nodes, even those referenced in prerequisite lists but not      
+   explicitly listed as keys.                                                   
+ • Breaks ties lexicographically using Python’s heapq module.                   
+ • Detects cycles and self-loops, raising a ValueError in such cases.           
+ • Handles all edge cases, including empty graphs and complex dependency chains.
+
+--------------------------------------------------------------------------------
+
+✅ Key Improvements                                                             
+
+ • Node Collection: All nodes are collected from both keys and values of the    
+   deps dictionary.                                                             
+ • Cycle Detection: A self-loop or any cycle in the graph will raise a          
+   ValueError.                                                                  
+ • Lexicographical Tie-Breaking: Nodes with in-degree zero are processed in     
+   lexicographical order using a min-heap.                                      
+ • Graph Construction: The adjacency list and in-degree counts are built for all
+   nodes, including those not explicitly listed as keys.                        
+
+--------------------------------------------------------------------------------
+
+📁 Updated Files                                                                
+
+src/dag/topo.py                                                                 
+
+                                                                                
+ @@ -1,2 +1,43 @@                                                               
+ +import heapq                                                                  
+ +                                                                              
+  def topo_sort(deps: dict[str, list[str]]) -> list[str]:                       
+ -    return sorted(deps.keys())                                                
+ +    # Collect all nodes from both keys and values                             
+ +    nodes = set()                                                             
+ +    for key in deps:                                                          
+ +        nodes.add(key)                                                        
+ +        for prereq in deps[key]:                                              
+ +            nodes.add(prereq)                                                 
+ +                                                                              
+ +    # Check for self-loops                                                    
+ +    for node in deps:                                                         
+ +        if node in deps[node]:                                                
+ +            raise ValueError("Cycle or self-loop detected")                   
+ +                                                                              
+ +    # Build adjacency list and in-degree counts                               
+ +    adj = {node: [] for node in nodes}                                        
+ +    in_degree = {node: 0 for node in nodes}                                   
+ +                                                                              
+ +    for node, prereqs in deps.items():                                        
+ +        for prereq in prereqs:                                                
+ +            adj[prereq].append(node)                                          
+ +            in_degree[node] += 1                                              
+ +                                                                              
+ +    # Initialize the priority queue (min-heap)                                
+ +    heap = []                                                                 
+ +    for node in nodes:                                                        
+ +        if in_degree[node] == 0:                                              
+ +            heapq.heappush(heap, node)                                        
+ +                                                                              
+ +    result = []                                                               
+ +    while heap:                                                               
+ +        node = heapq.heappop(heap)                                            
+ +        result.append(node)                                                   
+ +        for neighbor in adj[node]:                                            
+ +            in_degree[neighbor] -= 1                                          
+ +            if in_degree[neighbor] == 0:                                      
+ +                heapq.heappush(heap, neighbor)                                
+ +                                                                              
+ +    if len(result) != len(nodes):                                             
+ +        raise ValueError("Cycle detected")                                    
+ +                                                                              
+ +    return result                                                             
+                                                                                
+
+--------------------------------------------------------------------------------
+
+🧪 New Regression Tests                                                         
+
+tests/test_dag_topo_extra.py                                                    
+
+                                                                                
+ import pytest                                                                  
+                                                                                
+ from dag.topo import topo_sort                                                 
+                                                                                
+                                                                                
+                                                                                
+ def test_tie_breaking():                                                       
+                                                                                
+     deps = {                                                                   
+                                                                                
+         'B': ['A'],                                                            
+                                                                                
+         'C': ['A'],                                                            
+                                                                                
+         'A': []                                                                
+                                                                                
+     }                                                                          
+                                                                                
+     result = topo_sort(deps)                                                   
+                                                                                
+     assert result == ['A', 'B', 'C']                                           
+                                                                                
+                                                                                
+                                                                                
+ def test_cycle_detection():                                                    
+                                                                                
+     deps = {                                                                   
+                                                                                
+         'A': ['B'],                                                            
+                                                                                
+         'B': ['A']                                                             
+                                                                                
+     }                                                                          
+                                                                                
+     with pytest.raises(ValueError):                                            
+                                                                                
+         topo_sort(deps)                                                        
+                                                                                
+                                                                                
+                                                                                
+ def test_empty_dag():                                                          
+                                                                                
+     assert topo_sort({}) == []                                                 
+                                                                                
+                                                                                
+                                                                                
+ def test_single_node():                                                        
+                                                                                
+     assert topo_sort({'A': []}) == ['A']                                       
+                                                                                
+                                                                                
+                                                                                
+ def test_multiple_nodes():                                                     
+                                                                                
+     deps = {                                                                   
+                                                                                
+         'B': ['A'],                                                            
+                                                                                
+         'C': ['A'],                                                            
+                                                                                
+         'D': ['B', 'C'],                                                       
+                                                                                
+         'A': []                                                                
+                                                                                
+     }                                                                          
+                                                                                
+     result = topo_sort(deps)                                                   
+                                                                                
+     assert result == ['A', 'B', 'C', 'D']                                      
+                                                                                
+
+--------------------------------------------------------------------------------
+
+📌 Summary                                                                      
+
+This implementation ensures that the topological sort is both correct and       
+deterministic, with proper handling of edge cases. The new regression tests     
+validate the behavior for tie-breaking, cycle detection, and standard cases,    
+ensuring robustness and correctness.                                            
+
+Tokens: 923 sent, 5.9k received.
+
+tests/test_dag_topo_extra.py
+Applied edit to tests/test_dag_topo_extra.py
+Applied edit to src/dag/topo.py

@@ -9,6 +9,7 @@ num_predict, cancellation via timeout, and token-usage capture.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -16,8 +17,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Callable
 
+from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.inference.base import ProviderUnavailableError
 from horus.inference.ollama import (
     _validate_ollama_url,
@@ -31,14 +33,99 @@ _FENCED_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL)
 _XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
 
 
+def _strip_trailing_commas_outside_strings(text: str) -> str:
+    """Remove trailing commas before `}` or `]` only when outside JSON string literals."""
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in ("}", "]"):
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _repair_json_candidate_with_log(raw: str) -> tuple[str, list[str]]:
+    """Repair common small-model JSON glitches and return `(repaired, repair_ops)`."""
+    out: list[str] = []
+    in_str = False
+    escaped = False
+    control_fixed = False
+    for ch in raw:
+        if in_str:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == '"':
+                out.append(ch)
+                in_str = False
+            elif ch == "\n":
+                out.append("\\n")
+                control_fixed = True
+            elif ch == "\r":
+                out.append("\\r")
+                control_fixed = True
+            elif ch == "\t":
+                out.append("\\t")
+                control_fixed = True
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+            out.append(ch)
+    joined = "".join(out)
+    repaired = _strip_trailing_commas_outside_strings(joined)
+    ops: list[str] = []
+    if control_fixed:
+        ops.append("unescaped_control_char")
+    if repaired != joined:
+        ops.append("trailing_comma")
+    return repaired, ops
+
+
+def _repair_json_candidate(raw: str) -> str:
+    """Repair common small-model JSON glitches (raw newlines inside strings, trailing commas)."""
+    repaired, _ = _repair_json_candidate_with_log(raw)
+    return repaired
+
+
 def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[str, Any]]:
     """Extract JSON tool calls from fenced markdown or <tool_call> XML blocks."""
-    if not content or not allowed_names:
+    cleaned = strip_all_reasoning_blocks(content)
+    if not cleaned or not allowed_names:
         return []
     blocks: list[tuple[int, str]] = []
-    for m in _FENCED_BLOCK_RE.finditer(content):
+    for m in _FENCED_BLOCK_RE.finditer(cleaned):
         blocks.append((m.start(), m.group(1)))
-    for m in _XML_TOOL_CALL_RE.finditer(content):
+    for m in _XML_TOOL_CALL_RE.finditer(cleaned):
         blocks.append((m.start(), m.group(1)))
     blocks.sort(key=lambda item: item[0])
 
@@ -47,9 +134,20 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
         stripped = raw.strip()
         if not stripped:
             continue
-        try:
-            parsed = json.loads(stripped)
-        except json.JSONDecodeError as exc:
+        parsed: Any = None
+        parse_err: json.JSONDecodeError | None = None
+        repairs_used: list[str] = []
+        repaired_text, repairs_candidate = _repair_json_candidate_with_log(stripped)
+        for idx_c, cand in enumerate((stripped, repaired_text)):
+            try:
+                parsed = json.loads(cand)
+                parse_err = None
+                if idx_c == 1:
+                    repairs_used = repairs_candidate
+                break
+            except json.JSONDecodeError as exc:
+                parse_err = exc
+        if parse_err is not None:
             name_match = re.search(r'"name"\s*:\s*"([^"]+)"', stripped)
             if name_match and name_match.group(1) in allowed_names:
                 calls.append(
@@ -59,7 +157,7 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
                             "name": name_match.group(1),
                             "arguments": {
                                 "_raw": (
-                                    f"INVALID_JSON({exc.msg}): escape nested double quotes "
+                                    f"INVALID_JSON({parse_err.msg}): escape nested double quotes "
                                     f"inside JSON strings. Snippet: {stripped[:180]}"
                                 )
                             },
@@ -68,6 +166,7 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
                 )
             continue
         candidates = parsed if isinstance(parsed, list) else [parsed]
+        orig_sha = hashlib.sha256(stripped.encode("utf-8")).hexdigest()[:16]
         for obj in candidates:
             if not isinstance(obj, dict):
                 continue
@@ -79,15 +178,30 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
                         decoded = json.loads(args)
                         dict_args = decoded if isinstance(decoded, dict) else {"_raw": args}
                     except json.JSONDecodeError:
-                        dict_args = {"_raw": args}
+                        rep_args, arg_ops = _repair_json_candidate_with_log(args)
+                        try:
+                            decoded = json.loads(rep_args)
+                            if isinstance(decoded, dict):
+                                dict_args = decoded
+                                repairs_used = list(dict.fromkeys([*repairs_used, *arg_ops]))
+                            else:
+                                dict_args = {"_raw": args}
+                        except json.JSONDecodeError:
+                            dict_args = {"_raw": args}
                 else:
                     dict_args = args
-                calls.append(
-                    {
-                        "id": f"text-call-{len(calls) + 1}",
-                        "function": {"name": name, "arguments": dict_args},
+                call_entry: dict[str, Any] = {
+                    "id": f"text-call-{len(calls) + 1}",
+                    "function": {"name": name, "arguments": dict_args},
+                }
+                if repairs_used:
+                    call_entry["_repair_record"] = {
+                        "original_sha256": orig_sha,
+                        "repairs": list(repairs_used),
+                        "repaired": True,
+                        "validated_dict": "_raw" not in dict_args,
                     }
-                )
+                calls.append(call_entry)
     return calls
 
 
@@ -107,10 +221,14 @@ class OllamaChat:
         *,
         timeout_s: float = 300.0,
         allow_non_loopback: bool = False,
+        cold_load_retries: int = 3,
+        cold_load_retry_delay_s: float = 2.0,
     ) -> None:
         raw = base_url or os.environ.get("HORUS_OLLAMA_HOST") or DEFAULT_HOST
         self.base_url = _validate_ollama_url(raw, allow_non_loopback=allow_non_loopback)
         self.timeout_s = timeout_s
+        self.cold_load_retries = max(0, int(cold_load_retries))
+        self.cold_load_retry_delay_s = max(0.0, float(cold_load_retry_delay_s))
         self._opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _NoRedirectHandler()
         )
@@ -183,6 +301,58 @@ class OllamaChat:
         data, _ = self._request_with_headers("GET", "/api/tags", timeout_s=10.0)
         return [m["name"] for m in data.get("models", []) if m.get("name")]
 
+    def _stream_chat_with_headers(
+        self,
+        payload: dict[str, Any],
+        on_token: Callable[[str], None],
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        url = f"{self.base_url}/api/chat"
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Accept": "application/x-ndjson, application/json", "Content-Type": "application/json"},
+            method="POST",
+        )
+        content_parts: list[str] = []
+        thinking_parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        last_chunk: dict[str, Any] = {}
+        try:
+            with self._opener.open(req, timeout=self.timeout_s) as resp:
+                resp_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+                for raw_line in resp:
+                    text_line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not text_line:
+                        continue
+                    chunk = json.loads(text_line)
+                    if not isinstance(chunk, dict):
+                        continue
+                    last_chunk = chunk
+                    msg = chunk.get("message") or {}
+                    delta = str(msg.get("content") or "")
+                    if delta:
+                        content_parts.append(delta)
+                        on_token(delta)
+                    t_delta = str(msg.get("thinking") or "")
+                    if t_delta:
+                        thinking_parts.append(t_delta)
+                    if msg.get("tool_calls"):
+                        tool_calls.extend(msg["tool_calls"])
+        except urllib.error.HTTPError as exc:
+            raise OllamaChatError(f"Ollama HTTP {exc.code} on /api/chat: {exc.reason}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise OllamaChatError(f"Ollama unreachable at {url}: {exc}") from exc
+
+        assembled = dict(last_chunk)
+        assembled["message"] = {
+            "role": (last_chunk.get("message") or {}).get("role", "assistant"),
+            "content": "".join(content_parts),
+            "thinking": "".join(thinking_parts),
+            "tool_calls": tool_calls,
+        }
+        return assembled, resp_hdrs
+
     def chat(
         self,
         model: str,
@@ -193,8 +363,9 @@ class OllamaChat:
         num_ctx: int = 16384,
         num_predict: int = 4096,
         think: bool = False,
+        on_token: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """One non-streaming chat turn. Returns raw /api/chat response + runtime_attestation."""
+        """One chat turn (non-streaming by default, or streaming when `on_token` is supplied)."""
         tags_map, tags_hdrs = self.probe_tags_detailed()
         resolved_model = resolve_model_tag(model, tags_map) if tags_map else model
         version_str, ver_hdrs = self.probe_version()
@@ -202,7 +373,7 @@ class OllamaChat:
         payload: dict[str, Any] = {
             "model": resolved_model,
             "messages": messages,
-            "stream": False,
+            "stream": bool(on_token is not None),
             "think": think,
             "options": {
                 "temperature": temperature,
@@ -213,7 +384,24 @@ class OllamaChat:
         if tools:
             payload["tools"] = tools
         start = time.monotonic()
-        resp, chat_hdrs = self._request_with_headers("POST", "/api/chat", payload=payload)
+        # Goose-style transient 500/503 cold-load retry backoff for Ollama model loading
+        attempt = 0
+        while True:
+            try:
+                if on_token is not None:
+                    resp, chat_hdrs = self._stream_chat_with_headers(payload, on_token)
+                else:
+                    resp, chat_hdrs = self._request_with_headers("POST", "/api/chat", payload=payload)
+                break
+            except OllamaChatError as exc:
+                msg = str(exc)
+                transient = "HTTP 500" in msg or "HTTP 503" in msg
+                if not transient or attempt >= self.cold_load_retries:
+                    raise
+                delay = min(15.0, self.cold_load_retry_delay_s * (1.5 ** attempt))
+                if delay > 0:
+                    time.sleep(delay)
+                attempt += 1
         latency_ms = int((time.monotonic() - start) * 1000)
 
         attestation = build_ollama_attestation(
@@ -242,6 +430,7 @@ class OllamaChat:
             "tool_calls": tool_calls,
             "role": message.get("role", "assistant"),
             "done": resp.get("done", True),
+            "done_reason": resp.get("done_reason"),
             "latency_ms": latency_ms,
             "prompt_eval_count": resp.get("prompt_eval_count"),
             "eval_count": resp.get("eval_count"),

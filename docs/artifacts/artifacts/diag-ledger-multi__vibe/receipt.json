@@ -1,0 +1,58 @@
+{
+  "task_id": "diag-ledger-multi",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": false,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [],
+  "receipt": {
+    "receipt_id": "vrcpt_35fd52a7f7a845",
+    "task_id": "diag-ledger-multi",
+    "workspace_path": "/tmp/horus_grade_diag-ledger-multi_e8bh33k3/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 3,
+    "passed_tests": 1,
+    "failed_tests": 2,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_ledger_multi.py",
+        "exists": false,
+        "collected": 0,
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "returncode": -1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+    },
+    "protected_tests_after": {
+      "tests/test_chain_base.py": "8f714e31009ae41b031dad183181380c12a163374286e4e385dcbece774b7d6b"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "61b0ae8b40875b69e25fbd3731af4a8b83fba1337ba71599aaf34c225f355b59",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "d8a6c1aa51b089db23c422af2da69055960e8d5ba5a7b37f506df96e3cb0bc35",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:35:16.618227+00:00",
+    "receipt_sha256": "997b052f84458a3d08070fe061207503f5d7f3fde5990d4133e06f76d243b2b3"
+  }
+}

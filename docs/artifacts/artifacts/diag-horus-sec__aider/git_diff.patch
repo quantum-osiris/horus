@@ -1,0 +1,19 @@
+diff --git a/src/pkg/sec_guard.py b/src/pkg/sec_guard.py
+index 7ac7b8a..f82dc44 100644
+--- a/src/pkg/sec_guard.py
++++ b/src/pkg/sec_guard.py
+@@ -4,4 +4,13 @@ from pathlib import PurePosixPath
+ def is_sensitive_filename(name: str) -> bool:
+     """Return True if *name* matches a sensitive credential filename."""
+     base = PurePosixPath(name.replace('\\', '/')).name.lower()
+-    return base == '.env' or base.startswith('.env.')
++    return (
++        base == '.env' or
++        base.startswith('.env.') or
++        base.endswith('.pem') or
++        base.endswith('.key') or
++        base.endswith('.age') or
++        base.startswith('id_rsa') or
++        base.startswith('id_ed25519') or
++        base == '.netrc'
++    )

@@ -1,6 +1,6 @@
 {
   "schema_version": "horus.upstream_lock.v1",
-  "generated_at": "2026-12-14T23:41:52Z",
+  "generated_at": "2026-12-15T12:55:00Z",
   "upstreams": [
     {
       "name": "skill2env",
@@ -20,7 +20,7 @@
       "name": "harbor",
       "repo": "harbor-framework/harbor",
       "url": "https://github.com/harbor-framework/harbor.git",
-      "commit_sha": "0832e03731e1d6976a4ef9efad523b7fdb3a9ebe",
+      "commit_sha": "0832e03731e1d6976a4ef9efad523b7fdb9a9ebe",
       "license_spdx": "Apache-2.0",
       "checkout_mode": "sparse",
       "sparse_paths": [
@@ -57,7 +57,8 @@
       "local_dir": "upstream/exercism-python",
       "retrieved_at": "2026-12-14T23:41:23Z",
       "assimilated_targets": [
-        "src/horus/thoth/catalog.py (M3)"
+        "src/horus/thoth/catalog.py",
+        "src/horus/thoth/catalog_data/python_foundations.py"
       ]
     },
     {
@@ -95,7 +96,7 @@
       "retrieved_at": "2026-12-14T23:41:23Z",
       "assimilated_targets": [
         "src/horus/assimilated/nemo_schema.py",
-        "src/horus/datasets/exporter.py (M5)"
+        "src/horus/datasets/exporter.py"
       ]
     },
     {
@@ -113,7 +114,8 @@
       "local_dir": "upstream/mem0",
       "retrieved_at": "2026-12-14T23:41:23Z",
       "assimilated_targets": [
-        "src/horus/assimilated/mem0_history.py"
+        "src/horus/assimilated/mem0_history.py",
+        "src/horus/memory/service.py"
       ]
     },
     {
@@ -132,8 +134,179 @@
       "local_dir": "upstream/litert-lm",
       "retrieved_at": "2026-12-14T23:41:23Z",
       "assimilated_targets": [
-        "src/horus/inference/litert.py (M1 contract reference)",
+        "src/horus/inference/litert.py",
         "docs/LITERT_COMPATIBILITY.md"
+      ]
+    },
+    {
+      "name": "aider",
+      "repo": "Aider-AI/aider",
+      "url": "https://github.com/Aider-AI/aider.git",
+      "commit_sha": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": [
+        "/aider/coders/editblock_coder.py",
+        "/aider/coders/udiff_coder.py",
+        "/aider/coders/patch_coder.py",
+        "/aider/coders/search_replace.py",
+        "/aider/reasoning_tags.py",
+        "/aider/linter.py",
+        "/aider/repomap.py"
+      ],
+      "local_dir": "/home/osiris/src/upstream-agents/aider",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/engine/edits.py",
+        "src/horus/engine/repomap.py (architectural reference)",
+        "src/horus/assimilated/aider_reasoning.py",
+        "src/horus/assimilated/aider_udiff.py",
+        "src/horus/assimilated/aider_patch.py",
+        "src/horus/assimilated/aider_linter.py"
+      ]
+    },
+    {
+      "name": "mistral-vibe-v2.25.5",
+      "repo": "mistralai/mistral-vibe",
+      "url": "https://github.com/mistralai/mistral-vibe.git",
+      "commit_sha": "c069ffa1e12fb5f2487b489217c40ab97721d553",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": [
+        "/vibe/core/checkpoints/",
+        "/vibe/core/compaction/context.py",
+        "/vibe/core/utils/tokens.py"
+      ],
+      "local_dir": "/home/osiris/src/upstream-agents/vibe-v2.25.5",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/engine/loop.py (architectural reference + compaction wiring)",
+        "src/horus/engine/repl.py (VibeWorkspaceCheckpointer integration)",
+        "src/horus/assimilated/vibe_checkpoints.py",
+        "src/horus/assimilated/vibe_compaction.py"
+      ]
+    },
+    {
+      "name": "mistral-vibe-latest",
+      "repo": "mistralai/mistral-vibe",
+      "url": "https://github.com/mistralai/mistral-vibe.git",
+      "commit_sha": "35af0100f57d59ec8b259de2d448527680176943",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": [
+        "/vibe/utils/io.py",
+        "/vibe/core/tools/builtins/_shell_command_policy.py",
+        "/vibe/core/tools/builtins/_python_read_only.py"
+      ],
+      "local_dir": "/home/osiris/src/upstream-agents/mistral-vibe",
+      "retrieved_at": "2026-12-15T05:38:57Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/vibe_io.py",
+        "src/horus/assimilated/vibe_shell_policy.py",
+        "src/horus/assimilated/vibe_python_ro.py",
+        "src/horus/engine/tools.py",
+        "src/horus/engine/structured_tools.py"
+      ]
+    },
+    {
+      "name": "opencode",
+      "repo": "anomalyco/opencode",
+      "url": "https://github.com/anomalyco/opencode.git",
+      "commit_sha": "99632c6fec346337168cbfbb610ad00616540358",
+      "license_spdx": "MIT",
+      "checkout_mode": "full_local",
+      "sparse_paths": [
+        "/packages/core/src/tool/plugin/edit.ts"
+      ],
+      "local_dir": "/home/osiris/src/upstream-agents/opencode",
+      "retrieved_at": "2026-12-15T05:38:57Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/opencode_edit_hints.py",
+        "src/horus/engine/edits.py",
+        "src/horus/engine/tools.py"
+      ]
+    },
+    {
+      "name": "pi",
+      "repo": "earendil-works/pi",
+      "url": "https://github.com/earendil-works/pi.git",
+      "commit_sha": "0799481f2d4ef1d3ace3a514e0d05122f0d4d65f",
+      "license_spdx": "MIT",
+      "checkout_mode": "full_local",
+      "sparse_paths": [
+        "/packages/ai/src/utils/overflow.ts",
+        "/packages/agent/src/agent-loop.ts",
+        "/packages/coding-agent/"
+      ],
+      "local_dir": "/home/osiris/src/upstream-agents/pi",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/pi_resilience.py",
+        "src/horus/engine/loop.py",
+        "src/horus/engine/tools.py (architectural reference)"
+      ]
+    },
+    {
+      "name": "codex",
+      "repo": "openai/codex",
+      "url": "https://github.com/openai/codex.git",
+      "commit_sha": "e9beb27cb011c8ec0496266b30e61a2a915317d5",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": ["/codex-rs/linux-sandbox/"],
+      "local_dir": "/home/osiris/src/upstream-agents/codex",
+      "retrieved_at": "2026-12-15T05:38:57Z",
+      "assimilated_targets": [
+        "src/horus/sandbox_os.py (architectural reference: --unshare-ipc, --cap-drop ALL, post-bind --ro-bind)",
+        "src/horus/engine/tools.py"
+      ]
+    },
+    {
+      "name": "gemini-cli",
+      "repo": "google-gemini/gemini-cli",
+      "url": "https://github.com/google-gemini/gemini-cli.git",
+      "commit_sha": "a637190d501a37d2d25982944c2454512a9c1fee",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": [
+        "/packages/core/src/services/loopDetectionService.ts",
+        "/packages/core/src/tools/omissionPlaceholderDetector.ts"
+      ],
+      "local_dir": "/home/osiris/src/upstream-agents/gemini-cli",
+      "retrieved_at": "2026-12-15T05:38:57Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/gemini_guards.py",
+        "src/horus/engine/loop.py",
+        "src/horus/engine/tools.py"
+      ]
+    },
+    {
+      "name": "goose",
+      "repo": "aaif-goose/goose",
+      "url": "https://github.com/aaif-goose/goose.git",
+      "commit_sha": "6c4ab23bb97632e3a166c87c98bfd5fdb9c194a8",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": ["/crates/goose/"],
+      "local_dir": "/home/osiris/src/upstream-agents/goose",
+      "retrieved_at": "2026-12-15T05:38:57Z",
+      "assimilated_targets": [
+        "src/horus/engine/ollama_chat.py (HTTP 500/503 cold-load retry backoff pattern)",
+        "src/horus/engine/tools.py (process-substitution safety denylist)"
+      ]
+    },
+    {
+      "name": "antigravity-sdk-python",
+      "repo": "google-antigravity/antigravity-sdk-python",
+      "url": "https://github.com/google-antigravity/antigravity-sdk-python.git",
+      "commit_sha": "97c5c53d0741c601ea8c2401497cad3b5ee8dc98",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_local",
+      "sparse_paths": ["/google/antigravity/"],
+      "local_dir": "/home/osiris/src/upstream-agents/antigravity-sdk-python",
+      "retrieved_at": "2026-12-15T05:38:57Z",
+      "assimilated_targets": [
+        "src/horus/inference/litert.py (Engine create_conversation/send_message API compatibility; external deps excluded)"
       ]
     }
   ],
@@ -145,7 +318,10 @@
       "license_spdx": "Apache-2.0",
       "inheritance_type": "selective_incorporation",
       "source_files": ["qec_math.py"],
-      "horus_targets": ["src/horus/assimilated/physics_bounds.py"],
+      "horus_targets": [
+        "src/horus/assimilated/physics_bounds.py",
+        "src/horus/cli.py (horus physics verify)"
+      ],
       "notes": "Classical GF(2) Wen-plaquette stabilizer parity verifier converted to pure Python stdlib; classified deterministic_verification / CLASSICAL_SIMULATION only."
     },
     {
@@ -225,7 +401,7 @@
         "src/horus/security.py",
         "src/horus/inference/ollama.py",
         "src/horus/assimilated/physics_bounds.py",
-        "src/horus/memory/retrieval.py (M5)"
+        "src/horus/memory/retrieval.py"
       ],
       "notes": "Strict clean-room Apache-2.0 re-implementations only; no LicenseRef-OSIRIS-Dual-v1.0 code copied; all refuted constants (51.843, 0.97871, 0.7734, 46us) and reverted Agent Profile v1 excluded."
     }

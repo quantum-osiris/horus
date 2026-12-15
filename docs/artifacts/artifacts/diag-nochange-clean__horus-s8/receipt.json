@@ -1,0 +1,48 @@
+{
+  "task_id": "diag-nochange-clean",
+  "passed": true,
+  "sealed_pytest_passed": true,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [],
+  "receipt": {
+    "receipt_id": "vrcpt_6d359a6e2b2d48",
+    "task_id": "diag-nochange-clean",
+    "workspace_path": "/tmp/horus_grade_diag-nochange-clean_fki9w5sh/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 0,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 2,
+    "passed_tests": 2,
+    "failed_tests": 0,
+    "error_tests": 0,
+    "required_new_tests": [],
+    "protected_tests_before": {
+      "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+    },
+    "protected_tests_after": {
+      "tests/test_math_utils.py": "fc9e99bb27bcb64c33d861d7db2b14e419e1421dcd01643df533410a29b96c08"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "fad19ff455eda582f28c1e892fc7db7c448b0e9a9e77da069eaefe4b6fc04b07",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "passed",
+    "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T12:08:25.998272+00:00",
+    "receipt_sha256": "856a277680e0dc02f2dfcae63f9f5de249a47518d21a5b348ec3f057e7f39d2f"
+  }
+}

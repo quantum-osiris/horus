@@ -1,0 +1,49 @@
+diff --git a/src/dag/topo.py b/src/dag/topo.py
+index ac30dcd..28cff63 100644
+--- a/src/dag/topo.py
++++ b/src/dag/topo.py
+@@ -1,2 +1,43 @@
++import heapq
++
+ def topo_sort(deps: dict[str, list[str]]) -> list[str]:
+-    return sorted(deps.keys())
++    # Collect all nodes from both keys and values
++    nodes = set()
++    for key in deps:
++        nodes.add(key)
++        for prereq in deps[key]:
++            nodes.add(prereq)
++    
++    # Check for self-loops
++    for node in deps:
++        if node in deps[node]:
++            raise ValueError("Cycle or self-loop detected")
++    
++    # Build adjacency list and in-degree counts
++    adj = {node: [] for node in nodes}
++    in_degree = {node: 0 for node in nodes}
++    
++    for node, prereqs in deps.items():
++        for prereq in prereqs:
++            adj[prereq].append(node)
++            in_degree[node] += 1
++    
++    # Initialize the priority queue (min-heap)
++    heap = []
++    for node in nodes:
++        if in_degree[node] == 0:
++            heapq.heappush(heap, node)
++    
++    result = []
++    while heap:
++        node = heapq.heappop(heap)
++        result.append(node)
++        for neighbor in adj[node]:
++            in_degree[neighbor] -= 1
++            if in_degree[neighbor] == 0:
++                heapq.heappush(heap, neighbor)
++    
++    if len(result) != len(nodes):
++        raise ValueError("Cycle detected")
++    
++    return result

@@ -1,0 +1,71 @@
+{
+  "task_id": "diag-osiris-ledger-compat",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": false,
+  "test_quality_failures": [
+    {
+      "path": "tests/test_compat_schema.py",
+      "issues": [
+        "test_invalid_schema_version: no assertions or pytest.raises checks",
+        "test_missing_task_id: no assertions or pytest.raises checks",
+        "test_missing_passed: no assertions or pytest.raises checks",
+        "test_invalid_metadata_type: no assertions or pytest.raises checks"
+      ]
+    }
+  ],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/compat/schema.py",
+    "tests/test_compat_schema.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_4ebc4c6d777f45",
+    "task_id": "diag-osiris-ledger-compat",
+    "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat__r6fonnk/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 9,
+    "passed_tests": 7,
+    "failed_tests": 2,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_compat_schema.py",
+        "exists": true,
+        "collected": 6,
+        "passed": 4,
+        "failed": 2,
+        "errors": 0,
+        "returncode": 1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+    },
+    "protected_tests_after": {
+      "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "d6925496ae386117fa400bdfd39ac9350c66f8d13df3337730567ec107e68045",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "5a1659e69c4468fc457ee9350c673961ab18c5b0fc866959ed06708cf0c6cd2c",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:53:01.215642+00:00",
+    "receipt_sha256": "7438b985103c3b7a3e9b983e9804d3ed377ff865ba4238463bc98f89b344e230"
+  }
+}

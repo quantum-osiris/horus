@@ -1,0 +1,40 @@
+diff --git a/src/jpatch/patcher.py b/src/jpatch/patcher.py
+index 6ccc544..a28ebba 100644
+--- a/src/jpatch/patcher.py
++++ b/src/jpatch/patcher.py
+@@ -1,9 +1,34 @@
+ from typing import Any
+ 
++import copy
++import json
++from typing import Any
++
++import copy
++import json
++from typing import Any
++
++import copy
++import json
++from typing import Any
++
++import copy
++import json
++
+ 
+ def apply_json_patch(doc: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:
++    doc = copy.deepcopy(doc)
+     for op in ops:
+-        key = op['path'].lstrip('/')
++        path = op['path']
++        if '~' in path:
++            path = json.loads('"' + path + '"')
++        key = path.lstrip('/')
+         if op['op'] in ('add', 'replace'):
+             doc[key] = op['value']
++        elif op['op'] == 'remove':
++            if key not in doc:
++                raise ValueError(f"Key '{key}' not found for remove operation")
++            del doc[key]
++        else:
++            raise ValueError(f"Unsupported operation '{op['op']}'")
+     return doc

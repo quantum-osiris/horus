@@ -1,0 +1,44 @@
+diff --git a/src/inv/transfer.py b/src/inv/transfer.py
+index 83ae60f..235ae40 100644
+--- a/src/inv/transfer.py
++++ b/src/inv/transfer.py
+@@ -1,13 +1,30 @@
+-from inv.models import Warehouse
+-
+-
+ def transfer_stock(src: Warehouse, dst: Warehouse, sku: str, qty: int) -> None:
+-    src.stock[sku] = src.get_qty(sku) - qty
+-    if src.stock[sku] < 0:
+-        raise ValueError('insufficient stock')
+-    dst.stock[sku] = dst.get_qty(sku) + qty
++    if qty <= 0:
++        raise ValueError("Quantity must be positive.")
++    if src.get_qty(sku) < qty:
++        raise ValueError(f"Insufficient stock for SKU {sku} in source.")
++    src.deduct_qty(sku, qty)
++    dst.add_qty(sku, qty)
+ 
+ 
+ def batch_transfer(src: Warehouse, dst: Warehouse, items: list[tuple[str, int]]) -> None:
++    # Check all items have positive qty
++    for sku, qty in items:
++        if qty <= 0:
++            raise ValueError(f"Negative or zero quantity for SKU {sku}.")
++
++    # Aggregate by SKU
++    from collections import defaultdict
++    sku_quantities = defaultdict(int)
+     for sku, qty in items:
+-        transfer_stock(src, dst, sku, qty)
++        sku_quantities[sku] += qty
++
++    # Check if src has enough for each SKU
++    for sku, total_qty in sku_quantities.items():
++        if src.get_qty(sku) < total_qty:
++            raise ValueError(f"Insufficient stock for SKU {sku} in source.")
++
++    # Perform the transfers
++    for sku, qty in sku_quantities.items():
++        src.deduct_qty(sku, qty)
++        dst.add_qty(sku, qty)
+\ No newline at end of file

@@ -1,0 +1,58 @@
+{
+  "task_id": "diag-osiris-ledger-compat",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": false,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [],
+  "receipt": {
+    "receipt_id": "vrcpt_ff52989684ed4d",
+    "task_id": "diag-osiris-ledger-compat",
+    "workspace_path": "/tmp/horus_grade_diag-osiris-ledger-compat_awggg67o/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 3,
+    "passed_tests": 2,
+    "failed_tests": 1,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_compat_schema.py",
+        "exists": false,
+        "collected": 0,
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "returncode": -1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+    },
+    "protected_tests_after": {
+      "tests/test_compat_base.py": "db95cbc8ad9a78e4a7e4dd6fcfc333a20730ce48becdef956a784aa977995111"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "9e163ab376a2647740440ed8bf6ded71362201e41501c239ce492699be2420b4",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "ff4e54c2e4726e540ba61fb0970b8ec4334f4b5e7c6588cbe99666911fe46675",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:56:05.285362+00:00",
+    "receipt_sha256": "7623fb6ff610340178d5f2fffa239c68a49a5998e27416f0c812551fe89870c5"
+  }
+}

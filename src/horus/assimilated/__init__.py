@@ -3,6 +3,37 @@
 
 """Self-contained assimilated open-source & selective OSIRIS modules for HORUS."""
 
+from horus.assimilated.aider_linter import (
+    LintResult,
+    find_filenames_and_linenums,
+    flake8_lint,
+    lint_python_compile,
+)
+from horus.assimilated.aider_patch import (
+    ActionType,
+    Chunk,
+    DiffError,
+    Patch,
+    PatchAction,
+    apply_update_action,
+    parse_patch_blocks,
+)
+from horus.assimilated.aider_reasoning import (
+    format_reasoning_content,
+    remove_reasoning_content,
+    replace_reasoning_tags,
+    strip_all_reasoning_blocks,
+)
+from horus.assimilated.aider_udiff import (
+    RelativeIndenter,
+    apply_unified_diff_to_content,
+    find_diffs,
+)
+from horus.assimilated.gemini_guards import (
+    LoopCheckResult,
+    LoopDetector,
+    detect_omission_placeholders,
+)
 from horus.assimilated.harbor_verifier import (
     RewardFileEmptyError,
     RewardFileNotFoundError,
@@ -25,6 +56,7 @@ from horus.assimilated.inspect_scorer import (
 )
 from horus.assimilated.mem0_history import MemoryHistoryEvent, MemoryHistoryStore
 from horus.assimilated.nemo_schema import NeMoRolloutRecord, filter_training_rollouts
+from horus.assimilated.opencode_edit_hints import miss_hint, normalize_for_match
 from horus.assimilated.physics_bounds import (
     Pauli,
     PhysicsCheck,
@@ -44,6 +76,10 @@ from horus.assimilated.physics_bounds import (
     verify_stabilizer_parity,
     verify_wen_plaquette_code,
 )
+from horus.assimilated.pi_resilience import (
+    is_context_overflow_error,
+    is_truncated_turn,
+)
 from horus.assimilated.skill2env_bundle import (
     BundleError,
     ContractError,
@@ -55,21 +91,75 @@ from horus.assimilated.skill2env_bundle import (
     load_skill_bundle,
     package_files_digest,
 )
+from horus.assimilated.vibe_checkpoints import (
+    Checkpointer,
+    FileState,
+    FileStore,
+    History,
+    VibeWorkspaceCheckpointer,
+)
+from horus.assimilated.vibe_compaction import (
+    approx_token_count,
+    drop_oldest_intermediate_round,
+    drop_oldest_round,
+    extract_summary,
+    reorder_for_tool_adjacency,
+    truncate_middle_to_tokens,
+)
+from horus.assimilated.vibe_io import (
+    BoundedReadResult,
+    ReadSafeResult,
+    atomic_replace,
+    atomic_replace_bytes,
+    decode_safe,
+    encode_safe,
+    ensure_private_dir,
+    file_signature,
+    normalize_edit_strings,
+    read_lines_safe,
+    read_safe,
+)
+from horus.assimilated.vibe_python_ro import is_read_only_python, python_only_reads
+from horus.assimilated.vibe_shell_policy import (
+    ShellCommandPolicy,
+    analyze_shell_command_policy,
+    git_repository_requires_approval,
+    has_option_guardrails,
+    is_read_only_command,
+    path_candidates,
+    reads_only,
+)
 
 __all__ = [
+    "ActionType",
+    "BoundedReadResult",
     "BundleError",
+    "Checkpointer",
+    "Chunk",
     "ContractError",
+    "DiffError",
     "FileRecord",
+    "FileState",
+    "FileStore",
+    "History",
+    "LintResult",
+    "LoopCheckResult",
+    "LoopDetector",
     "MemoryHistoryEvent",
     "MemoryHistoryStore",
     "NeMoRolloutRecord",
+    "Patch",
+    "PatchAction",
     "Pauli",
     "PhysicsCheck",
     "PostCheckError",
     "PostCheckReport",
+    "ReadSafeResult",
+    "RelativeIndenter",
     "RewardFileEmptyError",
     "RewardFileNotFoundError",
     "Score",
+    "ShellCommandPolicy",
     "SkillBundle",
     "Target",
     "TaskDirectory",
@@ -77,29 +167,69 @@ __all__ = [
     "VerifierError",
     "VerifierOutputParseError",
     "VerifierResult",
+    "VibeWorkspaceCheckpointer",
     "all_pairs_commute",
+    "analyze_shell_command_policy",
+    "apply_unified_diff_to_content",
+    "apply_update_action",
+    "approx_token_count",
+    "atomic_replace",
+    "atomic_replace_bytes",
     "check_chsh",
     "check_efficiency",
     "check_entropy_ceiling",
     "check_not_refuted_constant",
     "check_radiation_thrust",
     "check_rim_speed",
+    "decode_safe",
     "derive_wen_stabilizers",
+    "detect_omission_placeholders",
+    "drop_oldest_intermediate_round",
+    "drop_oldest_round",
+    "encode_safe",
+    "ensure_private_dir",
     "exact_match",
+    "extract_summary",
+    "file_signature",
     "filter_training_rollouts",
+    "find_diffs",
+    "find_filenames_and_linenums",
+    "flake8_lint",
+    "format_reasoning_content",
     "functional_unittest_scorer",
     "gf2_rank",
+    "git_repository_requires_approval",
+    "has_option_guardrails",
+    "is_context_overflow_error",
+    "is_read_only_command",
+    "is_read_only_python",
     "is_refuted_osiris_constant",
+    "is_truncated_turn",
+    "lint_python_compile",
     "load_skill_bundle",
+    "miss_hint",
+    "normalize_edit_strings",
+    "normalize_for_match",
     "normalized_reward",
     "numeric_tolerance",
     "package_files_digest",
+    "parse_patch_blocks",
     "parse_reward_json",
     "parse_reward_text",
     "parse_verifier_rewards",
+    "path_candidates",
     "pauli_from_support",
+    "python_only_reads",
+    "read_lines_safe",
+    "read_safe",
+    "reads_only",
+    "remove_reasoning_content",
+    "reorder_for_tool_adjacency",
+    "replace_reasoning_tags",
     "stabilizer_group_rank",
     "stabilizer_membership",
+    "strip_all_reasoning_blocks",
+    "truncate_middle_to_tokens",
     "value_to_float",
     "verify_stabilizer_parity",
     "verify_wen_plaquette_code",

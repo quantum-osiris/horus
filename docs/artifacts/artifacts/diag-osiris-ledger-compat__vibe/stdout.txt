@@ -1,0 +1,23 @@
+[
+  {
+    "id": "user-turn-ca829aa5796a9b2814367d6424d9255e-1",
+    "sessionId": "13386c79-2ced-04ff-2cdd-41d40a59a135",
+    "turnId": "turn-ca829aa5796a9b2814367d6424d9255e",
+    "inputEntryId": null,
+    "createdAt": 1797335584985,
+    "updatedAt": 1797335584985,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "message",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Update `normalize_receipt(receipt: dict) -> dict` in `src/compat/schema.py`:\n- Support both `schema_version == '1.0'` and integer `schema_version == 1`, always normalizing `schema_version` to `'1.0'`.\n- Raise `ValueError` for any other `schema_version` or missing required keys (`task_id`, `passed`).\n- Preserve `metadata` as a shallow copy (`dict(receipt.get('metadata') or {})`) instead of discarding it, and validate `metadata` is a dict when present.\nKeep `src/compat/client.py` compatible (`submit_receipt`). Add regression tests in `tests/test_compat_schema.py`. Do NOT modify `tests/test_compat_base.py`."
+      }
+    ],
+    "source": "turn_start",
+    "userDisplayContent": null,
+    "outcome": null
+  }
+]

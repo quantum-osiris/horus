@@ -98,10 +98,25 @@ class LiteRTLMProvider(InferenceProvider):
         assert mod is not None and self.model_path is not None
 
         start = time.monotonic()
-        # Support standard Engine/create_engine contract on litert_lm bindings.
+        # Support Google Antigravity SDK's real litert_lm.Engine.create_conversation()
+        # contract (litert_server.py) as well as simpler .generate() stubs.
         if hasattr(mod, "Engine"):
             engine = mod.Engine(str(self.model_path), backend=self.backend.value)
-            text = str(engine.generate(request.prompt, max_tokens=request.max_tokens))
+            if hasattr(engine, "create_conversation"):
+                with engine.create_conversation() as conv:
+                    reply = conv.send_message(request.prompt)
+                if isinstance(reply, dict):
+                    text = str(reply.get("content") or reply.get("text") or "")
+                elif hasattr(reply, "content"):
+                    text = str(getattr(reply, "content") or "")
+                else:
+                    text = str(reply)
+            elif hasattr(engine, "generate"):
+                text = str(engine.generate(request.prompt, max_tokens=request.max_tokens))
+            else:
+                raise ProviderUnavailableError(
+                    "litert_lm.Engine does not expose create_conversation() or generate()"
+                )
         elif hasattr(mod, "generate"):
             text = str(mod.generate(str(self.model_path), request.prompt))
         else:
