@@ -134,6 +134,10 @@ def _default_fts5_retriever(
           AND m.status IN ('active', 'stale')
           AND m.is_fixture = 0
           AND m.capability_class != 'fixture_driven'
+          AND NOT EXISTS (
+              SELECT 1 FROM provenance_quarantine pq
+              WHERE pq.target_table = 'memory_entries' AND pq.target_id = m.id
+          )
     """
     params: list[Any] = [fts_query]
     if categories:

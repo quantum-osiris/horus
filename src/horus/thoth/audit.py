@@ -297,6 +297,77 @@ def audit_and_remediate_credentials(
         + len(invalid_competencies)
         + len(invalid_hires)
     )
+
+    quarantined_evaluations: list[dict[str, Any]] = []
+    unverified_passed_evaluations: list[dict[str, Any]] = []
+    try:
+        q_rows = conn.execute(
+            """
+            SELECT q.target_id AS eval_id, q.reason, q.quarantined_by, q.created_at,
+                   e.agent_id, e.score, e.passed, e.verification_receipt_id
+            FROM provenance_quarantine q
+            LEFT JOIN workforce_evaluations e ON e.eval_id = q.target_id
+            WHERE q.target_table = 'workforce_evaluations'
+            ORDER BY q.created_at ASC, q.target_id ASC
+            """
+        ).fetchall()
+        quarantined_evaluations = [dict(r) for r in q_rows]
+    except sqlite3.OperationalError:
+        pass
+
+    quarantined_eval_ids = {str(r["eval_id"]) for r in quarantined_evaluations}
+    try:
+        passed_eval_rows = conn.execute(
+            """
+            SELECT eval_id, assignment_id, agent_id, score, capability_class,
+                   artifact_digest, verification_receipt_id, evaluated_at
+            FROM workforce_evaluations
+            WHERE passed = 1
+            ORDER BY evaluated_at ASC, eval_id ASC
+            """
+        ).fetchall()
+        for erow in passed_eval_rows:
+            eid = str(erow["eval_id"])
+            if eid in quarantined_eval_ids:
+                continue
+            vrid = (
+                str(erow["verification_receipt_id"])
+                if erow["verification_receipt_id"] is not None
+                else None
+            )
+            reason: str | None = None
+            if not vrid:
+                reason = "missing_verification_receipt_id"
+            elif not vrid.startswith("vrcpt_"):
+                reason = f"non_verifier_receipt:{vrid}"
+            else:
+                try:
+                    vrow = conn.execute(
+                        """
+                        SELECT outcome_class, returncode, collected_tests, protected_test_tampered
+                        FROM verification_receipts
+                        WHERE receipt_id = ?
+                        """,
+                        (vrid,),
+                    ).fetchone()
+                except sqlite3.OperationalError:
+                    vrow = None
+                if vrow is None:
+                    reason = f"missing_verification_receipt_row:{vrid}"
+                elif (
+                    str(vrow["outcome_class"]) != "passed"
+                    or int(vrow["returncode"]) != 0
+                    or int(vrow["collected_tests"]) < 1
+                    or int(vrow["protected_test_tampered"]) != 0
+                ):
+                    reason = f"non_passing_verification_receipt:{vrow['outcome_class']}"
+            if reason is not None:
+                entry = dict(erow)
+                entry["reason"] = reason
+                unverified_passed_evaluations.append(entry)
+    except sqlite3.OperationalError:
+        pass
+
     return {
         "applied": apply,
         "invalid_count": invalid_total,
@@ -304,5 +375,7 @@ def audit_and_remediate_credentials(
         "invalid_degrees": invalid_degrees,
         "invalid_competencies": invalid_competencies,
         "invalid_hires": invalid_hires,
+        "quarantined_evaluations": quarantined_evaluations,
+        "unverified_passed_evaluations": unverified_passed_evaluations,
         "remediated": remediated,
     }

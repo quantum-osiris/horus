@@ -24,6 +24,7 @@ from typing import Any, Callable
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
 from .edits import apply_edit_to_content, find_similar_lines
+from horus.sandbox_os import SandboxUnavailableError, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -50,12 +51,17 @@ class Toolbox:
         protect_tests: bool = True,
         allow_new_tests: bool = False,
         cmd_timeout_s: int = 120,
+        use_os_sandbox: bool = True,
+        require_os_sandbox: bool = False,
     ):
         self.root = Path(workspace).resolve()
         self._guard = SafePathGuard(self.root)
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
         self.cmd_timeout_s = cmd_timeout_s
+        self.use_os_sandbox = bool(use_os_sandbox)
+        self.require_os_sandbox = bool(require_os_sandbox)
+        self.last_sandbox_mode = "uninitialized"
         tests_dir = self.root / "tests"
         self._initial_test_files: set[Path] = (
             {p.resolve() for p in tests_dir.rglob("*") if p.is_file()}
@@ -179,6 +185,25 @@ class Toolbox:
         return f"wrote {path} ({len(content)} chars)"
 
     def _run_shell_bounded(self, command: str, env: dict[str, str]) -> tuple[int, str]:
+        if self.use_os_sandbox:
+            try:
+                rc, stdout, stderr, meta = run_in_os_sandbox(
+                    command,
+                    self.root,
+                    shell=True,
+                    timeout_s=self.cmd_timeout_s,
+                    env=env,
+                    allow_network=False,
+                    require_os_sandbox=self.require_os_sandbox,
+                )
+            except SandboxUnavailableError as exc:
+                raise ToolError_(str(exc)) from exc
+            self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
+            if meta.get("timed_out"):
+                raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
+            return rc, ((stdout or "") + (stderr or "")).strip()
+
+        self.last_sandbox_mode = "unsandboxed_disabled"
         proc = subprocess.Popen(
             command,
             shell=True,

@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
+import socket
+import struct
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from horus.inference.base import (
@@ -48,6 +52,182 @@ def resolve_model_tag(model: str, tags_map: dict[str, dict[str, Any]]) -> str:
     return model
 
 
+def _find_local_listening_socket(port: int) -> tuple[str, int] | None:
+    """Return (inode, uid) for a loopback/wildcard TCP listening socket on port, if any."""
+    proc_files = (
+        (Path("/proc/net/tcp"), socket.AF_INET, 8),
+        (Path("/proc/net/tcp6"), socket.AF_INET6, 32),
+    )
+    for proc_file, family, hex_len in proc_files:
+        if not proc_file.is_file():
+            continue
+        try:
+            lines = proc_file.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines[1:]:
+            parts = line.split()
+            if len(parts) < 10:
+                continue
+            local_addr, st_hex = parts[1], parts[3]
+            if st_hex.upper() != "0A":  # TCP_LISTEN
+                continue
+            if ":" not in local_addr:
+                continue
+            ip_hex, port_hex = local_addr.split(":", 1)
+            if len(ip_hex) != hex_len:
+                continue
+            try:
+                sock_port = int(port_hex, 16)
+            except ValueError:
+                continue
+            if sock_port != port:
+                continue
+            try:
+                if family == socket.AF_INET:
+                    ip_bytes = struct.pack("<I", int(ip_hex, 16))
+                else:
+                    ip_bytes = b"".join(
+                        struct.pack("<I", int(ip_hex[i : i + 8], 16))
+                        for i in range(0, 32, 8)
+                    )
+                ip_str = socket.inet_ntop(family, ip_bytes)
+            except (ValueError, OSError):
+                continue
+            if not (
+                ip_str in ("127.0.0.1", "0.0.0.0", "::1", "::", "::ffff:127.0.0.1")
+                or ip_str.startswith("127.")
+            ):
+                continue
+            try:
+                uid = int(parts[7])
+            except ValueError:
+                continue
+            inode = parts[9]
+            return inode, uid
+    return None
+
+
+def _find_pid_by_socket_inode(inode: str) -> tuple[int, str, list[str]] | None:
+    target = f"socket:[{inode}]"
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return None
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        fd_dir = entry / "fd"
+        try:
+            for fd_entry in fd_dir.iterdir():
+                try:
+                    if os.readlink(fd_entry) == target:
+                        pid = int(entry.name)
+                        comm = (entry / "comm").read_text(
+                            encoding="utf-8", errors="replace"
+                        ).strip()
+                        raw_cmd = (entry / "cmdline").read_bytes()
+                        argv = [
+                            part.decode("utf-8", errors="replace")
+                            for part in raw_cmd.split(b"\x00")
+                            if part
+                        ]
+                        return pid, comm, argv
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return None
+
+
+def _find_active_ollama_serve_pid() -> int | None:
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return None
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            raw_cmd = (entry / "cmdline").read_bytes()
+            argv = [
+                part.decode("utf-8", errors="replace")
+                for part in raw_cmd.split(b"\x00")
+                if part
+            ]
+        except OSError:
+            continue
+        if (comm == "ollama" or (argv and Path(argv[0]).name == "ollama")) and (
+            "serve" in argv[1:] or len(argv) == 1
+        ):
+            return int(entry.name)
+    return None
+
+
+def verify_local_ollama_process(base_url: str) -> dict[str, Any]:
+    """Inspect Linux /proc sockets & processes to verify what listens on base_url's port."""
+    parsed = urllib.parse.urlsplit(base_url.strip())
+    port = parsed.port
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+
+    found = _find_local_listening_socket(port)
+    if found is None:
+        return {
+            "verified": False,
+            "trust_level": "endpoint_observed_local",
+            "pid": None,
+            "uid": None,
+            "comm": None,
+            "reason": "no_local_listener_found",
+        }
+
+    inode, uid = found
+    pid_info = _find_pid_by_socket_inode(inode)
+    if pid_info is not None:
+        pid, comm, argv = pid_info
+        argv0_name = Path(argv[0]).name if argv else ""
+        if comm == "ollama" or argv0_name == "ollama":
+            return {
+                "verified": True,
+                "trust_level": "process_verified_local",
+                "pid": pid,
+                "uid": uid,
+                "comm": comm,
+                "reason": "listener_socket_verified_ollama",
+            }
+        return {
+            "verified": False,
+            "trust_level": "unverified_non_ollama_listener",
+            "pid": pid,
+            "uid": uid,
+            "comm": comm,
+            "reason": f"listener_pid_is_not_ollama:{comm}",
+        }
+
+    try:
+        uid_name = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        uid_name = str(uid)
+    ollama_pid = _find_active_ollama_serve_pid()
+    if port == DEFAULT_OLLAMA_PORT and uid_name in ("root", "ollama") and ollama_pid is not None:
+        return {
+            "verified": True,
+            "trust_level": "service_uid_observed_local",
+            "pid": ollama_pid,
+            "uid": uid,
+            "comm": "ollama",
+            "reason": "service_uid_listener_with_active_ollama_serve",
+        }
+    return {
+        "verified": False,
+        "trust_level": "endpoint_observed_local",
+        "pid": None,
+        "uid": uid,
+        "comm": None,
+        "reason": "listener_owner_unverifiable_or_non_default_port",
+    }
+
+
 def build_ollama_attestation(
     *,
     base_url: str,
@@ -56,6 +236,8 @@ def build_ollama_attestation(
     requested_model: str,
     tag_info: dict[str, Any] | None,
     generate_resp: dict[str, Any],
+    require_process_verification: bool = False,
+    process_verification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate runtime attestation for an Ollama /api/generate or /api/chat response."""
     lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
@@ -100,17 +282,54 @@ def build_ollama_attestation(
     if total_duration_ns <= 0:
         failure_reasons.append("missing_positive_total_duration")
 
+    if process_verification is not None:
+        proc_info = dict(process_verification)
+    elif mock_header_detected:
+        proc_info = {
+            "verified": False,
+            "trust_level": "mock_server",
+            "pid": None,
+            "uid": None,
+            "comm": None,
+            "reason": "mock_server_header_detected",
+        }
+    else:
+        try:
+            proc_info = verify_local_ollama_process(base_url)
+        except OSError as exc:
+            proc_info = {
+                "verified": False,
+                "trust_level": "endpoint_observed_local",
+                "pid": None,
+                "uid": None,
+                "comm": None,
+                "reason": f"process_probe_error:{exc}",
+            }
+
+    if require_process_verification and not proc_info.get("verified"):
+        failure_reasons.append(f"process_verification_failed:{proc_info.get('reason')}")
+
     attested = len(failure_reasons) == 0
     if attested:
         tier = "attested_local_runtime"
+        trust_level = str(proc_info.get("trust_level") or "endpoint_observed_local")
     elif mock_header_detected:
         tier = "mock_server"
+        trust_level = "mock_server"
     else:
         tier = "unattested_endpoint"
+        trust_level = "unverified_endpoint"
 
     return {
         "attested": attested,
         "attestation_tier": tier,
+        "trust_level": trust_level,
+        "cryptographic_attestation": False,
+        "process_verification": proc_info,
+        "threat_model_note": (
+            "Loopback HTTP runtime observation (not cryptographic/TEE attestation); "
+            "distinguishes verified local Ollama listeners from non-Ollama processes on the same host."
+        ),
         "endpoint": base_url,
         "is_default_port": is_default_port,
         "ollama_version": version_str or None,
@@ -163,6 +382,7 @@ class OllamaInferenceProvider(InferenceProvider):
         allow_gpu_contend: bool | None = None,
         allow_non_loopback: bool = False,
         timeout_s: float = 120.0,
+        require_process_verification: bool = False,
     ) -> None:
         raw_url = base_url or os.environ.get("HORUS_OLLAMA_HOST") or DEFAULT_OLLAMA_HOST
         self.allow_non_loopback = allow_non_loopback
@@ -173,6 +393,7 @@ class OllamaInferenceProvider(InferenceProvider):
         else:
             self.allow_gpu_contend = bool(allow_gpu_contend)
         self.timeout_s = timeout_s
+        self.require_process_verification = bool(require_process_verification)
         self.probe_timeout_s = min(float(timeout_s), 5.0)
         self._opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
@@ -303,12 +524,36 @@ class OllamaInferenceProvider(InferenceProvider):
         if mock_detected:
             attestation_tier = "mock_server"
             health_cap = "fixture_driven"
-        elif is_default_port and valid_version:
-            attestation_tier = "attested_local_runtime"
-            health_cap = "live_inference"
+            proc_info: dict[str, Any] = {
+                "verified": False,
+                "trust_level": "mock_server",
+                "pid": None,
+                "uid": None,
+                "comm": None,
+                "reason": "mock_server_header_detected",
+            }
         else:
-            attestation_tier = "unattested_endpoint"
-            health_cap = "unverified"
+            try:
+                proc_info = verify_local_ollama_process(self.base_url)
+            except OSError as exc:
+                proc_info = {
+                    "verified": False,
+                    "trust_level": "endpoint_observed_local",
+                    "pid": None,
+                    "uid": None,
+                    "comm": None,
+                    "reason": f"process_probe_error:{exc}",
+                }
+            if (
+                is_default_port
+                and valid_version
+                and (not self.require_process_verification or proc_info.get("verified"))
+            ):
+                attestation_tier = "attested_local_runtime"
+                health_cap = "live_inference"
+            else:
+                attestation_tier = "unattested_endpoint"
+                health_cap = "unverified"
 
         if resident and not self.allow_gpu_contend:
             return ProviderHealth(
@@ -327,6 +572,8 @@ class OllamaInferenceProvider(InferenceProvider):
                     "reachable": True,
                     "gpu_contended": True,
                     "attestation_tier": attestation_tier,
+                    "cryptographic_attestation": False,
+                    "process_verification": proc_info,
                     "ollama_version": version_str,
                     "is_default_port": is_default_port,
                     "mock_header_detected": mock_detected,
@@ -345,6 +592,8 @@ class OllamaInferenceProvider(InferenceProvider):
                     "base_url": self.base_url,
                     "reachable": True,
                     "attestation_tier": attestation_tier,
+                    "cryptographic_attestation": False,
+                    "process_verification": proc_info,
                     "ollama_version": version_str,
                     "is_default_port": is_default_port,
                     "mock_header_detected": mock_detected,
@@ -373,6 +622,8 @@ class OllamaInferenceProvider(InferenceProvider):
                 "gpu_contended": bool(resident),
                 "allow_gpu_contend": self.allow_gpu_contend,
                 "attestation_tier": attestation_tier,
+                "cryptographic_attestation": False,
+                "process_verification": proc_info,
                 "ollama_version": version_str,
                 "is_default_port": is_default_port,
                 "mock_header_detected": mock_detected,
@@ -431,6 +682,7 @@ class OllamaInferenceProvider(InferenceProvider):
             requested_model=model,
             tag_info=tags_map.get(model),
             generate_resp=resp,
+            require_process_verification=self.require_process_verification,
         )
         if attestation["mock_header_detected"]:
             cap_class = "fixture_driven"

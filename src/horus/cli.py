@@ -42,6 +42,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.datasets.cli",
     "horus.demo.cli",
     "horus.engine.cli",
+    "horus.self_state.cli",
 )
 
 
