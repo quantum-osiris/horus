@@ -23,6 +23,18 @@ from .ollama_chat import OllamaChat, OllamaChatError
 from .session import Session
 
 
+def _add_shared_capability_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--with-github", action="store_true", help="Attach scoped read-only GitHub inspection tools")
+    parser.add_argument("--with-browser", action="store_true", help="Launch scoped Chromium CDP browser session tools")
+    parser.add_argument("--allow-host", action="append", default=[], help="Authorized host for browser session (default loopback)")
+    parser.add_argument("--with-desktop", action="store_true", help="Attach scoped Windows UIA desktop bridge tools")
+    parser.add_argument("--allow-process", action="append", default=[], help="Allowlisted Windows app basename for desktop bridge")
+    parser.add_argument("--desktop-save-dir", default=None, help="Authorized directory for desktop save_document_text")
+    parser.add_argument("--with-self-tools", action="store_true", help="Attach self-status, resource, capability, and gap tools")
+    parser.add_argument("--with-all-tools", action="store_true", help="Enable github + self + browser + desktop capabilities")
+    parser.add_argument("--profile", action="store_true", help="Load measured default parameters for --model from profiles.py")
+
+
 def _add_engine_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     run = sub.add_parser("run", help="Run the HORUS intelligence engine against a repository")
     run.add_argument("--repo", required=True)
@@ -59,6 +71,7 @@ def _add_engine_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     run.add_argument("--host", default=None, help="Optional Ollama loopback base URL override")
     run.add_argument("--json-out", default=None)
     run.add_argument("--experience-dir", default=None)
+    _add_shared_capability_flags(run)
     run.set_defaults(func=_cmd_engine_dispatch, engine_cmd="run")
 
     res = sub.add_parser("resume", help="Resume an interrupted HORUS engine session")
@@ -76,6 +89,7 @@ def _add_engine_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     res.add_argument("--with-memory", action="store_true")
     res.add_argument("--host", default=None)
     res.add_argument("--json-out", default=None)
+    _add_shared_capability_flags(res)
     res.set_defaults(func=_cmd_engine_dispatch, engine_cmd="resume")
 
     mod = sub.add_parser("models", help="List available local Ollama models")
@@ -84,13 +98,38 @@ def _add_engine_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentPar
 
 
 def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register `horus engine ...` subcommands onto the root HORUS parser."""
+    """Register `horus engine ...` and unified `horus chat` subcommands onto the root HORUS parser."""
     p_eng = subparsers.add_parser(
         "engine",
         help="Native HORUS coding & scientific engineering intelligence engine",
     )
     eng_sub = p_eng.add_subparsers(dest="engine_cmd", required=True)
     _add_engine_subcommands(eng_sub)
+
+    p_chat = subparsers.add_parser(
+        "chat",
+        help="Unified natural-language HORUS session (code + GitHub + self + browser + desktop)",
+    )
+    p_chat.add_argument("--task", "--prompt", dest="task", required=True, help="Natural-language request")
+    p_chat.add_argument("--repo", default=".", help="Workspace repository root (default: .)")
+    p_chat.add_argument("--model", default="qwen3-8b-16k:latest", help="Ollama model name")
+    p_chat.add_argument("--session", default=None)
+    p_chat.add_argument("--max-turns", type=int, default=25)
+    p_chat.add_argument("--num-ctx", type=int, default=16384)
+    p_chat.add_argument("--temperature", type=float, default=0.1)
+    p_chat.add_argument("--num-predict", type=int, default=4096)
+    p_chat.add_argument("--think", action="store_true")
+    p_chat.add_argument("--with-files", action="store_true")
+    p_chat.add_argument("--no-protect-tests", action="store_true")
+    p_chat.add_argument("--allow-new-tests", action="store_true")
+    p_chat.add_argument("--db", default=None)
+    p_chat.add_argument("--agent", default=None)
+    p_chat.add_argument("--with-memory", action="store_true")
+    p_chat.add_argument("--host", default=None)
+    p_chat.add_argument("--json-out", default=None)
+    p_chat.add_argument("--experience-dir", default=None)
+    _add_shared_capability_flags(p_chat)
+    p_chat.set_defaults(func=_cmd_engine_dispatch, engine_cmd="run")
 
 
 def _format_verified_memory(conn: Any, query: str) -> tuple[str, list[str]]:
@@ -184,28 +223,99 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
             memory_context, pre_work_memory_ids = _format_verified_memory(conn, task)
 
     client = OllamaChat(base_url=host)
+    if getattr(args, "profile", False):
+        from .profiles import get_profile
+
+        prof = get_profile(args.model)
+        eff_max_turns = int(prof.get("max_turns", args.max_turns))
+        eff_num_ctx = int(prof.get("num_ctx", args.num_ctx))
+        eff_temp = float(prof.get("temperature", args.temperature))
+        eff_num_predict = int(prof.get("num_predict", getattr(args, "num_predict", 4096)))
+        eff_think = bool(prof.get("think", getattr(args, "think", False)))
+    else:
+        eff_max_turns = args.max_turns
+        eff_num_ctx = args.num_ctx
+        eff_temp = args.temperature
+        eff_num_predict = getattr(args, "num_predict", 4096)
+        eff_think = getattr(args, "think", False)
+
+    use_all = bool(getattr(args, "with_all_tools", False))
+    use_github = use_all or bool(getattr(args, "with_github", False))
+    use_self = use_all or bool(getattr(args, "with_self_tools", False))
+    use_browser = use_all or bool(getattr(args, "with_browser", False))
+    use_desktop = use_all or bool(getattr(args, "with_desktop", False))
+
+    registrars: list[Any] = []
+    browser_sess: Any = None
+    desk_bridge: Any = None
     try:
+        if use_github:
+            from horus.github_ops.service import register_github_tools
+
+            registrars.append(lambda box, r=repo: register_github_tools(box, repo_root=r))
+        if use_self:
+            from horus.gaps.analyzer import register_self_assessment_tools
+
+            resolved_db = Path(db_arg).expanduser().resolve() if db_arg else None
+            registrars.append(
+                lambda box, r=repo, dp=resolved_db, ig=use_github: register_self_assessment_tools(
+                    box, repo_root=r, db_path=dp, include_github=ig
+                )
+            )
+        if use_browser:
+            from horus.browser.service import BrowserPolicy, BrowserSession, register_browser_tools
+
+            hosts = tuple(dict.fromkeys(["127.0.0.1", "localhost", *(getattr(args, "allow_host", None) or [])]))
+            browser_sess = BrowserSession(BrowserPolicy(allowed_hosts=hosts))
+            browser_sess.launch()
+            registrars.append(lambda box, s=browser_sess: register_browser_tools(box, s))
+        if use_desktop:
+            from horus.desktop.bridge import DesktopPolicy, WindowsDesktopBridge, register_desktop_tools
+
+            procs = tuple(dict.fromkeys(["notepad", "notepad.exe", *(getattr(args, "allow_process", None) or [])]))
+            sdir = (
+                Path(args.desktop_save_dir).expanduser().resolve()
+                if getattr(args, "desktop_save_dir", None)
+                else None
+            )
+            desk_bridge = WindowsDesktopBridge(
+                DesktopPolicy(allowed_processes=procs, allowed_save_dir=sdir)
+            )
+            registrars.append(lambda box, b=desk_bridge: register_desktop_tools(box, b))
+
         _, stats = run_loop(
             repo=repo,
             objective=task,
             model=args.model,
             client=client,
             session=session,
-            max_turns=args.max_turns,
-            num_ctx=args.num_ctx,
-            temperature=args.temperature,
-            num_predict=getattr(args, "num_predict", 4096),
+            max_turns=eff_max_turns,
+            num_ctx=eff_num_ctx,
+            temperature=eff_temp,
+            num_predict=eff_num_predict,
             with_files=with_files,
             protect_tests=protect,
             allow_new_tests=bool(getattr(args, "allow_new_tests", False)),
             memory_context=memory_context,
-            think=getattr(args, "think", False),
+            think=eff_think,
+            tool_registrars=registrars or None,
         )
     except OllamaChatError as exc:
         if conn is not None:
             conn.close()
         print(json.dumps({"error": str(exc), "failure_class": "inference_unavailable"}), file=sys.stderr)
         return 2
+    finally:
+        if browser_sess is not None:
+            try:
+                browser_sess.close()
+            except Exception:
+                pass
+        if desk_bridge is not None:
+            try:
+                desk_bridge.close()
+            except Exception:
+                pass
 
     receipt_id: str | None = None
     if conn is not None:

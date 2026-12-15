@@ -212,3 +212,62 @@ def test_s12_compaction_and_noop_read_blocking(tmp_path: Path) -> None:
     assert stats.noop_calls_blocked == 1
     assert stats.compactions >= 1
     assert saw_compacted_msg["yes"] is True
+
+
+def test_s13_unified_cli_chat_profiles_and_registrars(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch, mock_ollama_factory
+) -> None:
+    from horus.cli import build_parser, main as horus_cli_main
+    from horus.engine.profiles import get_profile
+
+    prof = get_profile("qwen3-8b-16k:latest")
+    assert prof["profile_key"] == "qwen3-8b-16k"
+    assert prof["num_ctx"] == 16384
+    assert prof["temperature"] == 0.1
+
+    parser = build_parser()
+    chat_args = parser.parse_args(
+        ["chat", "--task", "check status", "--with-github", "--with-self-tools", "--profile"]
+    )
+    assert chat_args.task == "check status"
+    assert chat_args.with_github is True
+    assert chat_args.with_self_tools is True
+    assert chat_args.profile is True
+
+    ws = _make_git_project(tmp_path)
+    seen_tools: list[str] = []
+
+    def fake_run_loop(**kwargs: Any) -> tuple[list[dict[str, Any]], Any]:
+        from horus.engine.loop import LoopStats
+
+        box = Toolbox(kwargs["repo"])
+        for fn in kwargs.get("tool_registrars") or ():
+            fn(box)
+        seen_tools.extend(s["function"]["name"] for s in box.schemas())
+        return [], LoopStats(failure_class="completed", turns=1)
+
+    monkeypatch.setattr("horus.engine.cli.run_loop", fake_run_loop)
+    with mock_ollama_factory(generate_text="ok") as srv:
+        monkeypatch.setenv("HORUS_OLLAMA_HOST", srv.base_url)
+        rc = horus_cli_main(
+            [
+                "chat",
+                "--repo",
+                str(ws),
+                "--task",
+                "inspect everything",
+                "--model",
+                "qwen3-8b-16k:latest",
+                "--session",
+                str(tmp_path / "chat_sess.jsonl"),
+                "--with-github",
+                "--with-self-tools",
+                "--profile",
+            ]
+        )
+    assert rc == 0
+    assert {"github_inspect_repo", "github_list_workflows", "self_status", "resources_discover", "inspect_capabilities", "gaps_scan"}.issubset(
+        set(seen_tools)
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["failure_class"] == "completed"

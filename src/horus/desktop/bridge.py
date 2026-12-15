@@ -626,15 +626,18 @@ def register_desktop_tools(toolbox: Any, bridge: WindowsDesktopBridge) -> None:
             "type": "function",
             "function": {
                 "name": "desktop_launch_app",
-                "description": "Launch an allowlisted Windows application (returns PID).",
+                "description": "Launch an allowlisted Windows application with optional path args (returns PID).",
                 "parameters": {
                     "type": "object",
-                    "properties": {"executable": {"type": "string"}},
+                    "properties": {
+                        "executable": {"type": "string"},
+                        "args": {"type": "array", "items": {"type": "string"}},
+                    },
                     "required": ["executable"],
                 },
             },
         },
-        lambda args: json.dumps(bridge.launch_app(args["executable"]), sort_keys=True),
+        lambda args: json.dumps(bridge.launch_app(args["executable"], args=args.get("args")), sort_keys=True),
     )
     toolbox.register_tool(
         {
@@ -665,6 +668,51 @@ def register_desktop_tools(toolbox: Any, bridge: WindowsDesktopBridge) -> None:
             },
         },
         lambda args: json.dumps(bridge.type_text(int(args["pid"]), args["text"]), sort_keys=True),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "desktop_get_text",
+                "description": "Read document/editor text via UIA from a HORUS-launched Windows application.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"pid": {"type": "integer"}},
+                    "required": ["pid"],
+                },
+            },
+        },
+        lambda args: json.dumps(bridge.get_window_text(int(args["pid"])), sort_keys=True),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "desktop_save_document",
+                "description": "Save active document in a HORUS-launched app into an authorized filename.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"pid": {"type": "integer"}, "filename": {"type": "string"}},
+                    "required": ["pid", "filename"],
+                },
+            },
+        },
+        lambda args: json.dumps(bridge.save_document_text(int(args["pid"]), args["filename"]), sort_keys=True),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "desktop_close_app",
+                "description": "Close an owned HORUS-launched Windows application PID cleanly.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"pid": {"type": "integer"}},
+                    "required": ["pid"],
+                },
+            },
+        },
+        lambda args: json.dumps(bridge.close_launched_app(int(args["pid"])), sort_keys=True),
     )
     toolbox.register_tool(
         {

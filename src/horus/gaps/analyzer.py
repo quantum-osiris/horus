@@ -483,3 +483,116 @@ def list_gaps(
             }
         )
     return out
+
+
+def register_self_assessment_tools(
+    toolbox: Any,
+    *,
+    repo_root: Path | None = None,
+    db_path: Path | None = None,
+    include_github: bool = False,
+) -> None:
+    """Register canonical self-state, resource discovery, capability audit, and gap tools on Toolbox."""
+    from horus.config import get_horus_home
+    from horus.db import connect, init_db
+    from horus.resources.discovery import discover_resources
+    from horus.self_state.snapshot import capture_operational_snapshot
+
+    root = resolve_repo_root(repo_root or toolbox.root)
+
+    def _self_status(_: dict[str, Any]) -> str:
+        snap = capture_operational_snapshot(root)
+        return json.dumps(
+            {
+                "snapshot_id": snap.snapshot_id,
+                "repo_root": snap.repo_root,
+                "source_revision": snap.source_revision,
+                "active_branch": snap.active_branch,
+                "tree_hash": snap.tree_hash,
+                "remote_revision": snap.remote_revision,
+                "dirty_count": len(snap.dirty_files),
+                "runtime": snap.runtime,
+                "enabled_tools": snap.enabled_tools,
+            },
+            sort_keys=True,
+        )
+
+    def _gaps_scan(args: dict[str, Any]) -> str:
+        target_db = init_db(db_path or (get_horus_home() / "horus.db"))
+        conn = connect(target_db)
+        try:
+            res = scan_and_record_gaps(
+                conn,
+                root,
+                include_github=bool(args.get("include_github", include_github)),
+                repo_slug=str(args.get("repo", "quantum-osiris/horus")),
+            )
+        finally:
+            conn.close()
+        return json.dumps(res, sort_keys=True)
+
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "self_status",
+                "description": "Inspect HORUS's actual running source revision, branch, runtime, and enabled tools.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        },
+        _self_status,
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "resources_discover",
+                "description": "Discover local hardware, VRAM, toolchains, browsers, and Ollama models.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"refresh": {"type": "boolean", "default": False}},
+                    "required": [],
+                },
+            },
+        },
+        lambda args: json.dumps(
+            discover_resources(refresh=bool(args.get("refresh", False)), workspace_root=root),
+            sort_keys=True,
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_capabilities",
+                "description": "Run evidence-backed capability inventory across HORUS subsystems.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"include_github": {"type": "boolean", "default": include_github}},
+                    "required": [],
+                },
+            },
+        },
+        lambda args: json.dumps(
+            assess_capabilities(root, include_github=bool(args.get("include_github", include_github))),
+            sort_keys=True,
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "gaps_scan",
+                "description": "Scan HORUS operational evidence and record deduplicated actionable gaps.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "include_github": {"type": "boolean", "default": include_github},
+                        "repo": {"type": "string", "default": "quantum-osiris/horus"},
+                    },
+                    "required": [],
+                },
+            },
+        },
+        _gaps_scan,
+    )

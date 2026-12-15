@@ -67,6 +67,8 @@ class LoopStats:
     repeated_errors: int = 0
     model_digest: str = ""
     attestation_tier: str = ""
+    trust_level: str = ""
+    cryptographic_attestation: bool = False
     attested: bool = False
     failure_class: str = ""
     compactions: int = 0
@@ -178,6 +180,7 @@ def run_loop(
     protected_tests: list[str] | None = None,
     required_new_tests: list[str] | None = None,
     extra_tools: list[tuple[dict[str, Any], Callable[[dict[str, Any]], str]]] | None = None,
+    tool_registrars: list[Callable[[Toolbox], None]] | None = None,
     compact_max_chars: int = 28000,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
@@ -192,6 +195,8 @@ def run_loop(
     box = Toolbox(repo, protect_tests=protect_tests, allow_new_tests=allow_new_tests)
     for schema, handler in extra_tools or ():
         box.register_tool(schema, handler)
+    for registrar in tool_registrars or ():
+        registrar(box)
     tools = box.schemas()
 
     messages: list[dict[str, Any]] = session.messages()
@@ -218,11 +223,13 @@ def run_loop(
     read_nudges = 0
     turns_without_edit = 0
     seen_error_keys: set[tuple[str, str]] = set()
+    seen_call_keys: dict[tuple[str, str], int] = {}
     recent_read_calls: list[tuple[str, str]] = []
     applied_actions = session.applied_action_keys()
     edits_at_last_test = 0
     edits_failed_at_nudge = 0
-    PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
+    test_nudges = 0
+    PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Let's|Now I|We'll|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
         stats.compactions += _compact_messages(messages, max_chars=compact_max_chars)
@@ -242,8 +249,18 @@ def run_loop(
         stats.completion_tokens += resp.get("eval_count") or 0
         att = resp.get("runtime_attestation")
         if isinstance(att, dict):
+            tier = str(att.get("attestation_tier") or "")
+            trust_lvl = str(att.get("trust_level") or "")
+            # Reclassify pure endpoint heuristics when local process verification was absent/unverified.
+            if tier == "attested_local_runtime" and trust_lvl not in (
+                "process_verified_local",
+                "service_uid_observed_local",
+            ):
+                tier = "endpoint_observed_heuristic"
             stats.attested = bool(att.get("attested"))
-            stats.attestation_tier = str(att.get("attestation_tier") or "")
+            stats.attestation_tier = tier
+            stats.trust_level = trust_lvl
+            stats.cryptographic_attestation = bool(att.get("cryptographic_attestation", False))
             if att.get("model_digest"):
                 stats.model_digest = str(att["model_digest"])
         elif resp.get("model_digest"):
@@ -313,6 +330,7 @@ def run_loop(
             name = fn.get("name", "")
             call_id = call.get("id") or f"call-{uuid.uuid4().hex[:8]}"
             stats.tool_calls += 1
+            args: dict[str, Any] = {}
             try:
                 args = safe_json(fn.get("arguments", {}))
                 if "_raw" in args and name in ("apply_edit", "write_file", "run_command"):
@@ -368,12 +386,29 @@ def run_loop(
                     seen_error_keys.add(err_key)
                 if name == "apply_edit":
                     stats.edits_failed += 1
+                    recent_read_calls.clear()
                 stats.errors.append(f"{name}: {exc}")
             session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
             messages.append(tool_result_message(name, call_id, ok, output))
+            call_key = (name, json.dumps(args, sort_keys=True, default=str)[:200])
+            seen_call_keys[call_key] = seen_call_keys.get(call_key, 0) + 1
 
         turns_without_edit = 0 if turn_edited else (turns_without_edit + 1)
 
+        if any(v >= 5 for v in seen_call_keys.values()):
+            stats.failure_class = "repeated_identical_calls"
+            break
+        if any(v >= 3 for v in seen_call_keys.values()):
+            rep_key = max(seen_call_keys, key=lambda k: seen_call_keys[k])
+            if stats.repeated_errors < 5 and stats.turns < max_turns - 1:
+                stats.repeated_errors += 1
+                nudge = (
+                    f"You have repeated the exact same tool call ({rep_key[0]}) "
+                    f"{seen_call_keys[rep_key]} times. STOP repeating it. Change strategy: "
+                    "read a different region, write a different edit, or run tests."
+                )
+                session.event("user_message", content=nudge)
+                messages.append({"role": "user", "content": nudge})
         if stats.invalid_tool_calls >= 8:
             stats.failure_class = "invalid_tool_call_storm"
             break
@@ -410,6 +445,28 @@ def run_loop(
         if stats.turns >= max_turns - 1:
             nudge = ("This is your final turn. Run `python3 -m pytest tests -q` with "
                      "run_command, then summarize the changes and the test result.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
+        last_cmd = next(
+            (
+                m
+                for m in reversed(messages)
+                if m.get("role") == "tool" and m.get("name") == "run_command"
+            ),
+            None,
+        )
+        if (
+            last_cmd is not None
+            and test_nudges < 6
+            and re.search(r"exit=[1-9]", str(last_cmd.get("content", "")))
+            and ("failed" in str(last_cmd.get("content", "")).lower() or "error" in str(last_cmd.get("content", "")).lower())
+            and stats.turns < max_turns - 1
+        ):
+            test_nudges += 1
+            nudge = (
+                "The latest test command failed. Read the failure output, fix the root defect "
+                "with apply_edit, and re-run `python3 -m pytest tests -q`. Do not stop while tests fail."
+            )
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
 

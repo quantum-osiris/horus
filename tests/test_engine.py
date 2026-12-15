@@ -349,3 +349,84 @@ def test_parse_text_tool_calls_fenced_json_and_allowlist(tmp_path: Path) -> None
     assert stats.edits_applied == 1
     assert stats.tool_calls == 1
     assert "return a + b" in (repo / "calc.py").read_text(encoding="utf-8")
+
+
+def test_toolbox_preresolves_python_without_double_exec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("VIRTUAL_ENV", "")
+    box = Toolbox(tmp_path)
+    out = box.run_command("python -c \"import sys; print(sys.version_info.major)\"")
+    assert "exit=0" in out
+    assert "3" in out
+
+
+def test_loop_repeated_identical_calls_stops(tmp_path: Path) -> None:
+    repo = _fixture_repo(tmp_path)
+    session = Session(tmp_path / "s_rep.jsonl", task="loop", model="fixture")
+    calls = {"n": 0}
+
+    def fake_chat(messages, tools, temperature, num_ctx, num_predict):
+        calls["n"] += 1
+        return {
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": f"c{calls['n']}",
+                    "function": {
+                        "name": "apply_edit",
+                        "arguments": {
+                            "path": "calc.py",
+                            "search": "ZZZ not in file",
+                            "replace": "x",
+                        },
+                    },
+                }
+            ],
+        }
+
+    _, stats = run_loop(
+        repo=repo,
+        objective="fix add",
+        model="fixture",
+        session=session,
+        max_turns=12,
+        chat_fn=fake_chat,
+    )
+    assert stats.failure_class == "repeated_identical_calls"
+    assert stats.repeated_errors >= 1
+
+
+def test_context_compaction_bounds_growth_via_mistral_seed(tmp_path: Path) -> None:
+    repo = _fixture_repo(tmp_path)
+    session = Session(tmp_path / "s_cmp.jsonl", task="compact", model="fixture")
+    big = "z" * 9000
+    for i in range(12):
+        session.event("tool_result", name="read_file", call_id=f"old{i}", ok=True, content=big)
+
+    state = {"n": 0}
+
+    def fake_chat(messages, tools, temperature, num_ctx, num_predict):
+        state["n"] += 1
+        if state["n"] <= 4:
+            return {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"c{state['n']}",
+                        "function": {"name": "read_file", "arguments": {"path": "calc.py", "offset": state["n"] - 1}},
+                    }
+                ],
+            }
+        return {"content": "done", "tool_calls": []}
+
+    msgs, stats = run_loop(
+        repo=repo,
+        objective="t",
+        model="fixture",
+        session=session,
+        max_turns=8,
+        chat_fn=fake_chat,
+    )
+    total = sum(len(str(m.get("content", ""))) for m in msgs)
+    assert stats.compactions >= 1
+    assert total < 12 * 9000

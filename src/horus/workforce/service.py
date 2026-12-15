@@ -1010,6 +1010,7 @@ def evaluate_assignment(
     improvement_action: str = "",
     artifact_digest: str = "",
     verification_receipt_id: str | None = None,
+    require_verifier_receipt: bool = False,
 ) -> Evaluation:
     """Stage 9 (Evaluate): Record evaluation, close assignment, and record verified professional experience."""
     clean_cap = (capability_class or "").strip()
@@ -1044,6 +1045,13 @@ def evaluate_assignment(
     agent_id = str(assign_row["agent_id"])
     vrid = (verification_receipt_id or "").strip() or None
     clean_art = (artifact_digest or "").strip()
+
+    if require_verifier_receipt and passed:
+        if vrid is None or not vrid.startswith("vrcpt_"):
+            raise ValueError(
+                "require_verifier_receipt=True requires a passing 'vrcpt_*' independent "
+                f"verification receipt; got {verification_receipt_id!r}"
+            )
 
     if vrid is not None:
         vrow = conn.execute(

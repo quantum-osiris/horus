@@ -476,6 +476,17 @@ def test_s02_receipt_immutability_eval_gates_and_quarantine(tmp_path: Path) -> N
     assert imp_ok["experience_record_id"] not in sft_text
     assert "quartz_fail_lesson" in ctx_text
 
+    # Unverified passed=1 eval rejected fail-closed when require_verifier_receipt=True.
+    with pytest.raises(ValueError, match="require_verifier_receipt"):
+        evaluate_assignment(
+            conn,
+            conn.execute("SELECT assignment_id FROM workforce_assignments WHERE assignment_id = ?", (asn2_id,)).fetchone()["assignment_id"],
+            passed=True,
+            score=1.0,
+            verification_receipt_id="rcpt_not_a_verifier",
+            require_verifier_receipt=True,
+        )
+
     # Unverified passed=1 legacy eval without vrcpt_* is surfaced honestly by audit.
     asn3 = assign_agent(
         conn,
@@ -556,12 +567,38 @@ def test_s03_bwrap_os_sandbox_isolation(tmp_path: Path, monkeypatch: pytest.Monk
     )
     assert "[]" in res_env
 
-    # 6. Outbound TCP blocked via --unshare-net.
+    # 6. Outbound TCP AND host-loopback blocked via --unshare-net while host client keeps loopback access.
     res_net = tb.run_command(
         f"{sys.executable} -c 'import socket; socket.create_connection((\"1.1.1.1\", 80), timeout=1)'"
     )
     assert "exit=0" not in res_net
     assert "OSError" in res_net or "Network is unreachable" in res_net
+
+    class _LoopbackPing(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"HOST_ONLY_OK")
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+    host_srv = ThreadingHTTPServer(("127.0.0.1", 0), _LoopbackPing)
+    host_port = host_srv.server_address[1]
+    t = threading.Thread(target=host_srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        res_sbx_loop = tb.run_command(
+            f"{sys.executable} -c 'import socket; socket.create_connection((\"127.0.0.1\", {host_port}), timeout=1)'"
+        )
+        assert "exit=0" not in res_sbx_loop
+        # Outside sandbox, host inference / loopback verification remains operational.
+        with socket.create_connection(("127.0.0.1", host_port), timeout=2) as s:
+            s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            assert b"HOST_ONLY_OK" in s.recv(128)
+    finally:
+        host_srv.shutdown()
+        host_srv.server_close()
 
     # 7. Timeout kills child process group / PID namespace cleanly.
     marker_arg = json.dumps(str(ws / "spawned.pid"))
