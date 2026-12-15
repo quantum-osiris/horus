@@ -11,12 +11,16 @@ models with weak tool calling, JSONL session recording, failure classification.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+
+from horus.verifier import run_independent_verification
 
 from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
@@ -65,7 +69,73 @@ class LoopStats:
     attestation_tier: str = ""
     attested: bool = False
     failure_class: str = ""
+    compactions: int = 0
+    noop_calls_blocked: int = 0
+    replayed_actions_skipped: int = 0
+    verifier_receipt_id: str = ""
+    verifier_outcome_class: str = ""
+    source_diff_sha256: str = ""
     errors: list[str] = field(default_factory=list)
+
+
+_READ_ONLY_TOOLS = frozenset({"read_file", "list_files", "grep"})
+_MUTATING_FILE_TOOLS = frozenset({"apply_edit", "write_file"})
+
+
+def _compact_messages(messages: list[dict[str, Any]], max_chars: int = 28000) -> int:
+    """Compact older verbose tool outputs in-place while preserving objective and recent turns."""
+    total_chars = sum(len(str(m.get("content") or "")) for m in messages)
+    if total_chars <= max_chars or len(messages) <= 8:
+        return 0
+    tail_start = max(2, len(messages) - 6)
+    compacted = 0
+    for idx in range(2, tail_start):
+        msg = messages[idx]
+        if msg.get("role") != "tool":
+            continue
+        orig = str(msg.get("content") or "")
+        if len(orig) <= 800:
+            continue
+        tname = str(msg.get("name") or "tool")
+        msg["content"] = (
+            f"[compacted tool output: {tname} ({len(orig)} chars)]\n"
+            f"{orig[:350]}\n...\n{orig[-250:]}"
+        )
+        compacted += 1
+        total_chars = sum(len(str(m.get("content") or "")) for m in messages)
+        if total_chars <= max_chars:
+            break
+    return compacted
+
+
+def _compute_action_key(name: str, args: dict[str, Any]) -> str:
+    payload = json.dumps({"tool": name, "args": args}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) -> bool:
+    rel = str(args.get("path") or "").strip()
+    if not rel:
+        return False
+    try:
+        target = box._resolve(rel, allow_nonexistent=True)
+    except Exception:
+        return False
+    if not target.is_file():
+        return False
+    try:
+        current = target.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if name == "write_file":
+        return current == str(args.get("content") or "")
+    if name == "apply_edit":
+        replace = str(args.get("replace") or "")
+        search = str(args.get("search") or "")
+        if replace and replace in current:
+            if not search or search == replace or search not in current:
+                return True
+    return False
 
 
 def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "") -> str:
@@ -104,6 +174,11 @@ def run_loop(
     allow_new_tests: bool = False,
     memory_context: str = "",
     chat_fn: Callable[..., dict[str, Any]] | None = None,
+    verify_command: list[str] | None = None,
+    protected_tests: list[str] | None = None,
+    required_new_tests: list[str] | None = None,
+    extra_tools: list[tuple[dict[str, Any], Callable[[dict[str, Any]], str]]] | None = None,
+    compact_max_chars: int = 28000,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
     repo = Path(repo).resolve()
@@ -115,6 +190,8 @@ def run_loop(
                                                    think=kw.get("think", think)))
     session = session or Session(Path("/tmp/horus-engine-session.jsonl"), task=objective, model=model)
     box = Toolbox(repo, protect_tests=protect_tests, allow_new_tests=allow_new_tests)
+    for schema, handler in extra_tools or ():
+        box.register_tool(schema, handler)
     tools = box.schemas()
 
     messages: list[dict[str, Any]] = session.messages()
@@ -125,6 +202,14 @@ def run_loop(
         um = _user_message(objective, repo, with_files, memory_context=memory_context)
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
+    elif messages and messages[-1].get("role") == "assistant":
+        resume_msg = (
+            f"Session resumed cleanly. Continue objective: {objective}\n"
+            "Do not re-apply already completed edits; inspect current workspace state "
+            "and run tests with tool calls until verified."
+        )
+        messages.append({"role": "user", "content": resume_msg})
+        session.event("user_message", content=resume_msg)
 
     stats = LoopStats()
     started = time.monotonic()
@@ -133,11 +218,14 @@ def run_loop(
     read_nudges = 0
     turns_without_edit = 0
     seen_error_keys: set[tuple[str, str]] = set()
+    recent_read_calls: list[tuple[str, str]] = []
+    applied_actions = session.applied_action_keys()
     edits_at_last_test = 0
     edits_failed_at_nudge = 0
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
+        stats.compactions += _compact_messages(messages, max_chars=compact_max_chars)
         try:
             resp = chat_fn(messages=messages, tools=tools, temperature=temperature,
                            num_ctx=num_ctx, num_predict=num_predict)
@@ -229,19 +317,46 @@ def run_loop(
                 args = safe_json(fn.get("arguments", {}))
                 if "_raw" in args and name in ("apply_edit", "write_file", "run_command"):
                     raise ValueError(f"arguments not valid JSON object: {args['_raw'][:200]}")
-                output = box.dispatch(name, args)
-                ok = True
-                if name in ("apply_edit", "write_file"):
-                    turn_edited = True
-                if name == "apply_edit":
-                    stats.edits_applied += 1
-                elif name == "run_command":
-                    cmd_str = str(args.get("command", ""))
-                    if "pytest" in cmd_str or "unittest" in cmd_str:
-                        stats.test_runs += 1
-                        passed_cmd = output.startswith("exit=0")
-                        if stats.first_pass_test_success is None:
-                            stats.first_pass_test_success = passed_cmd
+                if name in _READ_ONLY_TOOLS:
+                    sig = (name, json.dumps(args, sort_keys=True))
+                    is_consec = bool(recent_read_calls and recent_read_calls[-1] == sig)
+                    repeat_count = sum(1 for item in recent_read_calls if item == sig)
+                    if is_consec or repeat_count >= 2:
+                        stats.noop_calls_blocked += 1
+                        raise ValueError(
+                            "NO-OP BLOCKED: identical read call already executed; act on the "
+                            "information you already read or edit/run tests."
+                        )
+                    recent_read_calls.append(sig)
+                    output = box.dispatch(name, args)
+                    ok = True
+                elif name in _MUTATING_FILE_TOOLS:
+                    action_key = _compute_action_key(name, args)
+                    if action_key in applied_actions and _disk_matches_applied_action(box, name, args):
+                        stats.replayed_actions_skipped += 1
+                        output = "SKIPPED (already applied in resumed session)"
+                        ok = True
+                        recent_read_calls.clear()
+                    else:
+                        output = box.dispatch(name, args)
+                        ok = True
+                        turn_edited = True
+                        recent_read_calls.clear()
+                        session.record_applied_action(action_key, name, str(args.get("path", "")))
+                        applied_actions[action_key] = {"action_key": action_key, "tool_name": name}
+                        if name == "apply_edit":
+                            stats.edits_applied += 1
+                else:
+                    output = box.dispatch(name, args)
+                    ok = True
+                    if name == "run_command":
+                        recent_read_calls.clear()
+                        cmd_str = str(args.get("command", ""))
+                        if "pytest" in cmd_str or "unittest" in cmd_str:
+                            stats.test_runs += 1
+                            passed_cmd = output.startswith("exit=0")
+                            if stats.first_pass_test_success is None:
+                                stats.first_pass_test_success = passed_cmd
             except Exception as exc:
                 output = str(exc)
                 ok = False
@@ -301,5 +416,16 @@ def run_loop(
     stats.wall_s = round(time.monotonic() - started, 1)
     if not stats.failure_class:
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
+    if verify_command is not None:
+        vrcpt = run_independent_verification(
+            repo,
+            task_id=session.task or "engine_loop",
+            command_argv=verify_command,
+            protected_tests=protected_tests,
+            required_new_tests=required_new_tests,
+        )
+        stats.verifier_receipt_id = vrcpt.receipt_id
+        stats.verifier_outcome_class = vrcpt.outcome_class
+        stats.source_diff_sha256 = vrcpt.source_diff_sha256
     session.event("session_end", failure_class=stats.failure_class, stats=stats.__dict__)
     return messages, stats
