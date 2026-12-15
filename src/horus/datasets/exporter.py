@@ -445,14 +445,11 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
             continue
         cap = str(row["capability_class"])
         is_fix = cap == "fixture_driven"
-        has_artifact = bool(str(row["artifact_digest"] or "").strip())
         vrid = str(row["verification_receipt_id"]) if row["verification_receipt_id"] is not None else None
-        has_receipt = vrid is not None
-        if not has_artifact and not has_receipt and cap in ("deterministic_verification", "live_inference"):
-            # Operator-asserted evaluation without a verification artifact or receipt.
-            cap = "unverified"
-        if vrid and vrid.startswith("vrcpt_") and not _verified_receipt_passes(conn, vrid):
-            cap = "unverified"
+        if cap in ("deterministic_verification", "live_inference"):
+            # EQD-D03: production workforce evaluations require a valid passing vrcpt_* receipt for SFT/RL export.
+            if not (vrid and vrid.startswith("vrcpt_") and _verified_receipt_passes(conn, vrid)):
+                cap = "unverified"
         assistant_msg = (
             str(row["feedback"] or "").strip()
             or str(row["improvement_action"] or "").strip()

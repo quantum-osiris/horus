@@ -394,7 +394,14 @@ def run_independent_qc_review(
                 "content": (
                     "You are HORUS Independent Quality Control Engineer (HORUS-QCA). "
                     "Inspect original requirements, candidate source code, git diff, and deterministic verification. "
-                    "Output strictly a JSON object: {\"verdict\": \"accepted\"|\"rejected\", \"findings\": [{\"category\": \"confirmed_defect\"|\"suspected_defect\"|\"missing_evidence\"|\"stylistic\", \"severity\": \"P0\"|\"P1\"|\"P2\"|\"P3\", \"path\": \"...\", \"observed\": \"...\", \"expected\": \"...\", \"acceptance_criteria\": \"...\"}]}. "
+                    "Use HORUS-SES-001 severity/category rules strictly:\n"
+                    "- P0 (confirmed_defect): release-blocking correctness, security, or data-integrity failure -> verdict: 'rejected'.\n"
+                    "- P1 (confirmed_defect): significant functional defect, unmet mandatory requirement, invalid test expectation hiding wrong behavior, or unauthorized unrelated file modification -> verdict: 'rejected'.\n"
+                    "- P2/P3 (stylistic or improvement): non-blocking minor notes -> verdict: 'accepted'.\n"
+                    "- Clean/already-correct implementations with no unmet requirements -> findings: [], verdict: 'accepted'.\n"
+                    "Output strictly a JSON object: {\"verdict\": \"accepted\"|\"rejected\", "
+                    "\"requirement_statuses\": {\"R1\": \"verified\"|\"failed\"}, "
+                    "\"findings\": [{\"category\": \"confirmed_defect\"|\"suspected_defect\"|\"missing_evidence\"|\"stylistic\"|\"improvement\", \"severity\": \"P0\"|\"P1\"|\"P2\"|\"P3\", \"path\": \"...\", \"observed\": \"...\", \"expected\": \"...\", \"acceptance_criteria\": \"...\"}]}. "
                     "Do NOT invent defects if code already satisfies all requirements cleanly."
                 ),
             },
@@ -403,9 +410,10 @@ def run_independent_qc_review(
                 "content": (
                     f"# Objective\n{objective}\n\n"
                     f"# Requirements\n{req_lines}\n\n"
-                    f"# Deterministic Checks\nall_passed={deterministic_report.get('all_passed')}, outcome={receipt.get('outcome_class')}, collected={receipt.get('collected_tests')}, passed={receipt.get('passed_tests')}, failed={receipt.get('failed_tests')}\n\n"
-                    f"# Git Diff\n```diff\n{diff_text or '(clean / no uncommitted diff)'}\n```\n\n"
-                    "# Candidate Files\n" + "\n".join(source_snippets)
+                    f"# Deterministic Checks\nall_passed={deterministic_report.get('all_passed')}, outcome={receipt.get('outcome_class')}, collected={receipt.get('collected_tests')}, passed={receipt.get('passed_tests')}, failed={receipt.get('failed_tests')}, sandbox_mode={deterministic_report.get('sandbox_mode', receipt.get('sandbox_mode', ''))}\n"
+                    + (f"\n# Pytest Failure Excerpt\n```\n{deterministic_report.get('failure_excerpt')}\n```\n" if deterministic_report.get("failure_excerpt") else "")
+                    + f"\n# Git Diff\n```diff\n{diff_text or '(clean / no uncommitted diff)'}\n```\n\n"
+                    + "# Candidate Files\n" + "\n".join(source_snippets)
                 ),
             },
         ]
@@ -434,28 +442,51 @@ def run_independent_qc_review(
     if digest_after != digest_before:
         raise RuntimeError("EQD QCA read-only violation: workspace mutated during independent review")
 
+    model_req_map: dict[str, str] = {}
+    if isinstance(model_qca_raw, dict) and isinstance(model_qca_raw.get("requirement_statuses"), dict):
+        for rk_raw, rv_raw in model_qca_raw["requirement_statuses"].items():
+            clean_rv = str(rv_raw or "").strip().lower()
+            if clean_rv in ("verified", "failed"):
+                model_req_map[str(rk_raw).strip()] = clean_rv
+
+    mandatory_keys = {str(r.get("id") or r.get("req_key")) for r in requirements if r.get("mandatory", True)}
+    has_non_stylistic_finding = any(str(f.get("category") or "").lower() != "stylistic" for f in findings)
+    mandatory_req_failed = any(model_req_map.get(rk) == "failed" for rk in mandatory_keys) and has_non_stylistic_finding
+
     confirmed_blockers = [
         f for f in findings
         if f.get("category") == "confirmed_defect" and str(f.get("severity", "P1")).upper() in ("P0", "P1")
     ]
-    model_rejected = isinstance(model_qca_raw, dict) and str(model_qca_raw.get("verdict") or "").lower() == "rejected" and bool(confirmed_blockers)
+    blocking_findings = list(confirmed_blockers)
+    if mandatory_req_failed and not blocking_findings:
+        blocking_findings = [f for f in findings if str(f.get("category") or "").lower() != "stylistic"]
 
-    if not deterministic_report.get("all_passed") or confirmed_blockers or model_rejected:
+    if not deterministic_report.get("all_passed") or confirmed_blockers or mandatory_req_failed:
         verdict = "rejected"
     else:
         verdict = "accepted"
 
     upserted_gap_ids: list[str] = []
-    for f in confirmed_blockers:
+    for f in blocking_findings:
         upserted_gap_ids.append(_upsert_gap_finding(conn, task_id=task_id, finding=f))
 
     vrid = str(receipt.get("receipt_id") or "")
     for r in requirements:
         rk = str(r.get("id") or r.get("req_key"))
+        behavior_low = str(r.get("behavior") or "").lower()
         if verdict == "accepted" and deterministic_report.get("all_passed"):
-            update_requirement_status(conn, task_id, rk, "verified", evidence_receipt_id=vrid or None)
+            r_status = "verified"
+        elif rk in model_req_map:
+            r_status = model_req_map[rk]
+        elif ("protected" in behavior_low or "unmodified" in behavior_low) and not receipt.get("protected_test_tampered"):
+            r_status = "verified"
+        elif "regression" in behavior_low and deterministic_report.get("required_new_tests_ok") is False:
+            r_status = "failed"
+        elif deterministic_report.get("all_passed") and not confirmed_blockers and not mandatory_req_failed:
+            r_status = "verified"
         else:
-            update_requirement_status(conn, task_id, rk, "failed", evidence_receipt_id=vrid or None)
+            r_status = "failed"
+        update_requirement_status(conn, task_id, rk, r_status, evidence_receipt_id=vrid or None)
 
     rev_id = f"eqdrev_{uuid.uuid4().hex[:12]}"
     ts = utc_now_iso()
@@ -520,7 +551,7 @@ def run_eqd_pipeline(
     pqe_hire_id: str | None = None,
     max_iterations: int = 3,
     max_turns_per_step: int = 8,
-    use_os_sandbox: bool = False,
+    use_os_sandbox: bool = True,
     candidate_base_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run closed-loop EQD pipeline: Intent -> Context -> PQE -> Deterministic Checks -> QCA -> Corrective Redispatch."""
@@ -561,6 +592,7 @@ def run_eqd_pipeline(
     iterations_log: list[dict[str, Any]] = []
     prev_state_sig: tuple[str, str] | None = None
     corrective_note = ""
+    failure_excerpt = ""
     stalled = False
     final_det: dict[str, Any] | None = None
     final_rev: dict[str, Any] | None = None
@@ -569,7 +601,15 @@ def run_eqd_pipeline(
     total_edits = 0
 
     for it in range(1, max(1, int(max_iterations)) + 1):
-        ctx = build_project_context(cand_root, objective, conn, project_ref=pid)
+        cur_reqs = get_task_requirements(conn, task_id)
+        ctx = build_project_context(
+            cand_root,
+            objective,
+            conn,
+            project_ref=pid,
+            requirements=cur_reqs,
+            failure_excerpt=failure_excerpt,
+        )
         ctx_text = format_prompt_context(ctx)
         if corrective_note:
             ctx_text = f"{ctx_text}\n\n# Corrective QCA Findings From Previous Attempt\n{corrective_note}"
@@ -578,18 +618,26 @@ def run_eqd_pipeline(
         for idx, step in enumerate(steps, start=1):
             step_obj = str(step.get("objective") or objective)
             allow_new = bool(step.get("allow_new_tests", bool(required_new_tests)))
+            step_model = str(step.get("model") or model)
+            step_client = eff_client
+            if step.get("timeout_s") and pqe_chat_fn is None:
+                from horus.engine.ollama_chat import OllamaChat
+
+                step_client = OllamaChat(timeout_s=float(step["timeout_s"]))
+            step_turns = int(step.get("max_turns") or max_turns_per_step)
             sess_path = cand_root / ".horus_eqd_session.jsonl"
             _, stats = run_loop(
                 repo=cand_root,
                 objective=step_obj,
-                model=model,
-                client=eff_client,
-                session=Session(sess_path, task=f"{task_id}:it{it}:{idx}", model=model),
-                max_turns=max_turns_per_step,
+                model=step_model,
+                client=step_client,
+                session=Session(sess_path, task=f"{task_id}:it{it}:{idx}", model=step_model),
+                max_turns=step_turns,
                 protect_tests=True,
                 allow_new_tests=allow_new,
                 memory_context=ctx_text,
                 chat_fn=pqe_chat_fn,
+                use_os_sandbox=use_os_sandbox,
             )
             if sess_path.exists():
                 sess_path.unlink()
@@ -599,10 +647,12 @@ def run_eqd_pipeline(
             step_stats.append(
                 {
                     "step_id": str(step.get("id") or f"STEP-{idx}"),
+                    "model": step_model,
                     "turns": stats.turns,
                     "edits_applied": stats.edits_applied,
                     "edits_failed": stats.edits_failed,
                     "failure_class": stats.failure_class,
+                    "sandbox_mode": stats.sandbox_mode,
                 }
             )
 
@@ -660,6 +710,7 @@ def run_eqd_pipeline(
             f"- [{f.get('severity')}] {f.get('path')}: {f.get('observed')} -> Required: {f.get('acceptance_criteria')}"
             for f in rev["findings"][:6]
         )
+        failure_excerpt = str(det.get("failure_excerpt") or "")
 
     assert final_det is not None and final_rev is not None
     accepted = final_rev["verdict"] == "accepted" and final_det["all_passed"]
@@ -680,6 +731,9 @@ def run_eqd_pipeline(
             artifact_digest=final_diff,
             verification_receipt_id=final_vrid,
             require_verifier_receipt=True,
+            expected_task_id=str(final_det["receipt"]["task_id"]),
+            expected_workspace=cand_root,
+            expected_required_tests=required_new_tests,
         )
         eval_id = ev.eval_id
 
@@ -705,6 +759,7 @@ def run_eqd_pipeline(
         "iterations_log": iterations_log,
         "candidate_worktree": str(cand_root),
         "verifier_receipt_id": final_vrid,
+        "sandbox_mode": str(final_det.get("sandbox_mode") or final_det["receipt"].get("sandbox_mode") or ""),
         "source_diff_sha256": final_diff,
         "review_id": final_rev["review_id"],
         "eval_id": eval_id,
@@ -800,3 +855,154 @@ def inspect_cross_repo_quality(
         )
     tools = discover_verification_tools()
     return {"repositories": repos_out, "verification_tools": tools, "modified_any_repo": False}
+
+
+def register_platform_tools(
+    toolbox: Any,
+    *,
+    repo_root: Path | None = None,
+    db_path: Path | None = None,
+) -> None:
+    """Register unified read/inspection tools for EQD, Projects, THOTH, Workforce, and Memory onto shared Toolbox."""
+    from horus.db import connect, init_db
+    from horus.memory.service import retrieve_memories
+    from horus.projects.service import inspect_queue, list_projects, poll_project_events
+    from horus.thoth.catalog import list_catalog
+
+    root = Path(repo_root).expanduser().resolve() if repo_root else Path.cwd().resolve()
+
+    def _with_conn(fn: Callable[[sqlite3.Connection], Any]) -> str:
+        conn = connect(init_db(db_path))
+        try:
+            return json.dumps(fn(conn), indent=2, sort_keys=True)
+        finally:
+            conn.close()
+
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "quality_inspect",
+                "description": "Inspect canonical project source, symbols, dependencies, gaps, and memories.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"objective": {"type": "string", "default": "Inspect quality"}},
+                    "required": [],
+                },
+            },
+        },
+        lambda args: _with_conn(
+            lambda conn: build_project_context(root, str(args.get("objective") or "Inspect quality"), conn)
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "quality_verify",
+                "description": "Run deterministic AST, secret, linter, and test verification on workspace.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        },
+        lambda args: json.dumps(
+            {
+                k: v
+                for k, v in run_deterministic_quality_checks(root, use_os_sandbox=True).items()
+                if k != "receipt_obj"
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "quality_findings",
+                "description": "List recorded EQD and gap findings.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"status": {"type": "string", "default": "open"}},
+                    "required": [],
+                },
+            },
+        },
+        lambda args: _with_conn(
+            lambda conn: list_quality_findings(conn, status=str(args.get("status") or "open"))
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "dispatch_status",
+                "description": "Inspect managed projects and EQD/S4 dispatcher queue.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        },
+        lambda args: _with_conn(
+            lambda conn: {"projects": list_projects(conn), "queue": inspect_queue(conn)}
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "projects_poll",
+                "description": "Poll a registered project for git/worktree changes.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"project": {"type": "string"}},
+                    "required": ["project"],
+                },
+            },
+        },
+        lambda args: _with_conn(lambda conn: poll_project_events(conn, str(args["project"]))),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "thoth_catalog",
+                "description": "List THOTH courses, laboratories, and examinations.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        },
+        lambda args: _with_conn(lambda conn: list_catalog(conn)),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "workforce_status",
+                "description": "Inspect computational workforce agents, hires, and evaluations.",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
+        },
+        lambda args: _with_conn(
+            lambda conn: {
+                "agents": [dict(r) for r in conn.execute("SELECT agent_id, name, base_model, lifecycle_stage FROM workforce_agents").fetchall()],
+                "hires": [dict(r) for r in conn.execute("SELECT hire_id, agent_id, hire_tier, status FROM workforce_hires").fetchall()],
+            }
+        ),
+    )
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
+                "name": "memory_retrieve",
+                "description": "Retrieve verified institutional memories relevant to a query.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 5}},
+                    "required": ["query"],
+                },
+            },
+        },
+        lambda args: _with_conn(
+            lambda conn: [
+                {"id": str(h.id), "category": str(h.category), "title": str(h.title), "content": str(h.content)}
+                for h in retrieve_memories(conn, str(args.get("query") or ""), limit=int(args.get("limit") or 5))
+            ]
+        ),
+    )

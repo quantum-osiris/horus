@@ -44,7 +44,7 @@ def run_deterministic_quality_checks(
     task_id: str = "eqd-verify",
     protected_tests: Sequence[str] | None = None,
     required_new_tests: Sequence[str] | None = None,
-    use_os_sandbox: bool = False,
+    use_os_sandbox: bool = True,
     run_optional_linters: bool = True,
 ) -> dict[str, Any]:
     """Execute AST checks, secret scan, optional installed linters, and independent pytest verification."""
@@ -125,6 +125,24 @@ def run_deterministic_quality_checks(
         and req_all_ok
     )
 
+    failure_excerpt = ""
+    if not all_passed and py_files:
+        try:
+            diag_env = dict(os.environ)
+            diag_env["PYTHONDONTWRITEBYTECODE"] = "1"
+            diag = subprocess.run(
+                [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "--tb=short"],
+                cwd=str(ws),
+                env=diag_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            failure_excerpt = ((diag.stdout or "") + ("\n" + diag.stderr if diag.stderr else "")).strip()[:2000]
+        except (OSError, subprocess.TimeoutExpired):
+            failure_excerpt = ""
+
     return {
         "workspace": str(ws),
         "py_file_count": len(py_files),
@@ -133,6 +151,8 @@ def run_deterministic_quality_checks(
         "optional_linters": linter_results,
         "receipt": receipt.to_dict(),
         "receipt_obj": receipt,
+        "sandbox_mode": receipt.sandbox_mode,
+        "failure_excerpt": failure_excerpt,
         "required_new_tests_ok": req_all_ok,
         "all_passed": all_passed,
     }

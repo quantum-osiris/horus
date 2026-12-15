@@ -692,9 +692,11 @@ def tick_scheduler(
     max_tasks: int = 1,
     owner: str = "horus-scheduler",
     lease_seconds: int = 300,
-    use_os_sandbox: bool = False,
+    use_os_sandbox: bool = True,
     candidate_base_dir: str | Path | None = None,
     auto_retry_once: bool = False,
+    enable_qc_review: bool = True,
+    qca_chat_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Run one bounded scheduler cycle: recover expired leases, check qualifications, execute eligible tasks."""
     now_utc = datetime.now(timezone.utc)
@@ -812,8 +814,20 @@ def tick_scheduler(
         )
         conn.commit()
 
-        mem_hits = retrieve_memories(conn, str(task["objective"]), limit=3)
-        mem_ctx = "\n".join(f"- [{m.category}] {m.title}: {m.content}" for m in mem_hits)
+        from horus.quality.context import build_project_context, format_prompt_context
+        from horus.quality.service import bind_task_requirements, get_task_requirements, run_independent_qc_review
+        from horus.quality.verifier import run_deterministic_quality_checks
+
+        existing_reqs = get_task_requirements(conn, tid)
+        if not existing_reqs:
+            existing_reqs = bind_task_requirements(
+                conn,
+                tid,
+                [{"id": "R1", "behavior": str(task["objective"]), "mandatory": True}],
+            )
+        ctx = build_project_context(cand_root, str(task["objective"]), conn, project_ref=pid, requirements=existing_reqs)
+        mem_ids = [str(m["id"]) for m in ctx.get("memories", [])]
+        mem_ctx = format_prompt_context(ctx)
         use_model = model or cand["base_model"] or "fixture"
         eff_client = client
         if eff_client is None and chat_fn is None:
@@ -832,18 +846,39 @@ def tick_scheduler(
             allow_new_tests=False,
             memory_context=mem_ctx,
             chat_fn=chat_fn,
+            use_os_sandbox=use_os_sandbox,
         )
         if sess_path.exists():
             sess_path.unlink()
 
-        receipt = run_independent_verification(
+        det_report = run_deterministic_quality_checks(
             cand_root,
             task_id=tid,
             use_os_sandbox=use_os_sandbox,
         )
+        receipt = det_report.pop("receipt_obj")
         record_verification_receipt(conn, receipt)
 
-        passed = receipt.outcome_class == "passed" and not receipt.protected_test_tampered
+        qc_review_id: str | None = None
+        qc_verdict = "accepted" if det_report["all_passed"] else "rejected"
+        if enable_qc_review:
+            qc_res = run_independent_qc_review(
+                conn,
+                workspace=cand_root,
+                task_id=tid,
+                project_id=pid,
+                objective=str(task["objective"]),
+                requirements=get_task_requirements(conn, tid),
+                deterministic_report=det_report,
+                diff_sha256=receipt.source_diff_sha256,
+                model=use_model if (qca_chat_fn is not None or client is not None) else None,
+                client=client if qca_chat_fn is None and client is not None else None,
+                chat_fn=qca_chat_fn,
+            )
+            qc_review_id = qc_res["review_id"]
+            qc_verdict = qc_res["verdict"]
+
+        passed = bool(det_report["all_passed"] and qc_verdict == "accepted" and not receipt.protected_test_tampered)
         no_change_verified = bool(passed and stats.edits_applied == 0)
         cap_class = "fixture_driven" if allow_fixture_sandbox else "deterministic_verification"
         score = 1.0 if passed else 0.0
@@ -853,10 +888,12 @@ def tick_scheduler(
             passed=passed,
             score=score,
             capability_class=cap_class,
-            feedback=f"outcome={receipt.outcome_class} collected={receipt.collected_tests} passed={receipt.passed_tests}",
+            feedback=f"outcome={receipt.outcome_class} qc={qc_verdict} collected={receipt.collected_tests} passed={receipt.passed_tests}",
             artifact_digest=receipt.source_diff_sha256,
             verification_receipt_id=receipt.receipt_id,
             require_verifier_receipt=True,
+            expected_task_id=receipt.task_id,
+            expected_workspace=cand_root,
         )
 
         prev_attempts = int(task["attempt_count"])
@@ -891,11 +928,14 @@ def tick_scheduler(
             "turns": stats.turns,
             "verifier_receipt_id": receipt.receipt_id,
             "verifier_outcome_class": receipt.outcome_class,
+            "sandbox_mode": receipt.sandbox_mode,
+            "review_id": qc_review_id,
+            "qc_verdict": qc_verdict,
             "source_diff_sha256": receipt.source_diff_sha256,
             "candidate_worktree": str(cand_root),
             "repeated_failure_stopped": repeated_stopped,
             "remediation_hint": remediation_hint,
-            "memory_ids": [str(m.id) for m in mem_hits],
+            "memory_ids": mem_ids,
         }
         conn.execute(
             """

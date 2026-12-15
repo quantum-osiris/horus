@@ -14,6 +14,7 @@ from horus.cli import main as horus_main
 from horus.db import connect, init_db, record_inference_receipt, record_verification_receipt, sha256_text, utc_now_iso
 from horus.projects.service import register_project
 from horus.quality.context import build_project_context, format_prompt_context
+from horus.engine.tools import Toolbox
 from horus.quality.service import (
     EQD_PQE_EXAM_SLUG,
     EQD_QCA_EXAM_SLUG,
@@ -21,10 +22,12 @@ from horus.quality.service import (
     inspect_cross_repo_quality,
     list_quality_findings,
     list_quality_reviews,
+    register_platform_tools,
     run_eqd_pipeline,
     run_independent_qc_review,
     seed_eqd_roles_and_qualifications,
 )
+from horus.sandbox_os import probe_bwrap_sandbox
 from horus.quality.verifier import discover_verification_tools, run_deterministic_quality_checks
 from horus.thoth.catalog import PYTHON_FOUNDATIONS_EXAM_SLUG
 from horus.thoth.service import compile_course
@@ -317,5 +320,195 @@ def test_eqd3_qca_constraints_stalled_circuit_breaker_cross_repo_and_cli(tmp_pat
         assert horus_main(["quality", "report", "--db", str(db_path), "--json"]) == 0
         assert horus_main(["dispatch", "status", "--db", str(db_path), "--json"]) == 0
         assert horus_main(["dispatch", "queue", "--db", str(db_path), "--json"]) == 0
+    finally:
+        conn.close()
+
+
+def test_eqd4_receipt_bindings_os_sandbox_per_req_and_platform_tools(tmp_path: Path) -> None:
+    repo = _make_multifile_repo(tmp_path)
+    db_path = tmp_path / "eqd4.db"
+    init_db(db_path)
+    conn = connect(db_path)
+    try:
+        proj4 = register_project(conn, "eqd4-app", repo)
+        ts = utc_now_iso()
+        agent = recruit_agent(conn, name="eqd4-worker", role_specialization="pqe", base_model="qwen3-8b-16k:latest", provider_hint="ollama")
+        ir = record_inference_receipt(
+            conn,
+            provider="ollama",
+            model="qwen3-8b-16k:latest",
+            capability_class="live_inference",
+            is_fixture=False,
+            request_payload={"kind": "eqd4"},
+            response_text="ok",
+            latency_ms=10,
+            metadata={"runtime_attestation": {"attested": True, "mock_header_detected": False, "model_digest": "e" * 64}, "subject_id": agent.agent_id, "exam_slug": "eqd4-ex"},
+        )
+        seed_eqd_roles_and_qualifications(conn)
+        conn.execute(
+            "INSERT INTO thoth_exam_attempts VALUES ('att_eqd4', 'exam_horus_pqe', ?, 1.0, 1, 'live_inference', 0, ?, '{}', ?)",
+            (agent.agent_id, ir, ts),
+        )
+        conn.commit()
+        qualify_agent(conn, agent.agent_id, "att_eqd4", skill_slug="horus-pqe")
+        pos = create_position(conn, title="PQE4", required_skills=[{"skill": "horus-pqe", "min_proficiency": 0.8}])
+        hire = hire_agent(conn, agent.agent_id, pos.position_id)
+        grant_permission(conn, agent.agent_id, hire.hire_id, "execute_assignment")
+        asn = assign_agent(conn, hire.hire_id, "eqd4-proj", "Binding check")
+
+        # EQD-D02: malformed required_new_tests_json & mismatched task/workspace/tests fail closed
+        vrid_mal = "vrcpt_eqd4malformed"
+        conn.execute(
+            """
+            INSERT INTO verification_receipts (
+                receipt_id, task_id, workspace_path, command_argv_json, returncode, signal_num,
+                timed_out, collected_tests, passed_tests, failed_tests, error_tests,
+                required_new_tests_json, protected_tests_before_json, protected_tests_after_json,
+                protected_test_tampered, source_diff_sha256, sandbox_mode, outcome_class,
+                stdout_sha256, stderr_sha256, verifier_version, created_at, receipt_sha256
+            ) VALUES (?, ?, ?, '["python3","-m","pytest","-q"]', 0, NULL, 0, 1, 1, 0, 0,
+                      '{not_json', '{}', '{}', 0, 'diff_eqd4', 'bwrap_isolated', 'passed',
+                      ?, ?, 'horus-verifier/1.0', ?, ?)
+            """,
+            (
+                vrid_mal,
+                "task_other",
+                str(repo),
+                sha256_text("ok"),
+                sha256_text(""),
+                ts,
+                sha256_text(vrid_mal),
+            ),
+        )
+        conn.commit()
+        with pytest.raises(ValueError, match="mismatches expected_task_id"):
+            evaluate_assignment(conn, asn.assignment_id, passed=True, score=1.0, verification_receipt_id=vrid_mal, expected_task_id="task_expected")
+        with pytest.raises(ValueError, match="mismatches expected_workspace"):
+            evaluate_assignment(conn, asn.assignment_id, passed=True, score=1.0, verification_receipt_id=vrid_mal, expected_workspace=tmp_path / "wrong_ws")
+        with pytest.raises(ValueError, match="failed independent checks"):
+            evaluate_assignment(conn, asn.assignment_id, passed=True, score=1.0, verification_receipt_id=vrid_mal)
+
+        # EQD-D05: Partial per-requirement tracking + failure_excerpt passed into corrective redispatch
+        captured_prompts: list[str] = []
+        turn = 0
+
+        def pqe_spy(**kw: Any) -> dict[str, Any]:
+            nonlocal turn
+            turn += 1
+            captured_prompts.append(str(kw["messages"][1]["content"]))
+            if turn == 1:
+                # Break calc so pytest fails on iteration 1 and produces real failure_excerpt
+                return {"content": "", "tool_calls": [{"id": "t1", "function": {"name": "write_file", "arguments": {"path": "calc.py", "content": "def net_amount(gross: int) -> int:\n    return 0\n"}}}]}
+            if turn == 2:
+                return {"content": "Updated calc.", "tool_calls": []}
+            return {"content": "", "tool_calls": [{"id": "t2", "function": {"name": "write_file", "arguments": {"path": "calc.py", "content": "def net_amount(gross: int) -> int:\n    return gross\n"}}}]} if turn == 3 else {"content": "Fixed.", "tool_calls": []}
+
+        def qca_per_req(**kw: Any) -> dict[str, Any]:
+            if len(captured_prompts) <= 2:
+                return {
+                    "content": json.dumps(
+                        {
+                            "verdict": "rejected",
+                            "requirement_statuses": {"R1": "failed", "R2": "verified"},
+                            "findings": [{"category": "confirmed_defect", "severity": "P1", "path": "calc.py", "observed": "returns 0", "expected": "returns gross", "acceptance_criteria": "return gross"}],
+                        }
+                    )
+                }
+            return {"content": json.dumps({"verdict": "accepted", "requirement_statuses": {"R1": "verified", "R2": "verified"}, "findings": []})}
+
+        probe = probe_bwrap_sandbox()
+        pipe_res = run_eqd_pipeline(
+            conn,
+            project_ref="eqd4-app",
+            title="Per-req & sandbox test",
+            objective="Ensure net_amount returns gross and keep tests/test_app.py unmodified.",
+            requirements=[
+                {"id": "R1", "behavior": "net_amount returns gross", "mandatory": True},
+                {"id": "R2", "behavior": "protected tests/test_app.py remains unmodified", "mandatory": True},
+            ],
+            protected_tests=["tests/test_app.py"],
+            pqe_chat_fn=pqe_spy,
+            qca_chat_fn=qca_per_req,
+            use_os_sandbox=bool(probe["available"]),
+            max_iterations=2,
+            candidate_base_dir=tmp_path / "cands_d05",
+        )
+        assert pipe_res["accepted"] is True
+        assert any("Latest verification failure output" in p for p in captured_prompts[2:])
+        if probe["available"]:
+            assert pipe_res["sandbox_mode"] == "bwrap_isolated"
+
+        # ACT-06: platform tools register cleanly onto shared Toolbox
+        box = Toolbox(repo, protect_tests=True, use_os_sandbox=False)
+        register_platform_tools(box, repo_root=repo, db_path=db_path)
+        names = {s["function"]["name"] for s in box.schemas()}
+        assert {"quality_inspect", "quality_verify", "quality_findings", "dispatch_status", "projects_poll", "thoth_catalog", "workforce_status", "memory_retrieve"}.issubset(names)
+        assert '"project_id"' in box.dispatch("dispatch_status", {})
+        assert '"repo_root"' in box.dispatch("quality_inspect", {})
+
+        # ACT-05 QCA blocking/non-blocking calibration checks:
+        det_pass = run_deterministic_quality_checks(repo, task_id=pipe_res["task_id"], use_os_sandbox=False)
+        det_pass.pop("receipt_obj")
+        # (a) Unmet mandatory requirement + non-stylistic finding rejects even if labeled P2/suspected_defect
+        rev_mand_fail = run_independent_qc_review(
+            conn,
+            workspace=repo,
+            task_id=pipe_res["task_id"],
+            project_id=proj4["project_id"],
+            objective="Validate boundary check",
+            requirements=[{"id": "R1", "behavior": "clamp_age rejects age <= 0", "mandatory": True}],
+            deterministic_report=det_pass,
+            chat_fn=lambda **kw: {
+                "content": json.dumps(
+                    {
+                        "verdict": "accepted",
+                        "requirement_statuses": {"R1": "failed"},
+                        "findings": [
+                            {
+                                "category": "suspected_defect",
+                                "severity": "P2",
+                                "path": "app.py",
+                                "observed": "age == 0 not rejected",
+                                "expected": "raise ValueError on age <= 0",
+                                "acceptance_criteria": "if age <= 0: raise ValueError",
+                            }
+                        ],
+                    }
+                )
+            },
+        )
+        assert rev_mand_fail["verdict"] == "rejected"
+        assert len(rev_mand_fail["upserted_gap_ids"]) == 1
+
+        # (b) Pure stylistic/P3 note with all mandatory requirements verified remains accepted
+        rev_style_ok = run_independent_qc_review(
+            conn,
+            workspace=repo,
+            task_id=pipe_res["task_id"],
+            project_id=proj4["project_id"],
+            objective="Validate clean code with minor style note",
+            requirements=[{"id": "R1", "behavior": "net_amount works", "mandatory": True}],
+            deterministic_report=det_pass,
+            chat_fn=lambda **kw: {
+                "content": json.dumps(
+                    {
+                        "verdict": "accepted",
+                        "requirement_statuses": {"R1": "verified"},
+                        "findings": [
+                            {
+                                "category": "stylistic",
+                                "severity": "P3",
+                                "path": "calc.py",
+                                "observed": "Could add docstring",
+                                "expected": "Optional docstring",
+                                "acceptance_criteria": "Optional",
+                            }
+                        ],
+                    }
+                )
+            },
+        )
+        assert rev_style_ok["verdict"] == "accepted"
+        assert rev_style_ok["upserted_gap_ids"] == []
     finally:
         conn.close()

@@ -77,6 +77,7 @@ class LoopStats:
     verifier_receipt_id: str = ""
     verifier_outcome_class: str = ""
     source_diff_sha256: str = ""
+    sandbox_mode: str = ""
     errors: list[str] = field(default_factory=list)
 
 
@@ -182,6 +183,8 @@ def run_loop(
     extra_tools: list[tuple[dict[str, Any], Callable[[dict[str, Any]], str]]] | None = None,
     tool_registrars: list[Callable[[Toolbox], None]] | None = None,
     compact_max_chars: int = 28000,
+    use_os_sandbox: bool = True,
+    require_os_sandbox: bool = False,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
     repo = Path(repo).resolve()
@@ -192,7 +195,13 @@ def run_loop(
                                                    num_predict=kw.get("num_predict", num_predict),
                                                    think=kw.get("think", think)))
     session = session or Session(Path("/tmp/horus-engine-session.jsonl"), task=objective, model=model)
-    box = Toolbox(repo, protect_tests=protect_tests, allow_new_tests=allow_new_tests)
+    box = Toolbox(
+        repo,
+        protect_tests=protect_tests,
+        allow_new_tests=allow_new_tests,
+        use_os_sandbox=use_os_sandbox,
+        require_os_sandbox=require_os_sandbox,
+    )
     for schema, handler in extra_tools or ():
         box.register_tool(schema, handler)
     for registrar in tool_registrars or ():
@@ -471,6 +480,7 @@ def run_loop(
             messages.append({"role": "user", "content": nudge})
 
     stats.wall_s = round(time.monotonic() - started, 1)
+    stats.sandbox_mode = box.last_sandbox_mode
     if not stats.failure_class:
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
     if verify_command is not None:
@@ -480,9 +490,11 @@ def run_loop(
             command_argv=verify_command,
             protected_tests=protected_tests,
             required_new_tests=required_new_tests,
+            use_os_sandbox=use_os_sandbox,
         )
         stats.verifier_receipt_id = vrcpt.receipt_id
         stats.verifier_outcome_class = vrcpt.outcome_class
         stats.source_diff_sha256 = vrcpt.source_diff_sha256
+        stats.sandbox_mode = vrcpt.sandbox_mode
     session.event("session_end", failure_class=stats.failure_class, stats=stats.__dict__)
     return messages, stats

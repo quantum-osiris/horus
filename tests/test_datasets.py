@@ -106,7 +106,7 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             verification_receipt_id=vrid,
             require_verifier_receipt=True,
         )
-        # Operator-asserted evaluation (no artifact_digest or verification_receipt_id) MUST be excluded from sft_rl.
+        # Operator-asserted evaluation (bare artifact_digest or no receipt) MUST be excluded from sft_rl (EQD-D03).
         asn_op = assign_agent(conn, hire.hire_id, "ds-proj-op", "Operator asserted check")
         evaluate_assignment(
             conn,
@@ -114,7 +114,9 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             passed=True,
             score=0.88,
             capability_class="deterministic_verification",
-            feedback="Operator asserted score without verification artifact",
+            feedback="Operator asserted score without verification receipt",
+            artifact_digest=sha256_text("unverified_digest_only"),
+            require_verifier_receipt=False,
         )
         record_experience(
             conn,

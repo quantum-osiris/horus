@@ -9,7 +9,7 @@ import json
 import sqlite3
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from horus.config import retrieve_pre_work_context
 from horus.db import get_quarantined_ids, record_inference_receipt, sha256_text, utc_now_iso
@@ -1010,7 +1010,10 @@ def evaluate_assignment(
     improvement_action: str = "",
     artifact_digest: str = "",
     verification_receipt_id: str | None = None,
-    require_verifier_receipt: bool = False,
+    require_verifier_receipt: bool = True,
+    expected_task_id: str | None = None,
+    expected_workspace: str | Path | None = None,
+    expected_required_tests: Sequence[str] | None = None,
 ) -> Evaluation:
     """Stage 9 (Evaluate): Record evaluation, close assignment, and record verified professional experience."""
     clean_cap = (capability_class or "").strip()
@@ -1070,7 +1073,7 @@ def evaluate_assignment(
                     f"Verification receipt {vrid!r} already bound to evaluation "
                     f"{prior_eval['eval_id']!r}; replay blocked"
                 )
-            expected_diff = str(vrow["source_diff_sha256"])
+            expected_diff = str(vrow["source_diff_sha256"] or "")
             if clean_art and clean_art != expected_diff:
                 if passed:
                     raise ValueError(
@@ -1080,26 +1083,51 @@ def evaluate_assignment(
             elif not clean_art:
                 clean_art = expected_diff
             if passed:
+                if expected_task_id is not None and str(vrow["task_id"]) != str(expected_task_id).strip():
+                    raise ValueError(
+                        f"Verification receipt {vrid!r} task_id {vrow['task_id']!r} mismatches "
+                        f"expected_task_id {expected_task_id!r}"
+                    )
+                if expected_workspace is not None:
+                    actual_ws = Path(str(vrow["workspace_path"])).resolve()
+                    req_ws = Path(expected_workspace).expanduser().resolve()
+                    if actual_ws != req_ws:
+                        raise ValueError(
+                            f"Verification receipt {vrid!r} workspace {str(actual_ws)!r} mismatches "
+                            f"expected_workspace {str(req_ws)!r}"
+                        )
                 checks_ok = (
                     str(vrow["outcome_class"]) == "passed"
                     and int(vrow["returncode"]) == 0
                     and int(vrow["collected_tests"]) >= 1
                     and int(vrow["protected_test_tampered"]) == 0
+                    and bool(expected_diff.strip())
                 )
+                req_items_by_path: dict[str, dict[str, Any]] = {}
                 if checks_ok:
                     try:
                         req_items = json.loads(str(vrow["required_new_tests_json"] or "[]"))
-                    except json.JSONDecodeError:
-                        req_items = []
-                    for item in req_items:
-                        if not isinstance(item, dict) or not (
-                            bool(item.get("exists"))
-                            and int(item.get("collected", 0)) >= 1
-                            and int(item.get("passed", 0)) >= 1
-                            and int(item.get("failed", 0)) == 0
-                            and int(item.get("errors", 0)) == 0
-                            and int(item.get("returncode", -1)) == 0
-                        ):
+                    except (json.JSONDecodeError, TypeError):
+                        req_items = None
+                    if not isinstance(req_items, list):
+                        checks_ok = False
+                    else:
+                        for item in req_items:
+                            if not isinstance(item, dict) or not (
+                                bool(item.get("exists"))
+                                and int(item.get("collected", 0)) >= 1
+                                and int(item.get("passed", 0)) >= 1
+                                and int(item.get("failed", 0)) == 0
+                                and int(item.get("errors", 0)) == 0
+                                and int(item.get("returncode", -1)) == 0
+                            ):
+                                checks_ok = False
+                                break
+                            req_items_by_path[str(item.get("path") or "").strip()] = item
+                if checks_ok and expected_required_tests:
+                    for req_path in expected_required_tests:
+                        clean_req = str(req_path).strip()
+                        if clean_req and clean_req not in req_items_by_path:
                             checks_ok = False
                             break
                 if not checks_ok:

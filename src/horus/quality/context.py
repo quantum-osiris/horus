@@ -104,6 +104,8 @@ def build_project_context(
     project_ref: str | None = None,
     include_github: bool = False,
     limit_memory: int = 5,
+    requirements: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+    failure_excerpt: str = "",
 ) -> dict[str, Any]:
     """Assemble task-relevant canonical context without dumping entire repositories."""
     repo = Path(repo_root).expanduser().resolve()
@@ -113,9 +115,20 @@ def build_project_context(
     ranked_map = build_repo_map(repo, objective)
     tools = discover_verification_tools()
 
+    candidate_diff = ""
+    if git_state.get("is_git"):
+        rc_diff = subprocess.run(
+            ["git", "-C", str(repo), "diff", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        candidate_diff = (rc_diff.stdout or "")[:3000]
+
     open_gaps: list[dict[str, Any]] = []
     active_intents: list[dict[str, Any]] = []
     memories: list[dict[str, Any]] = []
+    available_employees: list[dict[str, Any]] = []
     if conn is not None:
         try:
             open_gaps = list_gaps(conn, status="open")[:10]
@@ -148,6 +161,19 @@ def build_project_context(
             ]
         except sqlite3.OperationalError:
             memories = []
+        try:
+            rows = conn.execute(
+                """
+                SELECT a.agent_id, a.name, a.base_model, c.skill_slug, c.credential_tier
+                FROM workforce_agents a
+                JOIN workforce_hires h ON h.agent_id = a.agent_id AND h.status = 'active'
+                LEFT JOIN workforce_competencies c ON c.agent_id = a.agent_id
+                LIMIT 10
+                """
+            ).fetchall()
+            available_employees = [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            available_employees = []
 
     github_state: dict[str, Any] | None = None
     if include_github:
@@ -160,6 +186,7 @@ def build_project_context(
         "repo_root": str(repo),
         "objective": objective,
         "git_state": git_state,
+        "candidate_diff": candidate_diff,
         "runtime": runtime,
         "ast_index": ast_index,
         "ranked_repo_map": ranked_map,
@@ -167,6 +194,9 @@ def build_project_context(
         "open_gaps": [{"gap_id": g["gap_id"], "severity": g["severity"], "title": g["title"]} for g in open_gaps],
         "active_intents": active_intents,
         "memories": memories,
+        "available_employees": available_employees,
+        "requirements": [dict(r) for r in (requirements or [])],
+        "failure_excerpt": (failure_excerpt or "")[:2000],
         "github_state": github_state,
     }
 
@@ -177,6 +207,14 @@ def format_prompt_context(ctx: dict[str, Any]) -> str:
         f"Repository: {ctx['repo_root']} (HEAD={ctx['git_state']['head_sha'][:12]}, branch={ctx['git_state']['branch']}, dirty={ctx['git_state']['dirty_count']})",
         f"Runtime loaded_from_repo={ctx['runtime'].get('loaded_from_repo')} mismatch={ctx['runtime'].get('installed_artifact_mismatch')}",
     ]
+    if ctx.get("requirements"):
+        lines.append(
+            "Explicit requirements:\n"
+            + "\n".join(
+                f"- {r.get('id') or r.get('req_key')} [{r.get('status', 'pending')}]: {r.get('behavior')}"
+                for r in ctx["requirements"][:12]
+            )
+        )
     if ctx.get("ranked_repo_map"):
         lines.append("Relevant symbols:\n" + "\n".join(str(ctx["ranked_repo_map"]).splitlines()[:25]))
     dep_map = ctx.get("ast_index", {}).get("module_to_tests", {})
@@ -184,6 +222,10 @@ def format_prompt_context(ctx: dict[str, Any]) -> str:
         mapped = [f"{m} -> {ts}" for m, ts in list(dep_map.items())[:10] if ts]
         if mapped:
             lines.append("Module-to-test map: " + "; ".join(mapped))
+    if ctx.get("candidate_diff"):
+        lines.append("Current candidate diff:\n" + str(ctx["candidate_diff"])[:1500])
+    if ctx.get("failure_excerpt"):
+        lines.append("Latest verification failure output:\n" + str(ctx["failure_excerpt"])[:1500])
     if ctx.get("memories"):
         lines.append("Retrieved verified memories:\n" + "\n".join(f"- [{m['category']}] {m['title']}: {m['content']}" for m in ctx["memories"]))
     if ctx.get("open_gaps"):

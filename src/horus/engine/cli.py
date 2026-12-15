@@ -31,7 +31,8 @@ def _add_shared_capability_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--allow-process", action="append", default=[], help="Allowlisted Windows app basename for desktop bridge")
     parser.add_argument("--desktop-save-dir", default=None, help="Authorized directory for desktop save_document_text")
     parser.add_argument("--with-self-tools", action="store_true", help="Attach self-status, resource, capability, and gap tools")
-    parser.add_argument("--with-all-tools", action="store_true", help="Enable github + self + browser + desktop capabilities")
+    parser.add_argument("--with-platform-tools", action="store_true", help="Attach EQD quality, dispatcher, project, THOTH, workforce, and memory tools")
+    parser.add_argument("--with-all-tools", action="store_true", help="Enable github + self + platform + browser + desktop capabilities")
     parser.add_argument("--profile", action="store_true", help="Load measured default parameters for --model from profiles.py")
 
 
@@ -242,6 +243,7 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
     use_all = bool(getattr(args, "with_all_tools", False))
     use_github = use_all or bool(getattr(args, "with_github", False))
     use_self = use_all or bool(getattr(args, "with_self_tools", False))
+    use_platform = use_all or bool(getattr(args, "with_platform_tools", False))
     use_browser = use_all or bool(getattr(args, "with_browser", False))
     use_desktop = use_all or bool(getattr(args, "with_desktop", False))
 
@@ -261,6 +263,13 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
                 lambda box, r=repo, dp=resolved_db, ig=use_github: register_self_assessment_tools(
                     box, repo_root=r, db_path=dp, include_github=ig
                 )
+            )
+        if use_platform:
+            from horus.quality.service import register_platform_tools
+
+            resolved_db = Path(db_arg).expanduser().resolve() if db_arg else None
+            registrars.append(
+                lambda box, r=repo, dp=resolved_db: register_platform_tools(box, repo_root=r, db_path=dp)
             )
         if use_browser:
             from horus.browser.service import BrowserPolicy, BrowserSession, register_browser_tools
