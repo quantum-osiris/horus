@@ -11,6 +11,7 @@ models with weak tool calling, JSONL session recording, failure classification.
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -110,7 +111,8 @@ def run_loop(
     stats = LoopStats()
     started = time.monotonic()
     consecutive_failures = 0
-    empty_nudges = 0
+    stall_nudges = 0
+    PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
         try:
@@ -139,13 +141,15 @@ def run_loop(
 
         if not tool_calls:
             content = resp.get("content", "")
-            if not content.strip() and empty_nudges < 3:
-                # reasoning models can burn the whole budget thinking and emit nothing;
-                # nudge instead of accepting an empty final answer
-                empty_nudges += 1
-                nudge = ("You produced no output. You MUST act now: call read_file/list_files "
-                         "to inspect the repo, then apply_edit to make changes, then run_command "
-                         "to run the tests. Start with a tool call.")
+            stalled = not content.strip() or (not parse_search_replace_blocks(content)
+                                              and PROMISSORY_RE.search(content))
+            if stalled and stall_nudges < 3:
+                # reasoning models can burn the budget thinking and emit nothing; models also
+                # stop on promissory text ("I'll now ...") without acting — nudge, don't accept
+                stall_nudges += 1
+                nudge = ("Stop planning and ACT: make the actual tool call now (read_file, "
+                         "apply_edit, write_file or run_command). Do not describe what you will "
+                         "do — do it, then run the tests.")
                 session.event("user_message", content=nudge)
                 messages.append({"role": "user", "content": nudge})
                 continue
