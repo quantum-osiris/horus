@@ -133,6 +133,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     ollama = OllamaInferenceProvider(allow_gpu_contend=args.allow_gpu_contend, timeout_s=1.5)
     litert = LiteRTLMProvider()
     fixture = FixtureInferenceProvider()
+    from horus.sandbox_os import probe_bwrap_sandbox
 
     report: dict[str, Any] = {
         "horus_version": __version__,
@@ -148,6 +149,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "db_table_count": table_count,
         "db_journal_mode": wal_mode,
         "invalid_credentials_count": invalid_credentials_count,
+        "os_sandbox": probe_bwrap_sandbox(),
         "providers": {
             "ollama": asdict(ollama.health()),
             "litert_lm": asdict(litert.health()),

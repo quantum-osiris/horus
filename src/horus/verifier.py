@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -53,9 +53,12 @@ class VerificationReceipt:
     verifier_version: str
     created_at: str
     receipt_sha256: str
+    output_excerpt: str = field(default="", repr=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data.pop("output_excerpt", None)
+        return data
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -170,7 +173,7 @@ def run_independent_verification(
     if not ws.is_dir():
         raise FileNotFoundError(f"Workspace does not exist: {ws}")
 
-    argv = [str(x) for x in (command_argv or [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-v"])]
+    argv = [str(x) for x in (command_argv or [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-v", "--tb=short"])]
     if any(tok in ("|", "||", "&&", ";", ">", ">>") for tok in argv):
         raise ValueError(f"Shell pipeline/chaining tokens forbidden in direct argv: {argv!r}")
 
@@ -215,6 +218,11 @@ def run_independent_verification(
         tampered = True
 
     collected, passed, failed, errors = _parse_pytest_counts(stdout, stderr)
+    excerpt_parts: list[str] = []
+    if rc != 0 or failed > 0 or errors > 0:
+        combined_main = f"{stdout}\n{stderr}".strip()
+        if combined_main:
+            excerpt_parts.append(combined_main)
 
     req_results: list[dict[str, Any]] = []
     req_all_ok = True
@@ -234,7 +242,7 @@ def run_independent_verification(
             )
             req_all_ok = False
             continue
-        req_argv = [argv[0], "-m", "pytest", "-p", "no:cacheprovider", "-v", req_rel]
+        req_argv = [argv[0], "-m", "pytest", "-p", "no:cacheprovider", "-v", "--tb=short", req_rel]
         if use_os_sandbox:
             r_rc, r_out, r_err, _ = run_in_os_sandbox(
                 req_argv,
@@ -252,6 +260,9 @@ def run_independent_verification(
         ok_item = (r_rc == 0 and rc_c >= 1 and rc_p >= 1 and rc_f == 0 and rc_e == 0)
         if not ok_item:
             req_all_ok = False
+            combined_req = f"{r_out}\n{r_err}".strip()
+            if combined_req:
+                excerpt_parts.append(combined_req)
         req_results.append(
             {
                 "path": req_rel,
@@ -317,8 +328,10 @@ def run_independent_verification(
         "created_at": created_at,
     }
     receipt_sha = _sha256_bytes(json.dumps(body, sort_keys=True).encode("utf-8"))
+    output_excerpt = "\n\n".join(part for part in excerpt_parts if part).strip()[:2000]
 
     return VerificationReceipt(
         **body,
         receipt_sha256=receipt_sha,
+        output_excerpt=output_excerpt,
     )

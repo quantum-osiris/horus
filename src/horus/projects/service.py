@@ -25,7 +25,7 @@ from horus.memory.service import retrieve_memories
 from horus.security import is_forbidden_secret_name
 from horus.thoth.audit import validate_exam_attempt_provenance
 from horus.verifier import run_independent_verification
-from horus.workforce.service import assign_agent, evaluate_assignment
+from horus.workforce.service import assign_agent, bind_assignment_execution, evaluate_assignment
 
 _SKIP_TREE_DIRS = frozenset({".git", ".hg", ".svn", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules"})
 
@@ -678,6 +678,14 @@ def _clone_candidate_workspace(source_repo: Path, candidate_dir: Path) -> Path:
         symlinks=False,
         ignore=shutil.ignore_patterns(".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "build", "*.egg-info"),
     )
+    dot_git = candidate_dir / ".git"
+    if dot_git.is_file():
+        dot_git.unlink()
+        subprocess.run(["git", "-C", str(candidate_dir), "init"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(candidate_dir), "config", "user.email", "horus@local"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(candidate_dir), "config", "user.name", "HORUS"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(candidate_dir), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(candidate_dir), "commit", "-m", "worktree baseline"], check=True, capture_output=True)
     return candidate_dir
 
 
@@ -693,6 +701,7 @@ def tick_scheduler(
     owner: str = "horus-scheduler",
     lease_seconds: int = 300,
     use_os_sandbox: bool = True,
+    require_os_sandbox: bool = False,
     candidate_base_dir: str | Path | None = None,
     auto_retry_once: bool = False,
     enable_qc_review: bool = True,
@@ -835,6 +844,14 @@ def tick_scheduler(
 
             eff_client = OllamaChat(timeout_s=180.0)
         sess_path = cand_root / ".horus_session.jsonl"
+        targets_list = sorted(targets) if targets else None
+        bind_assignment_execution(
+            conn,
+            assign_obj.assignment_id,
+            task_id=tid,
+            candidate_workspace=cand_root,
+            permitted_files=targets_list,
+        )
         _, stats = run_loop(
             repo=cand_root,
             objective=str(task["objective"]),
@@ -847,6 +864,8 @@ def tick_scheduler(
             memory_context=mem_ctx,
             chat_fn=chat_fn,
             use_os_sandbox=use_os_sandbox,
+            require_os_sandbox=require_os_sandbox,
+            permitted_files=targets_list,
         )
         if sess_path.exists():
             sess_path.unlink()
@@ -855,6 +874,8 @@ def tick_scheduler(
             cand_root,
             task_id=tid,
             use_os_sandbox=use_os_sandbox,
+            require_os_sandbox=require_os_sandbox,
+            permitted_files=targets_list,
         )
         receipt = det_report.pop("receipt_obj")
         record_verification_receipt(conn, receipt)
@@ -892,7 +913,8 @@ def tick_scheduler(
             artifact_digest=receipt.source_diff_sha256,
             verification_receipt_id=receipt.receipt_id,
             require_verifier_receipt=True,
-            expected_task_id=receipt.task_id,
+            require_os_sandbox=require_os_sandbox,
+            expected_task_id=tid,
             expected_workspace=cand_root,
         )
 

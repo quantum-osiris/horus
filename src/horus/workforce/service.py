@@ -897,6 +897,10 @@ def assign_agent(
     task_description: str,
     *,
     sandbox_only: bool = False,
+    task_id: str = "",
+    candidate_workspace: str | Path | None = None,
+    required_new_tests: Sequence[str] | None = None,
+    permitted_files: Sequence[str] | None = None,
 ) -> Assignment:
     """Stage 8 (Assign): Enforce execution permission, retrieve pre-work memory, and assign task.
 
@@ -970,16 +974,35 @@ def assign_agent(
     memory_ids = [str(h["id"]) for h in hits]
     memory_ids_json = json.dumps(memory_ids)
 
+    clean_task_id = str(task_id or "").strip()
+    clean_ws = str(Path(candidate_workspace).expanduser().resolve()) if candidate_workspace else ""
+    req_tests_json = json.dumps([str(x).strip() for x in (required_new_tests or ()) if str(x).strip()])
+    perm_files_json = json.dumps([str(x).strip() for x in (permitted_files or ()) if str(x).strip()])
+
     assign_id = f"assign_{uuid.uuid4().hex[:14]}"
     ts = utc_now_iso()
     conn.execute(
         """
         INSERT INTO workforce_assignments (
             assignment_id, hire_id, agent_id, project_slug, task_description,
+            task_id, candidate_workspace, required_new_tests_json, permitted_files_json,
             pre_work_memory_ids_json, status, assigned_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         """,
-        (assign_id, hire_id, agent_id, clean_project, clean_task, memory_ids_json, assign_status, ts),
+        (
+            assign_id,
+            hire_id,
+            agent_id,
+            clean_project,
+            clean_task,
+            clean_task_id,
+            clean_ws,
+            req_tests_json,
+            perm_files_json,
+            memory_ids_json,
+            assign_status,
+            ts,
+        ),
     )
     conn.execute(
         "UPDATE workforce_agents SET lifecycle_stage = 'assigned', updated_at = ? WHERE agent_id = ?",
@@ -999,6 +1022,42 @@ def assign_agent(
     )
 
 
+def bind_assignment_execution(
+    conn: sqlite3.Connection,
+    assignment_id: str,
+    *,
+    task_id: str | None = None,
+    candidate_workspace: str | Path | None = None,
+    required_new_tests: Sequence[str] | None = None,
+    permitted_files: Sequence[str] | None = None,
+) -> None:
+    """Bind authoritative task_id, candidate_workspace, required tests, and permitted files to an assignment."""
+    row = conn.execute("SELECT * FROM workforce_assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"Unknown workforce assignment_id: {assignment_id!r}")
+    new_tid = str(task_id).strip() if task_id is not None else str(row["task_id"] or "")
+    new_ws = str(Path(candidate_workspace).expanduser().resolve()) if candidate_workspace is not None else str(row["candidate_workspace"] or "")
+    new_req = (
+        json.dumps([str(x).strip() for x in required_new_tests if str(x).strip()])
+        if required_new_tests is not None
+        else str(row["required_new_tests_json"] or "[]")
+    )
+    new_perm = (
+        json.dumps([str(x).strip() for x in permitted_files if str(x).strip()])
+        if permitted_files is not None
+        else str(row["permitted_files_json"] or "[]")
+    )
+    conn.execute(
+        """
+        UPDATE workforce_assignments
+        SET task_id = ?, candidate_workspace = ?, required_new_tests_json = ?, permitted_files_json = ?
+        WHERE assignment_id = ?
+        """,
+        (new_tid, new_ws, new_req, new_perm, assignment_id),
+    )
+    conn.commit()
+
+
 def evaluate_assignment(
     conn: sqlite3.Connection,
     assignment_id: str,
@@ -1011,6 +1070,7 @@ def evaluate_assignment(
     artifact_digest: str = "",
     verification_receipt_id: str | None = None,
     require_verifier_receipt: bool = True,
+    require_os_sandbox: bool = False,
     expected_task_id: str | None = None,
     expected_workspace: str | Path | None = None,
     expected_required_tests: Sequence[str] | None = None,
@@ -1083,11 +1143,44 @@ def evaluate_assignment(
             elif not clean_art:
                 clean_art = expected_diff
             if passed:
+                bound_tid = str(assign_row["task_id"] or "").strip() if "task_id" in assign_row.keys() else ""
+                bound_ws = str(assign_row["candidate_workspace"] or "").strip() if "candidate_workspace" in assign_row.keys() else ""
+                try:
+                    bound_reqs_raw = (
+                        json.loads(str(assign_row["required_new_tests_json"] or "[]"))
+                        if "required_new_tests_json" in assign_row.keys()
+                        else []
+                    )
+                except (json.JSONDecodeError, TypeError):
+                    bound_reqs_raw = []
+                bound_reqs = [str(x).strip() for x in bound_reqs_raw if str(x).strip()] if isinstance(bound_reqs_raw, list) else []
+
+                if require_os_sandbox and clean_cap not in ("fixture_driven", "unverified"):
+                    if str(vrow["sandbox_mode"]) != "bwrap_isolated":
+                        raise ValueError(
+                            f"Verification receipt {vrid!r} sandbox_mode {vrow['sandbox_mode']!r} is not "
+                            "OS-isolated ('bwrap_isolated' required)"
+                        )
+                if bound_tid:
+                    actual_tid = str(vrow["task_id"])
+                    if not (actual_tid == bound_tid or actual_tid.startswith(f"{bound_tid}_it")):
+                        raise ValueError(
+                            f"Verification receipt {vrid!r} task_id {actual_tid!r} mismatches "
+                            f"assignment task_id {bound_tid!r}"
+                        )
                 if expected_task_id is not None and str(vrow["task_id"]) != str(expected_task_id).strip():
                     raise ValueError(
                         f"Verification receipt {vrid!r} task_id {vrow['task_id']!r} mismatches "
                         f"expected_task_id {expected_task_id!r}"
                     )
+                if bound_ws:
+                    actual_ws = Path(str(vrow["workspace_path"])).resolve()
+                    req_bound_ws = Path(bound_ws).expanduser().resolve()
+                    if actual_ws != req_bound_ws:
+                        raise ValueError(
+                            f"Verification receipt {vrid!r} workspace {str(actual_ws)!r} mismatches "
+                            f"assignment candidate_workspace {str(req_bound_ws)!r}"
+                        )
                 if expected_workspace is not None:
                     actual_ws = Path(str(vrow["workspace_path"])).resolve()
                     req_ws = Path(expected_workspace).expanduser().resolve()
@@ -1124,10 +1217,14 @@ def evaluate_assignment(
                                 checks_ok = False
                                 break
                             req_items_by_path[str(item.get("path") or "").strip()] = item
-                if checks_ok and expected_required_tests:
-                    for req_path in expected_required_tests:
-                        clean_req = str(req_path).strip()
-                        if clean_req and clean_req not in req_items_by_path:
+                effective_req_tests = list(
+                    dict.fromkeys(
+                        bound_reqs + [str(p).strip() for p in (expected_required_tests or ()) if str(p).strip()]
+                    )
+                )
+                if checks_ok and effective_req_tests:
+                    for req_path in effective_req_tests:
+                        if req_path not in req_items_by_path:
                             checks_ok = False
                             break
                 if not checks_ok:

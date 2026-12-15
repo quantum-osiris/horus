@@ -100,6 +100,7 @@ def _cmd_tick(args: argparse.Namespace) -> int:
             model=args.model,
             max_tasks=args.max_tasks,
             use_os_sandbox=not args.no_sandbox,
+            require_os_sandbox=bool(args.require_sandbox),
         )
         _emit(res, args.json)
         return 0
@@ -233,6 +234,7 @@ def register_cli(subparsers: Any) -> None:
     p_tick.add_argument("--timeout", type=float, default=180.0)
     p_tick.add_argument("--max-tasks", type=int, default=1)
     p_tick.add_argument("--no-sandbox", action="store_true")
+    p_tick.add_argument("--require-sandbox", action="store_true")
     _add_db_json(p_tick)
     p_tick.set_defaults(func=_cmd_tick)
 
