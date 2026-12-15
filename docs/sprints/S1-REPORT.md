@@ -79,3 +79,74 @@ Disposable unseen 2-module `src/ledger/{calc.py,formatters.py}` bugfix + require
      - Outcome: **FAILED** hidden & verifier tests (`IndentationError: unexpected indent` on line 13 of `src/ledger/formatters.py`, sealed hidden `rc=2`).
 
 **Diagnostic Conclusion:** Engine mechanics (`bwrap_isolated`, `PYTHONPATH=src` auto-propagation, context compaction, idempotent interrupt/resume, and independent verification) succeeded, while small-model `apply_edit` fuzzy indentation handling in `src/horus/engine/edits.py` caused `IndentationError` on both models. Remediation is retained honestly as an open engineering defect rather than suppressed.
+
+
+---
+
+# Engine-side S1 report (sprint/s1-engine-containment, rebased)
+
+# Sprint S1 (partial: S0.3 + S1 engine hardening) — report
+
+```yaml
+sprint: S1 (S0.3 containment + S1.2 engine reliability)
+baseline_commit: 9d564a83edd61c1c11dbcde6ef5625afc8b4004a  (== origin/main, verified clean)
+final_commit: <this branch sprint/s1-engine-containment, see git log>
+status: partial (S1.3 unseen real-repo multi-file task failed — documented, not fabricated)
+requirements: [SYS-001, SYS-006, SYS-007, SYS-003, SYS-004, SYS-025, SYS-030]
+implemented_paths:
+  - src/horus/engine/tools.py   (pre-resolved python interpreter; SafePathGuard-based confinement was already integrated)
+  - src/horus/engine/loop.py    (repeated-identical-call detection, context compaction, attestation reclassification)
+  - tests/test_engine.py         (+3 tests: interpreter pre-resolution, repeated-call guard, compaction bound)
+  - qualification harness: upstream-agents/qualification/qualify2.py (minimal-mount sandbox, env scrub,
+    verifier receipts with collected counts + source digest, zero-collected-is-failure)
+  - upstream-agents/campaign/sandbox_probe.sh + SANDBOX-PROBES.txt (adversarial probes)
+upstream_sources: [aider 5dc9490bb35f edits (already integrated), pi 0799481f, vibe v2.25.5 c069ffa1e12f]
+verification:
+  command: PYTHONPATH=src /home/osiris/.venvs/osiris/bin/python -m pytest tests -p no:cacheprovider -q
+  exit_code: 1 (4 pre-existing env failures, identical on clean baseline: horus not pip-installed in grader venv)
+  collected_tests: see pytest output; engine suite tests/test_engine.py: 16 passed
+  artifact_paths:
+    - upstream-agents/campaign/SANDBOX-PROBES.txt
+    - upstream-agents/qualification/results2/ (6 engine runs @ hardened sandbox, qwen3-8b-16k)
+    - /tmp/s1real/session.jsonl, /tmp/s1real/result.json (failed real-repo attempt, preserved)
+model_runs:
+  model_digest: qwen3-8b-16k f6aba21a1ed5 (ollama tag digest)
+  harness_revision: sprint/s1-engine-containment (this branch) under qualify2 minimal-mount bwrap sandbox
+  passed_tasks: 5/5 diagnostic (stats, slug, pager, refactor, nochange) — visible+held-out pass,
+                tests unmodified, hidden grader intact, source digest bound per run
+  failed_tasks: 1/1 unseen real-repo multi-file task (29-file horus snapshot; failure_class
+                repeated_identical_calls; wrong edit + broken new test; preserved in /tmp/s1real)
+known_limitations:
+  - bwrap net namespace is shared with host (needed for loopback Ollama); observed external egress
+    is blocked in practice on this WSL host (DNS fails), but this is host-dependent, not enforced.
+  - endpoint_observed_heuristic is NOT attestation (SES-001 §9); shared inference/ollama.py still labels
+    'attested_local_runtime' — reclassification applied at engine boundary; shared-file rename proposed to integrator.
+  - 8B local models still unreliable on multi-hunk edits in repos >~150 lines/file.
+  - 4 pre-existing test failures in full suite are environmental (package not installed in venv).
+resource_use: one 16k-ctx 8B model resident (~7.4 GB VRAM of 12227 MiB); sequential runs only
+ci_run: not_run (no push; local branch only)
+next_action: integrator merges sprint branch after review; run S1.3 acceptance with qiskit-coder:14b
+             or after S0.2 verifier repair, on a task scoped to <=2 engine files
+```
+
+## Containment evidence (SYS-007, campaign/SANDBOX-PROBES.txt)
+Minimal-mount bwrap (no host-root bind; /home /root /tmp /run tmpfs; env -i scrub; hidden grader
+tmpfs-overmounted): host env file unreadable, /root unreadable, gh token unreadable, no secret env
+vars, hidden grader unreadable, symlink escape fails, host fs read-only, workspace writable,
+Ollama loopback 127.0.0.1:11434 works, external egress observed blocked. All probes pass.
+
+## S2 evidence (read-only, SYS-009)
+`gh api repos/quantum-osiris/horus` → main @ 9d564a8 (matches local HEAD); latest workflow run
+49452718242 on that SHA: conclusion=success. No tokens exposed to model context.
+
+## S1 acceptance (G1 partial)
+Hardened engine under the hardened sandbox, qwen3-8b-16k, 5/5 diagnostic tasks pass with held-out
+graders and per-run source digests (results2/). Unseen 29-file real-repo task failed
+(repeated_identical_calls guard tripped after a wrong edit); failure preserved in /tmp/s1real —
+per gate G1 this is documented, not declared successful.
+
+## S1.3 re-attempt #2 (post-H7 main f0ca3eb snapshot, 2026-12-15 ~06:55)
+- Task: fix `parse_search_replace_blocks` multi-block `File:` binding in `src/horus/engine/edits.py` + new test file, full suite must pass.
+- qiskit-coder:14b (a9d7a32dbcb7): **refused** ("I can't assist") on turn 1 → engine now treats refusals as stalls (commit f9b35c4).
+- qwen3-8b-16k (f6aba21a1ed5): failed — wrong absolute paths (`/tmp/s13repo/horus/...` instead of `src/horus/...`), attempted edit of protected `tests/conftest.py` (blocked by guard), tripped `repeated_identical_calls`. Failure preserved in `/tmp/s13/session.jsonl` + `/tmp/s13repo`.
+- Conclusion: guardrails work (loop stops instead of thrashing); 8B/14B models still unreliable on open-ended real-repo tasks. Scoped diagnostic suite remains 5/5. Not claimed as G1 pass.

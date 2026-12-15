@@ -110,6 +110,13 @@ class Toolbox:
             if tests_dir.exists()
             else set()
         )
+        # Pre-resolve the interpreter once, deterministically, instead of retrying a
+        # side-effectful command after a 127 (SYS: resolve executables before execution).
+        self._python_exe = shutil.which("python3") or shutil.which("python") or "python3"
+
+    def _resolve_interpreters(self, command: str) -> str:
+        """Rewrite bare `python` to the resolved absolute interpreter BEFORE execution."""
+        return re.sub(r"(?<![\w/.-])python(?![\w3.-])", self._python_exe, command)
 
     def _resolve(self, rel: str, *, allow_nonexistent: bool = True) -> Path:
         try:
@@ -326,6 +333,7 @@ class Toolbox:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
         env = self._sanitized_env()
+        # main's pre-resolution (kept); equivalent to sprint's _resolve_interpreters
         resolved_cmd = command
         if shutil.which("python", path=env.get("PATH")) is None and re.search(
             r"(^|[;&|]\s*)python(?=\s|$)", resolved_cmd
