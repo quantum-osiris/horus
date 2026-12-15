@@ -218,6 +218,16 @@ def run_loop(
         if stats.edits_failed >= 5 and stats.edits_applied == 0:
             stats.failure_class = "all_edits_failed"
             break
+        # guardrail: endless exploration without any write — force action
+        if stats.turns >= 10 and stats.edits_applied == 0 and not any(
+            m.get("role") == "tool" and m.get("name") in ("apply_edit", "write_file") and not str(m.get("content", "")).startswith("ERROR")
+            for m in messages
+        ):
+            nudge = ("You have explored for many turns without changing anything. STOP exploring. "
+                     "Now make the edit with apply_edit (read_file the exact region first) or "
+                     "write_file for the new test file, then run the tests.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
         # guardrail: after 2 consecutive edit failures, force a re-read of the target file
         if stats.edits_failed - edits_failed_at_nudge >= 2:
             edits_failed_at_nudge = stats.edits_failed
