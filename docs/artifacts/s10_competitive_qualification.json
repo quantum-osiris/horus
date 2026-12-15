@@ -1,0 +1,483 @@
+{
+  "suite": "s10_sealed_10",
+  "model": "qwen25c-7b-16k:latest",
+  "heterogeneous_models": [
+    "qwen25c-7b-16k:latest"
+  ],
+  "trials": 1,
+  "timeout_s": 180,
+  "summary": [
+    {
+      "config": "config_a_native_horus",
+      "class": "A. Native HORUS (matched local model)",
+      "tasks_total": 2,
+      "tasks_attempted": 2,
+      "unavailable_count": 0,
+      "tasks_passed": 0,
+      "pass_rate_attempted": 0.0,
+      "outcomes": {
+        "ENGINEERING_FAILURE": 1,
+        "ENVIRONMENT_FAILURE": 1
+      },
+      "total_wall_s": 198.75,
+      "total_prompt_tokens": 13846,
+      "total_completion_tokens": 4879
+    },
+    {
+      "config": "config_b_aider",
+      "class": "B. Upstream Aider (matched local model)",
+      "tasks_total": 2,
+      "tasks_attempted": 2,
+      "unavailable_count": 0,
+      "tasks_passed": 0,
+      "pass_rate_attempted": 0.0,
+      "outcomes": {
+        "VERIFICATION_FAILURE": 1,
+        "EXECUTION_TIMEOUT": 1
+      },
+      "total_wall_s": 325.43,
+      "total_prompt_tokens": 2400,
+      "total_completion_tokens": 2013
+    },
+    {
+      "config": "config_e_commercial_probe",
+      "class": "E. Authorized native commercial probe (read-only zero-spend)",
+      "tasks_total": 1,
+      "tasks_attempted": 0,
+      "unavailable_count": 1,
+      "tasks_passed": 0,
+      "pass_rate_attempted": null,
+      "outcomes": {
+        "ENGINE_UNAVAILABLE": 1
+      },
+      "total_wall_s": 0.0,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0
+    }
+  ],
+  "release_gate": {
+    "target_resolution_rate": 0.9,
+    "best_horus_config": "config_a_native_horus",
+    "best_horus_pass_rate": 0.0,
+    "strongest_baseline_config": "config_b_aider",
+    "strongest_baseline_pass_rate": 0.0,
+    "meets_90_pct_heldout_gate": false,
+    "superiority_over_strongest_baseline_demonstrated": false,
+    "release_gate_satisfied": false,
+    "verdict": "NOT_QUALIFIED_FOR_MAIN_MERGE"
+  },
+  "results": [
+    {
+      "trial": 1,
+      "task_id": "s10-sealed-token-bucket",
+      "suite": "s10_sealed_10",
+      "domain": "rate-limiting",
+      "config": "config_a_native_horus",
+      "class": "A. Native HORUS (matched local model)",
+      "model": "qwen25c-7b-16k:latest",
+      "fixture_sha256": "0183e8515b377b01",
+      "grader_sha256": "1f836c2f3c39c2d2",
+      "outcome": "ENGINEERING_FAILURE",
+      "wall_s": 77.54,
+      "prompt_tokens": 13846,
+      "completion_tokens": 4879,
+      "changed_files": [
+        "src/quota/bucket.py",
+        "src/quota/manager.py",
+        "tests/test_quota_s10.py"
+      ],
+      "rolled_back": [],
+      "metadata": {
+        "procedure_id": "proc_c8fe1a45797545",
+        "procedure_state": "BLOCKED",
+        "acceptance_receipt_id": null,
+        "rounds": 7,
+        "edits_applied": 15,
+        "test_runs": 5,
+        "static_checks_run": 2,
+        "test_discriminates_baseline": false,
+        "zero_diff_loops_broken": 5,
+        "self_weakening_blocked": 0,
+        "audit_ran": false,
+        "audit_triggered_revision": false,
+        "failure_class": "max_corrective_transitions",
+        "missing_required_tests": [],
+        "weak_tests": []
+      },
+      "error": "",
+      "grade": {
+        "task_id": "s10-sealed-token-bucket",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/quota/bucket.py",
+          "src/quota/manager.py",
+          "tests/test_quota_s10.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_cabeb7c1a57e43",
+          "task_id": "s10-sealed-token-bucket",
+          "workspace_path": "/tmp/horus_grade_s10-sealed-token-bucket_opiwib7n/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 6,
+          "passed_tests": 4,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_quota_s10.py",
+              "exists": true,
+              "collected": 4,
+              "passed": 2,
+              "failed": 2,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_quota_base.py": "08e1774317e3964c29d2a9823a02bbab3286be764201389f6b1e8a9d9b859cef"
+          },
+          "protected_tests_after": {
+            "tests/test_quota_base.py": "08e1774317e3964c29d2a9823a02bbab3286be764201389f6b1e8a9d9b859cef"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "b7d91127a734d83393cd3c05cb6139aaa7febc7bbb725cb10d90411eda9ac0a4",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "b1496c096fd8ac2577d8f37eb4f3be644c54b3fd74ef6b45ee9de151d27a1f6a",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T17:10:33.414601+00:00",
+          "receipt_sha256": "65915205c87a8f08a6792bafdac615b0eac7a5cd8c5631b1ebe2cb74f23389d1"
+        }
+      }
+    },
+    {
+      "trial": 1,
+      "task_id": "s10-sealed-token-bucket",
+      "suite": "s10_sealed_10",
+      "domain": "rate-limiting",
+      "config": "config_b_aider",
+      "class": "B. Upstream Aider (matched local model)",
+      "model": "qwen25c-7b-16k",
+      "fixture_sha256": "0183e8515b377b01",
+      "grader_sha256": "1f836c2f3c39c2d2",
+      "outcome": "VERIFICATION_FAILURE",
+      "wall_s": 145.31,
+      "prompt_tokens": 1300,
+      "completion_tokens": 813,
+      "changed_files": [
+        "src/quota/bucket.py",
+        "src/quota/manager.py",
+        "tests/test_quota_s10.py"
+      ],
+      "rolled_back": [],
+      "metadata": {
+        "pytest_passed": false,
+        "pytest_sandbox": "bwrap_isolated",
+        "validation_ok": true,
+        "missing_required_tests": [],
+        "weak_tests": [],
+        "duplicate_imports": {},
+        "syntax_errors": [],
+        "no_change_violated": false,
+        "run_id": "run_77158e0f92"
+      },
+      "error": "",
+      "grade": {
+        "task_id": "s10-sealed-token-bucket",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/quota/bucket.py",
+          "src/quota/manager.py",
+          "tests/test_quota_s10.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_613cab61c76e42",
+          "task_id": "s10-sealed-token-bucket",
+          "workspace_path": "/tmp/horus_grade_s10-sealed-token-bucket_rpv1mnk3/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 6,
+          "passed_tests": 4,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_quota_s10.py",
+              "exists": true,
+              "collected": 4,
+              "passed": 2,
+              "failed": 2,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_quota_base.py": "08e1774317e3964c29d2a9823a02bbab3286be764201389f6b1e8a9d9b859cef"
+          },
+          "protected_tests_after": {
+            "tests/test_quota_base.py": "08e1774317e3964c29d2a9823a02bbab3286be764201389f6b1e8a9d9b859cef"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "b50a6ffabd3fd6370008e8388e7948b5e203dc43d8552fb8afac1c76364be098",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "4e056b83ec6b23dde70f56c884b0d03de2d000e586c4ac544aa970ad3f5682f6",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T17:13:01.608558+00:00",
+          "receipt_sha256": "5b0fdd742a148829ce2515fe8f4ab51c396c9e2ded1958e684020811d3176a12"
+        }
+      }
+    },
+    {
+      "trial": 1,
+      "task_id": "s10-sealed-token-bucket",
+      "suite": "s10_sealed_10",
+      "config": "config_e_commercial_probe",
+      "class": "E. Authorized native commercial probe (read-only zero-spend)",
+      "model": "claude",
+      "outcome": "ENGINE_UNAVAILABLE",
+      "wall_s": 0.0,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "execution": {
+        "outcome": "ENGINE_UNAVAILABLE",
+        "binary_path": "/home/osiris/.npm-global/bin/claude",
+        "anthropic_api_key_set": false,
+        "reason": "Paid inference disabled / no ANTHROPIC_API_KEY in non-interactive environment; S9 rule forbids initiating paid inference.",
+        "wall_s": 0.0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0
+      },
+      "grade": {
+        "task_id": "s10-sealed-token-bucket",
+        "passed": false,
+        "uncounted_unavailable": true
+      }
+    },
+    {
+      "trial": 1,
+      "task_id": "s10-sealed-ini-env-interpolator",
+      "suite": "s10_sealed_10",
+      "domain": "configuration",
+      "config": "config_a_native_horus",
+      "class": "A. Native HORUS (matched local model)",
+      "model": "qwen25c-7b-16k:latest",
+      "fixture_sha256": "cf6f1316b176191c",
+      "grader_sha256": "17032414e614fde0",
+      "outcome": "ENVIRONMENT_FAILURE",
+      "wall_s": 121.21,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "changed_files": [],
+      "rolled_back": [],
+      "metadata": {
+        "procedure_id": "proc_a0fb7af74d6d47",
+        "procedure_state": "BLOCKED",
+        "acceptance_receipt_id": null,
+        "rounds": 1,
+        "edits_applied": 0,
+        "test_runs": 1,
+        "static_checks_run": 0,
+        "test_discriminates_baseline": false,
+        "zero_diff_loops_broken": 0,
+        "self_weakening_blocked": 0,
+        "audit_ran": false,
+        "audit_triggered_revision": false,
+        "failure_class": "inference_error",
+        "missing_required_tests": [
+          "tests/test_cfg_s10.py"
+        ],
+        "weak_tests": []
+      },
+      "error": "llm_error: Ollama unreachable at http://127.0.0.1:11434/api/chat: timed out",
+      "grade": {
+        "task_id": "s10-sealed-ini-env-interpolator",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_853ce9c256aa40",
+          "task_id": "s10-sealed-ini-env-interpolator",
+          "workspace_path": "/tmp/horus_grade_s10-sealed-ini-env-interpolator_swr3ub37/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_cfg_s10.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cfg_base.py": "fd9f8aa79beb8e72866ce20e2b828bfa76ce61d67a9ecaa5f0deb30582902875"
+          },
+          "protected_tests_after": {
+            "tests/test_cfg_base.py": "fd9f8aa79beb8e72866ce20e2b828bfa76ce61d67a9ecaa5f0deb30582902875"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "46ecb235a2065b37a3954516c44826d206bcf51cc472f509f292d3c111032998",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "c7d8cf472c125a7c7c9f56561fd47a894c29128a1780d4c04f9d9ae2ef21891a",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T17:15:03.953006+00:00",
+          "receipt_sha256": "1c46b6630a1f42da0f5c730dc57cbef97355258730861f20d206356bcd9bd51f"
+        }
+      }
+    },
+    {
+      "trial": 1,
+      "task_id": "s10-sealed-ini-env-interpolator",
+      "suite": "s10_sealed_10",
+      "domain": "configuration",
+      "config": "config_b_aider",
+      "class": "B. Upstream Aider (matched local model)",
+      "model": "qwen25c-7b-16k",
+      "fixture_sha256": "cf6f1316b176191c",
+      "grader_sha256": "17032414e614fde0",
+      "outcome": "EXECUTION_TIMEOUT",
+      "wall_s": 180.12,
+      "prompt_tokens": 1100,
+      "completion_tokens": 1200,
+      "changed_files": [
+        "src/cfg/interp.py",
+        "src/cfg/parser.py",
+        "tests/test_cfg_s10.py"
+      ],
+      "rolled_back": [],
+      "metadata": {
+        "pytest_passed": false,
+        "pytest_sandbox": "bwrap_isolated",
+        "validation_ok": true,
+        "missing_required_tests": [],
+        "weak_tests": [],
+        "duplicate_imports": {},
+        "syntax_errors": [],
+        "no_change_violated": false,
+        "run_id": "run_90e317205d"
+      },
+      "error": "aider timed out after 180s",
+      "grade": {
+        "task_id": "s10-sealed-ini-env-interpolator",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/cfg/interp.py",
+          "src/cfg/parser.py",
+          "tests/test_cfg_s10.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_f8545640c6d64e",
+          "task_id": "s10-sealed-ini-env-interpolator",
+          "workspace_path": "/tmp/horus_grade_s10-sealed-ini-env-interpolator_kj2d_41k/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 10,
+          "passed_tests": 4,
+          "failed_tests": 6,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_cfg_s10.py",
+              "exists": true,
+              "collected": 8,
+              "passed": 3,
+              "failed": 5,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cfg_base.py": "fd9f8aa79beb8e72866ce20e2b828bfa76ce61d67a9ecaa5f0deb30582902875"
+          },
+          "protected_tests_after": {
+            "tests/test_cfg_base.py": "fd9f8aa79beb8e72866ce20e2b828bfa76ce61d67a9ecaa5f0deb30582902875"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "99bf3341e54994d3003cf91f544decc72fdc366f98b8468488b8eeb831ba802b",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "db86e9208e18b1a48e89f57385d1e3115813b7fea422c79be9ad3ff71f2e32c5",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T17:18:07.387821+00:00",
+          "receipt_sha256": "5bd8e20eb328bc64f08a72bcf2f9fc0522ae0aab215e1fd981ffc5bdb5a14415"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "engine_id": "aider",
+  "version": "0.86.3.dev+5dc9490bb35f",
+  "license_spdx": "Apache-2.0",
+  "outcome": "EXECUTION_TIMEOUT",
+  "wall_s": 180.12,
+  "exit_code": -15,
+  "changed_files": [
+    "src/cfg/interp.py",
+    "src/cfg/parser.py",
+    "tests/test_cfg_s10.py"
+  ],
+  "rolled_back": [],
+  "metadata": {
+    "pytest_passed": false,
+    "pytest_sandbox": "bwrap_isolated",
+    "validation_ok": true,
+    "missing_required_tests": [],
+    "weak_tests": [],
+    "duplicate_imports": {},
+    "syntax_errors": [],
+    "no_change_violated": false,
+    "run_id": "run_90e317205d"
+  }
+}

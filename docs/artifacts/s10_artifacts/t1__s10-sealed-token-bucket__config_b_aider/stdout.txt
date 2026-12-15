@@ -1,0 +1,120 @@
+Analytics have been permanently disabled.
+────────────────────────────────────────────────────────────────────────────────
+Creating empty file 
+/tmp/horus_s10_bench_x9i_mb5f/t1__s10-sealed-token-bucket__config_b_aider/tests/
+test_quota_s10.py
+Aider v0.86.3.dev53+g5dc9490bb
+Model: ollama_chat/qwen25c-7b-16k:latest with whole edit format
+Git repo: .git with 5 files
+Repo-map: using 1024 tokens, auto refresh
+Added src/quota/__init__.py to the chat.
+Added src/quota/bucket.py to the chat.
+Added src/quota/manager.py to the chat.
+Added tests/test_quota_s10.py to the chat.
+
+
+tests/test_quota_base.py
+To implement the requested changes, we need to:                                 
+
+ 1 Update src/quota/bucket.py to include the new validation and behavior for the
+   TokenBucket class.                                                           
+ 2 Update src/quota/manager.py to include lazy bucket creation and the new      
+   validation for the QuotaManager class.                                       
+ 3 Add regression tests in tests/test_quota_s10.py to cover the new behavior.   
+
+Let's start with the updates to src/quota/bucket.py.                            
+
+src/quota/bucket.py                                                             
+
+                                                                                
+ @@ -1,12 +1,26 @@                                                              
+  class TokenBucket:                                                            
+      def __init__(self, capacity: int, refill_per_sec: float, now: float =     
+ 0.0) -> None:                                                                  
+ +        if capacity <= 0:                                                     
+ +            raise ValueError("Capacity must be greater than 0")               
+ +        if refill_per_sec <= 0:                                               
+ +            raise ValueError("Refill rate must be greater than 0")            
+          self.capacity = capacity                                              
+          self.refill_per_sec = refill_per_sec                                  
+          self.tokens = float(capacity)                                         
+          self.last_time = float(now)                                           
+                                                                                
+      def consume(self, amount: int, now: float) -> bool:                       
+ +        if amount <= 0:                                                       
+ +            raise ValueError("Amount must be greater than 0")                 
+ +        if now < self.last_time:                                              
+ +            raise ValueError("Current time must be greater than or equal to   
+ last time")                                                                    
+ +                                                                              
+ +        self.refill(now)                                                      
+          if self.tokens >= amount:                                             
+              self.tokens -= amount                                             
+              return True                                                       
+          return False                                                          
+ +                                                                              
+ +    def refill(self, now: float) -> None:                                     
+ +        self.tokens = min(self.capacity, self.tokens + (now - self.last_time) 
+ * self.refill_per_sec)                                                         
+ +        self.last_time = now                                                  
+                                                                                
+
+Next, let's update src/quota/manager.py.                                        
+
+src/quota/manager.py                                                            
+
+                                                                                
+ @@ -6,6 +6,10 @@                                                               
+          self.capacity = capacity                                              
+          self.refill_per_sec = refill_per_sec                                  
+          self._buckets: dict[str, TokenBucket] = {}                            
+                                                                                
+      def allow(self, tenant_id: str, amount: int, now: float) -> bool:         
+ -        return False                                                          
+ +        if not tenant_id:                                                     
+ +            raise ValueError("Tenant ID cannot be empty")                     
+ +        if tenant_id not in self._buckets:                                    
+ +            self._buckets[tenant_id] = TokenBucket(self.capacity,             
+ self.refill_per_sec, now)                                                      
+ +        return self._buckets[tenant_id].consume(amount, now)                  
+                                                                                
+
+Finally, let's add the regression tests in tests/test_quota_s10.py.             
+
+tests/test_quota_s10.py                                                         
+
+                                                                                
+ @@ -0,0 +1,25 @@                                                               
+ +from quota.manager import QuotaManager                                        
+ +import pytest                                                                 
+ +                                                                              
+ +                                                                              
+ +def test_quota_manager_allow() -> None:                                       
+ +    manager = QuotaManager(10, 2.0)                                           
+ +    assert manager.allow("tenant1", 4, 0.0) is True                           
+ +    assert manager.allow("tenant1", 6, 0.0) is False                          
+ +    assert manager.allow("tenant1", 4, 2.0) is True                           
+ +    assert manager.allow("tenant1", 6, 2.0) is False                          
+ +                                                                              
+ +def test_quota_manager_allow_invalid_tenant_id() -> None:                     
+ +    manager = QuotaManager(10, 2.0)                                           
+ +    with pytest.raises(ValueError):                                           
+ +        manager.allow("", 4, 0.0)                                             
+ +                                                                              
+ +def test_quota_manager_allow_invalid_amount() -> None:                        
+ +    manager = QuotaManager(10, 2.0)                                           
+ +    with pytest.raises(ValueError):                                           
+ +        manager.allow("tenant1", 0, 0.0)                                      
+ +                                                                              
+ +def test_quota_manager_allow_invalid_time() -> None:                          
+ +    manager = QuotaManager(10, 2.0)                                           
+ +    with pytest.raises(ValueError):                                           
+ +        manager.allow("tenant1", 4, -1.0)                                     
+                                                                                
+
+These changes should meet the requirements specified in the request.            
+
+Tokens: 1.3k sent, 813 received.
+Applied edit to src/quota/manager.py
+Applied edit to tests/test_quota_s10.py
+Applied edit to src/quota/bucket.py
