@@ -992,6 +992,22 @@ BEGIN
     SELECT RAISE(ABORT, 'verified_credential competency requires live_inference (model-authored) provenance')
     WHERE NEW.capability_class != 'live_inference';
 END;
+
+CREATE TABLE IF NOT EXISTS gap_proposals (
+    gap_id TEXT PRIMARY KEY,
+    dedup_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('P0','P1','P2','P3')),
+    affected_paths_json TEXT NOT NULL DEFAULT '[]',
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    required_competencies_json TEXT NOT NULL DEFAULT '[]',
+    acceptance_criteria_json TEXT NOT NULL DEFAULT '[]',
+    upstream_candidates_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL CHECK (status IN ('open','in_progress','resolved','dismissed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
