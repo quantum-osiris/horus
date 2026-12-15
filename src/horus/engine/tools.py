@@ -118,9 +118,35 @@ class Toolbox:
         """Rewrite bare `python` to the resolved absolute interpreter BEFORE execution."""
         return re.sub(r"(?<![\w/.-])python(?![\w3.-])", self._python_exe, command)
 
+    def canonicalize_path(self, raw: str) -> str:
+        """Normalize a model-supplied path to a clean repo-relative POSIX path.
+
+        S1.3 lesson: local models sometimes emit absolute workspace prefixes
+        (e.g. ``/tmp/s13repo/src/horus/engine/edits.py``) or ``./`` prefixes. If the
+        candidate resolves strictly inside repo_root with no escaping symlinks, strip
+        the root prefix. Out-of-root paths, ``..`` escapes, and external symlinks still
+        fail closed via SafePathGuard.
+        """
+        text = str(raw).strip().strip("`\"'")
+        if not text:
+            return text
+        candidate = Path(text)
+        if candidate.is_absolute():
+            try:
+                resolved = candidate.resolve(strict=False)
+            except OSError:
+                return text
+            if resolved == self.root or self.root in resolved.parents:
+                text = resolved.relative_to(self.root).as_posix()
+            # else: leave as-is; resolve_safe will fail closed
+        text = re.sub(r"^\./+", "", text)
+        return text
+
     def _resolve(self, rel: str, *, allow_nonexistent: bool = True) -> Path:
         try:
-            return self._guard.resolve_safe(rel, allow_nonexistent=allow_nonexistent)
+            return self._guard.resolve_safe(
+                self.canonicalize_path(rel), allow_nonexistent=allow_nonexistent
+            )
         except SafePathError as exc:
             raise ToolError_(str(exc)) from exc
 

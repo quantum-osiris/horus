@@ -150,3 +150,16 @@ per gate G1 this is documented, not declared successful.
 - qiskit-coder:14b (a9d7a32dbcb7): **refused** ("I can't assist") on turn 1 → engine now treats refusals as stalls (commit f9b35c4).
 - qwen3-8b-16k (f6aba21a1ed5): failed — wrong absolute paths (`/tmp/s13repo/horus/...` instead of `src/horus/...`), attempted edit of protected `tests/conftest.py` (blocked by guard), tripped `repeated_identical_calls`. Failure preserved in `/tmp/s13/session.jsonl` + `/tmp/s13repo`.
 - Conclusion: guardrails work (loop stops instead of thrashing); 8B/14B models still unreliable on open-ended real-repo tasks. Scoped diagnostic suite remains 5/5. Not claimed as G1 pass.
+
+## S1.3 re-attempt #3 (v3) — 2026-12-15, rebased branch a4bb89c on f0ca3eb, qwen3-8b-16k
+- Clean snapshot of f0ca3eb, hardened bwrap sandbox, in-root path canonicalization active.
+- Outcome: **FAIL (honest)** — 20 turns; guards fired correctly (out-of-root `/tests/...`
+  and absolute-path attempts failed closed; protected `tests/test_acceptance_blackbox.py`
+  edit blocked); model created only a stray untracked `horus/bin.py`; `src/horus/engine/edits.py`
+  unchanged; no new test file collected. Independent grading: full suite = baseline
+  (only pre-existing environmental s3-desktop failure). Archived at
+  `~/.osiris/evidence/horus-s1/s13v3/`. G1 real-repo multi-file gate remains NOT passed.
+- Canonicalization unit tests added (in-root absolute/`./` normalize; `..`, out-of-root,
+  symlink escapes fail closed) — tests/test_engine.py 18/18, bridge receipts 12/12.
+- Full rebased suite: 3 failures, all reproduced on clean f0ca3eb (environmental: package not
+  installed in grader venv; s3 desktop test needs Windows bridge). No regressions.
