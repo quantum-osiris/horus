@@ -314,8 +314,8 @@ def test_parse_text_tool_calls_fenced_json_and_allowlist(tmp_path: Path) -> None
     bad_calls = parse_text_tool_calls(bad_content, allowed | {"write_file"})
     assert len(bad_calls) == 1
     assert bad_calls[0]["function"]["name"] == "write_file"
-    assert isinstance(bad_calls[0]["function"]["arguments"], str)
-    assert "INVALID_JSON" in bad_calls[0]["function"]["arguments"]
+    assert isinstance(bad_calls[0]["function"]["arguments"], dict)
+    assert "INVALID_JSON" in bad_calls[0]["function"]["arguments"]["_raw"]
 
     repo = _fixture_repo(tmp_path / "fenced_loop")
     session = Session(tmp_path / "fenced_sess.jsonl", task="fix add", model="fixture")

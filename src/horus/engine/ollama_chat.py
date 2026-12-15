@@ -57,10 +57,12 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
                         "id": f"text-call-{len(calls) + 1}",
                         "function": {
                             "name": name_match.group(1),
-                            "arguments": (
-                                f"INVALID_JSON({exc.msg}): escape nested double quotes "
-                                f"inside JSON strings. Snippet: {stripped[:180]}"
-                            ),
+                            "arguments": {
+                                "_raw": (
+                                    f"INVALID_JSON({exc.msg}): escape nested double quotes "
+                                    f"inside JSON strings. Snippet: {stripped[:180]}"
+                                )
+                            },
                         },
                     }
                 )
@@ -72,10 +74,18 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
             name = obj.get("name")
             args = obj.get("arguments")
             if isinstance(name, str) and name in allowed_names and isinstance(args, (dict, str)):
+                if isinstance(args, str):
+                    try:
+                        decoded = json.loads(args)
+                        dict_args = decoded if isinstance(decoded, dict) else {"_raw": args}
+                    except json.JSONDecodeError:
+                        dict_args = {"_raw": args}
+                else:
+                    dict_args = args
                 calls.append(
                     {
                         "id": f"text-call-{len(calls) + 1}",
-                        "function": {"name": name, "arguments": args},
+                        "function": {"name": name, "arguments": dict_args},
                     }
                 )
     return calls
