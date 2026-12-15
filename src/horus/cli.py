@@ -46,6 +46,8 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.github_ops.cli",
     "horus.resources.cli",
     "horus.gaps.cli",
+    "horus.browser.cli",
+    "horus.desktop.cli",
 )
 
 

@@ -20,6 +20,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any, Callable
 
@@ -184,6 +185,42 @@ class Toolbox:
                 f"edit failed for {path!r}: {exc}. Re-read the file with read_file and copy the "
                 f"exact text into SEARCH.{hint}"
             )
+        if p.suffix == ".py":
+            prev_valid = True
+            if content.strip():
+                try:
+                    ast.parse(content, filename=str(p))
+                except SyntaxError:
+                    prev_valid = False
+            if prev_valid:
+                try:
+                    ast.parse(new_content, filename=str(p))
+                except SyntaxError as exc:
+                    realigned: str | None = None
+                    s_lines = [ln for ln in search.splitlines() if ln.strip()]
+                    if s_lines and replace.strip():
+                        base_indent = min(len(ln) - len(ln.lstrip()) for ln in s_lines)
+                        s_prefix = " " * base_indent
+                        dedented = textwrap.dedent(replace)
+                        aligned_replace = "\n".join(
+                            (s_prefix + ln if ln.strip() else ln)
+                            for ln in dedented.splitlines()
+                        )
+                        if replace.endswith("\n"):
+                            aligned_replace += "\n"
+                        try:
+                            candidate = apply_edit_to_content(content, search, aligned_replace)
+                            ast.parse(candidate, filename=str(p))
+                            realigned = candidate
+                        except (ValueError, SyntaxError):
+                            realigned = None
+                    if realigned is not None:
+                        new_content = realigned
+                    else:
+                        raise ToolError_(
+                            f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
+                            f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
+                        ) from exc
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(new_content, encoding="utf-8")
         note = _python_syntax_note(p, new_content)

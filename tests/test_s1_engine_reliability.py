@@ -15,7 +15,7 @@ import pytest
 
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
-from horus.engine.tools import Toolbox
+from horus.engine.tools import Toolbox, ToolError_
 
 
 def _make_git_project(tmp_path: Path) -> Path:
@@ -56,11 +56,13 @@ def test_s11_register_tool_shared_registry_and_python_preresolution(
     assert box.dispatch("custom_ping", {"tag": "s1"}) == "pong:s1"
     assert seen == [{"tag": "s1"}]
 
-    # Immediate Python AST syntax warning returned on malformed .py edit.
-    syn_out = box.apply_edit("calc.py", "def mul(a: int, b: int) -> int:", "    def mul(a: int, b: int) -> int:")
-    assert "applied edit to calc.py" in syn_out
-    assert "WARNING: Python IndentationError" in syn_out
-    box.apply_edit("calc.py", "    def mul(a: int, b: int) -> int:", "def mul(a: int, b: int) -> int:")
+    # Malformed .py edit either auto-aligns cleanly or is refused before writing corrupt syntax.
+    aligned_out = box.apply_edit("calc.py", "def mul(a: int, b: int) -> int:", "    def mul(a: int, b: int) -> int:")
+    assert "applied edit to calc.py" in aligned_out
+    assert (ws / "calc.py").read_text(encoding="utf-8").startswith("def mul(")
+    with pytest.raises(ToolError_, match="refused edit to 'calc.py'"):
+        box.apply_edit("calc.py", "    return a + b", "    def broken(:\n        pass")
+    assert "return a + b" in (ws / "calc.py").read_text(encoding="utf-8")
 
     # Force sanitized PATH to exclude `.venv/bin` so bare `python` is absent on PATH
     # and verify bare `python` is pre-resolved to `python3` BEFORE execution (runs exactly once).
