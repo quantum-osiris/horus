@@ -49,7 +49,21 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
             continue
         try:
             parsed = json.loads(stripped)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            name_match = re.search(r'"name"\s*:\s*"([^"]+)"', stripped)
+            if name_match and name_match.group(1) in allowed_names:
+                calls.append(
+                    {
+                        "id": f"text-call-{len(calls) + 1}",
+                        "function": {
+                            "name": name_match.group(1),
+                            "arguments": (
+                                f"INVALID_JSON({exc.msg}): escape nested double quotes "
+                                f"inside JSON strings. Snippet: {stripped[:180]}"
+                            ),
+                        },
+                    }
+                )
             continue
         candidates = parsed if isinstance(parsed, list) else [parsed]
         for obj in candidates:

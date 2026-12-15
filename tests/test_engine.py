@@ -307,6 +307,16 @@ def test_parse_text_tool_calls_fenced_json_and_allowlist(tmp_path: Path) -> None
     assert calls[0]["function"]["arguments"] == {"path": "calc.py"}
     assert calls[1]["function"]["arguments"]["replace"] == "return a + b"
 
+    bad_content = (
+        '```json\n{"name": "write_file", "arguments": {"path": "t.py", "content": "x = \'{"ok": true}\'"}}\n```\n'
+        '```json\n{"name": "unknown_tool", "arguments": {"bad": unquoted}}\n```\n'
+    )
+    bad_calls = parse_text_tool_calls(bad_content, allowed | {"write_file"})
+    assert len(bad_calls) == 1
+    assert bad_calls[0]["function"]["name"] == "write_file"
+    assert isinstance(bad_calls[0]["function"]["arguments"], str)
+    assert "INVALID_JSON" in bad_calls[0]["function"]["arguments"]
+
     repo = _fixture_repo(tmp_path / "fenced_loop")
     session = Session(tmp_path / "fenced_sess.jsonl", task="fix add", model="fixture")
     turns = {"n": 0}
