@@ -430,3 +430,37 @@ def test_context_compaction_bounds_growth_via_mistral_seed(tmp_path: Path) -> No
     total = sum(len(str(m.get("content", ""))) for m in msgs)
     assert stats.compactions >= 1
     assert total < 12 * 9000
+
+
+def test_canonicalize_in_root_absolute_prefix(tmp_path: Path) -> None:
+    from horus.engine.tools import Toolbox
+
+    box = Toolbox(tmp_path)
+    # absolute in-root prefix must normalize to repo-relative
+    assert box.canonicalize_path(str(tmp_path / "src/horus/engine/edits.py")) == "src/horus/engine/edits.py"
+    assert box.canonicalize_path("./src/horus/x.py") == "src/horus/x.py"
+    # read/write through canonicalized absolute path lands on the right file
+    (tmp_path / "src").mkdir(parents=True)
+    (tmp_path / "src" / "a.py").write_text("x = 1\n")
+    out = box.apply_edit(str(tmp_path / "src" / "a.py"), "x = 1", "x = 2")
+    assert "applied" in out and (tmp_path / "src" / "a.py").read_text() == "x = 2\n"
+
+
+def test_canonicalize_rejects_escape(tmp_path: Path) -> None:
+    from horus.engine.tools import Toolbox
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    box = Toolbox(root)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret\n")
+    # .. escape must still fail closed
+    with pytest.raises(Exception):
+        box.read_file("../outside.txt")
+    # absolute out-of-root must fail closed
+    with pytest.raises(Exception):
+        box.read_file(str(outside))
+    # external symlink must fail closed
+    (root / "link.txt").symlink_to(outside)
+    with pytest.raises(Exception):
+        box.read_file("link.txt")
