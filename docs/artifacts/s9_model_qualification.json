@@ -1,0 +1,152 @@
+{
+  "baseline_hw": {
+    "ram": {
+      "ram_total_mib": 9942,
+      "ram_available_mib": 6671,
+      "ram_used_mib": 3271
+    },
+    "vram": {
+      "vram_total_mib": 12227,
+      "vram_used_mib": 2516,
+      "vram_free_mib": 9429
+    }
+  },
+  "models": [
+    {
+      "model": "qwen3-8b-16k:latest",
+      "digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+      "size_bytes": 5225387808,
+      "parameter_size": "8.2B",
+      "quantization": "Q4_K_M",
+      "family": "qwen3",
+      "num_ctx": 16384,
+      "status": "OK",
+      "size_vram_bytes": 7536965058,
+      "size_loaded_bytes": 7536965058,
+      "gpu_offload_pct": 100.0,
+      "ram_snapshot": {
+        "ram_total_mib": 9942,
+        "ram_available_mib": 5910,
+        "ram_used_mib": 4032
+      },
+      "vram_snapshot": {
+        "vram_total_mib": 12227,
+        "vram_used_mib": 9731,
+        "vram_free_mib": 2214
+      },
+      "prompt_tok_s": 252.0,
+      "gen_tok_s": 43.0,
+      "probe1_wall_s": 52.28,
+      "native_tool_call_ok": true,
+      "text_fallback_tool_call_ok": false,
+      "tool_call_count": 1,
+      "cal_merge_ok": false,
+      "cal_intervals_ok": true,
+      "cal_qca_ok": false,
+      "cal_score": 1,
+      "probe2_wall_s": 5.23
+    },
+    {
+      "model": "qwen25c-7b-16k:latest",
+      "digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+      "size_bytes": 4683087225,
+      "parameter_size": "7.6B",
+      "quantization": "Q4_K_M",
+      "family": "qwen2",
+      "num_ctx": 16384,
+      "status": "OK",
+      "size_vram_bytes": 5635173252,
+      "size_loaded_bytes": 5635173252,
+      "gpu_offload_pct": 100.0,
+      "ram_snapshot": {
+        "ram_total_mib": 9942,
+        "ram_available_mib": 6061,
+        "ram_used_mib": 3881
+      },
+      "vram_snapshot": {
+        "vram_total_mib": 12227,
+        "vram_used_mib": 7962,
+        "vram_free_mib": 3983
+      },
+      "prompt_tok_s": 853.9,
+      "gen_tok_s": 72.5,
+      "probe1_wall_s": 14.99,
+      "native_tool_call_ok": false,
+      "text_fallback_tool_call_ok": false,
+      "tool_call_count": 0,
+      "cal_merge_ok": true,
+      "cal_intervals_ok": false,
+      "cal_qca_ok": true,
+      "cal_score": 2,
+      "probe2_wall_s": 3.83
+    },
+    {
+      "model": "qiskit-coder:14b",
+      "digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+      "size_bytes": 7339220131,
+      "parameter_size": "14.8B",
+      "quantization": "Q3_K_M",
+      "family": "qwen2",
+      "num_ctx": 8192,
+      "status": "ENVIRONMENT_FAILURE",
+      "error": "TimeoutError('timed out')"
+    },
+    {
+      "model": "bonsai-2:27b",
+      "digest": "f3c4f42086593225d8be9bb4270658d0e05f5232fb2b5e8faa49ef74d2cc843a",
+      "size_bytes": 8255266275,
+      "parameter_size": "26.9B",
+      "quantization": "Q2_0",
+      "family": "qwen35",
+      "num_ctx": 4096,
+      "status": "ENVIRONMENT_FAILURE",
+      "error": "TimeoutError('timed out')"
+    },
+    {
+      "model": "mistral:7b",
+      "digest": "6577803aa9a036369e481d648a2baebb381ebc6e897f2bb9a766a2aa7bfbc1cf",
+      "size_bytes": 4372824384,
+      "parameter_size": "7.2B",
+      "quantization": "Q4_K_M",
+      "family": "llama",
+      "num_ctx": 8192,
+      "status": "OK",
+      "size_vram_bytes": 5630381260,
+      "size_loaded_bytes": 5630381260,
+      "gpu_offload_pct": 100.0,
+      "ram_snapshot": {
+        "ram_total_mib": 9942,
+        "ram_available_mib": 6939,
+        "ram_used_mib": 3003
+      },
+      "vram_snapshot": {
+        "vram_total_mib": 12227,
+        "vram_used_mib": 7831,
+        "vram_free_mib": 4114
+      },
+      "prompt_tok_s": 115.8,
+      "gen_tok_s": 68.6,
+      "probe1_wall_s": 54.37,
+      "native_tool_call_ok": true,
+      "text_fallback_tool_call_ok": false,
+      "tool_call_count": 1,
+      "cal_b_err": "TypeError(\"'tuple' object does not support item assignment\")",
+      "cal_merge_ok": true,
+      "cal_intervals_ok": false,
+      "cal_qca_ok": false,
+      "cal_score": 1,
+      "probe2_wall_s": 13.04
+    },
+    {
+      "model": "codestral:22b",
+      "digest": "0898a8b286d56d8105587049fec69634fce83c957230fc13f0acfe03b7b11909",
+      "size_bytes": 12569170438,
+      "parameter_size": "22.2B",
+      "quantization": "Q4_0",
+      "family": "llama",
+      "num_ctx": 4096,
+      "status": "ENVIRONMENT_FAILURE",
+      "error": "TimeoutError('timed out')"
+    }
+  ]
+}

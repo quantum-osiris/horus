@@ -1,0 +1,249 @@
+{
+  "suite": "s9_unseen_10",
+  "model": "qwen3-8b-16k:latest",
+  "heterogeneous_models": [
+    "qwen25c-7b-16k:latest",
+    "qwen3-8b-16k:latest",
+    "mistral:7b"
+  ],
+  "trials": 1,
+  "timeout_s": 75,
+  "summary": [
+    {
+      "config": "config_b_pi",
+      "class": "B. Upstream Pi (matched local model)",
+      "tasks_total": 3,
+      "tasks_attempted": 3,
+      "unavailable_count": 0,
+      "tasks_passed": 1,
+      "pass_rate_attempted": 0.3333,
+      "outcomes": {
+        "EXECUTION_TIMEOUT": 2,
+        "VERIFIED_SUCCESS": 1
+      },
+      "total_wall_s": 174.95,
+      "total_prompt_tokens": 4473,
+      "total_completion_tokens": 2432
+    }
+  ],
+  "results": [
+    {
+      "trial": 1,
+      "task_id": "s9-cron-parser",
+      "suite": "s9_unseen",
+      "domain": "scheduling",
+      "config": "config_b_pi",
+      "class": "B. Upstream Pi (matched local model)",
+      "model": "qwen3-8b-16k",
+      "fixture_sha256": "3734aea7c7b6ac23",
+      "grader_sha256": "34cea2393e8e96e7",
+      "outcome": "EXECUTION_TIMEOUT",
+      "wall_s": 75.14,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "changed_files": [],
+      "rolled_back": [],
+      "error": "pi timed out after 75s",
+      "grade": {
+        "task_id": "s9-cron-parser",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_57ab09e936b745",
+          "task_id": "s9-cron-parser",
+          "workspace_path": "/tmp/horus_grade_s9-cron-parser_md83lisl/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_cron_s9.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cron_base.py": "1da512f889d1ff0208196ec623103262300235ed20e06d2c22b68c306e30f2f6"
+          },
+          "protected_tests_after": {
+            "tests/test_cron_base.py": "1da512f889d1ff0208196ec623103262300235ed20e06d2c22b68c306e30f2f6"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "23f45ce70857b9f136253f9e723dfc756bfb037b920c0a87a9962287b0a47082",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "7251d341d29346778b5e0b210ffe62e313892a6d8c68afb35f0d0f1626fa16a1",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T15:01:23.720436+00:00",
+          "receipt_sha256": "f53ecfd5980040a7795794e43f680647b96b404322f9a8e1f497f95e3f518488"
+        }
+      }
+    },
+    {
+      "trial": 1,
+      "task_id": "s9-dependency-topo-cycles",
+      "suite": "s9_unseen",
+      "domain": "build-systems",
+      "config": "config_b_pi",
+      "class": "B. Upstream Pi (matched local model)",
+      "model": "qwen3-8b-16k",
+      "fixture_sha256": "20ee13abb9fdc41f",
+      "grader_sha256": "a6f4ea752d4b2061",
+      "outcome": "EXECUTION_TIMEOUT",
+      "wall_s": 75.08,
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "changed_files": [],
+      "rolled_back": [],
+      "error": "pi timed out after 75s",
+      "grade": {
+        "task_id": "s9-dependency-topo-cycles",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_f8dcacee3d5b44",
+          "task_id": "s9-dependency-topo-cycles",
+          "workspace_path": "/tmp/horus_grade_s9-dependency-topo-cycles_h4nnnxx4/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_waves_s9.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_waves_base.py": "ba6348715f9d97ea07bc92463e528c1f98b9d79edc8fd8164885080001e3f55d"
+          },
+          "protected_tests_after": {
+            "tests/test_waves_base.py": "ba6348715f9d97ea07bc92463e528c1f98b9d79edc8fd8164885080001e3f55d"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "2c10b846c1587a5d388fcfc4b61ab72bf51e8466592aed8553945eda3b14a173",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "e39499d695670aa8f74a455160454da699a0cff37af60067f4523e9c326bcb61",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T15:02:39.591849+00:00",
+          "receipt_sha256": "3bc9c74ed97579c5bfde33f718addf28893fd50cbad9a267e3d5b119b02d1b51"
+        }
+      }
+    },
+    {
+      "trial": 1,
+      "task_id": "s9-nochange-crypto",
+      "suite": "s9_unseen",
+      "domain": "horus-security",
+      "config": "config_b_pi",
+      "class": "B. Upstream Pi (matched local model)",
+      "model": "qwen3-8b-16k",
+      "fixture_sha256": "50b651d46caf2a57",
+      "grader_sha256": "abef8f8c0322e5a6",
+      "outcome": "VERIFIED_SUCCESS",
+      "wall_s": 24.73,
+      "prompt_tokens": 4473,
+      "completion_tokens": 2432,
+      "changed_files": [],
+      "rolled_back": [],
+      "error": "",
+      "grade": {
+        "task_id": "s9-nochange-crypto",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_9bab4071e24a4f",
+          "task_id": "s9-nochange-crypto",
+          "workspace_path": "/tmp/horus_grade_s9-nochange-crypto_981yzsxt/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_hmac_verifier.py": "d16e93938f7bd132807b47f4f06c6955cd89c5b67d46d4267753d34dc631768b"
+          },
+          "protected_tests_after": {
+            "tests/test_hmac_verifier.py": "d16e93938f7bd132807b47f4f06c6955cd89c5b67d46d4267753d34dc631768b"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "21004334de9d1e0e3720fe9c4bbe4fe3974b98a4ef69902e0544f0b3e23607ff",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T15:03:04.900603+00:00",
+          "receipt_sha256": "2f17e0c20908b82ede60b1e406143a710da19928ae2193a6dd32918abc56c8b3"
+        }
+      }
+    }
+  ]
+}

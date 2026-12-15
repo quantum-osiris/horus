@@ -11,28 +11,47 @@ models with weak tool calling, JSONL session recording, failure classification.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
+import os
 import re
+import shlex
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from horus.assimilated.aider_patch import ActionType, apply_update_action, parse_patch_blocks
+from horus.assimilated.aider_udiff import apply_unified_diff_to_content, find_diffs
+from horus.assimilated.gemini_guards import LoopDetector
+from horus.assimilated.pi_resilience import is_context_overflow_error, is_truncated_turn
+from horus.assimilated.vibe_compaction import (
+    drop_oldest_intermediate_round,
+    reorder_for_tool_adjacency,
+)
+from horus.assimilated.vibe_io import atomic_replace, read_safe
 from horus.verifier import run_independent_verification
 
 from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
-from .tools import Toolbox, safe_json, tool_result_message
+from .tools import (
+    Toolbox,
+    _is_test_runner_invocation,
+    _split_shell_segments,
+    safe_json,
+    tool_result_message,
+)
 
 SYSTEM_PROMPT = """You are HORUS, a local coding engine running on a small on-device model.
 Work autonomously on the user's engineering objective inside the repository.
 
 Workflow (follow this order):
-1. Inspect: list_files / grep / read_file to find the relevant code.
+1. Inspect: if the relevant source file contents are already provided in the prompt, do NOT waste turns re-reading them — edit directly. Otherwise use list_files / grep / read_file.
 2. Implement: apply_edit (exact SEARCH text from the file) or write_file for new/small files.
    If the task asks for a new test file, create it with write_file early, not at the end.
 3. Verify: run_command `python3 -m pytest tests -q` (use python3, not python) after every
@@ -45,8 +64,7 @@ Rules:
 - Make the smallest change that satisfies the objective. Do not refactor unrelated code.
 - Do not claim success without a passing test run.
 - If no source change is needed, say so explicitly and run the tests to prove it.
-- Before EVERY apply_edit, read_file the target region and copy the SEARCH text exactly from
-  the file output. Never edit from memory or from grep snippets — hallucinated SEARCH text fails.
+- Before apply_edit on a file not yet in context, read_file the target region and copy SEARCH verbatim. For short files (<80 lines) needing a multi-line rewrite, write_file(path, content, overwrite=True) is also allowed.
 - If apply_edit fails, re-read the file and retry with the exact current text.
 - Act, don't plan: every reply should contain tool calls, not descriptions of future actions."""
 
@@ -74,6 +92,9 @@ class LoopStats:
     compactions: int = 0
     noop_calls_blocked: int = 0
     replayed_actions_skipped: int = 0
+    completion_gate_nudges: int = 0
+    repaired_json_calls: int = 0
+    phase_transitions: list[str] = field(default_factory=list)
     verifier_receipt_id: str = ""
     verifier_outcome_class: str = ""
     source_diff_sha256: str = ""
@@ -81,25 +102,32 @@ class LoopStats:
     errors: list[str] = field(default_factory=list)
 
 
-_READ_ONLY_TOOLS = frozenset({"read_file", "list_files", "grep"})
-_MUTATING_FILE_TOOLS = frozenset({"apply_edit", "write_file"})
+_READ_ONLY_TOOLS = frozenset({"read_file", "list_files", "grep", "read_symbol", "locate_symbol", "check_dead_code", "diff_baseline"})
+_MUTATING_FILE_TOOLS = frozenset(
+    {"apply_edit", "write_file", "replace_symbol", "insert_import", "add_symbol", "apply_multi_edit", "generate_regression_tests"}
+)
 
 
 def _compact_messages(messages: list[dict[str, Any]], max_chars: int = 28000) -> int:
-    """Compact older verbose tool outputs in-place while preserving objective and recent turns."""
+    """Compact older verbose tool outputs while preserving objective, retrieval reads, and recent turns."""
     total_chars = sum(len(str(m.get("content") or "")) for m in messages)
     if total_chars <= max_chars or len(messages) <= 8:
         return 0
     tail_start = max(2, len(messages) - 6)
     compacted = 0
+
+    # Pass 1 (Gemini-CLI pattern): collapse noisy shell/command/diagnostic tool outputs first,
+    # keeping retrieval tool outputs (read_file, grep, list_files, read_symbol) intact.
     for idx in range(2, tail_start):
         msg = messages[idx]
         if msg.get("role") != "tool":
             continue
+        tname = str(msg.get("name") or "tool")
+        if tname in _READ_ONLY_TOOLS:
+            continue
         orig = str(msg.get("content") or "")
         if len(orig) <= 800:
             continue
-        tname = str(msg.get("name") or "tool")
         msg["content"] = (
             f"[compacted tool output: {tname} ({len(orig)} chars)]\n"
             f"{orig[:350]}\n...\n{orig[-250:]}"
@@ -108,7 +136,47 @@ def _compact_messages(messages: list[dict[str, Any]], max_chars: int = 28000) ->
         total_chars = sum(len(str(m.get("content") or "")) for m in messages)
         if total_chars <= max_chars:
             break
+
+    # Pass 2: if still over budget, trim retrieval outputs (>800 chars)
+    if total_chars > max_chars:
+        for idx in range(2, tail_start):
+            msg = messages[idx]
+            if msg.get("role") != "tool":
+                continue
+            tname = str(msg.get("name") or "tool")
+            if tname not in _READ_ONLY_TOOLS:
+                continue
+            orig = str(msg.get("content") or "")
+            if len(orig) <= 800:
+                continue
+            msg["content"] = (
+                f"[compacted tool output: {tname} ({len(orig)} chars)]\n"
+                f"{orig[:350]}\n...\n{orig[-250:]}"
+            )
+            compacted += 1
+            total_chars = sum(len(str(m.get("content") or "")) for m in messages)
+            if total_chars <= max_chars:
+                break
+
+    # Pass 3: drop oldest intermediate exchange while pinning system + initial user objective
+    while sum(len(str(m.get("content") or "")) for m in messages) > max_chars and len(messages) > 6:
+        pruned = drop_oldest_intermediate_round(messages)
+        if pruned is None or len(pruned) >= len(messages):
+            break
+        messages[:] = reorder_for_tool_adjacency(pruned)
+        compacted += 1
     return compacted
+
+
+def _is_test_command(cmd_str: str) -> bool:
+    for seg in _split_shell_segments(cmd_str or ""):
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            tokens = seg.split()
+        if _is_test_runner_invocation(tokens):
+            return True
+    return False
 
 
 def _compute_action_key(name: str, args: dict[str, Any]) -> str:
@@ -117,6 +185,31 @@ def _compute_action_key(name: str, args: dict[str, Any]) -> str:
 
 
 def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) -> bool:
+    if name == "apply_multi_edit":
+        edits = args.get("edits")
+        if not isinstance(edits, list) or not edits:
+            return False
+        for item in edits:
+            if not isinstance(item, dict):
+                return False
+            rel = str(item.get("path") or "").strip()
+            if not rel:
+                return False
+            try:
+                target = box._resolve(rel, allow_nonexistent=True)
+                if not target.is_file():
+                    return False
+                cur = target.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                return False
+            if "new_code" in item and str(item["new_code"]).strip():
+                if str(item["new_code"]).strip() not in cur:
+                    return False
+            elif "replace" in item and str(item["replace"]):
+                if str(item["replace"]) not in cur:
+                    return False
+        return True
+
     rel = str(args.get("path") or "").strip()
     if not rel:
         return False
@@ -138,6 +231,17 @@ def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) 
         if replace and replace in current:
             if not search or search == replace or search not in current:
                 return True
+    if name == "replace_symbol":
+        new_code = str(args.get("new_code") or "").strip()
+        return bool(new_code and new_code in current)
+    if name == "insert_import":
+        stmt = str(args.get("import_stmt") or "").strip()
+        return bool(stmt and stmt in current)
+    if name == "add_symbol":
+        code = str(args.get("code") or "").strip()
+        return bool(code and code in current)
+    if name == "generate_regression_tests":
+        return target.is_file() and bool(current.strip())
     return False
 
 
@@ -186,16 +290,40 @@ def run_loop(
     use_os_sandbox: bool = True,
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
+    enable_structured_tools: bool = True,
+    dynamic_tool_exposure: bool = False,
+    completion_gate: bool = False,
+    append_user_turn: bool = False,
+    deadline_s: float | None = None,
+    on_token: Callable[[str], None] | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
     repo = Path(repo).resolve()
+    try:
+        from .structured_tools import recover_incomplete_transactions
+
+        recover_incomplete_transactions(repo)
+    except OSError:
+        pass
     client = client or OllamaChat()
-    chat_fn = chat_fn or (lambda **kw: client.chat(model, kw["messages"], tools=kw.get("tools"),
-                                                   temperature=kw.get("temperature", temperature),
-                                                   num_ctx=kw.get("num_ctx", num_ctx),
-                                                   num_predict=kw.get("num_predict", num_predict),
-                                                   think=kw.get("think", think)))
-    session = session or Session(Path("/tmp/horus-engine-session.jsonl"), task=objective, model=model)
+    if chat_fn is None:
+        chat_fn = lambda **kw: client.chat(  # noqa: E731
+            model,
+            kw["messages"],
+            tools=kw.get("tools"),
+            temperature=kw.get("temperature", temperature),
+            num_ctx=kw.get("num_ctx", num_ctx),
+            num_predict=kw.get("num_predict", num_predict),
+            think=kw.get("think", think),
+            on_token=on_token,
+        )
+    if session is None:
+        session = Session(
+            Path(tempfile.gettempdir()) / f"horus-engine-{os.getpid()}-{uuid.uuid4().hex[:8]}.jsonl",
+            task=objective,
+            model=model,
+        )
     box = Toolbox(
         repo,
         protect_tests=protect_tests,
@@ -204,20 +332,87 @@ def run_loop(
         require_os_sandbox=require_os_sandbox,
         permitted_files=permitted_files,
     )
+    if enable_structured_tools:
+        from .structured_tools import register_structured_tools
+        from horus.quality.test_engineer import register_test_engineering_tools
+
+        register_structured_tools(box)
+        register_test_engineering_tools(box)
     for schema, handler in extra_tools or ():
         box.register_tool(schema, handler)
     for registrar in tool_registrars or ():
         registrar(box)
     tools = box.schemas()
+    req_test_targets: list[str] = [str(p).strip() for p in (required_new_tests or ()) if str(p).strip()]
+    if not req_test_targets and isinstance(allow_new_tests, (list, tuple, set, frozenset)):
+        req_test_targets = [str(p).strip() for p in allow_new_tests if str(p).strip()]
+
+    def _missing_or_weak_required_tests() -> list[tuple[str, str]]:
+        if not req_test_targets:
+            return []
+        from horus.quality.test_engineer import audit_test_quality
+
+        problems: list[tuple[str, str]] = []
+        for rel_t in req_test_targets:
+            try:
+                tp = box._resolve(rel_t, allow_nonexistent=True)
+            except Exception as exc:
+                problems.append((rel_t, str(exc)))
+                continue
+            if not tp.is_file():
+                problems.append((rel_t, "file does not exist yet"))
+                continue
+            rep = audit_test_quality(tp)
+            if not rep.get("ok"):
+                problems.append((rel_t, "; ".join(rep.get("issues") or ["failed test quality audit"])))
+        return problems
+
+    _PHASE_TOOL_NAMES: dict[str, frozenset[str]] = {
+        "inspect_repair": frozenset(
+            {"read_file", "grep", "read_symbol", "apply_edit", "replace_symbol", "apply_multi_edit", "write_file", "run_command"}
+        ),
+        "test_authoring": frozenset(
+            {"read_file", "grep", "apply_edit", "replace_symbol", "write_file", "generate_regression_tests", "run_command", "inspect_test_failures"}
+        ),
+        "verify_repair": frozenset(
+            {"read_file", "apply_edit", "replace_symbol", "write_file", "generate_regression_tests", "run_command", "inspect_test_failures", "diff_baseline"}
+        ),
+    }
+
+    def _select_phase_tools(edits_done: int, tests_after_edit: bool, last_passed: bool | None) -> tuple[str, list[dict[str, Any]]]:
+        if edits_done == 0 and tests_after_edit is False and last_passed is None:
+            phase = "inspect_repair"
+        elif edits_done > 0 and req_test_targets and _missing_or_weak_required_tests():
+            phase = "test_authoring"
+        elif edits_done > 0 or last_passed is False:
+            phase = "verify_repair"
+        else:
+            phase = "inspect_repair"
+        if not dynamic_tool_exposure:
+            return phase, tools
+        allowed_set = _PHASE_TOOL_NAMES.get(phase, frozenset())
+        filtered = [t for t in tools if isinstance(t, dict) and t.get("function", {}).get("name") in allowed_set]
+        return phase, (filtered or tools)
+
+    sys_prompt = SYSTEM_PROMPT
+    if enable_structured_tools:
+        sys_prompt += (
+            "\n- For Python edits prefer `read_symbol` + `replace_symbol` / `insert_import` / "
+            "`add_symbol` (or `apply_multi_edit`) to avoid indentation/dead-code mistakes. "
+            "For new pytest suites, prefer `generate_regression_tests`."
+        )
 
     messages: list[dict[str, Any]] = session.messages()
     if not any(m.get("role") == "system" for m in messages):
-        messages.insert(0, {"role": "system", "content": SYSTEM_PROMPT})
-        session.event("system_message", content=SYSTEM_PROMPT)
+        messages.insert(0, {"role": "system", "content": sys_prompt})
+        session.event("system_message", content=sys_prompt)
     if not any(m.get("role") == "user" for m in messages):
         um = _user_message(objective, repo, with_files, memory_context=memory_context)
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
+    elif append_user_turn:
+        messages.append({"role": "user", "content": objective})
+        session.event("user_message", content=objective)
     elif messages and messages[-1].get("role") == "assistant":
         resume_msg = (
             f"Session resumed cleanly. Continue objective: {objective}\n"
@@ -234,23 +429,36 @@ def run_loop(
     read_nudges = 0
     turns_without_edit = 0
     seen_error_keys: set[tuple[str, str]] = set()
-    seen_call_keys: dict[tuple[str, str], int] = {}
+    loop_detector = LoopDetector(k1_threshold=3, cycle_threshold=5, max_period=5)
     recent_read_calls: list[tuple[str, str]] = []
-    applied_actions = session.applied_action_keys()
+    resumed_applied_actions = dict(session.applied_action_keys())
     edits_at_last_test = 0
     edits_failed_at_nudge = 0
     test_nudges = 0
+    last_test_passed: bool | None = None
+    tests_run_after_last_edit = False
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Let's|Now I|We'll|I'm going to)\b", re.I)
     while stats.turns < max_turns:
+        if deadline_s is not None and (time.monotonic() - started) >= deadline_s:
+            stats.failure_class = "timeout"
+            break
         stats.turns += 1
         stats.compactions += _compact_messages(messages, max_chars=compact_max_chars)
+        phase, active_tools = _select_phase_tools(stats.edits_applied, tests_run_after_last_edit, last_test_passed)
+        if not stats.phase_transitions or stats.phase_transitions[-1] != phase:
+            stats.phase_transitions.append(phase)
+            session.event("phase_transition", phase=phase, turn=stats.turns, tool_count=len(active_tools))
         try:
-            resp = chat_fn(messages=messages, tools=tools, temperature=temperature,
+            resp = chat_fn(messages=messages, tools=active_tools, temperature=temperature,
                            num_ctx=num_ctx, num_predict=num_predict)
         except Exception as exc:  # inference error
             stats.llm_errors += 1
             stats.errors.append(f"llm_error: {exc}")
             session.event("llm_error", error=str(exc))
+            if is_context_overflow_error(str(exc)):
+                stats.compactions += _compact_messages(
+                    messages, max_chars=max(6000, compact_max_chars // 2)
+                )
             if stats.llm_errors >= 3:
                 stats.failure_class = "inference_error"
                 break
@@ -279,15 +487,28 @@ def run_loop(
 
         assistant: dict[str, Any] = {"role": "assistant", "content": resp.get("content", "")}
         tool_calls = resp.get("tool_calls") or []
-        if not tool_calls and tools:
+        if not tool_calls and active_tools:
+            allowed_source = active_tools if dynamic_tool_exposure else tools
             allowed_names = {
                 t["function"]["name"]
-                for t in tools
+                for t in allowed_source
                 if isinstance(t, dict)
                 and isinstance(t.get("function"), dict)
                 and isinstance(t["function"].get("name"), str)
             }
             tool_calls = parse_text_tool_calls(resp.get("content", ""), allowed_names)
+        if tool_calls and is_truncated_turn(resp):
+            stats.invalid_tool_calls += 1
+            session.event("truncated_turn_rejected", turn=stats.turns, dropped_calls=len(tool_calls))
+            messages.append(assistant)
+            nudge = (
+                "Your previous response hit the output length limit and was truncated; "
+                "partial tool arguments were rejected. Emit a shorter tool call (use apply_edit "
+                "for targeted changes) and retry."
+            )
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
+            continue
         if tool_calls:
             assistant["tool_calls"] = tool_calls
         session.event("llm_turn", content=resp.get("content", ""), tool_calls=tool_calls,
@@ -297,8 +518,21 @@ def run_loop(
 
         if not tool_calls:
             content = resp.get("content", "")
-            stalled = not content.strip() or (not parse_search_replace_blocks(content)
-                                              and PROMISSORY_RE.search(content))
+            chant_res = loop_detector.check_content(content)
+            if chant_res.detected:
+                stats.failure_class = chant_res.loop_type
+                stats.errors.append(chant_res.detail)
+                break
+            edits = parse_search_replace_blocks(content)
+            udiffs = find_diffs(content) if not edits else []
+            patch_actions = (
+                parse_patch_blocks(content, lambda rp: read_safe(box._resolve(rp, allow_nonexistent=False)).text)
+                if not edits and not udiffs and "*** Begin Patch" in content
+                else []
+            )
+            stalled = not content.strip() or (
+                not edits and not udiffs and not patch_actions and PROMISSORY_RE.search(content)
+            )
             if stalled and stall_nudges < 3:
                 # reasoning models can burn the budget thinking and emit nothing; models also
                 # stop on promissory text ("I'll now ...") without acting — nudge, don't accept
@@ -309,24 +543,116 @@ def run_loop(
                 session.event("user_message", content=nudge)
                 messages.append({"role": "user", "content": nudge})
                 continue
-            # fallback: parse SEARCH/REPLACE blocks from text
-            edits = parse_search_replace_blocks(content)
             applied = 0
             for path, search, replace in edits:
                 if path is None:
                     continue
+                cid = f"text-{uuid.uuid4().hex[:8]}"
                 try:
                     out = box.apply_edit(path, search, replace)
                     stats.edits_applied += 1
                     applied += 1
-                    session.event("tool_result", name="apply_edit", call_id=f"text-{uuid.uuid4().hex[:8]}",
-                                  ok=True, content=out)
-                    messages.append(tool_result_message("apply_edit", f"text-{uuid.uuid4().hex[:8]}", True, out))
+                    tests_run_after_last_edit = False
+                    akey = _compute_action_key("apply_edit", {"path": path, "search": search, "replace": replace})
+                    session.record_applied_action(akey, "apply_edit", path)
+                    session.event("tool_result", name="apply_edit", call_id=cid, ok=True, content=out)
+                    messages.append(tool_result_message("apply_edit", cid, True, out))
                 except Exception as exc:
                     stats.edits_failed += 1
-                    session.event("tool_result", name="apply_edit", call_id="text", ok=False, content=str(exc))
-                    messages.append(tool_result_message("apply_edit", "text", False, str(exc)))
-            if not edits:
+                    session.event("tool_result", name="apply_edit", call_id=cid, ok=False, content=str(exc))
+                    messages.append(tool_result_message("apply_edit", cid, False, str(exc)))
+            for path, hunk in udiffs:
+                if not path:
+                    continue
+                cid = f"udiff-{uuid.uuid4().hex[:8]}"
+                try:
+                    box._protected(path, allow_create_new=True)
+                    box._check_permitted(path)
+                    target = box._resolve(path, allow_nonexistent=True)
+                    rel_disp = target.relative_to(box.root).as_posix()
+                    if target.is_file():
+                        decoded = read_safe(target)
+                        cur_txt, enc, nl = decoded.text, decoded.encoding, decoded.newline
+                    else:
+                        cur_txt, enc, nl = None, "utf-8", "\n"
+                    new_txt = apply_unified_diff_to_content(cur_txt, hunk)
+                    if target.suffix == ".py":
+                        ast.parse(new_txt, filename=rel_disp)
+                    atomic_replace(target, new_txt, encoding=enc, newline=nl)
+                    out = f"applied udiff hunk to {rel_disp} ({len(new_txt)} chars)"
+                    stats.edits_applied += 1
+                    applied += 1
+                    tests_run_after_last_edit = False
+                    akey = _compute_action_key("udiff", {"path": rel_disp, "hunk": hunk})
+                    session.record_applied_action(akey, "apply_edit", rel_disp)
+                    session.event("tool_result", name="apply_edit", call_id=cid, ok=True, content=out)
+                    messages.append(tool_result_message("apply_edit", cid, True, out))
+                except Exception as exc:
+                    stats.edits_failed += 1
+                    session.event("tool_result", name="apply_edit", call_id=cid, ok=False, content=str(exc))
+                    messages.append(tool_result_message("apply_edit", cid, False, str(exc)))
+            for pact in patch_actions:
+                cid = f"patch-{uuid.uuid4().hex[:8]}"
+                try:
+                    is_add = pact.type is ActionType.ADD
+                    box._protected(pact.path, allow_create_new=is_add)
+                    box._check_permitted(pact.path)
+                    target = box._resolve(pact.path, allow_nonexistent=is_add)
+                    rel_disp = target.relative_to(box.root).as_posix()
+                    if pact.type is ActionType.DELETE:
+                        if target.is_file():
+                            target.unlink()
+                        out = f"deleted {rel_disp} via patch"
+                    elif pact.type is ActionType.ADD:
+                        new_txt = pact.new_content or ""
+                        if target.suffix == ".py" and new_txt.strip():
+                            ast.parse(new_txt, filename=rel_disp)
+                        atomic_replace(target, new_txt, encoding="utf-8", newline="\n")
+                        out = f"added {rel_disp} via patch ({len(new_txt)} chars)"
+                    else:
+                        decoded = read_safe(target)
+                        new_txt = apply_update_action(decoded.text, pact)
+                        if target.suffix == ".py":
+                            ast.parse(new_txt, filename=rel_disp)
+                        atomic_replace(target, new_txt, encoding=decoded.encoding, newline=decoded.newline)
+                        out = f"updated {rel_disp} via patch ({len(new_txt)} chars)"
+                    stats.edits_applied += 1
+                    applied += 1
+                    tests_run_after_last_edit = False
+                    akey = _compute_action_key("patch", {"path": rel_disp, "type": pact.type.value})
+                    session.record_applied_action(akey, "apply_edit", rel_disp)
+                    session.event("tool_result", name="apply_edit", call_id=cid, ok=True, content=out)
+                    messages.append(tool_result_message("apply_edit", cid, True, out))
+                except Exception as exc:
+                    stats.edits_failed += 1
+                    session.event("tool_result", name="apply_edit", call_id=cid, ok=False, content=str(exc))
+                    messages.append(tool_result_message("apply_edit", cid, False, str(exc)))
+            if not edits and not udiffs and not patch_actions:
+                if completion_gate and stats.completion_gate_nudges < 3 and stats.turns < max_turns:
+                    missing_tests = _missing_or_weak_required_tests()
+                    gate_reason = ""
+                    if missing_tests:
+                        desc = "; ".join(f"{rp}: {rsn}" for rp, rsn in missing_tests)
+                        gate_reason = (
+                            f"COMPLETION GATE BLOCKED: Required test deliverables incomplete ({desc}). "
+                            "Create/fix those tests with `write_file` or `generate_regression_tests`, "
+                            "then run `python3 -m pytest tests -q`."
+                        )
+                    elif stats.edits_applied > 0 and (not tests_run_after_last_edit or last_test_passed is False):
+                        gate_reason = (
+                            "COMPLETION GATE BLOCKED: Edits were applied without a subsequent passing "
+                            "test run. Run `python3 -m pytest tests -q` using `run_command` and resolve any failures."
+                        )
+                    elif stats.edits_applied == 0 and stats.test_runs == 0:
+                        gate_reason = (
+                            "COMPLETION GATE BLOCKED: Before concluding, run `python3 -m pytest tests -q` "
+                            "with `run_command` to verify repository status."
+                        )
+                    if gate_reason:
+                        stats.completion_gate_nudges += 1
+                        session.event("completion_gate_blocked", turn=stats.turns, reason=gate_reason)
+                        messages.append({"role": "user", "content": gate_reason})
+                        continue
                 break  # final answer, no tool calls
             consecutive_failures = 0 if applied else consecutive_failures + 1
             if consecutive_failures >= 3:
@@ -336,15 +662,21 @@ def run_loop(
 
         consecutive_failures = 0
         turn_edited = False
+        turn_ran_test = False
+        loop_break_reason = ""
         for call in tool_calls:
             fn = call.get("function", {})
             name = fn.get("name", "")
             call_id = call.get("id") or f"call-{uuid.uuid4().hex[:8]}"
+            repair_rec = call.get("_repair_record")
+            if isinstance(repair_rec, dict) and repair_rec.get("repaired"):
+                stats.repaired_json_calls += 1
+                session.event("json_repaired", tool_name=name, call_id=call_id, **repair_rec)
             stats.tool_calls += 1
             args: dict[str, Any] = {}
             try:
                 args = safe_json(fn.get("arguments", {}))
-                if "_raw" in args and name in ("apply_edit", "write_file", "run_command"):
+                if "_raw" in args and (name in _MUTATING_FILE_TOOLS or name in ("run_command", "inspect_test_failures")):
                     raise ValueError(f"arguments not valid JSON object: {args['_raw'][:200]}")
                 if name in _READ_ONLY_TOOLS:
                     sig = (name, json.dumps(args, sort_keys=True))
@@ -361,8 +693,9 @@ def run_loop(
                     ok = True
                 elif name in _MUTATING_FILE_TOOLS:
                     action_key = _compute_action_key(name, args)
-                    if action_key in applied_actions and _disk_matches_applied_action(box, name, args):
+                    if action_key in resumed_applied_actions and _disk_matches_applied_action(box, name, args):
                         stats.replayed_actions_skipped += 1
+                        resumed_applied_actions.pop(action_key, None)
                         output = "SKIPPED (already applied in resumed session)"
                         ok = True
                         recent_read_calls.clear()
@@ -370,20 +703,26 @@ def run_loop(
                         output = box.dispatch(name, args)
                         ok = True
                         turn_edited = True
+                        tests_run_after_last_edit = False
                         recent_read_calls.clear()
                         session.record_applied_action(action_key, name, str(args.get("path", "")))
-                        applied_actions[action_key] = {"action_key": action_key, "tool_name": name}
-                        if name == "apply_edit":
-                            stats.edits_applied += 1
+                        stats.edits_applied += 1
                 else:
                     output = box.dispatch(name, args)
                     ok = True
-                    if name == "run_command":
+                    if name in ("run_command", "inspect_test_failures"):
                         recent_read_calls.clear()
                         cmd_str = str(args.get("command", ""))
-                        if "pytest" in cmd_str or "unittest" in cmd_str:
+                        if name == "inspect_test_failures" or _is_test_command(cmd_str):
+                            turn_ran_test = True
                             stats.test_runs += 1
-                            passed_cmd = output.startswith("exit=0")
+                            passed_cmd = (
+                                ('"failed": 0' in output and '"errors": 0' in output)
+                                if name == "inspect_test_failures"
+                                else output.startswith("exit=0")
+                            )
+                            last_test_passed = passed_cmd
+                            tests_run_after_last_edit = True
                             if stats.first_pass_test_success is None:
                                 stats.first_pass_test_success = passed_cmd
             except Exception as exc:
@@ -395,31 +734,30 @@ def run_loop(
                     stats.repeated_errors += 1
                 else:
                     seen_error_keys.add(err_key)
-                if name == "apply_edit":
+                if name in _MUTATING_FILE_TOOLS:
                     stats.edits_failed += 1
                     recent_read_calls.clear()
                 stats.errors.append(f"{name}: {exc}")
+            if on_event is not None:
+                on_event({"event": "tool_result", "name": name, "ok": ok, "turn": stats.turns, "summary": output[:200]})
             session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
             messages.append(tool_result_message(name, call_id, ok, output))
-            call_key = (name, json.dumps(args, sort_keys=True, default=str)[:200])
-            seen_call_keys[call_key] = seen_call_keys.get(call_key, 0) + 1
+            cycle_res = loop_detector.record_tool_call(name, args)
+            if cycle_res.detected:
+                loop_break_reason = cycle_res.loop_type
+                stats.errors.append(cycle_res.detail)
 
         turns_without_edit = 0 if turn_edited else (turns_without_edit + 1)
+        if turn_ran_test:
+            edits_at_last_test = stats.edits_applied
 
-        if any(v >= 5 for v in seen_call_keys.values()):
-            stats.failure_class = "repeated_identical_calls"
+        if loop_break_reason:
+            stats.failure_class = (
+                "repeated_identical_calls"
+                if loop_break_reason == "consecutive_identical_tool_calls"
+                else loop_break_reason
+            )
             break
-        if any(v >= 3 for v in seen_call_keys.values()):
-            rep_key = max(seen_call_keys, key=lambda k: seen_call_keys[k])
-            if stats.repeated_errors < 5 and stats.turns < max_turns - 1:
-                stats.repeated_errors += 1
-                nudge = (
-                    f"You have repeated the exact same tool call ({rep_key[0]}) "
-                    f"{seen_call_keys[rep_key]} times. STOP repeating it. Change strategy: "
-                    "read a different region, write a different edit, or run tests."
-                )
-                session.event("user_message", content=nudge)
-                messages.append({"role": "user", "content": nudge})
         if stats.invalid_tool_calls >= 8:
             stats.failure_class = "invalid_tool_call_storm"
             break
@@ -450,9 +788,6 @@ def run_loop(
                      "`python3 -m pytest tests -q` NOW with run_command and read the output.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
-        if any(t.get("name") == "run_command" for t in
-               [{"name": m.get("name")} for m in messages if m.get("role") == "tool"]):
-            edits_at_last_test = stats.edits_applied
         if stats.turns >= max_turns - 1:
             nudge = ("This is your final turn. Run `python3 -m pytest tests -q` with "
                      "run_command, then summarize the changes and the test result.")
@@ -462,12 +797,13 @@ def run_loop(
             (
                 m
                 for m in reversed(messages)
-                if m.get("role") == "tool" and m.get("name") == "run_command"
+                if m.get("role") == "tool" and m.get("name") in ("run_command", "inspect_test_failures")
             ),
             None,
         )
         if (
-            last_cmd is not None
+            turn_ran_test
+            and last_cmd is not None
             and test_nudges < 6
             and re.search(r"exit=[1-9]", str(last_cmd.get("content", "")))
             and ("failed" in str(last_cmd.get("content", "")).lower() or "error" in str(last_cmd.get("content", "")).lower())

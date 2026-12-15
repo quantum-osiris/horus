@@ -1,0 +1,125 @@
+{"ts": 1797346470.7687724, "event": "snapshot", "engine_id": "aider"}
+{"ts": 1797346471.2505047, "event": "stderr", "line": "Warning: Input is not a terminal (fd=0)."}
+{"ts": 1797346471.25163, "event": "stdout", "line": "Analytics have been permanently disabled."}
+{"ts": 1797346471.2516463, "event": "stdout", "line": "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500"}
+{"ts": 1797346472.7053256, "event": "stdout", "line": "Aider v0.86.3.dev53+g5dc9490bb"}
+{"ts": 1797346472.7058294, "event": "stdout", "line": "Model: ollama_chat/qwen25c-7b-16k:latest with whole edit format"}
+{"ts": 1797346472.7059662, "event": "stdout", "line": "Git repo: .git with 4 files"}
+{"ts": 1797346472.7060537, "event": "stdout", "line": "Repo-map: using 1024 tokens, auto refresh"}
+{"ts": 1797346472.7061465, "event": "stdout", "line": "Added src/waves/__init__.py to the chat."}
+{"ts": 1797346472.706368, "event": "stdout", "line": "Added src/waves/planner.py to the chat."}
+{"ts": 1797346472.7066145, "event": "stdout", "line": ""}
+{"ts": 1797346472.7074015, "event": "stdout", "line": ""}
+{"ts": 1797346472.7075083, "event": "stdout", "line": "tests/test_waves_base.py"}
+{"ts": 1797346488.5591202, "event": "stdout", "line": "To implement deterministic parallel wave scheduling, we need to:                "}
+{"ts": 1797346488.5593114, "event": "stdout", "line": ""}
+{"ts": 1797346488.5593297, "event": "stdout", "line": " 1 Calculate the in-degree of each task.                                        "}
+{"ts": 1797346488.559332, "event": "stdout", "line": " 2 Identify tasks with zero in-degree and add them to the current wave.         "}
+{"ts": 1797346488.5593328, "event": "stdout", "line": " 3 Process each task in the current wave, decrementing the in-degree of its     "}
+{"ts": 1797346488.5593338, "event": "stdout", "line": "   dependents.                                                                  "}
+{"ts": 1797346488.5593348, "event": "stdout", "line": " 4 If a dependent's in-degree reaches zero, add it to the next wave.            "}
+{"ts": 1797346488.5593355, "event": "stdout", "line": " 5 If a cycle is detected (i.e., a task is added to the next wave before its    "}
+{"ts": 1797346488.559336, "event": "stdout", "line": "   dependents are completed), raise a ValueError.                               "}
+{"ts": 1797346488.5593367, "event": "stdout", "line": ""}
+{"ts": 1797346488.5593374, "event": "stdout", "line": "Let's update src/waves/planner.py and create a new test file                    "}
+{"ts": 1797346488.5593576, "event": "stdout", "line": "tests/test_waves_s9.py.                                                         "}
+{"ts": 1797346488.5593753, "event": "stdout", "line": ""}
+{"ts": 1797346488.5593772, "event": "stdout", "line": "src/waves/planner.py                                                            "}
+{"ts": 1797346488.5593781, "event": "stdout", "line": ""}
+{"ts": 1797346488.5593789, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5593798, "event": "stdout", "line": " @@ -1,2 +1,31 @@                                                               "}
+{"ts": 1797346488.5593808, "event": "stdout", "line": " +from collections import defaultdict, deque                                    "}
+{"ts": 1797346488.5593812, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.559382, "event": "stdout", "line": "  def build_waves(deps: dict[str, list[str]]) -> list[list[str]]:               "}
+{"ts": 1797346488.559403, "event": "stdout", "line": " -    return [sorted(deps.keys())] if deps else []                              "}
+{"ts": 1797346488.5594053, "event": "stdout", "line": " +    in_degree = defaultdict(int)                                              "}
+{"ts": 1797346488.5594065, "event": "stdout", "line": " +    graph = defaultdict(list)                                                 "}
+{"ts": 1797346488.5594077, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.5594084, "event": "stdout", "line": " +    # Build the graph and in-degree count                                     "}
+{"ts": 1797346488.559409, "event": "stdout", "line": " +    for task, prereqs in deps.items():                                        "}
+{"ts": 1797346488.5594094, "event": "stdout", "line": " +        for prereq in prereqs:                                                "}
+{"ts": 1797346488.5594099, "event": "stdout", "line": " +            graph[prereq].append(task)                                        "}
+{"ts": 1797346488.5594287, "event": "stdout", "line": " +            in_degree[task] += 1                                              "}
+{"ts": 1797346488.5594304, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.5594318, "event": "stdout", "line": " +    waves = []                                                                "}
+{"ts": 1797346488.5594327, "event": "stdout", "line": " +    queue = deque([task for task in in_degree if in_degree[task] == 0])       "}
+{"ts": 1797346488.559447, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.5594482, "event": "stdout", "line": " +    while queue:                                                              "}
+{"ts": 1797346488.5594661, "event": "stdout", "line": " +        wave = []                                                             "}
+{"ts": 1797346488.5594676, "event": "stdout", "line": " +        for _ in range(len(queue)):                                           "}
+{"ts": 1797346488.5594685, "event": "stdout", "line": " +            task = queue.popleft()                                            "}
+{"ts": 1797346488.559469, "event": "stdout", "line": " +            wave.append(task)                                                 "}
+{"ts": 1797346488.55947, "event": "stdout", "line": " +            for dependent in graph[task]:                                     "}
+{"ts": 1797346488.5594704, "event": "stdout", "line": " +                in_degree[dependent] -= 1                                     "}
+{"ts": 1797346488.5594718, "event": "stdout", "line": " +                if in_degree[dependent] == 0:                                 "}
+{"ts": 1797346488.5594735, "event": "stdout", "line": " +                    queue.append(dependent)                                   "}
+{"ts": 1797346488.5594742, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.5594752, "event": "stdout", "line": " +        if len(wave) != len(wave) - len(queue):                               "}
+{"ts": 1797346488.559496, "event": "stdout", "line": " +            raise ValueError(\"Cycle detected\")                                "}
+{"ts": 1797346488.5594978, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.5594995, "event": "stdout", "line": " +        waves.append(sorted(wave))                                            "}
+{"ts": 1797346488.5595012, "event": "stdout", "line": " +                                                                              "}
+{"ts": 1797346488.5595212, "event": "stdout", "line": " +    return waves                                                              "}
+{"ts": 1797346488.5595412, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595424, "event": "stdout", "line": ""}
+{"ts": 1797346488.5595644, "event": "stdout", "line": "tests/test_waves_s9.py                                                          "}
+{"ts": 1797346488.5595665, "event": "stdout", "line": ""}
+{"ts": 1797346488.5595682, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559569, "event": "stdout", "line": " from waves.planner import build_waves                                          "}
+{"ts": 1797346488.5595696, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595706, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595713, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595717, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595725, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559573, "event": "stdout", "line": " def test_empty_waves() -> None:                                                "}
+{"ts": 1797346488.5595734, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595744, "event": "stdout", "line": "     assert build_waves({}) == []                                               "}
+{"ts": 1797346488.5595748, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595756, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595763, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595767, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595772, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559578, "event": "stdout", "line": " def test_single_task() -> None:                                                "}
+{"ts": 1797346488.5595784, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559579, "event": "stdout", "line": "     assert build_waves({'a': []}) == [['a']]                                   "}
+{"ts": 1797346488.5595794, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595798, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5595994, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559601, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559603, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596042, "event": "stdout", "line": " def test_two_tasks_no_dependency() -> None:                                    "}
+{"ts": 1797346488.5596232, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559625, "event": "stdout", "line": "     assert build_waves({'a': [], 'b': []}) == [['a', 'b']]                     "}
+{"ts": 1797346488.5596263, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596275, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596282, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596287, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596292, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596302, "event": "stdout", "line": " def test_two_tasks_with_dependency() -> None:                                  "}
+{"ts": 1797346488.5596306, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596316, "event": "stdout", "line": "     assert build_waves({'a': ['b'], 'b': []}) == [['b'], ['a']]                "}
+{"ts": 1797346488.5596323, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596333, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596337, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596342, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596347, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596352, "event": "stdout", "line": " def test_cycle() -> None:                                                      "}
+{"ts": 1797346488.5596356, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596366, "event": "stdout", "line": "     try:                                                                       "}
+{"ts": 1797346488.559637, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596375, "event": "stdout", "line": "         build_waves({'a': ['b'], 'b': ['a']})                                  "}
+{"ts": 1797346488.559638, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596385, "event": "stdout", "line": "     except ValueError as e:                                                    "}
+{"ts": 1797346488.559639, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.5596395, "event": "stdout", "line": "         assert 'Cycle detected' in str(e)                                      "}
+{"ts": 1797346488.5596402, "event": "stdout", "line": "                                                                                "}
+{"ts": 1797346488.559641, "event": "stdout", "line": ""}
+{"ts": 1797346488.5596414, "event": "stdout", "line": "These changes implement the deterministic parallel wave scheduling algorithm and"}
+{"ts": 1797346488.5596418, "event": "stdout", "line": "include a new test file with various scenarios to ensure the implementation     "}
+{"ts": 1797346488.5596423, "event": "stdout", "line": "works correctly.                                                                "}
+{"ts": 1797346488.5597115, "event": "stdout", "line": ""}
+{"ts": 1797346488.5597334, "event": "stdout", "line": "Tokens: 993 sent, 553 received."}
+{"ts": 1797346488.5630171, "event": "stdout", "line": ""}
+{"ts": 1797346488.5630271, "event": "stdout", "line": "tests/test_waves_s9.py"}
+{"ts": 1797346488.5639434, "event": "stdout", "line": "Applied edit to src/waves/planner.py"}
+{"ts": 1797346488.5640447, "event": "stdout", "line": "Applied edit to tests/test_waves_s9.py"}

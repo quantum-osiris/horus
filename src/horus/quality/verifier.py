@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from horus.engine.structured_tools import find_unreachable_in_source
+from horus.quality.test_engineer import audit_test_quality
 from horus.sandbox_os import run_in_os_sandbox
 from horus.security import is_forbidden_secret_name
 from horus.verifier import _isolated_verifier_env, run_independent_verification
@@ -98,6 +100,7 @@ def run_deterministic_quality_checks(
     require_os_sandbox: bool = False,
     run_optional_linters: bool = True,
     permitted_files: Sequence[str] | None = None,
+    verification_targets: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Execute AST checks, secret scan, optional installed linters, and independent pytest verification."""
     ws = Path(workspace).expanduser().resolve()
@@ -163,9 +166,15 @@ def run_deterministic_quality_checks(
             )
             linter_results["ruff"] = {"returncode": proc.returncode, "output": (proc.stdout or proc.stderr or "")[:500]}
 
+    cmd_argv = (
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-v", "--tb=short", *(str(t) for t in verification_targets)]
+        if verification_targets
+        else None
+    )
     receipt = run_independent_verification(
         ws,
         task_id=task_id,
+        command_argv=cmd_argv,
         protected_tests=protected_tests,
         required_new_tests=required_new_tests,
         use_os_sandbox=use_os_sandbox,
@@ -179,6 +188,26 @@ def run_deterministic_quality_checks(
         if permitted_norm
         else []
     )
+
+    test_quality_issues: list[dict[str, Any]] = []
+    for req_rel in required_new_tests or ():
+        req_fp = (ws / str(req_rel)).resolve()
+        if req_fp.is_relative_to(ws) and req_fp.is_file():
+            qres = audit_test_quality(req_fp)
+            if not qres["ok"]:
+                test_quality_issues.append({"path": str(req_rel), "issues": qres["issues"]})
+
+    dead_code_warnings: list[dict[str, Any]] = []
+    for chg_rel in changed_files:
+        if not chg_rel.endswith(".py"):
+            continue
+        fp = (ws / chg_rel).resolve()
+        if fp.is_relative_to(ws) and fp.is_file():
+            dead_code_warnings.extend(
+                d
+                for d in find_unreachable_in_source(fp.read_text(encoding="utf-8", errors="replace"), rel_path=chg_rel)
+                if d.get("kind") == "unreachable_code"
+            )
 
     req_items = list(receipt.required_new_tests or [])
     req_all_ok = all(
@@ -195,6 +224,7 @@ def run_deterministic_quality_checks(
         not ast_errors
         and not secret_hits
         and not unauthorized_file_changes
+        and not test_quality_issues
         and receipt.outcome_class == "passed"
         and receipt.returncode == 0
         and receipt.collected_tests >= 1
@@ -211,6 +241,8 @@ def run_deterministic_quality_checks(
         "secret_hits": secret_hits,
         "changed_files": changed_files,
         "unauthorized_file_changes": unauthorized_file_changes,
+        "test_quality_issues": test_quality_issues,
+        "dead_code_warnings": dead_code_warnings,
         "optional_linters": linter_results,
         "receipt": receipt.to_dict(),
         "receipt_obj": receipt,

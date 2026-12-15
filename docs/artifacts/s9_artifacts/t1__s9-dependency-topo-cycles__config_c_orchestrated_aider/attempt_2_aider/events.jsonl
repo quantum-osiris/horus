@@ -1,0 +1,15 @@
+{"ts": 1797346705.8709538, "event": "snapshot", "engine_id": "aider"}
+{"ts": 1797346706.6563888, "event": "stderr", "line": "Warning: Input is not a terminal (fd=0)."}
+{"ts": 1797346706.6579847, "event": "stdout", "line": "Analytics have been permanently disabled."}
+{"ts": 1797346706.657993, "event": "stdout", "line": "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500"}
+{"ts": 1797346708.7957022, "event": "stdout", "line": "Aider v0.86.3.dev53+g5dc9490bb"}
+{"ts": 1797346708.7958243, "event": "stdout", "line": "Model: ollama_chat/qwen25c-7b-16k:latest with whole edit format"}
+{"ts": 1797346708.7960463, "event": "stdout", "line": "Git repo: .git with 4 files"}
+{"ts": 1797346708.7964966, "event": "stdout", "line": "Repo-map: using 1024 tokens, auto refresh"}
+{"ts": 1797346708.796915, "event": "stdout", "line": "Added src/waves/__init__.py to the chat."}
+{"ts": 1797346708.7970524, "event": "stdout", "line": "Added src/waves/planner.py to the chat."}
+{"ts": 1797346708.7975066, "event": "stdout", "line": ""}
+{"ts": 1797346708.7986057, "event": "stdout", "line": ""}
+{"ts": 1797346708.799217, "event": "stdout", "line": "pyproject.toml"}
+{"ts": 1797346708.7994552, "event": "stdout", "line": ""}
+{"ts": 1797346708.7999187, "event": "stdout", "line": "tests/test_waves_base.py"}

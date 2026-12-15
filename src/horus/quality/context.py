@@ -63,8 +63,11 @@ def _ast_project_index(repo: Path, *, max_files: int = 80) -> dict[str, Any]:
             symbols: list[str] = []
             imports: set[str] = set()
             for node in tree.body if isinstance(tree, ast.Module) else []:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    symbols.append(f"{node.name}@L{node.lineno}")
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    arg_names = [a.arg for a in node.args.args[:5]]
+                    symbols.append(f"{node.name}({', '.join(arg_names)})@L{node.lineno}")
+                elif isinstance(node, ast.ClassDef):
+                    symbols.append(f"class {node.name}@L{node.lineno}")
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     for a in node.names:
@@ -230,4 +233,33 @@ def format_prompt_context(ctx: dict[str, Any]) -> str:
         lines.append("Retrieved verified memories:\n" + "\n".join(f"- [{m['category']}] {m['title']}: {m['content']}" for m in ctx["memories"]))
     if ctx.get("open_gaps"):
         lines.append("Open gaps: " + "; ".join(f"{g['gap_id']}({g['severity']}): {g['title']}" for g in ctx["open_gaps"][:5]))
+    return "\n".join(lines)
+
+
+def format_role_context(ctx: dict[str, Any], *, role: str = "pqe") -> str:
+    """Return role-scoped context projection for PQE (implementation) or QCA (independent review)."""
+    role_norm = (role or "pqe").strip().lower()
+    if role_norm != "qca":
+        return format_prompt_context(ctx)
+
+    lines = [
+        f"Independent QCA Review Context | repo={ctx['repo_root']} (HEAD={ctx['git_state']['head_sha'][:12]})",
+    ]
+    if ctx.get("requirements"):
+        lines.append(
+            "Immutable Acceptance Requirements:\n"
+            + "\n".join(
+                f"- {r.get('id') or r.get('req_key')} [{r.get('status', 'pending')}]: {r.get('behavior')}"
+                for r in ctx["requirements"][:12]
+            )
+        )
+    dep_map = ctx.get("ast_index", {}).get("module_to_tests", {})
+    if dep_map:
+        mapped = [f"{m} -> {ts}" for m, ts in list(dep_map.items())[:10] if ts]
+        if mapped:
+            lines.append("Module-to-test obligations: " + "; ".join(mapped))
+    if ctx.get("candidate_diff"):
+        lines.append("Verified Candidate Diff Against Baseline:\n" + str(ctx["candidate_diff"])[:2500])
+    if ctx.get("failure_excerpt"):
+        lines.append("Deterministic Verifier Failures:\n" + str(ctx["failure_excerpt"])[:1500])
     return "\n".join(lines)

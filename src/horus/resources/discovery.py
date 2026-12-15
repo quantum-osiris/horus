@@ -135,7 +135,13 @@ def _probe_toolchains() -> dict[str, Any]:
         "gh": _probe_tool_version("gh", ["--version"]),
         "bwrap": _probe_tool_version("bwrap", ["--version"]),
         "node": _probe_tool_version("node", ["--version"]),
+        "npm": _probe_tool_version("npm", ["--version"]),
         "pnpm": _probe_tool_version("pnpm", ["--version"]),
+        "bun": _probe_tool_version("bun", ["--version"]),
+        "uv": _probe_tool_version("uv", ["--version"]),
+        "cargo": _probe_tool_version("cargo", ["--version"]),
+        "rustc": _probe_tool_version("rustc", ["--version"]),
+        "go": _probe_tool_version("go", ["version"]),
         "powershell.exe": {
             "available": bool(shutil.which("powershell.exe")),
             "path": shutil.which("powershell.exe"),
@@ -282,6 +288,8 @@ def discover_resources(
         except (OSError, json.JSONDecodeError):
             pass
 
+    from horus.engines.registry import discover_all_engines
+
     payload: dict[str, Any] = {
         "discovered_at": datetime.now(timezone.utc).isoformat(),
         "workspace_root": str(root),
@@ -289,6 +297,7 @@ def discover_resources(
         "hardware": _probe_hardware(root),
         "inference": _probe_inference(),
         "toolchains": _probe_toolchains(),
+        "engineering_engines": discover_all_engines(),
         "browsers": _probe_browsers(),
         "repositories": _probe_repositories(root),
         "credentials_exposed": False,

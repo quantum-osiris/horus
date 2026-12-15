@@ -1,0 +1,163 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Repository `@` file/symbol, `/` slash command, and `#` task completion under `SafePathGuard`.
+
+Adapted from:
+- `earendil-works/pi` (`0799481f2d4e`, MIT) `autocomplete.ts`: safe quoting of paths beginning
+  with `!` or `/` so completed paths cannot be misparsed as shell/slash commands.
+- `anomalyco/opencode` (`99632c6fec34`, MIT) `autocomplete.tsx`: subsequence fuzzy scoring.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any, Sequence
+
+from horus.assimilated.vibe_io import read_safe
+from horus.quality.procedures import index_repository
+from horus.quality.verifier import _SKIP_DIRS
+from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
+
+_AT_REF_RE = re.compile(r"(?<!\w)@([A-Za-z0-9_./:\\-]+)")
+
+
+def _fuzzy_score(query: str, candidate: str) -> int | None:
+    if not query:
+        return 0
+    q = query.lower()
+    c = candidate.lower()
+    if c.startswith(q):
+        return 1000 - len(c)
+    if q in c:
+        return 600 - c.index(q) * 2 - len(c)
+    # Subsequence match
+    qi = 0
+    gaps = 0
+    for ch in c:
+        if qi < len(q) and ch == q[qi]:
+            qi += 1
+        elif qi > 0:
+            gaps += 1
+    if qi == len(q):
+        return 200 - gaps
+    return None
+
+
+def _safe_completion_token(rel_path: str) -> str:
+    if rel_path.startswith("!"):
+        return f"./{rel_path}"
+    if " " in rel_path:
+        return f'"{rel_path}"'
+    return rel_path
+
+
+def complete_slash_command(prefix: str, registered_commands: Sequence[str], *, limit: int = 12) -> list[str]:
+    """Fuzzy-complete `/command` names sorted by prefix priority."""
+    q = prefix.strip()
+    if not q.startswith("/"):
+        q = "/" + q
+    scored: list[tuple[int, str]] = []
+    for cmd in registered_commands:
+        sc = _fuzzy_score(q, cmd)
+        if sc is not None:
+            scored.append((sc, cmd))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [c for _, c in scored[:limit]]
+
+
+def complete_at_reference(
+    prefix: str,
+    workspace: str | Path,
+    *,
+    include_symbols: bool = True,
+    limit: int = 15,
+) -> list[str]:
+    """Complete `@file` and `@file:symbol` references while excluding secret & out-of-root paths."""
+    ws = Path(workspace).expanduser().resolve()
+    raw_q = prefix.lstrip("@").strip()
+    scored: list[tuple[int, str]] = []
+
+    for cur_root, dirs, files in os.walk(ws, topdown=True, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
+        for fname in sorted(files):
+            if is_forbidden_secret_name(fname):
+                continue
+            fpath = Path(cur_root) / fname
+            if fpath.is_symlink():
+                continue
+            rel = fpath.relative_to(ws).as_posix()
+            if is_forbidden_secret_name(rel):
+                continue
+            tok = "@" + _safe_completion_token(rel)
+            sc = _fuzzy_score(raw_q, rel)
+            if sc is not None:
+                scored.append((sc, tok))
+
+    if include_symbols and (":" in raw_q or len(raw_q) >= 2):
+        idx = index_repository(ws)
+        for rel, info in (idx.get("python_symbols") or {}).items():
+            if is_forbidden_secret_name(rel):
+                continue
+            for sym in [*(info.get("classes") or []), *(info.get("functions") or [])]:
+                cand = f"{rel}:{sym}"
+                sc = _fuzzy_score(raw_q, cand)
+                if sc is not None:
+                    scored.append((sc - 15, f"@{cand}"))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [tok for _, tok in scored[:limit]]
+
+
+def complete_task_reference(prefix: str, tasks: Sequence[dict[str, Any]], *, limit: int = 10) -> list[str]:
+    """Complete `#task_id` references against active/scheduled tasks."""
+    q = prefix.lstrip("#").strip()
+    scored: list[tuple[int, str]] = []
+    for t in tasks:
+        tid = str(t.get("task_id") or "")
+        if not tid:
+            continue
+        sc = _fuzzy_score(q, tid)
+        if sc is not None:
+            scored.append((sc, f"#{tid}"))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [tok for _, tok in scored[:limit]]
+
+
+def expand_safe_file_references(text: str, workspace: str | Path) -> tuple[str, list[str], list[str]]:
+    """Expand `@path` or `@path:symbol` safely via `SafePathGuard`, returning `(expanded, attached, blocked)`."""
+    ws = Path(workspace).expanduser().resolve()
+    guard = SafePathGuard(ws)
+    attached: list[str] = []
+    blocked: list[str] = []
+    blocks: list[str] = []
+    seen: set[str] = set()
+
+    for m in _AT_REF_RE.finditer(text or ""):
+        token = m.group(1)
+        if token in seen:
+            continue
+        seen.add(token)
+        rel_part, sym_part = (token.split(":", 1) if ":" in token else (token, ""))
+        try:
+            resolved = guard.resolve_safe(rel_part, allow_nonexistent=False)
+        except SafePathError as exc:
+            blocked.append(f"@{rel_part} ({exc})")
+            continue
+        if not resolved.is_file():
+            blocked.append(f"@{rel_part} (not found)")
+            continue
+        rel_posix = resolved.relative_to(ws).as_posix()
+        body = read_safe(resolved).text[:8000]
+        label = f"{rel_posix}:{sym_part}" if sym_part else rel_posix
+        attached.append(label)
+        blocks.append(f"## Referenced: {label}\n```\n{body}\n```")
+
+    out = str(text or "")
+    if blocked:
+        out += "\n\n[Blocked/Unavailable References: " + "; ".join(blocked) + "]"
+    if blocks:
+        out += "\n\n# Attached Repository Context\n" + "\n".join(blocks)
+    return out, attached, blocked

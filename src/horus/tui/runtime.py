@@ -1,0 +1,875 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Authoritative backend controller powering all four HORUS S10-TUI operating modes."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from horus.assimilated.vibe_checkpoints import VibeWorkspaceCheckpointer
+from horus.assimilated.vibe_compaction import approx_token_count
+from horus.assimilated.vibe_shell_policy import is_read_only_command
+from horus.config import default_db_path, ensure_horus_home, get_horus_home
+from horus.db import connect, init_db, record_verification_receipt, utc_now_iso
+from horus.engine.loop import _compact_messages, run_loop
+from horus.engine.ollama_chat import OllamaChat, OllamaChatError
+from horus.engine.profiles import PROFILES, get_profile
+from horus.engine.session import Session
+from horus.engine.structured_tools import recover_incomplete_transactions, register_structured_tools
+from horus.engine.tools import ToolError_, Toolbox
+from horus.engines.registry import discover_all_engines
+from horus.inference.litert import LiteRTLMProvider
+from horus.memory.experience_ledger import retrieve_verified_experience
+from horus.protocol.events import AcceptanceState, ProtocolEvent, SessionEventJournal
+from horus.quality.orchestrator import orchestrate_engineering_task, run_s10_independent_qca
+from horus.quality.pqe import compute_workspace_tree_sha256
+from horus.quality.procedures import extract_requirement_checklist, index_repository
+from horus.quality.test_engineer import register_test_engineering_tools
+from horus.quality.verifier import run_deterministic_quality_checks
+from horus.resources.discovery import discover_resources
+from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
+from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
+from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
+from horus.tui.input.completion import expand_safe_file_references
+from horus.tui.rendering.ansi import sanitize_terminal_output
+from horus.tui.state.store import TuiState, reduce_event
+
+TUI_SESSIONS_SQL = """
+CREATE TABLE IF NOT EXISTS tui_engineering_sessions (
+    session_id TEXT PRIMARY KEY,
+    workspace_path TEXT NOT NULL,
+    repo_branch TEXT NOT NULL DEFAULT '',
+    baseline_tree_sha256 TEXT NOT NULL,
+    latest_tree_sha256 TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    engine_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    journal_path TEXT NOT NULL,
+    last_objective TEXT NOT NULL DEFAULT '',
+    acceptance_state TEXT NOT NULL DEFAULT 'PROPOSED',
+    verification_receipt_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 400) -> str:
+    """Fast `<30ms` workspace baseline fingerprint (uses git HEAD+porcelain when available, else bounded walk)."""
+    import hashlib
+
+    if (repo / ".git").exists():
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        st = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if head.returncode == 0:
+            payload = (head.stdout.strip() + "\n" + (st.stdout or "")).encode("utf-8", errors="replace")
+            return hashlib.sha256(payload).hexdigest()
+
+    h = hashlib.sha256()
+    seen = 0
+    for cur_root, dirs, files in os.walk(repo, topdown=True, followlinks=False):
+        dirs[:] = sorted(
+            d for d in dirs
+            if not d.startswith(".") and d not in {"node_modules", "__pycache__", "venv", "snap", "build", "dist"}
+        )
+        for fname in sorted(files):
+            if fname.startswith("."):
+                continue
+            fp = Path(cur_root) / fname
+            try:
+                st_res = fp.stat()
+            except OSError:
+                continue
+            rel = fp.relative_to(repo).as_posix()
+            h.update(f"{rel}:{st_res.st_size}:{st_res.st_mtime_ns}\n".encode("utf-8"))
+            seen += 1
+            if seen >= max_files:
+                return h.hexdigest()
+    return h.hexdigest()
+
+
+def _detect_git_branch(repo: Path) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else "untracked"
+
+
+def _detect_substrate_label() -> tuple[str, str]:
+    is_termux = bool(os.environ.get("TERMUX_VERSION")) or "/com.termux/" in os.environ.get("PREFIX", "")
+    arch = platform.machine().lower()
+    if is_termux or arch in ("aarch64", "arm64"):
+        return ("Node Alpha · Termux ARM64" if is_termux else f"Node Alpha · {arch}"), "node_alpha"
+    proc_ver = ""
+    if Path("/proc/version").is_file():
+        proc_ver = Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+    if "microsoft" in proc_ver or "wsl" in proc_ver:
+        return "Node Beta · WSL2", "node_beta"
+    return f"Node Beta · Linux {arch}", "node_beta"
+
+
+class HorusRuntimeController:
+    """Shared backend execution, governance, session persistence, and verification controller."""
+
+    def __init__(
+        self,
+        *,
+        repo: str | Path = ".",
+        model: str = "qwen25c-7b-16k:latest",
+        provider: str = "ollama",
+        engine_id: str = "native_horus",
+        mode: str = "inline",
+        db_path: str | Path | None = None,
+        session_id: str | None = None,
+        resume_last: bool = False,
+        host: str | None = None,
+        num_ctx: int = 16384,
+        temperature: float = 0.1,
+        num_predict: int = 2048,
+        use_os_sandbox: bool = True,
+        client: OllamaChat | None = None,
+        chat_fn: Callable[..., dict[str, Any]] | None = None,
+    ) -> None:
+        ensure_horus_home()
+        self.repo = Path(repo).expanduser().resolve()
+        try:
+            recover_incomplete_transactions(self.repo)
+        except OSError:
+            pass
+        self.db_target = init_db(db_path or default_db_path())
+        self.conn = connect(self.db_target)
+        self.conn.executescript(TUI_SESSIONS_SQL)
+        self.conn.commit()
+
+        self.provider = provider
+        self.model = model
+        self.engine_id = engine_id
+        self.mode = mode
+        self.num_ctx = int(num_ctx)
+        self.temperature = float(temperature)
+        self.num_predict = int(num_predict)
+        self.use_os_sandbox = bool(use_os_sandbox)
+        self.host = host
+        self.client = client or OllamaChat(base_url=host, timeout_s=120.0)
+        self.chat_fn = chat_fn
+        self.auth_broker = AuthorizationBroker()
+        self.checkpointer = VibeWorkspaceCheckpointer(self.repo)
+        self._cancel_event = threading.Event()
+        self._active_proc_lock = threading.Lock()
+        self._active_proc: subprocess.Popen[str] | None = None
+        self.route_target = "local"  # "local" | "node_beta_remote"
+        self._nodes_cache: tuple[float, dict[str, Any]] | None = None
+
+        substrate_label, self.node_id = _detect_substrate_label()
+        branch = _detect_git_branch(self.repo)
+        cur_tree_sha = _fast_workspace_fingerprint(self.repo)
+
+        sess_dir = (get_horus_home() / "tui_sessions").resolve()
+        sess_dir.mkdir(parents=True, exist_ok=True)
+
+        resumed_row: sqlite3.Row | None = None
+        if session_id:
+            resumed_row = self.conn.execute(
+                "SELECT * FROM tui_engineering_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        elif resume_last:
+            resumed_row = self.conn.execute(
+                "SELECT * FROM tui_engineering_sessions WHERE workspace_path = ? ORDER BY updated_at DESC LIMIT 1",
+                (str(self.repo),),
+            ).fetchone()
+
+        if resumed_row is not None:
+            sid = str(resumed_row["session_id"])
+            jpath = Path(str(resumed_row["journal_path"]))
+            self.model = str(resumed_row["model"] or self.model)
+            self.engine_id = str(resumed_row["engine_id"] or self.engine_id)
+            self.provider = str(resumed_row["provider"] or self.provider)
+            recorded_sha = str(resumed_row["latest_tree_sha256"] or resumed_row["baseline_tree_sha256"] or "")
+        else:
+            sid = session_id or f"hsess_{uuid.uuid4().hex[:12]}"
+            jpath = sess_dir / f"{sid}.protocol.jsonl"
+            recorded_sha = cur_tree_sha
+
+        self.state = TuiState(
+            session_id=sid,
+            mode=mode,
+            repo_path=str(self.repo),
+            repo_branch=branch,
+            baseline_tree_sha256=recorded_sha,
+            substrate=substrate_label,
+            provider=self.provider,
+            model=self.model,
+            engine_id=self.engine_id,
+            num_ctx=self.num_ctx,
+        )
+        self.journal = SessionEventJournal(jpath, session_id=sid)
+        for old_ev in self.journal.load_durable_events():
+            reduce_event(self.state, old_ev)
+        self.journal.subscribe(lambda ev: reduce_event(self.state, ev))
+
+        self.loop_session = Session(sess_dir / f"{sid}.engine.jsonl", task="tui-session", model=self.model)
+        self.toolbox = Toolbox(
+            self.repo,
+            protect_tests=True,
+            allow_new_tests=True,
+            use_os_sandbox=self.use_os_sandbox,
+        )
+        register_structured_tools(self.toolbox)
+        register_test_engineering_tools(self.toolbox)
+
+        if resumed_row is not None:
+            self.journal.emit(
+                "session.resumed",
+                producer="horus.runtime",
+                payload={
+                    "repo_path": str(self.repo),
+                    "repo_branch": branch,
+                    "baseline_tree_sha256": recorded_sha,
+                    "model": self.model,
+                    "engine_id": self.engine_id,
+                    "provider": self.provider,
+                    "substrate": substrate_label,
+                },
+                execution_node=self.node_id,
+            )
+            if recorded_sha and recorded_sha != cur_tree_sha:
+                self.journal.emit(
+                    "session.reconcile_required",
+                    producer="horus.runtime",
+                    payload={"expected_sha": recorded_sha, "observed_sha": cur_tree_sha},
+                    execution_node=self.node_id,
+                )
+        else:
+            now = utc_now_iso()
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO tui_engineering_sessions (
+                    session_id, workspace_path, repo_branch, baseline_tree_sha256,
+                    latest_tree_sha256, provider, model, engine_id, mode, journal_path,
+                    last_objective, acceptance_state, verification_receipt_id,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?)
+                """,
+                (
+                    sid,
+                    str(self.repo),
+                    branch,
+                    cur_tree_sha,
+                    cur_tree_sha,
+                    self.provider,
+                    self.model,
+                    self.engine_id,
+                    self.mode,
+                    str(jpath),
+                    now,
+                    now,
+                ),
+            )
+            self.conn.commit()
+            self.journal.emit(
+                "session.started",
+                producer="horus.runtime",
+                payload={
+                    "repo_path": str(self.repo),
+                    "repo_branch": branch,
+                    "baseline_tree_sha256": cur_tree_sha,
+                    "model": self.model,
+                    "engine_id": self.engine_id,
+                    "provider": self.provider,
+                    "substrate": substrate_label,
+                },
+                execution_node=self.node_id,
+            )
+
+    def _sync_session_row(self, *, last_objective: str | None = None, receipt_id: str | None = None) -> None:
+        now = utc_now_iso()
+        cur_sha = _fast_workspace_fingerprint(self.repo)
+        self.conn.execute(
+            """
+            UPDATE tui_engineering_sessions
+            SET latest_tree_sha256 = ?,
+                provider = ?,
+                model = ?,
+                engine_id = ?,
+                last_objective = COALESCE(?, last_objective),
+                acceptance_state = ?,
+                verification_receipt_id = COALESCE(?, verification_receipt_id),
+                updated_at = ?
+            WHERE session_id = ?
+            """,
+            (
+                cur_sha,
+                self.provider,
+                self.model,
+                self.engine_id,
+                last_objective,
+                self.state.acceptance_state.value,
+                receipt_id,
+                now,
+                self.state.session_id,
+            ),
+        )
+        self.conn.commit()
+
+    def close(self) -> None:
+        try:
+            self._sync_session_row()
+            self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
+        finally:
+            self.conn.close()
+
+    def cancel_active(self) -> float:
+        """Signal immediate cancellation and terminate any active subprocess group; returns ack latency ms."""
+        t0 = time.monotonic()
+        self._cancel_event.set()
+        with self._active_proc_lock:
+            proc = self._active_proc
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        self.journal.emit(
+            "execution.cancelled",
+            producer="horus.runtime",
+            payload={"reason": "operator_interrupt"},
+            execution_node=self.node_id,
+        )
+        return round((time.monotonic() - t0) * 1000.0, 2)
+
+    def reconcile_workspace_baseline(self) -> str:
+        cur_sha = _fast_workspace_fingerprint(self.repo)
+        self.state.baseline_tree_sha256 = cur_sha
+        self.state.reconcile_required = False
+        self.state.acceptance_state = AcceptanceState.PROPOSED
+        self._sync_session_row()
+        return cur_sha
+
+    def switch_model(self, model_name: str) -> dict[str, Any]:
+        clean = str(model_name or "").strip()
+        if not clean:
+            raise ValueError("Model identifier must be non-empty")
+        # Never initiate automatic downloads or paid providers
+        if clean.startswith(("gpt-", "claude-", "gemini-1", "gemini-2", "o1-", "o3-")):
+            raise ValueError(
+                f"Refused commercial/remote model {clean!r}: paid API calls and hidden provider substitutions are prohibited"
+            )
+        self.model = clean
+        prof = get_profile(clean)
+        self.num_ctx = int((prof.get("context") or {}).get("num_ctx") or self.num_ctx)
+        self.state.model = clean
+        self.state.num_ctx = self.num_ctx
+        self._sync_session_row()
+        self.journal.emit(
+            "worker.assigned",
+            producer="horus.runtime",
+            payload={"engine_id": self.engine_id, "model": self.model},
+            execution_node=self.node_id,
+        )
+        return {"model": self.model, "num_ctx": self.num_ctx, "profile": prof}
+
+    def switch_provider(self, provider_name: str) -> dict[str, Any]:
+        clean = str(provider_name or "").strip().lower()
+        if clean not in {"ollama", "litert", "auto"}:
+            return {
+                "ok": False,
+                "code": "UNAVAILABLE",
+                "message": f"Provider {provider_name!r} is unavailable (HORUS enforces local-first zero-spend inference: ollama, litert).",
+            }
+        if clean == "litert":
+            lt = LiteRTLMProvider().health()
+            if not lt.available:
+                return {"ok": False, "code": "UNAVAILABLE", "message": f"LiteRT-LM unavailable on this substrate: {lt.reason}"}
+        self.provider = clean
+        self.state.provider = clean
+        self._sync_session_row()
+        return {"ok": True, "provider": self.provider}
+
+    def switch_engine(self, engine_name: str) -> dict[str, Any]:
+        clean = str(engine_name or "").strip()
+        engines = {e["engine_id"]: e for e in discover_all_engines()}
+        if clean not in engines:
+            return {"ok": False, "code": "UNAVAILABLE", "message": f"Unknown engine {clean!r}. Available IDs: {sorted(engines)}"}
+        meta = engines[clean]
+        if not meta.get("available"):
+            return {
+                "ok": False,
+                "code": "UNAVAILABLE",
+                "message": f"Engine {clean!r} is UNAVAILABLE: {meta.get('unavailable_reason') or meta.get('status')}",
+            }
+        self.engine_id = clean
+        self.state.engine_id = clean
+        self._sync_session_row()
+        self.journal.emit(
+            "worker.assigned",
+            producer="horus.runtime",
+            payload={"engine_id": self.engine_id, "model": self.model},
+            execution_node=self.node_id,
+        )
+        return {"ok": True, "engine": meta}
+
+    def inspect_models_telemetry(self) -> dict[str, Any]:
+        tags_map: dict[str, Any] = {}
+        resident: list[dict[str, Any]] = []
+        reachable = False
+        if self.chat_fn is None:
+            tags_map, _ = self.client.probe_tags_detailed()
+            resident = self.client.probe_ps()
+            reachable = bool(tags_map) or (self.client.probe_version()[0] is not None)
+        res_by_name = {str(m.get("name") or m.get("model")): m for m in resident}
+        entries: list[dict[str, Any]] = []
+        names = sorted(tags_map.keys()) if tags_map else [self.model]
+        for mname in names:
+            tinfo = tags_map.get(mname) or {}
+            prof = get_profile(mname)
+            meas = prof.get("measured") or {}
+            digest = str(tinfo.get("digest") or PROFILES.get(prof.get("profile_key", ""), {}).get("digest") or "")
+            ps_entry = res_by_name.get(mname)
+            qual = inspect_pairing_qualifications(
+                self.conn,
+                engine_id=self.engine_id,
+                model=mname,
+                current_model_digest=digest[:12] if digest else None,
+            )
+            qual_count = sum(1 for v in qual["competencies"].values() if v["status"] == "QUALIFIED")
+            entries.append(
+                {
+                    "name": mname,
+                    "active": mname == self.model,
+                    "provider": self.provider,
+                    "digest": digest[:12] if digest else "unprobed",
+                    "num_ctx": (prof.get("context") or {}).get("num_ctx", 16384),
+                    "context_used_tokens": (self.state.prompt_tokens_used + self.state.completion_tokens_used) if mname == self.model else 0,
+                    "gen_tok_s": meas.get("gen_tok_s"),
+                    "resident": ps_entry is not None,
+                    "vram_mib": round(int(ps_entry.get("size_vram", 0)) / 1048576, 1) if ps_entry else meas.get("vram_used_mib"),
+                    "native_tools": bool(prof.get("native_tool_call_ok", False)),
+                    "thoth_qualified_competencies": f"{qual_count}/10",
+                    "limitations": meas.get("note") or ("Environment OOM >9.4GiB VRAM" if str(meas.get("status", "")).startswith("ENVIRONMENT_FAILURE") else "Operational"),
+                }
+            )
+        return {"ollama_reachable": reachable, "models": entries}
+
+    def execute_governed_shell(
+        self,
+        command: str,
+        *,
+        authorization_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Run `!command` under HORUS shell policy + `AuthorizationBroker` + `bwrap` sandbox."""
+        clean_cmd = str(command or "").strip()
+        if not clean_cmd:
+            return {"ok": False, "output": "Empty shell command."}
+
+        read_only = is_read_only_command(clean_cmd)
+        target_res = (str(self.repo),)
+        if not read_only:
+            if authorization_id:
+                self.auth_broker.revalidate_and_consume(
+                    authorization_id,
+                    requested_action=f"!{clean_cmd}",
+                    target_resources=target_res,
+                    execution_node=self.node_id,
+                    authorization_scope="shell_exec",
+                )
+            elif not self.auth_broker.has_active_scoped_grant(
+                scope="shell_exec",
+                execution_node=self.node_id,
+                target_prefix=str(self.repo),
+            ):
+                req = self.auth_broker.request_authorization(
+                    requested_action=f"!{clean_cmd}",
+                    originating_worker="operator_shell",
+                    target_resources=target_res,
+                    execution_node=self.node_id,
+                    authorization_scope="shell_exec",
+                    expected_side_effects="Mutating shell command inside workspace",
+                    risk_classification="HIGH" if any(k in clean_cmd for k in ("rm ", "git ", "mv ", "chmod ")) else "MEDIUM",
+                )
+                self.journal.emit(
+                    "auth.requested",
+                    producer="horus.governance",
+                    authorization_id=req.authorization_id,
+                    payload=req.to_dict(),
+                    execution_node=self.node_id,
+                )
+                return {
+                    "ok": False,
+                    "requires_authorization": True,
+                    "authorization_request": req,
+                    "output": f"Authorization required ({req.authorization_id}) before executing `!{clean_cmd}`.",
+                }
+
+        call_id = f"sh_{uuid.uuid4().hex[:10]}"
+        self.journal.emit(
+            "tool.executing",
+            producer="horus.shell",
+            payload={
+                "call_id": call_id,
+                "tool_name": "governed_shell",
+                "target": clean_cmd[:64],
+                "authorization_state": "READ_ONLY_POLICY" if read_only else "AUTHORIZED",
+            },
+            execution_node=self.node_id,
+        )
+        t0 = time.monotonic()
+        if self.use_os_sandbox:
+            rc, out, err, _meta = run_in_os_sandbox(clean_cmd, self.repo, shell=True, timeout_s=30)
+        else:
+            proc = subprocess.Popen(
+                clean_cmd,
+                cwd=str(self.repo),
+                shell=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                errors="replace",
+                start_new_session=True,
+            )
+            with self._active_proc_lock:
+                self._active_proc = proc
+            try:
+                out, err = proc.communicate(timeout=30)
+                rc = proc.returncode
+            finally:
+                with self._active_proc_lock:
+                    self._active_proc = None
+        dur_ms = int((time.monotonic() - t0) * 1000)
+        combined = sanitize_terminal_output((out or "") + ("\n" + err if err else ""), allow_sgr=False, redact=True).strip()
+        self.journal.emit(
+            "tool.completed",
+            producer="horus.shell",
+            payload={
+                "call_id": call_id,
+                "tool_name": "governed_shell",
+                "target": clean_cmd[:64],
+                "ok": rc == 0,
+                "duration_ms": dur_ms,
+                "summary": f"rc={rc} ({len(combined.splitlines())} lines)",
+                "output": combined[:4000],
+            },
+            execution_node=self.node_id,
+        )
+        return {"ok": rc == 0, "returncode": rc, "duration_ms": dur_ms, "output": combined}
+
+    def run_conversational_objective(
+        self,
+        raw_objective: str,
+        *,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
+        if self.state.reconcile_required:
+            msg = "Blocked: repository state changed outside session. Run `/status` or `/checkpoint` to reconcile baseline before source mutations."
+            self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
+            return {"ok": False, "error": msg}
+
+        self._cancel_event.clear()
+        self.state.append_scrollback("operator", raw_objective)
+        ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
+        self.journal.emit(
+            "checkpoint.created",
+            producer="horus.checkpoints",
+            payload={"count": self.checkpointer.count, "tracked_files": ck["tracked_files"]},
+            execution_node=self.node_id,
+        )
+
+        expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
+        corr_id = f"turn_{uuid.uuid4().hex[:10]}"
+
+        def _handle_token(tok: str) -> None:
+            if self._cancel_event.is_set():
+                return
+            clean_tok = sanitize_terminal_output(tok, allow_sgr=False, redact=True)
+            self.journal.emit(
+                "stream.delta",
+                producer="horus.inference",
+                correlation_id=corr_id,
+                durable=False,
+                payload={"delta": clean_tok},
+                execution_node=self.node_id,
+            )
+            if on_delta is not None:
+                on_delta(clean_tok)
+
+        def _handle_loop_event(ev: dict[str, Any]) -> None:
+            if ev.get("event") == "tool_result":
+                self.journal.emit(
+                    "tool.completed",
+                    producer="horus.engine",
+                    correlation_id=corr_id,
+                    payload={
+                        "call_id": f"{corr_id}_{ev.get('turn')}_{ev.get('name')}",
+                        "tool_name": str(ev.get("name") or "tool"),
+                        "target": str(self.repo.name),
+                        "ok": bool(ev.get("ok")),
+                        "duration_ms": int(float(ev.get("duration_s", 0.0)) * 1000),
+                        "summary": str(ev.get("summary") or "")[:180],
+                        "output": str(ev.get("summary") or "")[:1000],
+                    },
+                    execution_node=self.node_id,
+                )
+
+        exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
+        mem_ctx = "\n".join(
+            f"- {h.get('title') or h.get('task_class')}: {h.get('content') or h.get('repair_strategy')}"
+            for h in exp_hits
+        )
+
+        try:
+            msgs, stats = run_loop(
+                repo=self.repo,
+                objective=expanded_obj,
+                model=self.model,
+                client=self.client,
+                session=self.loop_session,
+                max_turns=14,
+                num_ctx=self.num_ctx,
+                temperature=self.temperature,
+                num_predict=self.num_predict,
+                memory_context=mem_ctx,
+                think=False,
+                protect_tests=True,
+                allow_new_tests=True,
+                use_os_sandbox=self.use_os_sandbox,
+                append_user_turn=True,
+                chat_fn=self.chat_fn,
+                on_token=_handle_token if on_delta is not None else None,
+                on_event=_handle_loop_event,
+            )
+        except OllamaChatError as exc:
+            err_s = sanitize_terminal_output(str(exc))
+            self.journal.emit(
+                "error.structured",
+                producer="horus.inference",
+                correlation_id=corr_id,
+                payload={"code": "UNAVAILABLE", "message": err_s},
+                execution_node=self.node_id,
+            )
+            return {"ok": False, "code": "UNAVAILABLE", "error": err_s}
+
+        final_txt = sanitize_terminal_output(str((msgs[-1].get("content") if msgs else "") or ""), allow_sgr=False, redact=True)
+        # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
+        self.journal.emit(
+            "stream.completed",
+            producer="horus.inference",
+            correlation_id=corr_id,
+            payload={
+                "content": final_txt,
+                "prompt_tokens": stats.prompt_tokens,
+                "completion_tokens": stats.completion_tokens,
+                "edits_applied": stats.edits_applied,
+                "attached_files": attached,
+                "blocked_references": blocked,
+                "untrusted_proposal": True,
+            },
+            execution_node=self.node_id,
+        )
+        self._sync_session_row(last_objective=raw_objective)
+        return {
+            "ok": True,
+            "content": final_txt,
+            "stats": stats.__dict__,
+            "acceptance_state": self.state.acceptance_state.value,
+            "attached_files": attached,
+            "blocked_references": blocked,
+        }
+
+    def dispatch_procedure_work(self, objective: str) -> dict[str, Any]:
+        """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
+        tid = f"task_{uuid.uuid4().hex[:8]}"
+        self.journal.emit(
+            "task.updated",
+            producer="horus.eqd",
+            task_id=tid,
+            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING"},
+            execution_node=self.node_id,
+        )
+        self.journal.emit(
+            "procedure.transition",
+            producer="horus.eqd",
+            task_id=tid,
+            payload={"from_state": "INTAKE", "to_state": "IMPLEMENTATION"},
+            execution_node=self.node_id,
+        )
+        res = orchestrate_engineering_task(
+            workspace=self.repo,
+            task_id=tid,
+            objective=objective,
+            preferred_engine=self.engine_id,
+            preferred_model=self.model,
+            policy="single" if self.engine_id != "native_horus" else "heterogeneous",
+            timeout_s=180,
+            use_os_sandbox=self.use_os_sandbox,
+            conn=self.conn,
+        )
+        accepted = bool(res.get("accepted")) and res.get("outcome") == "VERIFIED_SUCCESS"
+        rcpt_id = str(res.get("acceptance_receipt_id") or "")
+        self.journal.emit(
+            "verification.completed",
+            producer="horus.qca",
+            task_id=tid,
+            evidence_id=rcpt_id or None,
+            payload={
+                "qca_verdict": "accepted" if accepted else "rejected",
+                "deterministic_all_passed": accepted,
+                "verification_receipt_id": rcpt_id,
+                "outcome": res.get("outcome"),
+                "work_order": (res.get("work_orders") or [None])[-1],
+            },
+            execution_node=self.node_id,
+        )
+        self.journal.emit(
+            "task.updated",
+            producer="horus.eqd",
+            task_id=tid,
+            evidence_id=rcpt_id or None,
+            payload={
+                "task_id": tid,
+                "objective": objective[:140],
+                "status": res.get("outcome"),
+                "procedure_state": res.get("procedure_state"),
+                "changed_files": res.get("changed_files", []),
+            },
+            execution_node=self.node_id,
+        )
+        self._sync_session_row(last_objective=objective, receipt_id=rcpt_id or None)
+        return res
+
+    def run_independent_verify(self) -> dict[str, Any]:
+        """Execute Independent QCA + deterministic sandbox verification and record receipt in SQLite."""
+        self.journal.emit(
+            "procedure.transition",
+            producer="horus.qca",
+            payload={"from_state": self.state.procedure_state, "to_state": "INDEPENDENT_VERIFICATION"},
+            execution_node=self.node_id,
+        )
+        det = run_deterministic_quality_checks(
+            self.repo,
+            task_id=f"verify_{self.state.session_id}",
+            use_os_sandbox=self.use_os_sandbox,
+        )
+        rcpt_obj = det.get("receipt_obj")
+        rcpt_id = str((det.get("receipt") or {}).get("receipt_id") or "")
+        if rcpt_obj is not None:
+            try:
+                record_verification_receipt(self.conn, rcpt_obj)
+            except sqlite3.IntegrityError:
+                pass
+        qca_ok, wo, _ = run_s10_independent_qca(
+            self.repo,
+            objective="Verify repository integrity, syntax, secrets, and pytest suite",
+            requirements=extract_requirement_checklist("- Pass all AST, secret, and pytest checks"),
+            deterministic_report=det,
+            changed_files=det.get("changed_files") or (),
+            model=None,
+        )
+        self.journal.emit(
+            "verification.completed",
+            producer="horus.qca",
+            evidence_id=rcpt_id or None,
+            payload={
+                "qca_verdict": wo.verdict,
+                "deterministic_all_passed": bool(det.get("all_passed") and qca_ok),
+                "verification_receipt_id": rcpt_id,
+                "work_order": wo.__dict__,
+            },
+            execution_node=self.node_id,
+        )
+        self._sync_session_row(receipt_id=rcpt_id or None)
+        return {
+            "accepted": bool(qca_ok and det.get("all_passed")),
+            "verdict": wo.verdict,
+            "receipt_id": rcpt_id,
+            "outcome_class": (det.get("receipt") or {}).get("outcome_class"),
+            "passed_tests": (det.get("receipt") or {}).get("passed_tests"),
+            "collected_tests": (det.get("receipt") or {}).get("collected_tests"),
+            "sandbox_mode": det.get("sandbox_mode"),
+            "work_order": wo.__dict__,
+        }
+
+    def workforce_snapshot(self) -> dict[str, Any]:
+        engines = discover_all_engines()
+        qual = inspect_pairing_qualifications(self.conn, engine_id=self.engine_id, model=self.model)
+        return {
+            "services": [
+                {"id": "HORUS-EQD", "name": "Engineering Quality Dispatcher", "state": "READY", "role": "Orchestration & worker selection"},
+                {"id": "HORUS-PQE", "name": "Production Quality Engineering Agent", "state": self.state.procedure_state if self.state.procedure_state != "IDLE" else "READY", "designation": "H-PQE"},
+                {"id": "HORUS-QCA", "name": "Independent Quality Control Agent", "state": "VERIFYING" if self.state.acceptance_state == AcceptanceState.VERIFYING else "READY", "designation": "H-IQA"},
+                {"id": "THOTH", "name": "THOTH Qualification Service", "state": "READY", "designations_defined": list(HORUS_INTERNAL_DESIGNATIONS.keys())},
+                {"id": "HORUS-MEM", "name": "Persistent Engineering Experience", "state": "READY", "partitions": ["diagnostic_fixture", "professional_experience", "sealed_evaluation"]},
+            ],
+            "active_pairing": {"engine_id": self.engine_id, "model": self.model, "qualifications": qual},
+            "engines": engines,
+            "nodes": self.nodes_snapshot(),
+            "tasks": list(self.state.tasks),
+            "work_orders": list(self.state.work_orders),
+        }
+
+    def nodes_snapshot(self, *, refresh: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        if not refresh and self._nodes_cache is not None and (now - self._nodes_cache[0]) < 30.0:
+            out_cached = dict(self._nodes_cache[1])
+            out_cached["route_target"] = self.route_target
+            return out_cached
+        res = discover_resources(refresh=False, cache_ttl_s=120, workspace_root=self.repo)
+        adb_bin = shutil.which("adb")
+        alpha_connected = False
+        if self.node_id == "node_alpha":
+            alpha_connected = True
+        elif adb_bin:
+            p = subprocess.run([adb_bin, "devices"], capture_output=True, text=True, timeout=3, check=False)
+            lines = [ln for ln in (p.stdout or "").splitlines()[1:] if "\tdevice" in ln]
+            alpha_connected = len(lines) > 0
+        snap = {
+            "active_node": self.node_id,
+            "route_target": self.route_target,
+            "node_beta": {
+                "role": "Workstation full console, GPU inference, upstream engines, verification",
+                "reachable": self.node_id == "node_beta",
+                "hardware": res.get("hardware") if self.node_id == "node_beta" else {},
+                "os_sandbox": probe_bwrap_sandbox(),
+            },
+            "node_alpha": {
+                "role": "ARM64 Android/Termux compact console, NEXUS IME, local/LiteRT & remote dispatch",
+                "connected": alpha_connected,
+                "nexus_ime_compatible": True,
+                "status": "CONNECTED" if alpha_connected else "DISCONNECTED (offline-ready)",
+            },
+        }
+        self._nodes_cache = (now, snap)
+        return dict(snap)

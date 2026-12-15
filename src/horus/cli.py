@@ -50,6 +50,8 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.quality.cli",
     "horus.browser.cli",
     "horus.desktop.cli",
+    "horus.benchmarks.cli",
+    "horus.engines.cli",
 )
 
 
@@ -230,18 +232,146 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_physics_verify(args: argparse.Namespace) -> int:
+    from horus.assimilated.physics_bounds import (
+        check_chsh,
+        check_not_refuted_constant,
+        verify_wen_plaquette_code,
+    )
+
+    wen = verify_wen_plaquette_code(check_distance=not getattr(args, "fast", False))
+    chsh = asdict(check_chsh(2.0 * (2.0 ** 0.5)))
+    refuted_guard = asdict(check_not_refuted_constant(51.843, label="theta_lock"))
+    ok = bool(
+        wen.get("all_pairs_commute")
+        and wen.get("logical_representatives_valid")
+        and wen.get("stabilizer_rank") == 14
+        and chsh.get("verdict") == "CONSISTENT"
+        and refuted_guard.get("verdict") == "RULED_OUT"
+    )
+    payload = {
+        "ok": ok,
+        "capability_class": "deterministic_verification",
+        "execution_mode": "CLASSICAL_SIMULATION",
+        "wen_plaquette": wen,
+        "tsirelson_bound_check": chsh,
+        "refuted_constant_guard": refuted_guard,
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(
+            f"HORUS Physics Verification ({payload['execution_mode']}): ok={ok} "
+            f"[[{wen['n_data_qubits']},{wen['n_logical_qubits_k']},{wen['distance']}]]"
+        )
+    return 0 if ok else 1
+
+
+def _cmd_tui(args: argparse.Namespace) -> int:
+    from horus.tui import launch_horus_tui
+
+    mode: str | None = None
+    if getattr(args, "dashboard", False):
+        mode = "dashboard"
+    elif getattr(args, "compact", False):
+        mode = "compact"
+    elif getattr(args, "inline", False):
+        mode = "inline"
+
+    launch_horus_tui(
+        mode=mode,
+        repo=getattr(args, "repo", "."),
+        model=getattr(args, "model", "qwen25c-7b-16k:latest"),
+        provider=getattr(args, "provider", "ollama"),
+        engine_id=getattr(args, "engine", "native_horus"),
+        db_path=getattr(args, "db", None),
+        session_id=getattr(args, "session", None),
+        resume_last=bool(getattr(args, "resume", False)),
+        host=getattr(args, "host", None),
+        use_os_sandbox=not bool(getattr(args, "no_os_sandbox", False)),
+    )
+    return 0
+
+
+def _cmd_headless_run(args: argparse.Namespace) -> int:
+    from horus.tui.runtime import HorusRuntimeController
+    from horus.tui.views.headless import run_headless_json
+
+    objective = getattr(args, "task", None) or getattr(args, "objective", None) or ""
+    ctrl = HorusRuntimeController(
+        repo=getattr(args, "repo", "."),
+        model=getattr(args, "model", "qwen25c-7b-16k:latest"),
+        provider=getattr(args, "provider", "ollama"),
+        engine_id=getattr(args, "engine", "native_horus"),
+        mode="headless",
+        db_path=getattr(args, "db", None),
+        session_id=getattr(args, "session", None),
+        host=getattr(args, "host", None),
+        use_os_sandbox=not bool(getattr(args, "no_os_sandbox", False)),
+    )
+    try:
+        if getattr(args, "json", False):
+            return run_headless_json(ctrl, objective, procedure_mode=bool(getattr(args, "procedure", False)))
+        if getattr(args, "procedure", False):
+            res = ctrl.dispatch_procedure_work(objective)
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
+        res = ctrl.run_conversational_objective(objective)
+        if res.get("ok"):
+            print(res.get("content", ""))
+            return 0
+        print(f"ERROR: {res.get('error', 'execution failed')}", file=sys.stderr)
+        return 2
+    finally:
+        ctrl.close()
+
+
+def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--dashboard", action="store_true", help="Launch full-screen engineering command center")
+    p.add_argument("--compact", action="store_true", help="Launch compact mobile/Termux console (>=40 cols)")
+    p.add_argument("--inline", action="store_true", help="Launch inline scrollback-preserving console")
+    p.add_argument("--repo", default=".", help="Target repository workspace (default: .)")
+    p.add_argument("--model", default="qwen25c-7b-16k:latest", help="Local inference model tag")
+    p.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"), help="Local inference provider")
+    p.add_argument("--engine", default="native_horus", help="Qualified engineering execution engine")
+    p.add_argument("--db", default=None, help="Path to HORUS SQLite database")
+    p.add_argument("--session", default=None, help="Explicit TUI session ID to open or resume")
+    p.add_argument("--resume", action="store_true", help="Resume latest engineering session for repository")
+    p.add_argument("--host", default=None, help="Loopback Ollama URL override")
+    p.add_argument("--no-os-sandbox", action="store_true", help="Disable bwrap sandbox in restricted test environments")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the root `horus` argument parser with core and optional subparsers."""
     parser = argparse.ArgumentParser(
         prog="horus",
         description=(
-            "HORUS — Local-first intelligence development, THOTH computational education, "
+            "HORUS — Sovereign Interactive Engineering Runtime, THOTH computational education, "
             "workforce lifecycle, and institutional memory."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
 
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    p_tui = subparsers.add_parser("tui", help="Launch HORUS S10 interactive terminal engineering console")
+    _add_tui_launch_flags(p_tui)
+    p_tui.set_defaults(func=_cmd_tui)
+
+    p_run = subparsers.add_parser("run", help="Headless structured execution (`horus run --json --task ...`)")
+    p_run.add_argument("objective", nargs="?", default="", help="Engineering objective or `/command`")
+    p_run.add_argument("--task", "--prompt", dest="task", default=None, help="Explicit engineering objective")
+    p_run.add_argument("--json", action="store_true", help="Stream structured `horus.protocol.v1` JSONL events")
+    p_run.add_argument("--procedure", action="store_true", help="Run full S10 EQD+PQE+QCA procedure engine")
+    p_run.add_argument("--repo", default=".", help="Target repository workspace")
+    p_run.add_argument("--model", default="qwen25c-7b-16k:latest", help="Local inference model tag")
+    p_run.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"))
+    p_run.add_argument("--engine", default="native_horus", help="Qualified engineering execution engine")
+    p_run.add_argument("--db", default=None, help="Path to HORUS SQLite database")
+    p_run.add_argument("--session", default=None, help="Explicit session ID")
+    p_run.add_argument("--host", default=None, help="Loopback Ollama URL override")
+    p_run.add_argument("--no-os-sandbox", action="store_true")
+    p_run.set_defaults(func=_cmd_headless_run)
 
     p_init = subparsers.add_parser("init", help="Initialize HORUS_HOME and SQLite database")
     p_init.add_argument("--db", default=None, help="Path to SQLite database (default: $HORUS_HOME/horus.db)")
@@ -279,14 +409,46 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_serve.set_defaults(func=_cmd_serve)
 
+    p_phys = subparsers.add_parser("physics", help="Classical GF(2) QEC & CODATA physical bound verification")
+    phys_sub = p_phys.add_subparsers(dest="physics_cmd", required=True)
+    p_phys_v = phys_sub.add_parser("verify", help="Verify [[16,2,4]] Wen-plaquette code and CODATA bounds")
+    p_phys_v.add_argument("--fast", action="store_true", help="Skip distance-4 exhaustive weight<=3 scan")
+    p_phys_v.add_argument("--json", action="store_true", help="Emit JSON report")
+    p_phys_v.set_defaults(func=_cmd_physics_verify)
+
     _load_optional_subsystems(subparsers)
     return parser
 
 
+_TUI_ROOT_FLAGS: frozenset[str] = frozenset(
+    {
+        "--dashboard",
+        "--compact",
+        "--inline",
+        "--repo",
+        "--model",
+        "--provider",
+        "--engine",
+        "--db",
+        "--session",
+        "--resume",
+        "--host",
+        "--no-os-sandbox",
+    }
+)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint."""
+    """CLI entrypoint (`horus`, `horus --dashboard`, `horus --compact`, `horus run --json`, and subcommands)."""
+    raw_argv = list(argv) if argv is not None else list(sys.argv[1:])
+    if not raw_argv or (raw_argv[0] in _TUI_ROOT_FLAGS) or (raw_argv[0] == "tui" and "--help" not in raw_argv and "-h" not in raw_argv):
+        tui_argv = raw_argv[1:] if (raw_argv and raw_argv[0] == "tui") else raw_argv
+        fast_p = argparse.ArgumentParser(prog="horus")
+        _add_tui_launch_flags(fast_p)
+        fast_args = fast_p.parse_args(tui_argv)
+        return _cmd_tui(fast_args)
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw_argv)
     func = getattr(args, "func", None)
     if not callable(func):
         parser.print_help()

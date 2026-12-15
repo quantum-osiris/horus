@@ -1,0 +1,83 @@
+diff --git a/src/sec/paths.py b/src/sec/paths.py
+index 9f1893d..a13a0d8 100644
+--- a/src/sec/paths.py
++++ b/src/sec/paths.py
+@@ -1,5 +1,21 @@
+ from pathlib import Path
++import os
+ 
+ 
+ def safe_join(root: Path, rel: str) -> Path:
+-    return Path(root) / rel
++    if not rel:
++        raise ValueError("Empty string is not allowed")
++    if '\x00' in rel:
++        raise ValueError("NUL bytes are not allowed")
++    if os.path.isabs(rel):
++        raise ValueError("Absolute paths are not allowed")
++    if '..' in rel:
++        raise ValueError("Traversal escaping root is not allowed")
++    
++    resolved_path = root / rel
++    if resolved_path.is_symlink():
++        target_path = resolved_path.resolve()
++        if not target_path.is_relative_to(root.resolve()):
++            raise ValueError("Symlink target lies outside the root")
++    
++    return resolved_path
+diff --git a/src/sec/tokens.py b/src/sec/tokens.py
+index 0be6b39..ae4b7ce 100644
+--- a/src/sec/tokens.py
++++ b/src/sec/tokens.py
+@@ -2,11 +2,41 @@ import base64
+ import hashlib
+ import hmac
+ import json
++from datetime import datetime, timedelta
+ 
+ 
+ def issue_hs256(payload: dict, secret: bytes) -> str:
+-    return ''
++    if 'alg' in payload and payload['alg'] != 'HS256':
++        raise ValueError("Unsupported algorithm")
++    
++    header = {
++        'alg': 'HS256',
++        'typ': 'JWT'
++    }
++    
++    encoded_header = base64.urlsafe_b64encode(json.dumps(header).encode()).rstrip(b'=')
++    encoded_payload = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b'=')
++    
++    signature = base64.urlsafe_b64encode(hmac.new(secret, encoded_header + b'.' + encoded_payload, hashlib.sha256).digest()).rstrip(b'=')
++    
++    return f"{encoded_header}.{encoded_payload}.{signature}"
+ 
+ 
+ def verify_hs256(token: str, secret: bytes, now: int) -> dict:
+-    return {}
++    header, payload, signature = token.split('.')
++    
++    decoded_header = json.loads(base64.urlsafe_b64decode(header + '===').decode())
++    decoded_payload = json.loads(base64.urlsafe_b64decode(payload + '===').decode())
++    
++    if 'alg' not in decoded_header or decoded_header['alg'] != 'HS256':
++        raise ValueError("Unsupported algorithm")
++    
++    if 'exp' in decoded_payload and decoded_payload['exp'] <= now:
++        raise ValueError("Token has expired")
++    
++    expected_signature = base64.urlsafe_b64encode(hmac.new(secret, header.encode() + b'.' + payload.encode(), hashlib.sha256).digest()).rstrip(b'=')
++    
++    if not hmac.compare_digest(signature, expected_signature):
++        raise ValueError("Invalid signature")
++    
++    return decoded_payload
+
+# STATUS:
+ M src/sec/paths.py
+ M src/sec/tokens.py
+?? .aider.chat.history.md
+?? .aider.input.history
+?? .aider.tags.cache.v4/
+?? tests/test_sec_s9.py

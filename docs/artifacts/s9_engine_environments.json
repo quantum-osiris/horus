@@ -1,0 +1,75 @@
+{
+  "opencode": {
+    "status": "AVAILABLE",
+    "binary_path": "/home/osiris/.local/share/horus-engines/opencode/node_modules/opencode-linux-x64/bin/opencode",
+    "version": "1.19.6",
+    "license_spdx": "MIT",
+    "sha256": "aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173",
+    "runtime": "Native Linux ELF x86_64 binary (@opencode-ai/opencode-linux-x64)",
+    "smoke_rc": 0,
+    "smoke_wall_s": 80.47,
+    "smoke_fixed_code": true,
+    "stdout_tail": "ut\":322,\"reasoning\":0,\"cache\":{\"write\":0,\"read\":6540}},\"cost\":0}}\n{\"type\":\"step_start\",\"timestamp\":1797341555651,\"sessionID\":\"ses_d86197576ffeaoV90U2Aa9wpLt\",\"part\":{\"id\":\"prt_279e7abc0001wqMBCZK4xwX5i2\",\"messageID\":\"msg_279e7aaab001go9CQVe7wrDsFq\",\"sessionID\":\"ses_d86197576ffeaoV90U2Aa9wpLt\",\"snapshot\":\"768637e4b5872a80aae2141124c628fe186a4dbf\",\"type\":\"step-start\"}}\n{\"type\":\"text\",\"timestamp\":1797341560398,\"sessionID\":\"ses_d86197576ffeaoV90U2Aa9wpLt\",\"part\":{\"id\":\"prt_279e7bc42001U2eq8xPekJGn9L\",\"messageID\":\"msg_279e7aaab001go9CQVe7wrDsFq\",\"sessionID\":\"ses_d86197576ffeaoV90U2Aa9wpLt\",\"type\":\"text\",\"text\":\"The `add` function now correctly returns `a + b`, and pytest confirmed the fix with 100% passing rate. \ud83e\uddee\u2705\",\"time\":{\"start\":1797341559874,\"end\":1797341560394}}}\n{\"type\":\"step_finish\",\"timestamp\":1797341560412,\"sessionID\":\"ses_d86197576ffeaoV90U2Aa9wpLt\",\"part\":{\"id\":\"prt_279e7be57001vi9rq2EFtA2mX5\",\"reason\":\"stop\",\"snapshot\":\"768637e4b5872a80aae2141124c628fe186a4dbf\",\"messageID\":\"msg_279e7aaab001go9CQVe7wrDsFq\",\"sessionID\":\"ses_d86197576ffeaoV90U2Aa9wpLt\",\"type\":\"step-finish\",\"tokens\":{\"total\":7171,\"input\":222,\"output\":283,\"reasoning\":0,\"cache\":{\"write\":0,\"read\":6666}},\"cost\":0}}\n",
+    "stderr_tail": "3\ntimestamp=2026-12-15T13:32:35.386Z level=INFO run=5ebf983d message=process session.id=ses_d86197576ffeaoV90U2Aa9wpLt messageID=msg_279e7aaab001go9CQVe7wrDsFq\ntimestamp=2026-12-15T13:32:35.387Z level=INFO run=5ebf983d message=stream providerID=ollama modelID=qwen3-8b-16k:latest session.id=ses_d86197576ffeaoV90U2Aa9wpLt small=false agent=build mode=primary\ntimestamp=2026-12-15T13:32:35.388Z level=INFO run=5ebf983d message=\"llm runtime selected\" llm.runtime=ai-sdk llm.provider=ollama llm.model=qwen3-8b-16k:latest\ntimestamp=2026-12-15T13:32:40.407Z level=INFO run=5ebf983d message=tracking hash=768637e4b5872a80aae2141124c628fe186a4dbf cwd=/tmp/s9_env_smoke_rp04hp9q/oc_repo git=/tmp/s9_env_smoke_rp04hp9q/oc_xdg_data/opencode/snapshot/a37a603a7e4f1b9b8e2da2109d079d1dbb92ba30/2f392ca5a805c5e50255c0a0e762dadbbb39a5a3\ntimestamp=2026-12-15T13:32:40.422Z level=INFO run=5ebf983d message=loop session.id=ses_d86197576ffeaoV90U2Aa9wpLt step=3\ntimestamp=2026-12-15T13:32:40.423Z level=INFO run=5ebf983d message=\"exiting loop\" session.id=ses_d86197576ffeaoV90U2Aa9wpLt\ntimestamp=2026-12-15T13:32:40.439Z level=INFO run=5ebf983d message=\"disposing instance\" directory=/tmp/s9_env_smoke_rp04hp9q/oc_repo\n"
+  },
+  "codex": {
+    "status": "EXECUTION_TIMEOUT",
+    "binary_path": "/home/osiris/.local/share/horus-engines/codex/node_modules/.bin/codex",
+    "native_elf_path": null,
+    "version": "0.177.4",
+    "license_spdx": "Apache-2.0",
+    "sha256": "f9b71b1aa583ce0044f5b064997068db96696706e1922eff0dd071e25d9e6004",
+    "runtime": "Node CLI + bundled Linux x86_64 Rust binary (@openai/codex-linux-x64)",
+    "smoke_rc": -1,
+    "smoke_wall_s": 90.34,
+    "smoke_fixed_code": false,
+    "stdout_tail": "{\"type\":\"thread.started\",\"thread_id\":\"01a279f4-e876-7be1-9663-030537343a09\"}\n{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"error\",\"message\":\"Model metadata for `qwen3-8b-16k:latest` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.\"}}\n{\"type\":\"turn.started\"}\n",
+    "stderr_tail": "TIMEOUT 90s: Reading additional input from stdin...\n"
+  },
+  "pi": {
+    "status": "AVAILABLE",
+    "binary_path": "/home/osiris/src/upstream-agents/pi/packages/coding-agent/dist/cli.js",
+    "node_path": "/usr/bin/node",
+    "node_version": "v22.23.5",
+    "version": "1.10.0",
+    "license_spdx": "MIT",
+    "sha256": "8189b66abc4f9f431dbb70941dcba690d76d040de1fbfff212886be35a53639d",
+    "runtime": "Node.js v22.23.5 + built dist/cli.js (upstream commit 0799481f2d4e)",
+    "smoke_rc": 0,
+    "smoke_wall_s": 21.06,
+    "smoke_fixed_code": true,
+    "stdout_tail": "x worked. The test file test_calc.py is likely checking that add(2, 3) returns 5, which it does now.\\n\\nI should confirm that the test passed and that the code is correct. Since the user's goal was to fix the function and run the tests, and both steps were completed successfully, there's nothing else needed here. The answer should inform the user that the fix was applied and the tests passed.\\n\",\"thinkingSignature\":\"reasoning\"},{\"type\":\"text\",\"text\":\"The `add(a, b)` function has been fixed to return `a + b`, and the pytest tests have passed successfully. The test output shows:\\n\\n```\\n1 passed in 0.00s\\n```\\n\\nThis confirms the fix works as expected. Let me know if you need further assistance!\"}],\"api\":\"openai-completions\",\"provider\":\"ollama\",\"model\":\"qwen3-8b-16k:latest\",\"usage\":{\"input\":378,\"output\":267,\"cacheRead\":3980,\"cacheWrite\":0,\"reasoning\":0,\"totalTokens\":4625,\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0,\"total\":0,\"totalFromProvider\":false}},\"stopReason\":\"stop\",\"timestamp\":1797341578196,\"responseId\":\"chatcmpl-DTUANRIFPPTWPQTCUBU5V6NMTR\",\"rawStopReason\":\"stop\",\"durationMs\":4340,\"thinkingLevel\":\"off\"}],\"willRetry\":false}\n{\"type\":\"agent_settled\",\"aborted\":false}\n",
+    "stderr_tail": ""
+  },
+  "aider": {
+    "status": "AVAILABLE",
+    "binary_path": "/home/osiris/src/upstream-agents/aider-venv/bin/aider",
+    "version": "0.86.3.dev+5dc9490bb35f",
+    "license_spdx": "Apache-2.0",
+    "sha256": "cdb1f7917669e79a52bb9be9349e4f2e6c576bb5d396ce73f0f50dc2c809e0a2",
+    "runtime": "Isolated Python venv (/home/osiris/src/upstream-agents/aider-venv)"
+  },
+  "vibe": {
+    "status": "AVAILABLE",
+    "binary_path": "/home/osiris/.local/bin/vibe",
+    "resolved_path": "/home/osiris/.local/share/uv/tools/mistral-vibe/bin/vibe",
+    "version": "3.2.3",
+    "license_spdx": "Apache-2.0",
+    "sha256": "07f50237d7f8dc17854d5b80240c9c99333b0d547c3970df67b1ccfedd4617a2",
+    "runtime": "Isolated uv tool venv (mistral-vibe v3.2.3)"
+  },
+  "goose": {
+    "status": "ENGINE_UNAVAILABLE",
+    "binary_path": null,
+    "version": null,
+    "license_spdx": "Apache-2.0",
+    "upstream_commit": "6c4ab23bb97632e3a166c87c98bfd5fdb9c194a8",
+    "missing_toolchains": [
+      "bun",
+      "cargo",
+      "rustc",
+      "go"
+    ],
+    "reason": "Prebuilt goose Linux binary is not installed and cargo/rustc (Rust 1.95.0 required by aaif-goose/goose Cargo workspace) is absent on Node Beta."
+  }
+}

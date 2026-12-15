@@ -17,6 +17,9 @@ import math
 import re
 from difflib import SequenceMatcher
 
+from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
+from horus.assimilated.opencode_edit_hints import miss_hint, normalize_for_match
+
 SEARCH_TAG = "<<<<<<< SEARCH"
 DIVIDER_TAG = "======="
 REPLACE_TAG = ">>>>>>> REPLACE"
@@ -80,10 +83,10 @@ def match_but_for_leading_whitespace(whole_lines, part_lines):
 
 def perfect_or_whitespace(whole_lines, part_lines, replace_lines):
     res = perfect_replace(whole_lines, part_lines, replace_lines)
-    if res:
+    if res is not None:
         return res
     res = replace_part_with_missing_leading_whitespace(whole_lines, part_lines, replace_lines)
-    if res:
+    if res is not None:
         return res
     return None
 
@@ -145,26 +148,40 @@ def replace_closest_edit_distance(whole_lines, part, part_lines, replace_lines):
     return "".join(modified_whole)
 
 
+def _unicode_normalized_replace(whole: str, part: str, replace: str) -> str | None:
+    norm_whole = normalize_for_match(whole)
+    norm_part = normalize_for_match(part)
+    if not norm_part or norm_whole.count(norm_part) != 1:
+        return None
+    idx = norm_whole.find(norm_part)
+    if idx < 0:
+        return None
+    return whole[:idx] + replace + whole[idx + len(norm_part) :]
+
+
 def replace_most_similar_chunk(whole: str, part: str, replace: str):
     """Best-effort: find `part` in `whole` and replace with `replace`. Returns None on failure."""
     whole, whole_lines = prep(whole)
     part, part_lines = prep(part)
     replace, replace_lines = prep(replace)
     res = perfect_or_whitespace(whole_lines, part_lines, replace_lines)
-    if res:
+    if res is not None:
         return res
     if len(part_lines) > 2 and not part_lines[0].strip():
         res = perfect_or_whitespace(whole_lines, part_lines[1:], replace_lines)
-        if res:
+        if res is not None:
             return res
+    res = _unicode_normalized_replace(whole, part, replace)
+    if res is not None:
+        return res
     try:
         res = try_dotdotdots(whole, part, replace)
-        if res:
+        if res is not None:
             return res
     except ValueError:
         pass
     res = replace_closest_edit_distance(whole_lines, part, part_lines, replace_lines)
-    if res:
+    if res is not None:
         return res
     return None
 
@@ -178,7 +195,7 @@ def parse_search_replace_blocks(text: str) -> list[tuple[str | None, str, str]]:
     preceding a block binds the block to that path. Empty SEARCH means "create file".
     """
     edits: list[tuple[str | None, str, str]] = []
-    lines = text.splitlines()
+    lines = strip_all_reasoning_blocks(text).splitlines()
     i = 0
     pending_path: str | None = None
     while i < len(lines):
@@ -198,7 +215,7 @@ def parse_search_replace_blocks(text: str) -> list[tuple[str | None, str, str]]:
                 break  # malformed; stop
             replace_lines: list[str] = []
             j += 1
-            while j < len(lines) and not lines[j].startswith(REPLACE_TAG):
+            while j < len(lines) and not lines[j].strip().startswith(REPLACE_TAG):
                 replace_lines.append(lines[j])
                 j += 1
             if j >= len(lines):
@@ -235,3 +252,14 @@ def find_similar_lines(search: str, content: str, threshold: float = 0.6, limit:
             scored.append((best, cline))
     scored.sort(key=lambda t: -t[0])
     return [line for _, line in scored[:limit]]
+
+
+def build_edit_miss_hint(content: str, search: str, replace: str = "") -> str:
+    """Combine OpenCode line-offset voting hint with Aider line-similarity fallback."""
+    op_hint = miss_hint(content, search, replace)
+    if op_hint:
+        return f" {op_hint}"
+    similar = find_similar_lines(search, content)
+    if similar:
+        return " Closest lines actually in the file:\n" + "\n".join(similar[:5])
+    return ""

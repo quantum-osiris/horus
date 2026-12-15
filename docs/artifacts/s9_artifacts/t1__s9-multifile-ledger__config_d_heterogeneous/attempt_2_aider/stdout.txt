@@ -1,0 +1,15 @@
+Analytics have been permanently disabled.
+────────────────────────────────────────────────────────────────────────────────
+Aider v0.86.3.dev53+g5dc9490bb
+Model: ollama_chat/qwen25c-7b-16k:latest with whole edit format
+Git repo: .git with 6 files
+Repo-map: using 1024 tokens, auto refresh
+Added src/billing/__init__.py to the chat.
+Added src/billing/invoice.py to the chat.
+Added src/billing/ledger.py to the chat.
+Added src/billing/summary.py to the chat.
+
+
+pyproject.toml
+
+tests/test_billing_base.py
