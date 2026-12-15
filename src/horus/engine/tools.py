@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import uuid
 from pathlib import Path
 from typing import Any, Callable
 
@@ -283,6 +284,25 @@ def tool_result_message(name: str, call_id: str, ok: bool, output: str) -> dict[
         "tool_call_id": call_id,
         "content": (output if ok else f"ERROR: {output}")[:8000],
     }
+
+
+def parse_json_tool_calls(text: str) -> list[dict[str, Any]]:
+    """Parse ```json {"name": ..., "arguments": {...}} ``` fenced tool calls from text.
+
+    Several small local models (e.g. qwen2.5-coder via Ollama) emit tool calls this way
+    instead of using the native tool_calls field.
+    """
+    calls: list[dict[str, Any]] = []
+    for m in re.finditer(r"```(?:json)?\s*\n(\{.*?\})\s*```", text, re.DOTALL):
+        try:
+            obj = json.loads(m.group(1))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and obj.get("name") and "arguments" in obj:
+            calls.append({"id": f"json-{uuid.uuid4().hex[:8]}",
+                          "type": "function",
+                          "function": {"name": obj["name"], "arguments": obj["arguments"]}})
+    return calls
 
 
 def safe_json(tool_args: Any) -> dict[str, Any]:

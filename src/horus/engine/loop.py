@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .edits import parse_search_replace_blocks
+from .tools import parse_json_tool_calls
 from .ollama_chat import OllamaChat
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
@@ -122,7 +123,7 @@ def run_loop(
     stall_nudges = 0
     edits_at_last_test = 0
     edits_failed_at_nudge = 0
-    PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
+    PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Let's|Now I|We'll|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
         try:
@@ -142,6 +143,11 @@ def run_loop(
 
         assistant: dict[str, Any] = {"role": "assistant", "content": resp.get("content", "")}
         tool_calls = resp.get("tool_calls") or []
+        if not tool_calls:
+            # some local models emit tool calls as fenced ```json blocks instead of native calls
+            parsed = parse_json_tool_calls(resp.get("content", ""))
+            if parsed:
+                tool_calls = parsed
         if tool_calls:
             assistant["tool_calls"] = tool_calls
         session.event("llm_turn", content=resp.get("content", ""), tool_calls=tool_calls,
