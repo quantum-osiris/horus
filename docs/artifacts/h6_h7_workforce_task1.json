@@ -1,0 +1,117 @@
+{
+  "phase": "H6-H7 Phase 5 Live Workforce Acceptance & Task 1",
+  "repository_commit": "bc02284b274ee25dd2d951500ce3c2f7a6eed89d",
+  "position": {
+    "allow_fixture_hire": false,
+    "created_at": "2026-12-15T02:14:56.617542+00:00",
+    "min_proficiency": 0.8,
+    "position_id": "pos_dc1c2acf95ec4b",
+    "required_skills_json": "[{\"min_proficiency\": 0.85, \"skill\": \"python-default-arguments-and-formatting\"}, {\"min_proficiency\": 0.85, \"skill\": \"python-sequence-zip-and-exceptions\"}, {\"min_proficiency\": 0.85, \"skill\": \"python-binary-search-algorithms\"}]",
+    "title": "Telemetry Systems Python Engineer"
+  },
+  "permission_separation_proof": {
+    "qwen25c_hire_id": "hire_c2fc107addfd4e",
+    "qwen25c_pregrant_assign_rc": 4,
+    "qiskit14b_hire_id": "hire_e54b0b16d7904d",
+    "qiskit14b_hire_tier": "production_qualified",
+    "qiskit14b_pregrant_assign_rc": 4,
+    "permission_granted": {
+      "agent_id": "agent_ce356136afd742",
+      "granted_at": "2026-12-15T02:20:47.951339+00:00",
+      "granted_by": "operator",
+      "hire_id": "hire_e54b0b16d7904d",
+      "is_active": true,
+      "permission_id": "perm_db7dc53fe7c248",
+      "revoked_at": null,
+      "scope": "execute_assignment"
+    }
+  },
+  "task1_attempts": {
+    "qwen25c_initial_no_tool_fallback": {
+      "receipt_id": "rcpt_9a759e32c0594547",
+      "turns": 1,
+      "tool_calls": 0,
+      "outcome": "failed_0_tool_calls_fenced_json_ignored",
+      "led_to_commit": "9dc9205a343a5cadfd13110ce929bbc7d7db004e"
+    },
+    "qwen25c_after_fallback_fix": {
+      "receipt_id": "rcpt_5561520f83f1469d",
+      "turns": 2,
+      "tool_calls": 11,
+      "visible_passed": 2,
+      "visible_total": 3,
+      "hidden_passed": 1,
+      "hidden_total": 3,
+      "regression_test_error": "SyntaxError in tests/test_parser_regression.py",
+      "evaluated_honestly_failed": {
+        "agent_id": "agent_fe070c74aff641",
+        "assignment_id": "assign_16659d02abb849",
+        "capability_class": "live_inference",
+        "eval_id": "eval_2b45792a52fe42",
+        "evaluated_at": "2026-12-15T02:18:28.856511+00:00",
+        "feedback": "Task 1 failed verification on qwen25c-7b-16k:latest (2/6 visible+hidden tests passed; tests/test_parser_regression.py failed collection with SyntaxError). Defects: used dt.replace(tzinfo=timezone.utc) instead of astimezone(timezone.utc), called math.isfinite without importing math, omitted os.replace in atomic write, and halted on Turn 2 echoing tool_response.",
+        "improvement_action": "Do not emit speculative unverified multi-edit batches without importing required stdlib modules (math, os, tempfile), converting timezone offsets via astimezone(timezone.utc), calling os.replace, and fixing pytest failures before finishing.",
+        "passed": false,
+        "score": 0.3333
+      },
+      "improved_memory_category": "failed_approaches"
+    },
+    "qiskit14b_rev1_no_memory": {
+      "receipt_id": "rcpt_78c14355374841ec",
+      "turns": 2,
+      "wall_s": 203.4,
+      "visible_passed": 3,
+      "visible_total": 3,
+      "hidden_passed": 2,
+      "hidden_total": 3,
+      "failure": "host EST timezone applied to naive datetime; tests/test_parser_regression.py missing",
+      "evaluated_honestly_failed": {
+        "agent_id": "agent_ce356136afd742",
+        "assignment_id": "assign_2a220317236742",
+        "capability_class": "live_inference",
+        "eval_id": "eval_4315ab9a59c34d",
+        "evaluated_at": "2026-12-15T02:25:03.203387+00:00",
+        "feedback": "Task 1 revision 1 failed independent verification (5/6 tests passed; missing required tests/test_parser_regression.py). Calling dt.astimezone(timezone.utc) on a naive datetime interprets it in the host local timezone instead of treating naive timestamps as UTC. Also prefer stdlib datetime.fromisoformat over third-party dateutil.",
+        "improvement_action": "When normalizing ISO-8601 timestamps to UTC in Python, use stdlib datetime.fromisoformat(raw.strip()) and check if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc); else: dt = dt.astimezone(timezone.utc). Always create requested regression test files and verify them with pytest.",
+        "passed": false,
+        "score": 0.8333
+      }
+    },
+    "qiskit14b_rev2_with_improve_memory": {
+      "receipt_id": "rcpt_f4dfe02dce7e4390",
+      "pre_work_memory_ids": [
+        "mem_51cfc90a96e341",
+        "mem_3d5f469d42ed43"
+      ],
+      "turns": 5,
+      "wall_s": 130.0,
+      "prompt_tokens": 31037,
+      "completion_tokens": 4920,
+      "visible_passed": 3,
+      "visible_total": 3,
+      "hidden_passed": 3,
+      "hidden_total": 3,
+      "test_parser_diff_empty": true,
+      "source_artifact_digest": "0cec573574b4e5417b8b21d08fcb7073ed450ff6716e8e665337c6d86dd2a11c"
+    },
+    "model_authored_regression_test_trials": {
+      "status": "partial_model_json_escaping_and_assertion_format",
+      "regtest2_receipt": "rcpt_15bdfd62bbbc402d",
+      "regtest2_outcome": "7/8 passed in test_parser_regression.py; 1 failed (.123 vs .123000), apply_edit blocked before commit 3b66377",
+      "regtest6_receipt": "rcpt_06fbc70216444099",
+      "regtest6_outcome": "invalid_tool_call_storm due to unescaped JSON inner quotes when test_parser.py injected via --with-files",
+      "regtest7_receipt": "rcpt_86b0a6ade2224ed2",
+      "regtest7_outcome": "4/6 passed within max_turns=5 without --with-files (missing +00:00 in parametrize expectation); file removed cleanly",
+      "epistemic_audit_note": "Intermediate evaluations eval_2a2db8844af84e (rev2) and eval_649159f6cec943 (regtest5) were recorded when a shell pipe masked pytest exit status / collected 0 new regression tests. src/telemetry/parser.py itself passed 3/3 visible + 3/3 sealed hidden tests (6/6) independently."
+    }
+  },
+  "persistence_counts_in_live_db": {
+    "thoth_exam_attempts": 3,
+    "thoth_qualifications": 16,
+    "thoth_degrees": 2,
+    "workforce_hires": 2,
+    "workforce_execution_permissions": 2,
+    "thoth_professional_experience": 2,
+    "memory_entries_non_fixture": 4
+  }
+}

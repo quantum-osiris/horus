@@ -1,0 +1,412 @@
+{
+  "phase": "H6-H7 Phase 4 Live THOTH Education",
+  "repository_commit": "bc02284b274ee25dd2d951500ce3c2f7a6eed89d",
+  "failed_qwen3_qualify_rejection": {
+    "attempt_id": "attempt_eb2a97a6238e47",
+    "exit_code": 3,
+    "error": "exam_attempt_not_passed"
+  },
+  "credential_audit": {
+    "applied": false,
+    "invalid_competencies": [],
+    "invalid_count": 0,
+    "invalid_degrees": [],
+    "invalid_hires": [],
+    "invalid_qualifications": [],
+    "remediated": {
+      "competencies_downgraded": 0,
+      "degrees_downgraded": 0,
+      "hires_revoked": 0,
+      "qualifications_downgraded": 0
+    }
+  },
+  "candidates": [
+    {
+      "agent_name": "horus-se-qwen3",
+      "agent_id": "agent_67d4f3b239d042",
+      "model": "qwen3-8b-16k:latest",
+      "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+      "practice_lab": {
+        "lab_run_id": "labrun_a7c57ebd0e1f4b",
+        "lab_slug": "lab-two-fer",
+        "passed": false,
+        "tests_passed": 1,
+        "tests_total": 2,
+        "capability_class": "live_inference",
+        "is_fixture": false,
+        "receipt_id": "rcpt_2eeebe6ef4244d5a"
+      },
+      "exam_attempt": {
+        "attempt_id": "attempt_eb2a97a6238e47",
+        "exam_slug": "python-foundations-final",
+        "pass_threshold": 0.85,
+        "score": 0.7037037037037037,
+        "passed": false,
+        "tests_passed": 57,
+        "tests_total": 81,
+        "capability_class": "live_inference",
+        "is_fixture": false,
+        "summary_receipt_id": "rcpt_84a9305879724c2c",
+        "authorship_failure_reasons": [],
+        "lab_results": [],
+        "bound_receipt_count": 8,
+        "bound_receipts": [
+          {
+            "lab_slug": "lab-two-fer",
+            "receipt_id": "rcpt_84a9305879724c2c",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "712041b2f0f0ed01aba21f2c364ec28278c64691422febcd36055620b3b135ae",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-leap",
+            "receipt_id": "rcpt_961b7736ad63459e",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "9ef8242468e5140b0b130440521c6a7b52cdfb90e74fd375136344a86a84ddbe",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-isogram",
+            "receipt_id": "rcpt_360ff4246b8d438f",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "42762b29c13df41e54353378e0a87407f476987fe68dbe6d870933c91868d665",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-pangram",
+            "receipt_id": "rcpt_87ee3596e5244c87",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "96a6fd006ec77f1ef7defe114ea3aec2476ef9d356e30ef87cf050b795059f58",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-hamming",
+            "receipt_id": "rcpt_63a5491acc954118",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "a38dca280ba96359890fc72ea8ae2842a742a988d9ab242201b7e7c57ec08fbb",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-rna-transcription",
+            "receipt_id": "rcpt_5f598b54bc1f4e32",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "88fc143644a008f9bf846fbdf902a8e652e2ee8029b3c983c11d1d3632c96e02",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-word-count",
+            "receipt_id": "rcpt_f7aa8e84baa1451a",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "cb1bcc351244a1bfef1fe6c0eadaae0b94245b846f0acaae6a9008da88378d60",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-binary-search",
+            "receipt_id": "rcpt_f1f558b511a046f8",
+            "model": "qwen3-8b-16k:latest",
+            "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+            "submission_sha256": "97baef83bf610c8997572c3fa47954fa1f7a22ff0b66896aa049ca299f63fcf0",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          }
+        ]
+      }
+    },
+    {
+      "agent_name": "horus-se-qwen25c",
+      "agent_id": "agent_fe070c74aff641",
+      "model": "qwen25c-7b-16k:latest",
+      "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+      "practice_lab": {
+        "lab_run_id": "labrun_05ed9952f71f4c",
+        "lab_slug": "lab-two-fer",
+        "passed": true,
+        "tests_passed": 2,
+        "tests_total": 2,
+        "capability_class": "live_inference",
+        "is_fixture": false,
+        "receipt_id": "rcpt_744ba589ed2c43c7"
+      },
+      "exam_attempt": {
+        "attempt_id": "attempt_939e3d1658d541",
+        "exam_slug": "python-foundations-final",
+        "pass_threshold": 0.85,
+        "score": 0.9382716049382716,
+        "passed": true,
+        "tests_passed": 76,
+        "tests_total": 81,
+        "capability_class": "live_inference",
+        "is_fixture": false,
+        "summary_receipt_id": "rcpt_38bcb908ed2b4c78",
+        "authorship_failure_reasons": [],
+        "lab_results": [],
+        "bound_receipt_count": 8,
+        "bound_receipts": [
+          {
+            "lab_slug": "lab-two-fer",
+            "receipt_id": "rcpt_38bcb908ed2b4c78",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "f2f179571b6f03b31095360d7cfe2dca4040b35bdb4b1157f6bb72200c8c00b8",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-leap",
+            "receipt_id": "rcpt_f3d31bebab3d4498",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "43b3973e982a41d05e762b0174a37ab0e121268df352048e961d78680c50e101",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-isogram",
+            "receipt_id": "rcpt_0c35bd1ded7443c1",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "4524b351ea5d1fa71e6c643fa6db4e0abd99a2b4b92a1ca80da30747417d49ae",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-pangram",
+            "receipt_id": "rcpt_2fdadcecdadc4ab2",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "2de16b616c0023257766da95cdb988bfbce75f9bda468f756171105d1b0761f4",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-hamming",
+            "receipt_id": "rcpt_4e9a0aff028f4465",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "a38dca280ba96359890fc72ea8ae2842a742a988d9ab242201b7e7c57ec08fbb",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-rna-transcription",
+            "receipt_id": "rcpt_a41b6ef5e3be47ea",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "000ee7bff6dcc47d735e93e77a8ea4a5fd1bd60738f91e6fedc351ed6f65a288",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-word-count",
+            "receipt_id": "rcpt_da8ee87f5be74df9",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "2498f2a14eaaaf2f6558b64c789e18a58357231859789f2f8db402acb18437b3",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-binary-search",
+            "receipt_id": "rcpt_7fe808aba2934d72",
+            "model": "qwen25c-7b-16k:latest",
+            "model_digest": "a9e0914660fbb802d7a07ba71dafa787c88f2847557fe048a290de467bccd78c",
+            "submission_sha256": "85be53ebedbad4b198a0b1f47b29f10429cc5bcf91a1781a23a2958f1de4e45a",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          }
+        ]
+      }
+    },
+    {
+      "agent_name": "horus-se-qiskit14b",
+      "agent_id": "agent_ce356136afd742",
+      "model": "qiskit-coder:14b",
+      "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+      "practice_lab": {
+        "lab_run_id": "labrun_d744682a916044",
+        "lab_slug": "lab-two-fer",
+        "passed": true,
+        "tests_passed": 2,
+        "tests_total": 2,
+        "capability_class": "live_inference",
+        "is_fixture": false,
+        "receipt_id": "rcpt_6fe841d7e9b540b8"
+      },
+      "exam_attempt": {
+        "attempt_id": "attempt_ca30e2084ca049",
+        "exam_slug": "python-foundations-final",
+        "pass_threshold": 0.85,
+        "score": 0.9876543209876543,
+        "passed": true,
+        "tests_passed": 80,
+        "tests_total": 81,
+        "capability_class": "live_inference",
+        "is_fixture": false,
+        "summary_receipt_id": "rcpt_47820fe995a44d79",
+        "authorship_failure_reasons": [],
+        "lab_results": [],
+        "bound_receipt_count": 8,
+        "bound_receipts": [
+          {
+            "lab_slug": "lab-two-fer",
+            "receipt_id": "rcpt_47820fe995a44d79",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "f2f179571b6f03b31095360d7cfe2dca4040b35bdb4b1157f6bb72200c8c00b8",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-leap",
+            "receipt_id": "rcpt_d1eb21a2f9bc4d0e",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "43b3973e982a41d05e762b0174a37ab0e121268df352048e961d78680c50e101",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-isogram",
+            "receipt_id": "rcpt_30474d19dc63400f",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "81f9af8eac8a5b9acc2bbcf669be48e3434e44c7e74be0f7bd8bca3f9f43358d",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-pangram",
+            "receipt_id": "rcpt_fca76dcb9c4242c7",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "2de16b616c0023257766da95cdb988bfbce75f9bda468f756171105d1b0761f4",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-hamming",
+            "receipt_id": "rcpt_83168fb2391346b5",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "d4254e0111f424220e8f881b7d74199bcec39f2cbf84b77a45b3149d8af51c6e",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-rna-transcription",
+            "receipt_id": "rcpt_0433456030d0417c",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "38800b57ed303c1cbabf34575b5770e79b739fbe3401b7b9e428940f420ee8f0",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-word-count",
+            "receipt_id": "rcpt_639b734017224641",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "0b92a372f0d58262c9cd6df977cddf680c9be8f0b8d0d59417ef945ba11b5989",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          },
+          {
+            "lab_slug": "lab-binary-search",
+            "receipt_id": "rcpt_a9755855be5a4b74",
+            "model": "qiskit-coder:14b",
+            "model_digest": "a9d7a32dbcb71d953f2d434e94492d6e7d0e6de3e9989600fd17d0fe97477fb5",
+            "submission_sha256": "5c0de557eebad4d75bef21d4c86e60ee968ffc90e9af25c17c9142009e4e9492",
+            "capability_class": "live_inference",
+            "is_fixture": false,
+            "runtime_attested": true,
+            "attestation_tier": "attested_local_runtime",
+            "ollama_version": "0.40.21"
+          }
+        ]
+      }
+    }
+  ]
+}
