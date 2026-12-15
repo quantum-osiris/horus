@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -25,6 +26,45 @@ from horus.inference.ollama import (
 )
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
+
+_FENCED_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL)
+_XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
+
+
+def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[str, Any]]:
+    """Extract JSON tool calls from fenced markdown or <tool_call> XML blocks."""
+    if not content or not allowed_names:
+        return []
+    blocks: list[tuple[int, str]] = []
+    for m in _FENCED_BLOCK_RE.finditer(content):
+        blocks.append((m.start(), m.group(1)))
+    for m in _XML_TOOL_CALL_RE.finditer(content):
+        blocks.append((m.start(), m.group(1)))
+    blocks.sort(key=lambda item: item[0])
+
+    calls: list[dict[str, Any]] = []
+    for _, raw in blocks:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        candidates = parsed if isinstance(parsed, list) else [parsed]
+        for obj in candidates:
+            if not isinstance(obj, dict):
+                continue
+            name = obj.get("name")
+            args = obj.get("arguments")
+            if isinstance(name, str) and name in allowed_names and isinstance(args, (dict, str)):
+                calls.append(
+                    {
+                        "id": f"text-call-{len(calls) + 1}",
+                        "function": {"name": name, "arguments": args},
+                    }
+                )
+    return calls
 
 
 class OllamaChatError(ProviderUnavailableError):
@@ -161,10 +201,21 @@ class OllamaChat:
             generate_resp=resp,
         )
         message = resp.get("message") or {}
+        content = message.get("content", "")
+        tool_calls = message.get("tool_calls") or []
+        if not tool_calls and tools:
+            allowed_names = {
+                t["function"]["name"]
+                for t in tools
+                if isinstance(t, dict)
+                and isinstance(t.get("function"), dict)
+                and isinstance(t["function"].get("name"), str)
+            }
+            tool_calls = parse_text_tool_calls(content, allowed_names)
         return {
-            "content": message.get("content", ""),
+            "content": content,
             "thinking": message.get("thinking", ""),
-            "tool_calls": message.get("tool_calls") or [],
+            "tool_calls": tool_calls,
             "role": message.get("role", "assistant"),
             "done": resp.get("done", True),
             "latency_ms": latency_ms,

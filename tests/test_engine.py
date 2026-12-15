@@ -281,3 +281,58 @@ def test_horus_engine_cli_with_verified_memory_and_resume(
         )
     assert rc2 == 0
     capsys.readouterr()
+
+
+def test_parse_text_tool_calls_fenced_json_and_allowlist(tmp_path: Path) -> None:
+    from horus.engine.ollama_chat import parse_text_tool_calls
+
+    allowed = {"read_file", "apply_edit", "run_command"}
+    content = (
+        "Step 1:\n```json\n"
+        '{"name": "read_file", "arguments": {"path": "calc.py"}}\n'
+        "```\n"
+        "Ignored unknown and non-tool JSON:\n```json\n"
+        '{"name": "rm_rf_root", "arguments": {"path": "/"}}\n'
+        "```\n```json\n"
+        '{"status": "ok", "count": 3}\n'
+        "```\n"
+        '<tool_call>\n{"name": "apply_edit", "arguments": {"path": "calc.py", '
+        '"search": "return a - b", "replace": "return a + b"}}\n</tool_call>\n'
+    )
+    calls = parse_text_tool_calls(content, allowed)
+    assert [c["function"]["name"] for c in calls] == ["read_file", "apply_edit"]
+    assert calls[0]["function"]["arguments"] == {"path": "calc.py"}
+    assert calls[1]["function"]["arguments"]["replace"] == "return a + b"
+
+    repo = _fixture_repo(tmp_path / "fenced_loop")
+    session = Session(tmp_path / "fenced_sess.jsonl", task="fix add", model="fixture")
+    turns = {"n": 0}
+
+    def fake_fenced_chat(messages, tools, temperature, num_ctx, num_predict):
+        turns["n"] += 1
+        if turns["n"] == 1:
+            return {
+                "content": (
+                    "Fixing bug now:\n```json\n"
+                    '{"name": "apply_edit", "arguments": {"path": "calc.py", '
+                    '"search": "return a - b", "replace": "return a + b"}}\n```'
+                ),
+                "tool_calls": [],
+                "prompt_eval_count": 50,
+                "eval_count": 20,
+                "latency_ms": 5,
+            }
+        return {"content": "Applied edit via fallback.", "tool_calls": [], "prompt_eval_count": 30, "eval_count": 10, "latency_ms": 3}
+
+    _, stats = run_loop(
+        repo=repo,
+        objective="fix add",
+        model="fixture",
+        session=session,
+        max_turns=6,
+        chat_fn=fake_fenced_chat,
+        protect_tests=True,
+    )
+    assert stats.edits_applied == 1
+    assert stats.tool_calls == 1
+    assert "return a + b" in (repo / "calc.py").read_text(encoding="utf-8")

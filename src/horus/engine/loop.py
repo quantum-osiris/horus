@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .edits import parse_search_replace_blocks
-from .ollama_chat import OllamaChat
+from .ollama_chat import OllamaChat, parse_text_tool_calls
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
 from .tools import Toolbox, safe_json, tool_result_message
@@ -163,6 +163,15 @@ def run_loop(
 
         assistant: dict[str, Any] = {"role": "assistant", "content": resp.get("content", "")}
         tool_calls = resp.get("tool_calls") or []
+        if not tool_calls and tools:
+            allowed_names = {
+                t["function"]["name"]
+                for t in tools
+                if isinstance(t, dict)
+                and isinstance(t.get("function"), dict)
+                and isinstance(t["function"].get("name"), str)
+            }
+            tool_calls = parse_text_tool_calls(resp.get("content", ""), allowed_names)
         if tool_calls:
             assistant["tool_calls"] = tool_calls
         session.event("llm_turn", content=resp.get("content", ""), tool_calls=tool_calls,
