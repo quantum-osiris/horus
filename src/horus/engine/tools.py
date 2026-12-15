@@ -56,6 +56,12 @@ class Toolbox:
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
         self.cmd_timeout_s = cmd_timeout_s
+        tests_dir = self.root / "tests"
+        self._initial_test_files: set[Path] = (
+            {p.resolve() for p in tests_dir.rglob("*") if p.is_file()}
+            if tests_dir.exists()
+            else set()
+        )
 
     def _resolve(self, rel: str, *, allow_nonexistent: bool = True) -> Path:
         try:
@@ -67,7 +73,7 @@ class Toolbox:
         p = self._resolve(rel, allow_nonexistent=True)
         rel_parts = p.relative_to(self.root).parts
         if self.protect_tests and rel_parts and rel_parts[0] == "tests":
-            if self.allow_new_tests and allow_create_new and not p.exists():
+            if self.allow_new_tests and p not in self._initial_test_files:
                 return
             raise ToolError_(f"modifying test files is not allowed: {rel!r}")
 

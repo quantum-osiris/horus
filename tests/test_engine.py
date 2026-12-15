@@ -196,9 +196,12 @@ def test_engine_env_sanitization_network_denylist_and_test_protection(
     with pytest.raises(Exception):
         box.write_file("tests/test_calc.py", "assert True\n", overwrite=True)
 
-    # New test file under tests/ is allowed when allow_new_tests=True.
+    # New test file under tests/ can be created and subsequently edited when allow_new_tests=True,
+    # while pre-existing tests remain strictly protected.
     msg = box.write_file("tests/test_calc_extra.py", "from calc import add\n\ndef test_zero():\n    assert add(0, 0) == 0\n")
     assert "wrote tests/test_calc_extra.py" in msg
+    edit_msg = box.apply_edit("tests/test_calc_extra.py", "assert add(0, 0) == 0", "assert add(1, 2) == 3")
+    assert "applied edit to tests/test_calc_extra.py" in edit_msg
 
 
 def test_horus_engine_cli_with_verified_memory_and_resume(
