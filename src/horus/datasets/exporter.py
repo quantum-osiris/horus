@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sqlite3
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Sequence
 
 from horus.assimilated.nemo_schema import NeMoRolloutRecord, filter_training_rollouts
 from horus.db import get_quarantined_ids
@@ -18,6 +20,61 @@ from horus.memory.retrieval import is_row_stale, parse_tags_json
 from horus.thoth.grader import verify_receipt_attestation
 
 VALID_EXPORT_MODES: tuple[str, ...] = ("contextual", "sft_rl")
+
+_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"sb_secret_[A-Za-z0-9_-]{16,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{30,}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+)
+
+
+def _contains_secret(text: str) -> bool:
+    return any(pat.search(text or "") for pat in _SECRET_PATTERNS)
+
+
+def _assign_split(key: str) -> str:
+    bucket = int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:4], "big") % 100
+    if bucket < 80:
+        return "train"
+    if bucket < 90:
+        return "validation"
+    return "test"
+
+
+def _apply_hygiene_and_splits(
+    items: Sequence[dict[str, Any]],
+    *,
+    key_fn: Callable[[dict[str, Any]], str],
+    holdouts: set[str],
+    source_revision: str,
+    rights_status: str,
+) -> tuple[list[dict[str, Any]], int, int, dict[str, int]]:
+    kept: list[dict[str, Any]] = []
+    holdout_excluded = 0
+    secret_filtered = 0
+    splits: Counter[str] = Counter()
+    for item in items:
+        key = key_fn(item)
+        if holdouts and any(h and h in key for h in holdouts):
+            holdout_excluded += 1
+            continue
+        blob = json.dumps(item, sort_keys=True)
+        if _contains_secret(blob):
+            secret_filtered += 1
+            continue
+        split = _assign_split(key)
+        enriched = dict(item)
+        enriched["split"] = split
+        enriched["lineage"] = {
+            "source_revision": source_revision,
+            "rights_status": rights_status,
+        }
+        kept.append(enriched)
+        splits[split] += 1
+    return kept, holdout_excluded, secret_filtered, dict(splits)
 
 
 def _clamp_reward(value: float) -> float:
@@ -54,6 +111,9 @@ def _export_contextual(
     out_path: Path,
     *,
     include_fixtures: bool,
+    holdout_ids: set[str] | None = None,
+    source_revision: str = "unknown",
+    rights_status: str = "internal_verified",
 ) -> dict[str, Any]:
     """Export institutional memory and verified experience records for prompt context injection."""
     now = datetime.now(timezone.utc)
@@ -205,20 +265,32 @@ def _export_contextual(
             }
         )
 
+    holdouts = {str(h).strip() for h in (holdout_ids or set()) if str(h).strip()}
+    kept_records, holdout_excluded, secret_filtered, split_counts = _apply_hygiene_and_splits(
+        records,
+        key_fn=lambda r: f"{r.get('record_type','')}:{r.get('id','')}:{r.get('prompt_context','')}",
+        holdouts=holdouts,
+        source_revision=source_revision,
+        rights_status=rights_status,
+    )
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:
-        for rec in records:
+        for rec in kept_records:
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
-    cap_counts = dict(Counter(str(r.get("capability_class", "unverified")) for r in records))
+    cap_counts = dict(Counter(str(r.get("capability_class", "unverified")) for r in kept_records))
     return {
         "mode": "contextual",
         "learning_paradigm": "contextual_learning",
         "out_path": str(out_path),
         "include_fixtures": include_fixtures,
         "total_candidates": len(records) + excluded_count,
-        "exported_count": len(records),
-        "excluded_count": excluded_count,
+        "exported_count": len(kept_records),
+        "excluded_count": excluded_count + holdout_excluded + secret_filtered,
+        "holdout_excluded_count": holdout_excluded,
+        "secret_filtered_count": secret_filtered,
+        "split_counts": split_counts,
         "capability_class_counts": cap_counts,
         "weights_downloaded": False,
         "training_executed": False,
@@ -533,26 +605,41 @@ def _export_sft_rl(
     out_path: Path,
     *,
     include_fixtures: bool,
+    holdout_ids: set[str] | None = None,
+    source_revision: str = "unknown",
+    rights_status: str = "internal_verified",
 ) -> dict[str, Any]:
     """Export NeMo-Gym-aligned rollout JSONL trajectories excluding fixture/unverified by default."""
     candidates = _collect_sft_rl_candidates(conn)
     filtered = filter_training_rollouts(candidates, include_fixtures=include_fixtures)
-    excluded_count = len(candidates) - len(filtered)
+    pre_excluded = len(candidates) - len(filtered)
+    holdouts = {str(h).strip() for h in (holdout_ids or set()) if str(h).strip()}
+    raw_dicts = [rec.to_dict() for rec in filtered]
+    kept_dicts, holdout_excluded, secret_filtered, split_counts = _apply_hygiene_and_splits(
+        raw_dicts,
+        key_fn=lambda r: str(r.get("task_id") or ""),
+        holdouts=holdouts,
+        source_revision=source_revision,
+        rights_status=rights_status,
+    )
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as fh:
-        for rec in filtered:
-            fh.write(json.dumps(rec.to_dict(), sort_keys=True) + "\n")
+        for rec in kept_dicts:
+            fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
-    cap_counts = dict(Counter(rec.capability_class for rec in filtered))
+    cap_counts = dict(Counter(str(rec.get("capability_class", "unverified")) for rec in kept_dicts))
     return {
         "mode": "sft_rl",
         "learning_paradigm": "parameter_adaptation",
         "out_path": str(out_path),
         "include_fixtures": include_fixtures,
         "total_candidates": len(candidates),
-        "exported_count": len(filtered),
-        "excluded_count": excluded_count,
+        "exported_count": len(kept_dicts),
+        "excluded_count": pre_excluded + holdout_excluded + secret_filtered,
+        "holdout_excluded_count": holdout_excluded,
+        "secret_filtered_count": secret_filtered,
+        "split_counts": split_counts,
         "capability_class_counts": cap_counts,
         "weights_downloaded": False,
         "training_executed": False,
@@ -565,6 +652,9 @@ def export_dataset(
     *,
     mode: str = "contextual",
     include_fixtures: bool = False,
+    holdout_ids: set[str] | None = None,
+    source_revision: str = "unknown",
+    rights_status: str = "internal_verified",
 ) -> dict[str, Any]:
     """Export HORUS experiences/trajectories as JSONL in `contextual` or `sft_rl` mode."""
     clean_mode = (mode or "").strip().lower()
@@ -574,5 +664,19 @@ def export_dataset(
         )
     resolved_out = Path(out_path).expanduser().resolve()
     if clean_mode == "contextual":
-        return _export_contextual(conn, resolved_out, include_fixtures=include_fixtures)
-    return _export_sft_rl(conn, resolved_out, include_fixtures=include_fixtures)
+        return _export_contextual(
+            conn,
+            resolved_out,
+            include_fixtures=include_fixtures,
+            holdout_ids=holdout_ids,
+            source_revision=source_revision,
+            rights_status=rights_status,
+        )
+    return _export_sft_rl(
+        conn,
+        resolved_out,
+        include_fixtures=include_fixtures,
+        holdout_ids=holdout_ids,
+        source_revision=source_revision,
+        rights_status=rights_status,
+    )

@@ -15,6 +15,11 @@ from horus.db import connect, init_db
 from horus.inference.base import ProviderUnavailableError
 from horus.thoth.audit import audit_and_remediate_credentials
 from horus.thoth.catalog import list_catalog, seed_python_foundations
+from horus.thoth.remediation import (
+    extract_remediation_signals,
+    run_remediation_pilot,
+    seed_se_remediation_program,
+)
 from horus.thoth.service import (
     FixtureCredentialBlockedError,
     award_degree,
@@ -368,3 +373,57 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_audit.add_argument("--db", default=None, help="Path to SQLite database")
     p_audit.add_argument("--json", action="store_true", help="Emit JSON output")
     p_audit.set_defaults(func=_cmd_audit_credentials)
+
+    def _cmd_seed_remediation(args: argparse.Namespace) -> int:
+        conn = connect(init_db(args.db))
+        try:
+            _emit(seed_se_remediation_program(conn), as_json=args.json)
+            return 0
+        finally:
+            conn.close()
+
+    def _cmd_diagnose_trajectory(args: argparse.Namespace) -> int:
+        _emit(extract_remediation_signals(args.session), as_json=args.json)
+        return 0
+
+    def _cmd_remediation_pilot(args: argparse.Namespace) -> int:
+        from horus.engine.ollama_chat import OllamaChat
+
+        conn = connect(init_db(args.db))
+        try:
+            client = OllamaChat(host=args.host, timeout_s=args.timeout)
+            res = run_remediation_pilot(
+                conn,
+                model=args.model,
+                client=client,
+                trajectory_paths=args.trajectory or [],
+                include_control=not args.no_control,
+                max_turns=args.max_turns,
+                use_os_sandbox=not args.no_sandbox,
+            )
+            _emit(res, as_json=args.json)
+            return 0
+        finally:
+            conn.close()
+
+    p_seed_rem = thoth_sub.add_parser("seed-remediation", help="Seed S5 role competencies and SE remediation course")
+    p_seed_rem.add_argument("--db", default=None, help="Path to SQLite database")
+    p_seed_rem.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_seed_rem.set_defaults(func=_cmd_seed_remediation)
+
+    p_diag = thoth_sub.add_parser("diagnose-trajectory", help="Extract failure-mode remediation signals from JSONL logs")
+    p_diag.add_argument("session", nargs="+", help="JSONL session path(s)")
+    p_diag.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_diag.set_defaults(func=_cmd_diagnose_trajectory)
+
+    p_pil = thoth_sub.add_parser("remediation-pilot", help="Run S5 narrow pre-test/post-test SE remediation pilot")
+    p_pil.add_argument("--model", default="qwen3-8b-16k:latest")
+    p_pil.add_argument("--host", default="http://127.0.0.1:11434")
+    p_pil.add_argument("--timeout", type=float, default=180.0)
+    p_pil.add_argument("--max-turns", type=int, default=8)
+    p_pil.add_argument("--trajectory", action="append", default=[])
+    p_pil.add_argument("--no-control", action="store_true")
+    p_pil.add_argument("--no-sandbox", action="store_true")
+    p_pil.add_argument("--db", default=None, help="Path to SQLite database")
+    p_pil.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_pil.set_defaults(func=_cmd_remediation_pilot)

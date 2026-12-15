@@ -10,7 +10,7 @@ from pathlib import Path
 
 from horus.cli import main as horus_cli_main
 from horus.datasets import export_dataset
-from horus.db import connect, init_db, record_inference_receipt, sha256_text
+from horus.db import connect, init_db, record_inference_receipt, record_verification_receipt, sha256_text, utc_now_iso
 from horus.inference.base import InferenceRequest
 from horus.inference.fixture import FixtureInferenceProvider
 from horus.inference.router import InferenceRouter
@@ -66,6 +66,35 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
         hire = hire_agent(conn, agent.agent_id, pos.position_id)
         grant_permission(conn, agent.agent_id, hire.hire_id, "execute_assignment")
         asn = assign_agent(conn, hire.hire_id, "ds-proj", "Verify two_fer")
+        patch_digest = sha256_text("verified_two_fer_patch")
+        vrid = record_verification_receipt(
+            conn,
+            {
+                "receipt_id": "vrcpt_dsverify0001",
+                "task_id": asn.assignment_id,
+                "workspace_path": "/tmp/ds_verify",
+                "command_argv": ["python3", "-m", "pytest", "-q"],
+                "returncode": 0,
+                "signal_num": None,
+                "timed_out": False,
+                "collected_tests": 1,
+                "passed_tests": 1,
+                "failed_tests": 0,
+                "error_tests": 0,
+                "required_new_tests": [],
+                "protected_tests_before": {},
+                "protected_tests_after": {},
+                "protected_test_tampered": False,
+                "source_diff_sha256": patch_digest,
+                "sandbox_mode": "direct_host_subprocess",
+                "outcome_class": "passed",
+                "stdout_sha256": sha256_text("ok"),
+                "stderr_sha256": sha256_text(""),
+                "verifier_version": "horus-verifier/1.0",
+                "created_at": utc_now_iso(),
+                "receipt_sha256": sha256_text("vrcpt_dsverify0001"),
+            },
+        )
         evaluate_assignment(
             conn,
             asn.assignment_id,
@@ -73,7 +102,9 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             score=0.95,
             capability_class="deterministic_verification",
             feedback="Clean verified implementation",
-            artifact_digest=sha256_text("verified_two_fer_patch"),
+            artifact_digest=patch_digest,
+            verification_receipt_id=vrid,
+            require_verifier_receipt=True,
         )
         # Operator-asserted evaluation (no artifact_digest or verification_receipt_id) MUST be excluded from sft_rl.
         asn_op = assign_agent(conn, hire.hire_id, "ds-proj-op", "Operator asserted check")

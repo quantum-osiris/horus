@@ -502,6 +502,11 @@ def test_s02_receipt_immutability_eval_gates_and_quarantine(tmp_path: Path) -> N
         capability_class="deterministic_verification",
         feedback="No verifier receipt",
     )
+    prof_rows = conn.execute(
+        "SELECT * FROM thoth_professional_experience WHERE verified_by_eval_id = ?",
+        (ev_legacy.eval_id,),
+    ).fetchall()
+    assert prof_rows == []
     audit = audit_and_remediate_credentials(conn, apply=False)
     assert any(row["eval_id"] == ev_ok.eval_id for row in audit["quarantined_evaluations"])
     assert any(row["eval_id"] == ev_legacy.eval_id for row in audit["unverified_passed_evaluations"])
@@ -595,7 +600,13 @@ def test_s03_bwrap_os_sandbox_isolation(tmp_path: Path, monkeypatch: pytest.Monk
         # Outside sandbox, host inference / loopback verification remains operational.
         with socket.create_connection(("127.0.0.1", host_port), timeout=2) as s:
             s.sendall(b"GET / HTTP/1.0\r\n\r\n")
-            assert b"HOST_ONLY_OK" in s.recv(128)
+            chunks: list[bytes] = []
+            while True:
+                chunk = s.recv(1024)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            assert b"HOST_ONLY_OK" in b"".join(chunks)
     finally:
         host_srv.shutdown()
         host_srv.server_close()

@@ -1046,7 +1046,7 @@ def evaluate_assignment(
     vrid = (verification_receipt_id or "").strip() or None
     clean_art = (artifact_digest or "").strip()
 
-    if require_verifier_receipt and passed:
+    if require_verifier_receipt and passed and clean_cap not in ("fixture_driven", "unverified"):
         if vrid is None or not vrid.startswith("vrcpt_"):
             raise ValueError(
                 "require_verifier_receipt=True requires a passing 'vrcpt_*' independent "
@@ -1086,6 +1086,22 @@ def evaluate_assignment(
                     and int(vrow["collected_tests"]) >= 1
                     and int(vrow["protected_test_tampered"]) == 0
                 )
+                if checks_ok:
+                    try:
+                        req_items = json.loads(str(vrow["required_new_tests_json"] or "[]"))
+                    except json.JSONDecodeError:
+                        req_items = []
+                    for item in req_items:
+                        if not isinstance(item, dict) or not (
+                            bool(item.get("exists"))
+                            and int(item.get("collected", 0)) >= 1
+                            and int(item.get("passed", 0)) >= 1
+                            and int(item.get("failed", 0)) == 0
+                            and int(item.get("errors", 0)) == 0
+                            and int(item.get("returncode", -1)) == 0
+                        ):
+                            checks_ok = False
+                            break
                 if not checks_ok:
                     raise ValueError(
                         f"Verification receipt {vrid!r} failed independent checks "
@@ -1094,6 +1110,12 @@ def evaluate_assignment(
                         f"protected_test_tampered={vrow['protected_test_tampered']}); "
                         f"cannot record passed=True"
                     )
+    else:
+        checks_ok = False
+
+    verified_by_receipt = bool(
+        passed and vrid is not None and vrid.startswith("vrcpt_") and checks_ok
+    )
 
     retrieve_pre_work_context(
         conn,
@@ -1139,7 +1161,7 @@ def evaluate_assignment(
     )
     conn.commit()
 
-    if passed and clean_cap not in ("fixture_driven", "unverified"):
+    if passed and clean_cap not in ("fixture_driven", "unverified") and verified_by_receipt:
         role_title = str(assign_row["position_title"] or assign_row["role_specialization"])
         outcome = feedback.strip() or f"Completed assignment {assignment_id} (score={norm_score:.4f})"
         record_professional_experience(

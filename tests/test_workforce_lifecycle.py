@@ -15,7 +15,7 @@ import pytest
 
 from horus.cli import main as horus_cli_main
 from horus.config import register_pre_work_retriever
-from horus.db import connect, init_db, utc_now_iso
+from horus.db import connect, init_db, record_verification_receipt, sha256_text, utc_now_iso
 from horus.thoth.catalog import (
     PYTHON_FOUNDATIONS_COURSE_SLUG,
     PYTHON_FOUNDATIONS_EXAM_SLUG,
@@ -287,8 +287,36 @@ def test_workforce_full_10_stage_lifecycle_and_restart_persistence(
         assert assignment.status == "assigned"
         assert get_status(conn, agent_id=agent.agent_id)["agent"]["lifecycle_stage"] == "assigned"
 
-        # 9. Evaluate (populates thoth_professional_experience.verified_by_eval_id)
+        # 9. Evaluate (populates thoth_professional_experience.verified_by_eval_id with real vrcpt_*)
         calls_before_eval = len(retriever_calls)
+        vrid = record_verification_receipt(
+            conn,
+            {
+                "receipt_id": "vrcpt_wflife00001",
+                "task_id": assignment.assignment_id,
+                "workspace_path": str(tmp_path),
+                "command_argv": ["python3", "-m", "pytest", "-q"],
+                "returncode": 0,
+                "signal_num": None,
+                "timed_out": False,
+                "collected_tests": 2,
+                "passed_tests": 2,
+                "failed_tests": 0,
+                "error_tests": 0,
+                "required_new_tests": [],
+                "protected_tests_before": {},
+                "protected_tests_after": {},
+                "protected_test_tampered": False,
+                "source_diff_sha256": "abc123digest",
+                "sandbox_mode": "direct_host_subprocess",
+                "outcome_class": "passed",
+                "stdout_sha256": sha256_text("ok"),
+                "stderr_sha256": sha256_text(""),
+                "verifier_version": "horus-verifier/1.0",
+                "created_at": utc_now_iso(),
+                "receipt_sha256": sha256_text("vrcpt_wflife00001"),
+            },
+        )
         evaluation = evaluate_assignment(
             conn,
             assignment.assignment_id,
@@ -298,6 +326,8 @@ def test_workforce_full_10_stage_lifecycle_and_restart_persistence(
             feedback="All deterministic checks passed with clean AST profile.",
             improvement_action="Add edge-case boundary tests for empty sequences",
             artifact_digest="abc123digest",
+            verification_receipt_id=vrid,
+            require_verifier_receipt=True,
         )
         assert len(retriever_calls) > calls_before_eval
         assert evaluation.passed is True
@@ -583,8 +613,41 @@ def test_workforce_cli_full_lifecycle(
     assert horus_cli_main(["workforce", "assign", "--hire", hire_id, "--project", "cli-proj", "--task", "Build adder", "--db", str(db_path), "--json"]) == 0
     assign_id = json.loads(capsys.readouterr().out)["assignment_id"]
 
-    # 9. evaluate
-    assert horus_cli_main(["workforce", "evaluate", "--assignment", assign_id, "--score", "1.0", "--passed", "true", "--feedback", "Great work", "--db", str(db_path), "--json"]) == 0
+    # 9. evaluate (CLI rejects unreceipted pass by default, succeeds with real vrcpt_*)
+    assert horus_cli_main(["workforce", "evaluate", "--assignment", assign_id, "--score", "1.0", "--passed", "true", "--feedback", "Missing receipt", "--db", str(db_path), "--json"]) == 2
+    conn_v = connect(db_path)
+    try:
+        cli_vrid = record_verification_receipt(
+            conn_v,
+            {
+                "receipt_id": "vrcpt_wfcli00001",
+                "task_id": assign_id,
+                "workspace_path": str(tmp_path),
+                "command_argv": ["python3", "-m", "pytest", "-q"],
+                "returncode": 0,
+                "signal_num": None,
+                "timed_out": False,
+                "collected_tests": 1,
+                "passed_tests": 1,
+                "failed_tests": 0,
+                "error_tests": 0,
+                "required_new_tests": [],
+                "protected_tests_before": {},
+                "protected_tests_after": {},
+                "protected_test_tampered": False,
+                "source_diff_sha256": sha256_text("cli_diff"),
+                "sandbox_mode": "direct_host_subprocess",
+                "outcome_class": "passed",
+                "stdout_sha256": sha256_text("ok"),
+                "stderr_sha256": sha256_text(""),
+                "verifier_version": "horus-verifier/1.0",
+                "created_at": utc_now_iso(),
+                "receipt_sha256": sha256_text("vrcpt_wfcli00001"),
+            },
+        )
+    finally:
+        conn_v.close()
+    assert horus_cli_main(["workforce", "evaluate", "--assignment", assign_id, "--score", "1.0", "--passed", "true", "--feedback", "Great work", "--verification-receipt-id", cli_vrid, "--db", str(db_path), "--json"]) == 0
     eval_id = json.loads(capsys.readouterr().out)["eval_id"]
 
     # 10. improve & status
