@@ -24,6 +24,7 @@ DANGEROUS_MODULES: frozenset[str] = frozenset(
         "os",
         "posix",
         "nt",
+        "sys",
         "subprocess",
         "pty",
         "importlib",
@@ -34,9 +35,17 @@ DANGEROUS_MODULES: frozenset[str] = frozenset(
         "builtins",
         "_io",
         "io",
+        "codecs",
+        "linecache",
+        "glob",
+        "sqlite3",
+        "platform",
+        "logging",
         "pickle",
         "marshal",
+        "shelve",
         "tempfile",
+        "mmap",
         "urllib",
         "http",
         "ftplib",
@@ -44,15 +53,33 @@ DANGEROUS_MODULES: frozenset[str] = frozenset(
         "webbrowser",
         "multiprocessing",
         "threading",
+        "asyncio",
         "signal",
         "resource",
         "gc",
         "inspect",
+        "traceback",
+        "types",
         "code",
+        "codeop",
         "runpy",
+        "pkgutil",
+        "zipimport",
         "venv",
         "ensurepip",
         "pip",
+        "fcntl",
+        "pwd",
+        "grp",
+        "termios",
+        "tty",
+        "syslog",
+        "select",
+        "selectors",
+        "fileinput",
+        "tarfile",
+        "zipfile",
+        "shlex",
     }
 )
 
@@ -87,6 +114,34 @@ DANGEROUS_DUNDER_ATTRS: frozenset[str] = frozenset(
         "__mro__",
         "__bases__",
         "__dict__",
+        "__getattribute__",
+        "__traceback__",
+        "__loader__",
+        "__spec__",
+    }
+)
+
+FORBIDDEN_INTROSPECTION_ATTRS: frozenset[str] = frozenset(
+    {
+        "gi_frame",
+        "gi_code",
+        "gi_yieldfrom",
+        "cr_frame",
+        "cr_code",
+        "cr_await",
+        "ag_frame",
+        "ag_code",
+        "ag_await",
+        "tb_frame",
+        "tb_next",
+        "tb_lasti",
+        "tb_lineno",
+        "f_builtins",
+        "f_globals",
+        "f_locals",
+        "f_back",
+        "f_code",
+        "f_trace",
     }
 )
 
@@ -205,7 +260,9 @@ class _FirewallVisitor(ast.NodeVisitor):
             root_mod = alias.name.split(".", 1)[0]
             local_name = alias.asname or root_mod
             self.module_aliases[local_name] = alias.name
-            if root_mod in DANGEROUS_MODULES:
+            if root_mod in DANGEROUS_MODULES or (
+                self.mode == "strict_sandbox" and root_mod.startswith("_")
+            ):
                 self._add(node, f"forbidden import '{alias.name}'")
         self.generic_visit(node)
 
@@ -217,7 +274,9 @@ class _FirewallVisitor(ast.NodeVisitor):
                 self._add(node, f"forbidden wildcard import from '{module or '.'}'")
             if root_mod == "sys":
                 self._add(node, f"forbidden sys import 'from sys import {alias.name}'")
-            elif root_mod in DANGEROUS_MODULES:
+            elif root_mod in DANGEROUS_MODULES or (
+                self.mode == "strict_sandbox" and root_mod.startswith("_")
+            ):
                 self._add(node, f"forbidden import from '{module}'")
             elif alias.name in DANGEROUS_BUILTINS:
                 self._add(node, f"forbidden builtin import '{alias.name}'")
@@ -244,14 +303,20 @@ class _FirewallVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        if node.attr in DANGEROUS_DUNDER_ATTRS:
+        if node.attr in DANGEROUS_DUNDER_ATTRS or (
+            self.mode == "strict_sandbox" and node.attr.startswith("__")
+        ):
             self._add(node, f"forbidden dunder attribute access '.{node.attr}'")
+        elif node.attr in FORBIDDEN_INTROSPECTION_ATTRS:
+            self._add(node, f"forbidden frame/generator introspection attribute '.{node.attr}'")
         if isinstance(node.value, ast.Name):
             target_mod = self.module_aliases.get(node.value.id) or self.name_aliases.get(node.value.id) or node.value.id
             root_mod = target_mod.split(".", 1)[0]
             if root_mod == "sys":
                 self._add(node, f"forbidden sys attribute access/mutation 'sys.{node.attr}'")
-            elif root_mod in DANGEROUS_MODULES:
+            elif root_mod in DANGEROUS_MODULES or (
+                self.mode == "strict_sandbox" and root_mod.startswith("_")
+            ):
                 self._add(node, f"forbidden module attribute access '{root_mod}.{node.attr}'")
         self.generic_visit(node)
 

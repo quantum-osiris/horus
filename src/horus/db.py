@@ -36,6 +36,15 @@ CREATE TABLE IF NOT EXISTS inference_receipts (
     CHECK ((provider = 'fixture' AND capability_class = 'fixture_driven' AND is_fixture = 1) OR provider != 'fixture')
 );
 
+CREATE TRIGGER IF NOT EXISTS trg_receipt_block_provenance_update
+BEFORE UPDATE ON inference_receipts
+BEGIN
+    SELECT RAISE(ABORT, 'inference_receipts provenance fields (provider, capability_class, is_fixture) are immutable')
+    WHERE OLD.provider != NEW.provider
+       OR OLD.capability_class != NEW.capability_class
+       OR OLD.is_fixture != NEW.is_fixture;
+END;
+
 -- ---------------------------------------------------------------------------
 -- 5.2 THOTH Educational Progression Tables
 -- ---------------------------------------------------------------------------
@@ -467,36 +476,58 @@ CREATE TABLE IF NOT EXISTS workforce_competencies (
 
 CREATE TRIGGER IF NOT EXISTS trg_comp_block_fixture_insert
 BEFORE INSERT ON workforce_competencies
-WHEN NEW.credential_tier = 'verified_credential'
 BEGIN
-    SELECT RAISE(ABORT, 'fixture_driven or unverified competency cannot be verified_credential')
-    WHERE NEW.is_fixture = 1
-       OR NEW.capability_class IN ('fixture_driven', 'unverified');
-
-    SELECT RAISE(ABORT, 'verified_credential competency requires verified_credential qualification')
+    SELECT RAISE(ABORT, 'workforce competency qualification_id must belong to NEW.agent_id')
     WHERE NOT EXISTS (
         SELECT 1 FROM thoth_qualifications q
         WHERE q.id = NEW.qualification_id
-          AND q.credential_tier = 'verified_credential'
-          AND q.is_fixture = 0
+          AND q.subject_id = NEW.agent_id
     );
+
+    SELECT RAISE(ABORT, 'fixture_driven or unverified competency cannot be verified_credential')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND (
+          NEW.is_fixture = 1
+          OR NEW.capability_class IN ('fixture_driven', 'unverified')
+      );
+
+    SELECT RAISE(ABORT, 'verified_credential competency requires verified_credential qualification owned by agent')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND NOT EXISTS (
+          SELECT 1 FROM thoth_qualifications q
+          WHERE q.id = NEW.qualification_id
+            AND q.subject_id = NEW.agent_id
+            AND q.credential_tier = 'verified_credential'
+            AND q.is_fixture = 0
+      );
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_comp_block_fixture_update
 BEFORE UPDATE ON workforce_competencies
-WHEN NEW.credential_tier = 'verified_credential'
 BEGIN
-    SELECT RAISE(ABORT, 'fixture_driven or unverified competency cannot be verified_credential')
-    WHERE NEW.is_fixture = 1
-       OR NEW.capability_class IN ('fixture_driven', 'unverified');
-
-    SELECT RAISE(ABORT, 'verified_credential competency requires verified_credential qualification')
+    SELECT RAISE(ABORT, 'workforce competency qualification_id must belong to NEW.agent_id')
     WHERE NOT EXISTS (
         SELECT 1 FROM thoth_qualifications q
         WHERE q.id = NEW.qualification_id
-          AND q.credential_tier = 'verified_credential'
-          AND q.is_fixture = 0
+          AND q.subject_id = NEW.agent_id
     );
+
+    SELECT RAISE(ABORT, 'fixture_driven or unverified competency cannot be verified_credential')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND (
+          NEW.is_fixture = 1
+          OR NEW.capability_class IN ('fixture_driven', 'unverified')
+      );
+
+    SELECT RAISE(ABORT, 'verified_credential competency requires verified_credential qualification owned by agent')
+    WHERE NEW.credential_tier = 'verified_credential'
+      AND NOT EXISTS (
+          SELECT 1 FROM thoth_qualifications q
+          WHERE q.id = NEW.qualification_id
+            AND q.subject_id = NEW.agent_id
+            AND q.credential_tier = 'verified_credential'
+            AND q.is_fixture = 0
+      );
 END;
 
 CREATE TABLE IF NOT EXISTS workforce_positions (
@@ -611,26 +642,40 @@ CREATE TABLE IF NOT EXISTS workforce_execution_permissions (
 
 CREATE TRIGGER IF NOT EXISTS trg_perm_block_fixture_insert
 BEFORE INSERT ON workforce_execution_permissions
-WHEN NEW.scope IN ('propose_patch', 'execute_assignment')
 BEGIN
-    SELECT RAISE(ABORT, 'fixture_sandbox_only hire cannot hold propose_patch or execute_assignment permission')
-    WHERE EXISTS (
+    SELECT RAISE(ABORT, 'execution permission hire_id must belong to NEW.agent_id')
+    WHERE NOT EXISTS (
         SELECT 1 FROM workforce_hires h
         WHERE h.hire_id = NEW.hire_id
-          AND h.hire_tier = 'fixture_sandbox_only'
+          AND h.agent_id = NEW.agent_id
     );
+
+    SELECT RAISE(ABORT, 'fixture_sandbox_only hire cannot hold propose_patch or execute_assignment permission')
+    WHERE NEW.scope IN ('propose_patch', 'execute_assignment')
+      AND EXISTS (
+          SELECT 1 FROM workforce_hires h
+          WHERE h.hire_id = NEW.hire_id
+            AND h.hire_tier = 'fixture_sandbox_only'
+      );
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_perm_block_fixture_update
 BEFORE UPDATE ON workforce_execution_permissions
-WHEN NEW.scope IN ('propose_patch', 'execute_assignment')
 BEGIN
-    SELECT RAISE(ABORT, 'fixture_sandbox_only hire cannot hold propose_patch or execute_assignment permission')
-    WHERE EXISTS (
+    SELECT RAISE(ABORT, 'execution permission hire_id must belong to NEW.agent_id')
+    WHERE NOT EXISTS (
         SELECT 1 FROM workforce_hires h
         WHERE h.hire_id = NEW.hire_id
-          AND h.hire_tier = 'fixture_sandbox_only'
+          AND h.agent_id = NEW.agent_id
     );
+
+    SELECT RAISE(ABORT, 'fixture_sandbox_only hire cannot hold propose_patch or execute_assignment permission')
+    WHERE NEW.scope IN ('propose_patch', 'execute_assignment')
+      AND EXISTS (
+          SELECT 1 FROM workforce_hires h
+          WHERE h.hire_id = NEW.hire_id
+            AND h.hire_tier = 'fixture_sandbox_only'
+      );
 END;
 
 CREATE TABLE IF NOT EXISTS workforce_assignments (

@@ -1,0 +1,233 @@
+{
+  "schema_version": "horus.upstream_lock.v1",
+  "generated_at": "2026-12-14T23:41:52Z",
+  "upstreams": [
+    {
+      "name": "skill2env",
+      "repo": "NVlabs/Skill2Env",
+      "url": "https://github.com/NVlabs/Skill2Env.git",
+      "commit_sha": "a99ad513b438021ed384c60b0a6bdf650afe0a2a",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "full_shallow",
+      "sparse_paths": ["*"],
+      "local_dir": "upstream/skill2env",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/skill2env_bundle.py"
+      ]
+    },
+    {
+      "name": "harbor",
+      "repo": "harbor-framework/harbor",
+      "url": "https://github.com/harbor-framework/harbor.git",
+      "commit_sha": "0832e03731e1d6976a4ef9efad523b7fdb3a9ebe",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "sparse",
+      "sparse_paths": [
+        "/LICENSE",
+        "/README.md",
+        "/src/harbor/verifier/",
+        "/src/harbor/models/verifier/",
+        "/src/harbor/models/task/"
+      ],
+      "local_dir": "upstream/harbor",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/harbor_verifier.py"
+      ]
+    },
+    {
+      "name": "exercism-python",
+      "repo": "exercism/python",
+      "url": "https://github.com/exercism/python.git",
+      "commit_sha": "127af2f03b60954cc46b155bb4ee09ac46849567",
+      "license_spdx": "MIT",
+      "checkout_mode": "sparse",
+      "sparse_paths": [
+        "/LICENSE",
+        "/exercises/practice/two-fer/",
+        "/exercises/practice/leap/",
+        "/exercises/practice/isogram/",
+        "/exercises/practice/pangram/",
+        "/exercises/practice/hamming/",
+        "/exercises/practice/rna-transcription/",
+        "/exercises/practice/word-count/",
+        "/exercises/practice/binary-search/"
+      ],
+      "local_dir": "upstream/exercism-python",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/thoth/catalog.py (M3)"
+      ]
+    },
+    {
+      "name": "inspect_ai",
+      "repo": "UKGovernmentBEIS/inspect_ai",
+      "url": "https://github.com/UKGovernmentBEIS/inspect_ai.git",
+      "commit_sha": "5b0fd593b6977e9a2ef33915256254cabd96cf79",
+      "license_spdx": "MIT",
+      "checkout_mode": "sparse",
+      "sparse_paths": [
+        "/LICENSE",
+        "/README.md",
+        "/src/inspect_ai/scorer/"
+      ],
+      "local_dir": "upstream/inspect_ai",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/inspect_scorer.py"
+      ]
+    },
+    {
+      "name": "nemo-gym",
+      "repo": "NVIDIA-NeMo/Gym",
+      "url": "https://github.com/NVIDIA-NeMo/Gym.git",
+      "commit_sha": "1aa406079731b482b0823b740a175a8983344fed",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "sparse",
+      "sparse_paths": [
+        "/LICENSE",
+        "/ATTRIBUTIONS.md",
+        "/README.md",
+        "/nemo_gym/"
+      ],
+      "local_dir": "upstream/nemo-gym",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/nemo_schema.py",
+        "src/horus/datasets/exporter.py (M5)"
+      ]
+    },
+    {
+      "name": "mem0",
+      "repo": "mem0ai/mem0",
+      "url": "https://github.com/mem0ai/mem0.git",
+      "commit_sha": "50d6f4435b39a94fcc410fc25b45e237849d3bc5",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "sparse",
+      "sparse_paths": [
+        "/LICENSE",
+        "/README.md",
+        "/mem0/memory/storage.py"
+      ],
+      "local_dir": "upstream/mem0",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/assimilated/mem0_history.py"
+      ]
+    },
+    {
+      "name": "litert-lm",
+      "repo": "google-ai-edge/LiteRT-LM",
+      "url": "https://github.com/google-ai-edge/LiteRT-LM.git",
+      "commit_sha": "77ed337a7266d20c7decf2b0128ec46698849bab",
+      "license_spdx": "Apache-2.0",
+      "checkout_mode": "sparse",
+      "sparse_paths": [
+        "/LICENSE",
+        "/README.md",
+        "/python/",
+        "/schema/"
+      ],
+      "local_dir": "upstream/litert-lm",
+      "retrieved_at": "2026-12-14T23:41:23Z",
+      "assimilated_targets": [
+        "src/horus/inference/litert.py (M1 contract reference)",
+        "docs/LITERT_COMPATIBILITY.md"
+      ]
+    }
+  ],
+  "osiris_inheritances": [
+    {
+      "name": "osiris-qec",
+      "repo_path": "/home/osiris/src/quantum-osiris/osiris-qec",
+      "head_sha": "d180eed4a3222043011de58d3ebbbb73d057ab7e",
+      "license_spdx": "Apache-2.0",
+      "inheritance_type": "selective_incorporation",
+      "source_files": ["qec_math.py"],
+      "horus_targets": ["src/horus/assimilated/physics_bounds.py"],
+      "notes": "Classical GF(2) Wen-plaquette stabilizer parity verifier converted to pure Python stdlib; classified deterministic_verification / CLASSICAL_SIMULATION only."
+    },
+    {
+      "name": "dnalang-core",
+      "repo_path": "/home/osiris/src/quantum-osiris/dnalang-core",
+      "head_sha": "44c5a924e081c914722511ecc739ced06b28e2d4",
+      "license_spdx": "Apache-2.0",
+      "inheritance_type": "reference_only",
+      "source_files": ["dnalang/timing.py", "dnalang/qc_ir.py"],
+      "horus_targets": ["docs/UPSTREAM_INVENTORY.md"],
+      "notes": "Exact Fraction rational-time and fail-closed classical circuit timing reference; no QPU execution."
+    },
+    {
+      "name": "organism_sim",
+      "repo_path": "/home/osiris/src/quantum-osiris/organism_sim",
+      "head_sha": "3444495e3d8c88ea19c2fa8b3eca1bf60ff16f21",
+      "license_spdx": "Apache-2.0",
+      "inheritance_type": "methodological",
+      "source_files": ["results/"],
+      "horus_targets": ["docs/UPSTREAM_INVENTORY.md"],
+      "notes": "Pre-registered scorecard and null-result preservation discipline."
+    },
+    {
+      "name": "bridge",
+      "repo_path": "/home/osiris/src/quantum-osiris/bridge",
+      "head_sha": "d9e5a0eef2e95027e48748ea0957271f1d2fb616",
+      "license_spdx": "Apache-2.0",
+      "inheritance_type": "methodological",
+      "source_files": ["results/", "schemas/"],
+      "horus_targets": ["docs/UPSTREAM_INVENTORY.md"],
+      "notes": "Null-result preservation and deterministic scorecard verification discipline."
+    },
+    {
+      "name": "quantum-ide",
+      "repo_path": "/home/osiris/src/quantum-osiris/quantum-ide",
+      "head_sha": "9744f3a773b4b4882882575bac81051f55ec9d5c",
+      "license_spdx": "MIT-or-Internal-Reference",
+      "inheritance_type": "schema_alignment",
+      "source_files": ["schemas/evidence-receipt.schema.json"],
+      "horus_targets": ["src/horus/db.py", "src/horus/server.py"],
+      "notes": "Evidence receipt provenance separation (receipt does not imply scientific validity)."
+    },
+    {
+      "name": "osiris-edge-bridge",
+      "repo_path": "/home/osiris/src/quantum-osiris/osiris-edge-bridge",
+      "head_sha": "6e42967c9c1c0fe82aa7c80534f3248b63014b83",
+      "license_spdx": "Reference-Only",
+      "inheritance_type": "reference_only",
+      "source_files": ["app/src/main/AndroidManifest.xml", "README.md"],
+      "horus_targets": ["src/horus/server.py", "docs/LITERT_COMPATIBILITY.md"],
+      "notes": "Node Alpha loopback (127.0.0.1:8080) port reservation & Android edge bridge reference."
+    },
+    {
+      "name": "osiris-android",
+      "repo_path": "/home/osiris/src/quantum-osiris/osiris-android",
+      "head_sha": "966ffdcf6aecb932c1311a0c6ce716bad780e882",
+      "license_spdx": "Reference-Only",
+      "inheritance_type": "reference_only",
+      "source_files": ["docs/OSIRIS-ANDROID-SPEC-001.md", "docs/architecture/fold_intent_routing_readiness.md"],
+      "horus_targets": ["src/horus/inference/litert.py", "docs/LITERT_COMPATIBILITY.md"],
+      "notes": "Node Alpha .litertlm/.task runtime bundle contract reference."
+    },
+    {
+      "name": "osiris-cli",
+      "repo_path": "/home/osiris/src/quantum-osiris/osiris-cli",
+      "head_sha": "750938fc9979c2eaeeeb0b88fe55f20903950e42",
+      "license_spdx": "LicenseRef-OSIRIS-Dual-v1.0",
+      "inheritance_type": "clean_room_reimplementation",
+      "source_files": [
+        "osiris_cli/probes.py",
+        "osiris_cli/orchestration/ast_firewall.py",
+        "osiris_cli/knowledge.py",
+        "osiris_cli/providers/ollama_compat.py",
+        "osiris_cli/physics_checks.py"
+      ],
+      "horus_targets": [
+        "src/horus/security.py",
+        "src/horus/inference/ollama.py",
+        "src/horus/assimilated/physics_bounds.py",
+        "src/horus/memory/retrieval.py (M5)"
+      ],
+      "notes": "Strict clean-room Apache-2.0 re-implementations only; no LicenseRef-OSIRIS-Dual-v1.0 code copied; all refuted constants (51.843, 0.97871, 0.7734, 46us) and reverted Agent Profile v1 excluded."
+    }
+  ]
+}

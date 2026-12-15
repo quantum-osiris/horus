@@ -1,0 +1,489 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Experience extraction & JSONL dataset preparation (contextual vs SFT/RL)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from horus.assimilated.nemo_schema import NeMoRolloutRecord, filter_training_rollouts
+from horus.memory.retrieval import is_row_stale, parse_tags_json
+
+VALID_EXPORT_MODES: tuple[str, ...] = ("contextual", "sft_rl")
+
+
+def _clamp_reward(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def _export_contextual(
+    conn: sqlite3.Connection,
+    out_path: Path,
+    *,
+    include_fixtures: bool,
+) -> dict[str, Any]:
+    """Export institutional memory and verified experience records for prompt context injection."""
+    now = datetime.now(timezone.utc)
+    records: list[dict[str, Any]] = []
+    excluded_count = 0
+
+    mem_rows = conn.execute(
+        """
+        SELECT id, category, title, content, source_ref, tags_json,
+               confidence, status, stale_after_s, revalidated_at,
+               created_at, updated_at
+        FROM memory_entries
+        WHERE status IN ('active', 'stale')
+        ORDER BY category ASC, updated_at DESC, id ASC
+        """
+    ).fetchall()
+
+    for row in mem_rows:
+        stale_flag = is_row_stale(row, now)
+        tags = parse_tags_json(row["tags_json"])
+        stale_prefix = "[STALE] " if stale_flag else ""
+        prompt_context = f"[{row['category']}] {stale_prefix}{row['title']}: {row['content']}"
+        records.append(
+            {
+                "record_type": "contextual_memory",
+                "learning_mode": "contextual",
+                "id": str(row["id"]),
+                "category": str(row["category"]),
+                "title": str(row["title"]),
+                "content": str(row["content"]),
+                "source_ref": str(row["source_ref"] or ""),
+                "tags": tags,
+                "confidence": float(row["confidence"]),
+                "status": "stale" if stale_flag else str(row["status"]),
+                "is_stale": stale_flag,
+                "capability_class": "deterministic_verification",
+                "is_fixture": False,
+                "prompt_context": prompt_context,
+                "created_at": str(row["created_at"]),
+                "updated_at": str(row["updated_at"]),
+            }
+        )
+
+    exp_rows = conn.execute(
+        """
+        SELECT id, agent_id, task_type, context_summary, action_summary,
+               outcome, score, capability_class, lesson_learned,
+               promoted_memory_id, created_at
+        FROM experience_records
+        ORDER BY created_at DESC, id ASC
+        """
+    ).fetchall()
+
+    for row in exp_rows:
+        cap = str(row["capability_class"])
+        is_fix = cap == "fixture_driven"
+        if not include_fixtures and cap in ("fixture_driven", "unverified"):
+            excluded_count += 1
+            continue
+        prompt_context = (
+            f"[experience:{row['task_type']}] agent={row['agent_id']} "
+            f"outcome={row['outcome']} score={float(row['score']):.4f} | "
+            f"Lesson: {row['lesson_learned']}"
+        )
+        records.append(
+            {
+                "record_type": "contextual_experience",
+                "learning_mode": "contextual",
+                "id": str(row["id"]),
+                "agent_id": str(row["agent_id"]),
+                "task_type": str(row["task_type"]),
+                "context_summary": str(row["context_summary"]),
+                "action_summary": str(row["action_summary"]),
+                "outcome": str(row["outcome"]),
+                "score": float(row["score"]),
+                "capability_class": cap,
+                "is_fixture": is_fix,
+                "lesson_learned": str(row["lesson_learned"]),
+                "promoted_memory_id": row["promoted_memory_id"],
+                "prompt_context": prompt_context,
+                "created_at": str(row["created_at"]),
+            }
+        )
+
+    prof_rows = conn.execute(
+        """
+        SELECT id, subject_id, project_name, role_title, outcome,
+               artifact_digest, verified_by_eval_id, recorded_at
+        FROM thoth_professional_experience
+        ORDER BY recorded_at DESC, id ASC
+        """
+    ).fetchall()
+    for row in prof_rows:
+        prompt_context = (
+            f"[professional_experience:{row['project_name']}] subject={row['subject_id']} "
+            f"role={row['role_title']} outcome={row['outcome']}"
+        )
+        records.append(
+            {
+                "record_type": "contextual_professional_experience",
+                "learning_mode": "contextual",
+                "id": str(row["id"]),
+                "subject_id": str(row["subject_id"]),
+                "project_name": str(row["project_name"]),
+                "role_title": str(row["role_title"]),
+                "outcome": str(row["outcome"]),
+                "artifact_digest": str(row["artifact_digest"] or ""),
+                "verified_by_eval_id": row["verified_by_eval_id"],
+                "capability_class": "deterministic_verification",
+                "is_fixture": False,
+                "prompt_context": prompt_context,
+                "recorded_at": str(row["recorded_at"]),
+            }
+        )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as fh:
+        for rec in records:
+            fh.write(json.dumps(rec, sort_keys=True) + "\n")
+
+    cap_counts = dict(Counter(str(r.get("capability_class", "unverified")) for r in records))
+    return {
+        "mode": "contextual",
+        "learning_paradigm": "contextual_learning",
+        "out_path": str(out_path),
+        "include_fixtures": include_fixtures,
+        "total_candidates": len(records) + excluded_count,
+        "exported_count": len(records),
+        "excluded_count": excluded_count,
+        "capability_class_counts": cap_counts,
+        "weights_downloaded": False,
+        "training_executed": False,
+    }
+
+
+def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutRecord]:
+    """Collect NeMoRolloutRecord trajectories across receipts, labs, exams, evals, and experiences."""
+    candidates: list[NeMoRolloutRecord] = []
+    linked_receipt_ids: set[str] = set()
+
+    # 1. THOTH lab runs joined with laboratory prompt and receipt metadata.
+    lab_rows = conn.execute(
+        """
+        SELECT r.id AS run_id, r.lab_id, r.subject_id, r.submission_code,
+               r.passed, r.tests_passed, r.tests_total,
+               r.capability_class, r.is_fixture, r.receipt_id, r.created_at,
+               l.slug AS lab_slug, l.title AS lab_title, l.instruction_md,
+               ir.provider AS receipt_provider, ir.model AS receipt_model,
+               ir.capability_class AS receipt_cap, ir.is_fixture AS receipt_is_fixture,
+               ir.request_json AS receipt_request_json
+        FROM thoth_lab_runs r
+        JOIN thoth_laboratories l ON l.id = r.lab_id
+        JOIN inference_receipts ir ON ir.receipt_id = r.receipt_id
+        ORDER BY r.created_at ASC, r.id ASC
+        """
+    ).fetchall()
+
+    for row in lab_rows:
+        linked_receipt_ids.add(str(row["receipt_id"]))
+        is_fix = bool(int(row["is_fixture"])) or bool(int(row["receipt_is_fixture"]))
+        cap = "fixture_driven" if is_fix else str(row["capability_class"])
+        if str(row["receipt_cap"]) == "fixture_driven":
+            cap = "fixture_driven"
+            is_fix = True
+        elif str(row["receipt_cap"]) == "unverified" and cap != "fixture_driven":
+            cap = "unverified"
+            is_fix = False
+
+        tests_total = int(row["tests_total"])
+        tests_passed = int(row["tests_passed"])
+        reward = (
+            _clamp_reward(tests_passed / tests_total)
+            if tests_total > 0
+            else (1.0 if int(row["passed"]) == 1 else 0.0)
+        )
+        user_prompt = (
+            f"Implement THOTH laboratory `{row['lab_slug']}` ({row['lab_title']}).\n\n"
+            f"{str(row['instruction_md']).strip()}"
+        )
+        assistant_code = str(row["submission_code"] or "").strip() or "# empty submission"
+        candidates.append(
+            NeMoRolloutRecord(
+                task_id=f"thoth_lab:{row['lab_slug']}:{row['run_id']}",
+                messages=[
+                    {"role": "user", "content": user_prompt},
+                    {"role": "assistant", "content": assistant_code},
+                ],
+                verifier_reward=reward,
+                capability_class=cap,
+                is_fixture=is_fix,
+                provenance={
+                    "learning_mode": "parameter_adaptation",
+                    "source_table": "thoth_lab_runs",
+                    "run_id": str(row["run_id"]),
+                    "subject_id": str(row["subject_id"]),
+                    "receipt_id": str(row["receipt_id"]),
+                    "provider": str(row["receipt_provider"]),
+                    "model": str(row["receipt_model"]),
+                    "passed": bool(int(row["passed"])),
+                    "created_at": str(row["created_at"]),
+                },
+            )
+        )
+
+    # 2. THOTH held-out exam attempts.
+    exam_rows = conn.execute(
+        """
+        SELECT a.id AS attempt_id, a.subject_id, a.score, a.passed,
+               a.capability_class, a.is_fixture, a.receipt_id,
+               a.grading_report_json, a.created_at,
+               e.slug AS exam_slug, e.title AS exam_title,
+               ir.provider AS receipt_provider, ir.model AS receipt_model,
+               ir.capability_class AS receipt_cap, ir.is_fixture AS receipt_is_fixture,
+               ir.response_text AS receipt_response_text
+        FROM thoth_exam_attempts a
+        JOIN thoth_examinations e ON e.id = a.exam_id
+        JOIN inference_receipts ir ON ir.receipt_id = a.receipt_id
+        ORDER BY a.created_at ASC, a.id ASC
+        """
+    ).fetchall()
+
+    for row in exam_rows:
+        linked_receipt_ids.add(str(row["receipt_id"]))
+        is_fix = bool(int(row["is_fixture"])) or bool(int(row["receipt_is_fixture"]))
+        cap = "fixture_driven" if is_fix else str(row["capability_class"])
+        if str(row["receipt_cap"]) == "fixture_driven":
+            cap = "fixture_driven"
+            is_fix = True
+        elif str(row["receipt_cap"]) == "unverified" and cap != "fixture_driven":
+            cap = "unverified"
+            is_fix = False
+
+        assistant_text = str(row["receipt_response_text"] or "").strip() or str(row["grading_report_json"])
+        candidates.append(
+            NeMoRolloutRecord(
+                task_id=f"thoth_exam:{row['exam_slug']}:{row['attempt_id']}",
+                messages=[
+                    {
+                        "role": "user",
+                        "content": f"Complete held-out THOTH examination `{row['exam_slug']}` ({row['exam_title']}).",
+                    },
+                    {"role": "assistant", "content": assistant_text},
+                ],
+                verifier_reward=_clamp_reward(float(row["score"])),
+                capability_class=cap,
+                is_fixture=is_fix,
+                provenance={
+                    "learning_mode": "parameter_adaptation",
+                    "source_table": "thoth_exam_attempts",
+                    "attempt_id": str(row["attempt_id"]),
+                    "subject_id": str(row["subject_id"]),
+                    "receipt_id": str(row["receipt_id"]),
+                    "provider": str(row["receipt_provider"]),
+                    "model": str(row["receipt_model"]),
+                    "passed": bool(int(row["passed"])),
+                    "created_at": str(row["created_at"]),
+                },
+            )
+        )
+
+    # 3. Workforce evaluations joined with assignment context.
+    eval_rows = conn.execute(
+        """
+        SELECT ev.eval_id, ev.assignment_id, ev.agent_id, ev.passed, ev.score,
+               ev.capability_class, ev.feedback, ev.improvement_action, ev.evaluated_at,
+               asn.project_slug, asn.task_description
+        FROM workforce_evaluations ev
+        JOIN workforce_assignments asn ON asn.assignment_id = ev.assignment_id
+        ORDER BY ev.evaluated_at ASC, ev.eval_id ASC
+        """
+    ).fetchall()
+
+    for row in eval_rows:
+        cap = str(row["capability_class"])
+        is_fix = cap == "fixture_driven"
+        assistant_msg = (
+            str(row["feedback"] or "").strip()
+            or str(row["improvement_action"] or "").strip()
+            or f"Evaluation passed={bool(int(row['passed']))} score={float(row['score']):.4f}"
+        )
+        candidates.append(
+            NeMoRolloutRecord(
+                task_id=f"workforce_eval:{row['project_slug']}:{row['eval_id']}",
+                messages=[
+                    {
+                        "role": "user",
+                        "content": f"Project `{row['project_slug']}` task: {row['task_description']}",
+                    },
+                    {"role": "assistant", "content": assistant_msg},
+                ],
+                verifier_reward=_clamp_reward(float(row["score"])),
+                capability_class=cap,
+                is_fixture=is_fix,
+                provenance={
+                    "learning_mode": "parameter_adaptation",
+                    "source_table": "workforce_evaluations",
+                    "eval_id": str(row["eval_id"]),
+                    "assignment_id": str(row["assignment_id"]),
+                    "agent_id": str(row["agent_id"]),
+                    "passed": bool(int(row["passed"])),
+                    "evaluated_at": str(row["evaluated_at"]),
+                },
+            )
+        )
+
+    # 4. Experience records.
+    exp_rows = conn.execute(
+        """
+        SELECT id, agent_id, task_type, context_summary, action_summary,
+               outcome, score, capability_class, lesson_learned,
+               promoted_memory_id, created_at
+        FROM experience_records
+        ORDER BY created_at ASC, id ASC
+        """
+    ).fetchall()
+
+    for row in exp_rows:
+        cap = str(row["capability_class"])
+        is_fix = cap == "fixture_driven"
+        candidates.append(
+            NeMoRolloutRecord(
+                task_id=f"experience:{row['task_type']}:{row['id']}",
+                messages=[
+                    {
+                        "role": "user",
+                        "content": f"Task `{row['task_type']}`: {row['context_summary']}",
+                    },
+                    {
+                        "role": "assistant",
+                        "content": (
+                            f"{row['action_summary']}\n"
+                            f"Outcome: {row['outcome']}\n"
+                            f"Lesson: {row['lesson_learned']}"
+                        ),
+                    },
+                ],
+                verifier_reward=_clamp_reward(float(row["score"])),
+                capability_class=cap,
+                is_fixture=is_fix,
+                provenance={
+                    "learning_mode": "parameter_adaptation",
+                    "source_table": "experience_records",
+                    "experience_id": str(row["id"]),
+                    "agent_id": str(row["agent_id"]),
+                    "promoted_memory_id": row["promoted_memory_id"],
+                    "created_at": str(row["created_at"]),
+                },
+            )
+        )
+
+    # 5. Standalone inference receipts (not already represented by a lab run or exam attempt).
+    receipt_rows = conn.execute(
+        """
+        SELECT receipt_id, provider, model, capability_class, is_fixture,
+               request_json, response_text, latency_ms, metadata_json, created_at
+        FROM inference_receipts
+        ORDER BY created_at ASC, receipt_id ASC
+        """
+    ).fetchall()
+
+    for row in receipt_rows:
+        rid = str(row["receipt_id"])
+        if rid in linked_receipt_ids:
+            continue
+        response_text = str(row["response_text"] or "").strip()
+        if not response_text:
+            continue
+        try:
+            req_data = json.loads(str(row["request_json"] or "{}"))
+            if not isinstance(req_data, dict):
+                req_data = {}
+        except json.JSONDecodeError:
+            req_data = {}
+        prompt = str(req_data.get("prompt") or req_data.get("kind") or "").strip()
+        if not prompt:
+            prompt = f"HORUS inference task ({rid})"
+
+        cap = str(row["capability_class"])
+        is_fix = bool(int(row["is_fixture"])) or cap == "fixture_driven"
+        if is_fix:
+            cap = "fixture_driven"
+        reward = 1.0 if cap in ("live_inference", "deterministic_verification") else 0.0
+
+        messages: list[dict[str, str]] = []
+        sys_prompt = req_data.get("system_prompt")
+        if isinstance(sys_prompt, str) and sys_prompt.strip():
+            messages.append({"role": "system", "content": sys_prompt.strip()})
+        messages.append({"role": "user", "content": prompt})
+        messages.append({"role": "assistant", "content": response_text})
+
+        candidates.append(
+            NeMoRolloutRecord(
+                task_id=f"inference:{row['provider']}:{rid}",
+                messages=messages,
+                verifier_reward=reward,
+                capability_class=cap,
+                is_fixture=is_fix,
+                provenance={
+                    "learning_mode": "parameter_adaptation",
+                    "source_table": "inference_receipts",
+                    "receipt_id": rid,
+                    "provider": str(row["provider"]),
+                    "model": str(row["model"]),
+                    "latency_ms": int(row["latency_ms"]),
+                    "created_at": str(row["created_at"]),
+                },
+            )
+        )
+
+    return candidates
+
+
+def _export_sft_rl(
+    conn: sqlite3.Connection,
+    out_path: Path,
+    *,
+    include_fixtures: bool,
+) -> dict[str, Any]:
+    """Export NeMo-Gym-aligned rollout JSONL trajectories excluding fixture/unverified by default."""
+    candidates = _collect_sft_rl_candidates(conn)
+    filtered = filter_training_rollouts(candidates, include_fixtures=include_fixtures)
+    excluded_count = len(candidates) - len(filtered)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as fh:
+        for rec in filtered:
+            fh.write(json.dumps(rec.to_dict(), sort_keys=True) + "\n")
+
+    cap_counts = dict(Counter(rec.capability_class for rec in filtered))
+    return {
+        "mode": "sft_rl",
+        "learning_paradigm": "parameter_adaptation",
+        "out_path": str(out_path),
+        "include_fixtures": include_fixtures,
+        "total_candidates": len(candidates),
+        "exported_count": len(filtered),
+        "excluded_count": excluded_count,
+        "capability_class_counts": cap_counts,
+        "weights_downloaded": False,
+        "training_executed": False,
+    }
+
+
+def export_dataset(
+    conn: sqlite3.Connection,
+    out_path: Path | str,
+    *,
+    mode: str = "contextual",
+    include_fixtures: bool = False,
+) -> dict[str, Any]:
+    """Export HORUS experiences/trajectories as JSONL in `contextual` or `sft_rl` mode."""
+    clean_mode = (mode or "").strip().lower()
+    if clean_mode not in VALID_EXPORT_MODES:
+        raise ValueError(
+            f"Unsupported dataset export mode {mode!r}; must be one of {VALID_EXPORT_MODES}"
+        )
+    resolved_out = Path(out_path).expanduser().resolve()
+    if clean_mode == "contextual":
+        return _export_contextual(conn, resolved_out, include_fixtures=include_fixtures)
+    return _export_sft_rl(conn, resolved_out, include_fixtures=include_fixtures)

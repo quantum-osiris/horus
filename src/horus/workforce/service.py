@@ -1,0 +1,1251 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Computational Workforce 10-stage lifecycle service."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from pathlib import Path
+from typing import Any
+
+from horus.config import retrieve_pre_work_context
+from horus.db import record_inference_receipt, sha256_text, utc_now_iso
+from horus.inference.base import VALID_CAPABILITY_CLASSES, InferenceRequest
+from horus.inference.router import InferenceRouter
+from horus.security import SafePathGuard
+from horus.thoth.catalog import PYTHON_FOUNDATIONS_COURSE_SLUG, seed_python_foundations
+from horus.thoth.compiler import infer_lab_module_name
+from horus.thoth.grader import resolve_authoritative_provenance
+from horus.thoth.models import ExamAttempt, Qualification
+from horus.thoth.service import (
+    FixtureCredentialBlockedError,
+    compile_course,
+    grade_exam,
+    issue_course_qualifications,
+    issue_qualification,
+    record_professional_experience,
+    run_lab,
+)
+from horus.workforce.models import (
+    Agent,
+    Assessment,
+    Assignment,
+    Competency,
+    Evaluation,
+    Hire,
+    Position,
+    validate_normalized_score,
+)
+from horus.workforce.permissions import PermissionDeniedError, require_permission
+
+
+def _row_to_agent(row: sqlite3.Row) -> Agent:
+    return Agent(
+        agent_id=str(row["agent_id"]),
+        name=str(row["name"]),
+        role_specialization=str(row["role_specialization"]),
+        base_model=str(row["base_model"]),
+        provider_hint=str(row["provider_hint"]),
+        synthesis_config_json=str(row["synthesis_config_json"]),
+        lifecycle_stage=str(row["lifecycle_stage"]),
+        identity_sha256=str(row["identity_sha256"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_assessment(row: sqlite3.Row) -> Assessment:
+    return Assessment(
+        id=str(row["id"]),
+        agent_id=str(row["agent_id"]),
+        assessment_type=str(row["assessment_type"]),
+        score=float(row["score"]),
+        passed=bool(int(row["passed"])),
+        capability_class=str(row["capability_class"]),
+        is_fixture=bool(int(row["is_fixture"])),
+        receipt_id=str(row["receipt_id"]),
+        details_json=str(row["details_json"]),
+        created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_competency(row: sqlite3.Row) -> Competency:
+    return Competency(
+        id=str(row["id"]),
+        agent_id=str(row["agent_id"]),
+        skill_slug=str(row["skill_slug"]),
+        proficiency=float(row["proficiency"]),
+        qualification_id=str(row["qualification_id"]),
+        credential_tier=str(row["credential_tier"]),
+        capability_class=str(row["capability_class"]),
+        is_fixture=bool(int(row["is_fixture"])),
+        established_at=str(row["established_at"]),
+    )
+
+
+def _row_to_position(row: sqlite3.Row) -> Position:
+    return Position(
+        position_id=str(row["position_id"]),
+        title=str(row["title"]),
+        required_skills_json=str(row["required_skills_json"]),
+        min_proficiency=float(row["min_proficiency"]),
+        allow_fixture_hire=bool(int(row["allow_fixture_hire"])),
+        created_at=str(row["created_at"]),
+    )
+
+
+def _row_to_hire(row: sqlite3.Row) -> Hire:
+    return Hire(
+        hire_id=str(row["hire_id"]),
+        agent_id=str(row["agent_id"]),
+        position_id=str(row["position_id"]),
+        hire_tier=str(row["hire_tier"]),
+        matched_competencies_json=str(row["matched_competencies_json"]),
+        hired_at=str(row["hired_at"]),
+        status=str(row["status"]),
+    )
+
+
+def _row_to_assignment(row: sqlite3.Row) -> Assignment:
+    return Assignment(
+        assignment_id=str(row["assignment_id"]),
+        hire_id=str(row["hire_id"]),
+        agent_id=str(row["agent_id"]),
+        project_slug=str(row["project_slug"]),
+        task_description=str(row["task_description"]),
+        pre_work_memory_ids_json=str(row["pre_work_memory_ids_json"]),
+        status=str(row["status"]),
+        assigned_at=str(row["assigned_at"]),
+        completed_at=str(row["completed_at"]) if row["completed_at"] is not None else None,
+    )
+
+
+def _row_to_evaluation(row: sqlite3.Row) -> Evaluation:
+    return Evaluation(
+        eval_id=str(row["eval_id"]),
+        assignment_id=str(row["assignment_id"]),
+        agent_id=str(row["agent_id"]),
+        passed=bool(int(row["passed"])),
+        score=float(row["score"]),
+        capability_class=str(row["capability_class"]),
+        feedback=str(row["feedback"]),
+        improvement_action=str(row["improvement_action"]),
+        evaluated_at=str(row["evaluated_at"]),
+    )
+
+
+def _require_agent(conn: sqlite3.Connection, agent_id: str) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT * FROM workforce_agents WHERE agent_id = ?",
+        (agent_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"Unknown workforce agent_id: {agent_id!r}")
+    return row
+
+
+def recruit_agent(
+    conn: sqlite3.Connection,
+    name: str,
+    role_specialization: str,
+    base_model: str,
+    *,
+    provider_hint: str = "auto",
+    synthesis_config: dict[str, Any] | None = None,
+) -> Agent:
+    """Stage 1 (Recruit): Create a persistent agent identity bound to a shared or dedicated base model."""
+    clean_name = (name or "").strip()
+    clean_role = (role_specialization or "").strip()
+    clean_model = (base_model or "").strip()
+    if not clean_name:
+        raise ValueError("Agent 'name' must be non-empty")
+    if not clean_role:
+        raise ValueError("Agent 'role_specialization' must be non-empty")
+    if not clean_model:
+        raise ValueError("Agent 'base_model' must be non-empty")
+
+    agent_id = f"agent_{uuid.uuid4().hex[:14]}"
+    ts = utc_now_iso()
+    identity_payload = json.dumps(
+        {
+            "agent_id": agent_id,
+            "name": clean_name,
+            "role_specialization": clean_role,
+            "base_model": clean_model,
+            "created_at": ts,
+        },
+        sort_keys=True,
+    )
+    identity_sha256 = sha256_text(identity_payload)
+    cfg = dict(synthesis_config or {})
+    cfg.setdefault("harness_agnostic", True)
+    cfg_json = json.dumps(cfg, sort_keys=True)
+    hint = (provider_hint or "auto").strip() or "auto"
+
+    conn.execute(
+        """
+        INSERT INTO workforce_agents (
+            agent_id, name, role_specialization, base_model, provider_hint,
+            synthesis_config_json, lifecycle_stage, identity_sha256,
+            created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'recruited', ?, ?, ?)
+        """,
+        (
+            agent_id,
+            clean_name,
+            clean_role,
+            clean_model,
+            hint,
+            cfg_json,
+            identity_sha256,
+            ts,
+            ts,
+        ),
+    )
+    conn.commit()
+    return Agent(
+        agent_id=agent_id,
+        name=clean_name,
+        role_specialization=clean_role,
+        base_model=clean_model,
+        provider_hint=hint,
+        synthesis_config_json=cfg_json,
+        lifecycle_stage="recruited",
+        identity_sha256=identity_sha256,
+        created_at=ts,
+        updated_at=ts,
+    )
+
+
+def assess_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    *,
+    assessment_type: str = "baseline",
+    score: float | None = None,
+    passed: bool | None = None,
+    pass_threshold: float = 0.7,
+    provider: str | None = None,
+    model: str | None = None,
+    prompt: str | None = None,
+    allow_gpu_contend: bool = False,
+    inference_router: InferenceRouter | None = None,
+    details: dict[str, Any] | None = None,
+) -> Assessment:
+    """Stage 2 (Assess): Record a baseline capability assessment preserving fixture taint."""
+    agent_row = _require_agent(conn, agent_id)
+    threshold = validate_normalized_score(pass_threshold, field_name="pass_threshold")
+    clean_type = (assessment_type or "baseline").strip() or "baseline"
+    ts = utc_now_iso()
+    detail_payload = dict(details or {})
+
+    if provider is not None:
+        router = inference_router or InferenceRouter(conn, allow_gpu_contend=allow_gpu_contend)
+        req_prompt = prompt or (
+            f"Conduct baseline {clean_type} assessment for agent {agent_row['name']} "
+            f"(role={agent_row['role_specialization']}, base_model={agent_row['base_model']})."
+        )
+        req = InferenceRequest(
+            prompt=req_prompt,
+            model=model or str(agent_row["base_model"]),
+            metadata={
+                "agent_id": agent_id,
+                "assessment_type": clean_type,
+                "fixture_key": f"assess-{clean_type}",
+            },
+        )
+        resp = router.infer(req, provider=provider, with_memory=True)
+        cap_class, is_fixture, verified_rid = resolve_authoritative_provenance(
+            conn,
+            receipt_id=resp.receipt_id,
+            claimed_capability_class=resp.capability_class,
+            claimed_is_fixture=resp.is_fixture,
+        )
+        assert verified_rid is not None
+        receipt_id = verified_rid
+        resolved_score = (
+            validate_normalized_score(score, field_name="score")
+            if score is not None
+            else (1.0 if resp.text.strip() else 0.0)
+        )
+        detail_payload.setdefault("response_preview", resp.text[:240])
+        detail_payload.setdefault("provider", resp.provider)
+        detail_payload.setdefault("model", resp.model)
+    else:
+        resolved_score = (
+            validate_normalized_score(score, field_name="score")
+            if score is not None
+            else (0.0 if passed is False else 1.0)
+        )
+        cap_class = "deterministic_verification"
+        is_fixture = False
+        receipt_id = record_inference_receipt(
+            conn,
+            provider="deterministic",
+            model="deterministic-verifier",
+            capability_class=cap_class,
+            is_fixture=False,
+            request_payload={
+                "kind": "workforce_assessment",
+                "agent_id": agent_id,
+                "assessment_type": clean_type,
+            },
+            response_text=json.dumps({"score": resolved_score, "details": detail_payload}, sort_keys=True),
+            latency_ms=0,
+            metadata={"agent_id": agent_id, "assessment_type": clean_type},
+        )
+
+    resolved_passed = bool(passed) if passed is not None else (resolved_score >= threshold)
+    detail_payload.setdefault("pass_threshold", threshold)
+    details_json = json.dumps(detail_payload, sort_keys=True)
+    assess_id = f"assess_{uuid.uuid4().hex[:14]}"
+
+    conn.execute(
+        """
+        INSERT INTO workforce_assessments (
+            id, agent_id, assessment_type, score, passed, capability_class,
+            is_fixture, receipt_id, details_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            assess_id,
+            agent_id,
+            clean_type,
+            resolved_score,
+            1 if resolved_passed else 0,
+            cap_class,
+            1 if is_fixture else 0,
+            receipt_id,
+            details_json,
+            ts,
+        ),
+    )
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'assessed', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+    return Assessment(
+        id=assess_id,
+        agent_id=agent_id,
+        assessment_type=clean_type,
+        score=resolved_score,
+        passed=resolved_passed,
+        capability_class=cap_class,
+        is_fixture=is_fixture,
+        receipt_id=receipt_id,
+        details_json=details_json,
+        created_at=ts,
+    )
+
+
+def synthesize_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    *,
+    config: dict[str, Any] | str | None = None,
+    system_instructions: str | None = None,
+    harness_profile: str | None = None,
+    role_specialization: str | None = None,
+) -> Agent:
+    """Stage 3 (Synthesize): Specialize synthesis_config_json while keeping shared base_model intact."""
+    agent_row = _require_agent(conn, agent_id)
+    try:
+        current_cfg = json.loads(str(agent_row["synthesis_config_json"] or "{}"))
+        if not isinstance(current_cfg, dict):
+            current_cfg = {}
+    except json.JSONDecodeError:
+        current_cfg = {}
+
+    if config is not None:
+        parsed_cfg = json.loads(config) if isinstance(config, str) else config
+        if not isinstance(parsed_cfg, dict):
+            raise ValueError("synthesis config must be a JSON object")
+        current_cfg.update(parsed_cfg)
+
+    if system_instructions is not None:
+        current_cfg["system_instructions"] = system_instructions
+    if harness_profile is not None:
+        current_cfg["harness_profile"] = harness_profile
+    current_cfg.setdefault("harness_agnostic", True)
+
+    new_role = (
+        role_specialization.strip()
+        if role_specialization is not None and role_specialization.strip()
+        else str(agent_row["role_specialization"])
+    )
+    ts = utc_now_iso()
+    cfg_json = json.dumps(current_cfg, sort_keys=True)
+
+    conn.execute(
+        """
+        UPDATE workforce_agents
+        SET role_specialization = ?,
+            synthesis_config_json = ?,
+            lifecycle_stage = 'synthesized',
+            updated_at = ?
+        WHERE agent_id = ?
+        """,
+        (new_role, cfg_json, ts, agent_id),
+    )
+    conn.commit()
+    updated = _require_agent(conn, agent_id)
+    return _row_to_agent(updated)
+
+
+def educate_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    course_slug: str,
+    *,
+    code_dir: Path | str | None = None,
+    code_by_lab: dict[str, str] | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    allow_gpu_contend: bool = False,
+    inference_router: InferenceRouter | None = None,
+    bundle_root: Path | str | None = None,
+    use_reference_solutions: bool = False,
+) -> dict[str, Any]:
+    """Stage 4 (Educate): Compile THOTH course bundles and execute course laboratories for agent."""
+    agent_row = _require_agent(conn, agent_id)
+    clean_slug = (course_slug or "").strip()
+    if not clean_slug:
+        raise ValueError("course_slug must be non-empty")
+
+    course_row = conn.execute(
+        "SELECT id, slug, manifest_json FROM thoth_courses WHERE slug = ?",
+        (clean_slug,),
+    ).fetchone()
+    if course_row is None and clean_slug == PYTHON_FOUNDATIONS_COURSE_SLUG:
+        seed_python_foundations(conn, compile_bundles=False)
+        course_row = conn.execute(
+            "SELECT id, slug, manifest_json FROM thoth_courses WHERE slug = ?",
+            (clean_slug,),
+        ).fetchone()
+    if course_row is None:
+        raise ValueError(f"Unknown THOTH course slug: {clean_slug!r}")
+
+    compiled = compile_course(conn, clean_slug, bundle_root=bundle_root)
+    lab_rows = conn.execute(
+        """
+        SELECT l.id, l.slug, l.test_suite_code, l.held_out_test_code, l.reference_solution
+        FROM thoth_laboratories l
+        JOIN thoth_lessons ls ON ls.id = l.lesson_id
+        WHERE l.course_id = ?
+        ORDER BY ls.order_index ASC, l.slug ASC
+        """,
+        (str(course_row["id"]),),
+    ).fetchall()
+    if not lab_rows:
+        raise ValueError(f"Course {clean_slug!r} has no laboratories")
+
+    manifest_json = str(course_row["manifest_json"] or "")
+    resolved_codes: dict[str, str] = dict(code_by_lab or {})
+    if code_dir is not None:
+        root = Path(code_dir).expanduser().resolve()
+        if not root.is_dir():
+            raise FileNotFoundError(f"Education code directory not found: {root}")
+        guard = SafePathGuard(root)
+        for lab in lab_rows:
+            l_slug = str(lab["slug"])
+            mod_name = infer_lab_module_name(
+                l_slug,
+                str(lab["test_suite_code"]),
+                str(lab["held_out_test_code"]),
+                manifest_json,
+            )
+            for rel in (f"{mod_name}.py", f"{l_slug}.py"):
+                cand = guard.resolve_safe(rel, allow_nonexistent=True)
+                if cand.is_file():
+                    resolved_codes[l_slug] = cand.read_text(encoding="utf-8")
+                    break
+
+    if not resolved_codes and provider is None and not use_reference_solutions:
+        raise ValueError(
+            "educate_agent requires one of: code_dir, code_by_lab, provider, or use_reference_solutions=True"
+        )
+
+    runs: list[dict[str, Any]] = []
+    passed_count = 0
+    for lab in lab_rows:
+        l_slug = str(lab["slug"])
+        mod_name = infer_lab_module_name(
+            l_slug,
+            str(lab["test_suite_code"]),
+            str(lab["held_out_test_code"]),
+            manifest_json,
+        )
+        candidate = resolved_codes.get(l_slug) or resolved_codes.get(mod_name)
+        if candidate is not None:
+            lab_run = run_lab(conn, l_slug, subject_id=agent_id, code=candidate)
+        elif use_reference_solutions:
+            lab_run = run_lab(conn, l_slug, subject_id=agent_id, code=str(lab["reference_solution"]))
+        elif provider is not None:
+            lab_run = run_lab(
+                conn,
+                l_slug,
+                subject_id=agent_id,
+                provider=provider,
+                model=model or str(agent_row["base_model"]),
+                allow_gpu_contend=allow_gpu_contend,
+                inference_router=inference_router,
+            )
+        else:
+            raise ValueError(f"Missing submission for laboratory {l_slug!r} in course {clean_slug!r}")
+
+        if lab_run.passed:
+            passed_count += 1
+        runs.append(
+            {
+                "run_id": lab_run.id,
+                "lab_slug": l_slug,
+                "passed": lab_run.passed,
+                "tests_passed": lab_run.tests_passed,
+                "tests_total": lab_run.tests_total,
+                "capability_class": lab_run.capability_class,
+                "is_fixture": lab_run.is_fixture,
+            }
+        )
+
+    ts = utc_now_iso()
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'educated', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+    return {
+        "agent_id": agent_id,
+        "course_slug": clean_slug,
+        "compiled_digest": compiled["compiled_digest"],
+        "labs_run": runs,
+        "passed_count": passed_count,
+        "total_count": len(runs),
+        "lifecycle_stage": "educated",
+    }
+
+
+def examine_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    exam_slug: str,
+    *,
+    submission_dir: Path | str | None = None,
+    code_by_lab: dict[str, str] | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    allow_gpu_contend: bool = False,
+    inference_router: InferenceRouter | None = None,
+) -> ExamAttempt:
+    """Stage 5 (Examine): Independently grade agent against THOTH held-out functional exam."""
+    agent_row = _require_agent(conn, agent_id)
+    attempt = grade_exam(
+        conn,
+        exam_slug,
+        subject_id=agent_id,
+        submission_dir=submission_dir,
+        code_by_lab=code_by_lab,
+        provider=provider,
+        model=(model or str(agent_row["base_model"])) if provider is not None else None,
+        allow_gpu_contend=allow_gpu_contend,
+        inference_router=inference_router,
+    )
+    ts = utc_now_iso()
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'examined', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+    return attempt
+
+
+def qualify_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    exam_attempt_id: str,
+    *,
+    skill_slug: str | None = None,
+    allow_non_credentialed_fixture: bool = False,
+) -> list[Competency]:
+    """Stage 6 (Qualify): Issue THOTH qualification(s) and upsert workforce competencies via MAX(proficiency)."""
+    _require_agent(conn, agent_id)
+
+    quals: list[Qualification]
+    if skill_slug is not None and skill_slug.strip():
+        quals = [
+            issue_qualification(
+                conn,
+                subject_id=agent_id,
+                skill_slug=skill_slug.strip(),
+                exam_attempt_id=exam_attempt_id,
+                allow_non_credentialed_fixture=allow_non_credentialed_fixture,
+            )
+        ]
+    else:
+        quals = issue_course_qualifications(
+            conn,
+            subject_id=agent_id,
+            exam_attempt_id=exam_attempt_id,
+            allow_non_credentialed_fixture=allow_non_credentialed_fixture,
+        )
+
+    if not quals:
+        raise ValueError(f"No skills found to qualify for exam attempt {exam_attempt_id!r}")
+
+    competencies: list[Competency] = []
+    ts = utc_now_iso()
+    for qual in quals:
+        skill_row = conn.execute(
+            "SELECT slug FROM thoth_skills WHERE id = ?",
+            (qual.skill_id,),
+        ).fetchone()
+        if skill_row is None:
+            raise ValueError(f"Unknown skill_id {qual.skill_id!r} on qualification {qual.id!r}")
+        resolved_skill_slug = str(skill_row["slug"])
+        comp_id = f"comp_{uuid.uuid4().hex[:14]}"
+        proficiency = validate_normalized_score(qual.score, field_name="proficiency")
+
+        conn.execute(
+            """
+            INSERT INTO workforce_competencies (
+                id, agent_id, skill_slug, proficiency, qualification_id,
+                credential_tier, capability_class, is_fixture, established_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(agent_id, skill_slug, credential_tier) DO UPDATE SET
+                proficiency = MAX(workforce_competencies.proficiency, excluded.proficiency),
+                qualification_id = CASE
+                    WHEN excluded.proficiency >= workforce_competencies.proficiency
+                    THEN excluded.qualification_id
+                    ELSE workforce_competencies.qualification_id
+                END,
+                capability_class = CASE
+                    WHEN excluded.proficiency >= workforce_competencies.proficiency
+                    THEN excluded.capability_class
+                    ELSE workforce_competencies.capability_class
+                END,
+                established_at = excluded.established_at
+            """,
+            (
+                comp_id,
+                agent_id,
+                resolved_skill_slug,
+                proficiency,
+                qual.id,
+                qual.credential_tier,
+                qual.capability_class,
+                1 if qual.is_fixture else 0,
+                ts,
+            ),
+        )
+        comp_row = conn.execute(
+            """
+            SELECT * FROM workforce_competencies
+            WHERE agent_id = ? AND skill_slug = ? AND credential_tier = ?
+            """,
+            (agent_id, resolved_skill_slug, qual.credential_tier),
+        ).fetchone()
+        assert comp_row is not None
+        competencies.append(_row_to_competency(comp_row))
+
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'qualified', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+    return competencies
+
+
+def create_position(
+    conn: sqlite3.Connection,
+    title: str,
+    required_skills: list[dict[str, Any]] | str,
+    *,
+    min_proficiency: float = 0.8,
+    allow_fixture_hire: bool = False,
+) -> Position:
+    """Create a workforce position validating the required_skills_json schema."""
+    clean_title = (title or "").strip()
+    if not clean_title:
+        raise ValueError("Position 'title' must be non-empty")
+    pos_min = validate_normalized_score(min_proficiency, field_name="min_proficiency")
+
+    parsed = json.loads(required_skills) if isinstance(required_skills, str) else required_skills
+    if not isinstance(parsed, list) or not parsed:
+        raise ValueError("required_skills must be a non-empty JSON array of skill requirement objects")
+
+    normalized_skills: list[dict[str, Any]] = []
+    for idx, item in enumerate(parsed):
+        if not isinstance(item, dict):
+            raise ValueError(f"required_skills[{idx}] must be an object with 'skill'")
+        skill_val = str(item.get("skill", "")).strip()
+        if not skill_val:
+            raise ValueError(f"required_skills[{idx}]['skill'] must be a non-empty string")
+        raw_min = item.get("min_proficiency", pos_min)
+        item_min = validate_normalized_score(
+            pos_min if raw_min is None else float(raw_min),
+            field_name=f"required_skills[{idx}].min_proficiency",
+        )
+        normalized_skills.append({"skill": skill_val, "min_proficiency": item_min})
+
+    pos_id = f"pos_{uuid.uuid4().hex[:14]}"
+    skills_json = json.dumps(normalized_skills, sort_keys=True)
+    ts = utc_now_iso()
+
+    conn.execute(
+        """
+        INSERT INTO workforce_positions (
+            position_id, title, required_skills_json, min_proficiency,
+            allow_fixture_hire, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (pos_id, clean_title, skills_json, pos_min, 1 if allow_fixture_hire else 0, ts),
+    )
+    conn.commit()
+    return Position(
+        position_id=pos_id,
+        title=clean_title,
+        required_skills_json=skills_json,
+        min_proficiency=pos_min,
+        allow_fixture_hire=bool(allow_fixture_hire),
+        created_at=ts,
+    )
+
+
+def hire_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    position_id: str,
+) -> Hire:
+    """Stage 7 (Hire): Match agent competencies to position requirements; grants ZERO permissions."""
+    _require_agent(conn, agent_id)
+    pos_row = conn.execute(
+        "SELECT * FROM workforce_positions WHERE position_id = ?",
+        (position_id,),
+    ).fetchone()
+    if pos_row is None:
+        raise ValueError(f"Unknown workforce position_id: {position_id!r}")
+
+    allow_fixture_hire = bool(int(pos_row["allow_fixture_hire"]))
+    pos_min = float(pos_row["min_proficiency"])
+    reqs = json.loads(str(pos_row["required_skills_json"]))
+
+    comp_rows = conn.execute(
+        "SELECT * FROM workforce_competencies WHERE agent_id = ?",
+        (agent_id,),
+    ).fetchall()
+    verified_by_skill: dict[str, sqlite3.Row] = {}
+    fixture_by_skill: dict[str, sqlite3.Row] = {}
+    for row in comp_rows:
+        slug = str(row["skill_slug"])
+        if str(row["credential_tier"]) == "verified_credential" and int(row["is_fixture"]) == 0:
+            verified_by_skill[slug] = row
+        else:
+            fixture_by_skill[slug] = row
+
+    matched_ids: list[str] = []
+    used_fixture = False
+
+    for req in reqs:
+        skill_slug = str(req["skill"])
+        req_min = float(req.get("min_proficiency", pos_min))
+
+        if not allow_fixture_hire:
+            vrow = verified_by_skill.get(skill_slug)
+            if vrow is None:
+                if skill_slug in fixture_by_skill:
+                    raise FixtureCredentialBlockedError(
+                        f"Agent {agent_id!r} cannot be hired for production position {position_id!r}: "
+                        f"skill {skill_slug!r} only has 'non_credentialed_fixture' competency"
+                    )
+                raise ValueError(
+                    f"Agent {agent_id!r} lacks required 'verified_credential' competency for skill {skill_slug!r}"
+                )
+            if float(vrow["proficiency"]) < req_min:
+                raise ValueError(
+                    f"Agent {agent_id!r} proficiency {float(vrow['proficiency']):.3f} for skill {skill_slug!r} "
+                    f"is below required minimum {req_min:.3f}"
+                )
+            matched_ids.append(str(vrow["id"]))
+        else:
+            vrow = verified_by_skill.get(skill_slug)
+            frow = fixture_by_skill.get(skill_slug)
+            if vrow is not None and float(vrow["proficiency"]) >= req_min:
+                matched_ids.append(str(vrow["id"]))
+            elif frow is not None and float(frow["proficiency"]) >= req_min:
+                matched_ids.append(str(frow["id"]))
+                used_fixture = True
+            elif vrow is not None or frow is not None:
+                best = max(
+                    float(vrow["proficiency"]) if vrow is not None else 0.0,
+                    float(frow["proficiency"]) if frow is not None else 0.0,
+                )
+                raise ValueError(
+                    f"Agent {agent_id!r} proficiency {best:.3f} for skill {skill_slug!r} "
+                    f"is below required minimum {req_min:.3f}"
+                )
+            else:
+                raise ValueError(
+                    f"Agent {agent_id!r} lacks competency for required skill {skill_slug!r}"
+                )
+
+    hire_tier = "fixture_sandbox_only" if used_fixture else "production_qualified"
+    hire_id = f"hire_{uuid.uuid4().hex[:14]}"
+    matched_json = json.dumps(matched_ids)
+    ts = utc_now_iso()
+
+    # Separation invariant: hiring NEVER grants execution permissions.
+    conn.execute(
+        """
+        INSERT INTO workforce_hires (
+            hire_id, agent_id, position_id, hire_tier,
+            matched_competencies_json, hired_at, status
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active')
+        """,
+        (hire_id, agent_id, position_id, hire_tier, matched_json, ts),
+    )
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'hired', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+    return Hire(
+        hire_id=hire_id,
+        agent_id=agent_id,
+        position_id=position_id,
+        hire_tier=hire_tier,
+        matched_competencies_json=matched_json,
+        hired_at=ts,
+        status="active",
+    )
+
+
+def assign_agent(
+    conn: sqlite3.Connection,
+    hire_id: str,
+    project_slug: str,
+    task_description: str,
+) -> Assignment:
+    """Stage 8 (Assign): Enforce execute_assignment permission, retrieve pre-work memory, and assign task."""
+    hire_row = conn.execute(
+        "SELECT * FROM workforce_hires WHERE hire_id = ?",
+        (hire_id,),
+    ).fetchone()
+    if hire_row is None:
+        raise ValueError(f"Unknown workforce hire_id: {hire_id!r}")
+    if str(hire_row["status"]) != "active":
+        raise PermissionDeniedError(
+            f"Cannot assign to non-active hire {hire_id!r} (status={hire_row['status']!r})"
+        )
+
+    agent_id = str(hire_row["agent_id"])
+    if str(hire_row["hire_tier"]) == "fixture_sandbox_only":
+        raise PermissionDeniedError(
+            f"Hire {hire_id!r} is 'fixture_sandbox_only' and cannot execute project assignments"
+        )
+    require_permission(conn, agent_id, "execute_assignment")
+
+    clean_project = (project_slug or "").strip()
+    clean_task = (task_description or "").strip()
+    if not clean_project:
+        raise ValueError("project_slug must be non-empty")
+    if not clean_task:
+        raise ValueError("task_description must be non-empty")
+
+    hits = retrieve_pre_work_context(conn, f"{clean_project} {clean_task}", limit=5)
+    memory_ids = [str(h["id"]) for h in hits]
+    memory_ids_json = json.dumps(memory_ids)
+
+    assign_id = f"assign_{uuid.uuid4().hex[:14]}"
+    ts = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO workforce_assignments (
+            assignment_id, hire_id, agent_id, project_slug, task_description,
+            pre_work_memory_ids_json, status, assigned_at, completed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'assigned', ?, NULL)
+        """,
+        (assign_id, hire_id, agent_id, clean_project, clean_task, memory_ids_json, ts),
+    )
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'assigned', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+    return Assignment(
+        assignment_id=assign_id,
+        hire_id=hire_id,
+        agent_id=agent_id,
+        project_slug=clean_project,
+        task_description=clean_task,
+        pre_work_memory_ids_json=memory_ids_json,
+        status="assigned",
+        assigned_at=ts,
+        completed_at=None,
+    )
+
+
+def evaluate_assignment(
+    conn: sqlite3.Connection,
+    assignment_id: str,
+    *,
+    passed: bool,
+    score: float,
+    capability_class: str = "deterministic_verification",
+    feedback: str = "",
+    improvement_action: str = "",
+    artifact_digest: str = "",
+) -> Evaluation:
+    """Stage 9 (Evaluate): Record evaluation, close assignment, and record verified professional experience."""
+    clean_cap = (capability_class or "").strip()
+    if clean_cap not in VALID_CAPABILITY_CLASSES:
+        raise ValueError(
+            f"Invalid capability_class {capability_class!r}; must be one of {sorted(VALID_CAPABILITY_CLASSES)}"
+        )
+    norm_score = validate_normalized_score(score, field_name="score")
+
+    assign_row = conn.execute(
+        """
+        SELECT a.*, p.title AS position_title, ag.role_specialization
+        FROM workforce_assignments a
+        JOIN workforce_hires h ON h.hire_id = a.hire_id
+        JOIN workforce_positions p ON p.position_id = h.position_id
+        JOIN workforce_agents ag ON ag.agent_id = a.agent_id
+        WHERE a.assignment_id = ?
+        """,
+        (assignment_id,),
+    ).fetchone()
+    if assign_row is None:
+        raise ValueError(f"Unknown workforce assignment_id: {assignment_id!r}")
+
+    agent_id = str(assign_row["agent_id"])
+    retrieve_pre_work_context(
+        conn,
+        f"{assign_row['project_slug']} {assign_row['task_description']} {feedback}",
+        limit=5,
+    )
+
+    eval_id = f"eval_{uuid.uuid4().hex[:14]}"
+    ts = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO workforce_evaluations (
+            eval_id, assignment_id, agent_id, passed, score,
+            capability_class, feedback, improvement_action, evaluated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            eval_id,
+            assignment_id,
+            agent_id,
+            1 if passed else 0,
+            norm_score,
+            clean_cap,
+            feedback,
+            improvement_action,
+            ts,
+        ),
+    )
+    conn.execute(
+        """
+        UPDATE workforce_assignments
+        SET status = 'completed', completed_at = ?
+        WHERE assignment_id = ?
+        """,
+        (ts, assignment_id),
+    )
+    conn.execute(
+        "UPDATE workforce_agents SET lifecycle_stage = 'evaluated', updated_at = ? WHERE agent_id = ?",
+        (ts, agent_id),
+    )
+    conn.commit()
+
+    if passed and clean_cap not in ("fixture_driven", "unverified"):
+        role_title = str(assign_row["position_title"] or assign_row["role_specialization"])
+        outcome = feedback.strip() or f"Completed assignment {assignment_id} (score={norm_score:.4f})"
+        record_professional_experience(
+            conn,
+            subject_id=agent_id,
+            project_name=str(assign_row["project_slug"]),
+            role_title=role_title,
+            outcome=outcome,
+            artifact_digest=artifact_digest,
+            verified_by_eval_id=eval_id,
+        )
+
+    return Evaluation(
+        eval_id=eval_id,
+        assignment_id=assignment_id,
+        agent_id=agent_id,
+        passed=bool(passed),
+        score=norm_score,
+        capability_class=clean_cap,
+        feedback=feedback,
+        improvement_action=improvement_action,
+        evaluated_at=ts,
+    )
+
+
+def improve_agent(
+    conn: sqlite3.Connection,
+    agent_id: str,
+    eval_id: str,
+    *,
+    lesson_learned: str | None = None,
+) -> dict[str, Any]:
+    """Stage 10 (Improve): Persist experience & institutional memory and update agent synthesis config."""
+    agent_row = _require_agent(conn, agent_id)
+    eval_row = conn.execute(
+        "SELECT * FROM workforce_evaluations WHERE eval_id = ?",
+        (eval_id,),
+    ).fetchone()
+    if eval_row is None:
+        raise ValueError(f"Unknown workforce eval_id: {eval_id!r}")
+    if str(eval_row["agent_id"]) != agent_id:
+        raise ValueError(
+            f"Evaluation {eval_id!r} belongs to agent {eval_row['agent_id']!r}, not {agent_id!r}"
+        )
+
+    assign_row = conn.execute(
+        "SELECT * FROM workforce_assignments WHERE assignment_id = ?",
+        (str(eval_row["assignment_id"]),),
+    ).fetchone()
+    if assign_row is None:
+        raise ValueError(f"Assignment {eval_row['assignment_id']!r} not found for evaluation {eval_id!r}")
+
+    passed = bool(int(eval_row["passed"]))
+    score = float(eval_row["score"])
+    cap_class = str(eval_row["capability_class"])
+    project_slug = str(assign_row["project_slug"])
+    task_desc = str(assign_row["task_description"])
+    mem_category = "successful_solutions" if passed else "failed_approaches"
+
+    resolved_lesson = (
+        (lesson_learned or "").strip()
+        or str(eval_row["improvement_action"]).strip()
+        or str(eval_row["feedback"]).strip()
+        or f"{'Succeeded' if passed else 'Failed'} on {project_slug}: {task_desc}"
+    )
+
+    ts = utc_now_iso()
+    mem_id = f"mem_{uuid.uuid4().hex[:14]}"
+    mem_title = f"[{project_slug}] {agent_row['name']} ({'solution' if passed else 'failure'} lesson)"
+    mem_content = (
+        f"Project: {project_slug}\n"
+        f"Task: {task_desc}\n"
+        f"Score: {score:.4f} (passed={passed}, capability_class={cap_class})\n"
+        f"Lesson: {resolved_lesson}"
+    )
+    tags_json = json.dumps([project_slug, agent_id, mem_category])
+
+    conn.execute(
+        """
+        INSERT INTO memory_entries (
+            id, category, title, content, source_ref, tags_json,
+            confidence, status, stale_after_s, revalidated_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?)
+        """,
+        (
+            mem_id,
+            mem_category,
+            mem_title,
+            mem_content,
+            f"workforce_eval:{eval_id}",
+            tags_json,
+            score,
+            ts,
+            ts,
+            ts,
+        ),
+    )
+    conn.execute(
+        """
+        INSERT INTO memory_history (
+            id, entry_id, old_content, new_content, event,
+            actor_id, role, is_deleted, created_at
+        ) VALUES (?, ?, NULL, ?, 'ADD', ?, 'workforce_improve', 0, ?)
+        """,
+        (f"mhist_{uuid.uuid4().hex[:14]}", mem_id, mem_content, agent_id, ts),
+    )
+
+    exp_rec_id = f"xrec_{uuid.uuid4().hex[:14]}"
+    conn.execute(
+        """
+        INSERT INTO experience_records (
+            id, agent_id, task_type, context_summary, action_summary,
+            outcome, score, capability_class, lesson_learned,
+            promoted_memory_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            exp_rec_id,
+            agent_id,
+            project_slug,
+            task_desc,
+            str(eval_row["feedback"]).strip() or f"Assignment {assign_row['assignment_id']}",
+            "passed" if passed else "failed",
+            score,
+            cap_class,
+            resolved_lesson,
+            mem_id,
+            ts,
+        ),
+    )
+
+    try:
+        cfg = json.loads(str(agent_row["synthesis_config_json"] or "{}"))
+        if not isinstance(cfg, dict):
+            cfg = {}
+    except json.JSONDecodeError:
+        cfg = {}
+
+    iteration = int(cfg.get("improvement_iteration", 0)) + 1
+    focus_areas = cfg.get("focus_areas", [])
+    if not isinstance(focus_areas, list):
+        focus_areas = []
+    focus_item = str(eval_row["improvement_action"]).strip() or resolved_lesson
+    if focus_item and focus_item not in focus_areas:
+        focus_areas.append(focus_item)
+
+    cfg["improvement_iteration"] = iteration
+    cfg["last_eval_id"] = eval_id
+    cfg["focus_areas"] = focus_areas
+    cfg_json = json.dumps(cfg, sort_keys=True)
+
+    conn.execute(
+        """
+        UPDATE workforce_agents
+        SET synthesis_config_json = ?,
+            lifecycle_stage = 'improved',
+            updated_at = ?
+        WHERE agent_id = ?
+        """,
+        (cfg_json, ts, agent_id),
+    )
+    conn.commit()
+    updated_agent = _row_to_agent(_require_agent(conn, agent_id))
+    return {
+        "agent_id": agent_id,
+        "lifecycle_stage": updated_agent.lifecycle_stage,
+        "improvement_iteration": iteration,
+        "last_eval_id": eval_id,
+        "focus_areas": focus_areas,
+        "experience_record_id": exp_rec_id,
+        "memory_entry_id": mem_id,
+        "memory_category": mem_category,
+        "synthesis_config_json": updated_agent.synthesis_config_json,
+    }
+
+
+def get_status(conn: sqlite3.Connection, agent_id: str | None = None) -> dict[str, Any]:
+    """Return persistent workforce state (agents, assessments, competencies, hires, permissions, assignments, evaluations)."""
+    if agent_id is not None:
+        _require_agent(conn, agent_id)
+        agents = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_agents WHERE agent_id = ?",
+                (agent_id,),
+            ).fetchall()
+        ]
+        assessments = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_assessments WHERE agent_id = ? ORDER BY created_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        competencies = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_competencies WHERE agent_id = ? ORDER BY established_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        hires = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_hires WHERE agent_id = ? ORDER BY hired_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        permissions = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_execution_permissions WHERE agent_id = ? ORDER BY granted_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        assignments = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_assignments WHERE agent_id = ? ORDER BY assigned_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        evaluations = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM workforce_evaluations WHERE agent_id = ? ORDER BY evaluated_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        experience_records = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM experience_records WHERE agent_id = ? ORDER BY created_at DESC",
+                (agent_id,),
+            ).fetchall()
+        ]
+        return {
+            "agent": agents[0],
+            "agents": agents,
+            "assessments": assessments,
+            "competencies": competencies,
+            "hires": hires,
+            "permissions": permissions,
+            "assignments": assignments,
+            "evaluations": evaluations,
+            "experience_records": experience_records,
+        }
+
+    return {
+        "agents": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_agents ORDER BY created_at DESC, name ASC").fetchall()
+        ],
+        "assessments": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_assessments ORDER BY created_at DESC").fetchall()
+        ],
+        "competencies": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_competencies ORDER BY established_at DESC").fetchall()
+        ],
+        "positions": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_positions ORDER BY created_at DESC").fetchall()
+        ],
+        "hires": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_hires ORDER BY hired_at DESC").fetchall()
+        ],
+        "permissions": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_execution_permissions ORDER BY granted_at DESC").fetchall()
+        ],
+        "assignments": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_assignments ORDER BY assigned_at DESC").fetchall()
+        ],
+        "evaluations": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM workforce_evaluations ORDER BY evaluated_at DESC").fetchall()
+        ],
+        "experience_records": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM experience_records ORDER BY created_at DESC").fetchall()
+        ],
+    }
