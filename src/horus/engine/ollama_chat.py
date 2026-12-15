@@ -127,6 +127,18 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
         blocks.append((m.start(), m.group(1)))
     for m in _XML_TOOL_CALL_RE.finditer(cleaned):
         blocks.append((m.start(), m.group(1)))
+    if not blocks:
+        whole = cleaned.strip()
+        if whole.startswith(("{", "[")) and '"name"' in whole:
+            blocks.append((0, whole))
+        elif '"name"' in whole and '"arguments"' in whole:
+            decoder = json.JSONDecoder()
+            for m_obj in re.finditer(r'\{\s*"name"\s*:', whole):
+                try:
+                    _, end_idx = decoder.raw_decode(whole[m_obj.start() :])
+                    blocks.append((m_obj.start(), whole[m_obj.start() : m_obj.start() + end_idx]))
+                except json.JSONDecodeError:
+                    continue
     blocks.sort(key=lambda item: item[0])
 
     calls: list[dict[str, Any]] = []
