@@ -147,9 +147,11 @@ class DirectWebSocketCDP:
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--remote-allow-origins=*",
         ]
         if self.headless:
-            args.append("--headless=new")
+            args.extend(["--headless=new", "--no-sandbox"])
         args.append("about:blank")
         self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
