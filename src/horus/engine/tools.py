@@ -125,6 +125,16 @@ class Toolbox:
         except subprocess.TimeoutExpired:
             raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
         out = (proc.stdout + proc.stderr).strip()
+        # deterministic recovery: bare `python` is often absent on minimal systems
+        if proc.returncode == 127 and re.search(r"\bpython: not found\b", out):
+            fixed = re.sub(r"\bpython\b(?!3)", "python3", command)
+            if fixed != command:
+                proc = subprocess.run(
+                    fixed, shell=True, cwd=str(self.root), capture_output=True, text=True,
+                    timeout=self.cmd_timeout_s,
+                )
+                out = (proc.stdout + proc.stderr).strip()
+                return f"exit={proc.returncode} (auto-retried with python3)\n{out[-4000:]}"
         return f"exit={proc.returncode}\n{out[-4000:]}"
 
     # --- schema + dispatch ---

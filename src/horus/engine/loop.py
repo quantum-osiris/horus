@@ -30,7 +30,7 @@ Rules:
 - Inspect files with read_file/grep/list_files before editing.
 - Edit code with apply_edit (exact SEARCH text from the file) or write_file for new/small files.
 - NEVER modify files under tests/ or any test files; the grader uses them.
-- Run tests with run_command (e.g. `python -m pytest tests -q`). If tests fail, read the
+- Run tests with run_command (e.g. `python3 -m pytest tests -q`; use `python3`, not `python`). If tests fail, read the
   output, fix the code, and re-run. Do not claim success without a passing test run.
 - Make the smallest change that satisfies the objective. Do not refactor unrelated code.
 - If no source change is needed, say so explicitly and run the tests to prove it.
