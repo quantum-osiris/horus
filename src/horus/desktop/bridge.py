@@ -531,8 +531,22 @@ class WindowsDesktopBridge:
 
     def close_launched_app(self, pid: int) -> dict[str, Any]:
         self._require_allowed_pid(int(pid), require_owned=True)
+        target_proc = self._launched_pids.get(int(pid), "").lower()
         res = self._rpc("close_pid", pid=int(pid))
         self._launched_pids.pop(int(pid), None)
+        if target_proc and self._launched_pids:
+            live_pids: set[int] | None = None
+            try:
+                live_pids = {int(w.get("pid") or -1) for w in self.list_windows(limit=100)}
+            except Exception:
+                live_pids = None
+            if live_pids is not None:
+                for other_pid in list(self._launched_pids):
+                    if (
+                        self._launched_pids.get(other_pid, "").lower() == target_proc
+                        and other_pid not in live_pids
+                    ):
+                        self._launched_pids.pop(other_pid, None)
         res.pop("ok", None)
         return res
 

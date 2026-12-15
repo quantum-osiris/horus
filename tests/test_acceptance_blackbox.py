@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from horus import __version__
-from horus.db import connect
+from horus.db import connect, record_verification_receipt, sha256_text, utc_now_iso
 from horus.workforce.service import examine_agent
 
 from authorship_helpers import live_receipts_for
@@ -111,7 +111,7 @@ def test_cli_load_automatically_upgrades_pre_work_retriever_hook(tmp_path: Path)
     script = """
 import json, sys
 from horus.config import get_pre_work_retriever, retrieve_pre_work_context
-from horus.db import connect, init_db
+from horus.db import connect, record_verification_receipt, sha256_text, utc_now_iso, init_db
 
 before = get_pre_work_retriever()
 from horus.cli import build_parser
@@ -445,6 +445,39 @@ def test_workforce_hires_to_professional_experience_cross_restart_cli_recovery(t
     )
     assert json.loads(assignment["pre_work_memory_ids_json"])
 
+    conn_bb = connect(db_path)
+    try:
+        vrid = record_verification_receipt(
+            conn_bb,
+            {
+                "receipt_id": "vrcpt_blackbox001",
+                "task_id": assignment["assignment_id"],
+                "workspace_path": str(outside_cwd),
+                "command_argv": ["python3", "-m", "pytest", "-q"],
+                "returncode": 0,
+                "signal_num": None,
+                "timed_out": False,
+                "collected_tests": 2,
+                "passed_tests": 2,
+                "failed_tests": 0,
+                "error_tests": 0,
+                "required_new_tests": [],
+                "protected_tests_before": {},
+                "protected_tests_after": {},
+                "protected_test_tampered": False,
+                "source_diff_sha256": sha256_text("blackbox_diff"),
+                "sandbox_mode": "direct_host_subprocess",
+                "outcome_class": "passed",
+                "stdout_sha256": sha256_text("ok"),
+                "stderr_sha256": sha256_text(""),
+                "verifier_version": "horus-verifier/1.0",
+                "created_at": utc_now_iso(),
+                "receipt_sha256": sha256_text("vrcpt_blackbox001"),
+            },
+        )
+    finally:
+        conn_bb.close()
+
     evaluation = _run_cli_json(
         [
             "workforce",
@@ -457,6 +490,8 @@ def test_workforce_hires_to_professional_experience_cross_restart_cli_recovery(t
             "true",
             "--capability-class",
             "deterministic_verification",
+            "--verification-receipt-id",
+            vrid,
             "--feedback",
             "All held-out checks verified.",
             "--db",

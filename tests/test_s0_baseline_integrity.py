@@ -494,6 +494,18 @@ def test_s02_receipt_immutability_eval_gates_and_quarantine(tmp_path: Path) -> N
         project_slug="legacy-proj",
         task_description="Legacy manual eval",
     )
+    # Default evaluate_assignment service boundary now requires a vrcpt_* receipt for production passes (EQD-D01).
+    with pytest.raises(ValueError, match="require_verifier_receipt"):
+        evaluate_assignment(
+            conn,
+            asn3.assignment_id,
+            passed=True,
+            score=0.95,
+            capability_class="deterministic_verification",
+            feedback="Default strict rejection",
+        )
+
+    # Explicit legacy opt-out records evaluation but NEVER promotes to verified professional experience.
     ev_legacy = evaluate_assignment(
         conn,
         asn3.assignment_id,
@@ -501,7 +513,13 @@ def test_s02_receipt_immutability_eval_gates_and_quarantine(tmp_path: Path) -> N
         score=0.95,
         capability_class="deterministic_verification",
         feedback="No verifier receipt",
+        require_verifier_receipt=False,
     )
+    prof_rows = conn.execute(
+        "SELECT * FROM thoth_professional_experience WHERE verified_by_eval_id = ?",
+        (ev_legacy.eval_id,),
+    ).fetchall()
+    assert prof_rows == []
     audit = audit_and_remediate_credentials(conn, apply=False)
     assert any(row["eval_id"] == ev_ok.eval_id for row in audit["quarantined_evaluations"])
     assert any(row["eval_id"] == ev_legacy.eval_id for row in audit["unverified_passed_evaluations"])

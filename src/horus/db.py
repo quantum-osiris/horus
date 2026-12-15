@@ -1008,6 +1008,101 @@ CREATE TABLE IF NOT EXISTS gap_proposals (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS managed_projects (
+    project_id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    repo_path TEXT NOT NULL,
+    standing_actions_json TEXT NOT NULL DEFAULT '[]',
+    required_competencies_json TEXT NOT NULL DEFAULT '[]',
+    max_turns_budget INTEGER NOT NULL DEFAULT 15 CHECK (max_turns_budget >= 1),
+    max_concurrent_tasks INTEGER NOT NULL DEFAULT 1 CHECK (max_concurrent_tasks >= 1),
+    baseline_head_sha TEXT NOT NULL DEFAULT '',
+    baseline_tree_hash TEXT NOT NULL DEFAULT '',
+    last_observed_head_sha TEXT NOT NULL DEFAULT '',
+    last_observed_tree_hash TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('active','paused','archived')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS project_events (
+    event_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES managed_projects(project_id),
+    event_type TEXT NOT NULL CHECK (event_type IN ('git_head_changed','worktree_changed','gap_proposal','ci_failure','operator_request')),
+    dedup_key TEXT NOT NULL UNIQUE,
+    revision_sha TEXT NOT NULL DEFAULT '',
+    changed_paths_json TEXT NOT NULL DEFAULT '[]',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL CHECK (status IN ('pending','queued','ignored_noop','processed')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+    task_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES managed_projects(project_id),
+    event_id TEXT REFERENCES project_events(event_id),
+    gap_id TEXT REFERENCES gap_proposals(gap_id),
+    dedup_key TEXT NOT NULL UNIQUE,
+    priority INTEGER NOT NULL DEFAULT 50,
+    intent_class TEXT NOT NULL CHECK (intent_class IN ('explicit_requirement','change_impact','gap_remediation','inferred_proposal')),
+    authorization_state TEXT NOT NULL CHECK (authorization_state IN ('standing_authorized','operator_required','denied')),
+    title TEXT NOT NULL,
+    objective TEXT NOT NULL,
+    write_targets_json TEXT NOT NULL DEFAULT '[]',
+    required_competencies_json TEXT NOT NULL DEFAULT '[]',
+    assigned_agent_id TEXT REFERENCES workforce_agents(agent_id),
+    assignment_id TEXT REFERENCES workforce_assignments(assignment_id),
+    status TEXT NOT NULL CHECK (status IN ('queued','claimed','running','paused','completed','failed','cancelled','escalated_to_thoth','blocked_no_change')),
+    claim_owner TEXT,
+    claim_lease_expires_at TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    failure_signature TEXT NOT NULL DEFAULT '',
+    candidate_worktree TEXT NOT NULL DEFAULT '',
+    verification_receipt_id TEXT,
+    result_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS operator_intents (
+    intent_id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES managed_projects(project_id),
+    intent_type TEXT NOT NULL CHECK (intent_type IN ('explicit_requirement','long_term_objective','inferred_intent','constraint','unresolved_decision')),
+    authorization_level TEXT NOT NULL CHECK (authorization_level IN ('authorized_reversible','operator_approval_required','informational')),
+    summary TEXT NOT NULL,
+    uncertainty_notes TEXT NOT NULL DEFAULT '',
+    source_ref TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('active','resolved','superseded')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS eqd_requirements (
+    req_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(task_id),
+    req_key TEXT NOT NULL,
+    behavior TEXT NOT NULL,
+    mandatory INTEGER NOT NULL DEFAULT 1 CHECK (mandatory IN (0,1)),
+    status TEXT NOT NULL CHECK (status IN ('pending','verified','failed')),
+    evidence_receipt_id TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE(task_id, req_key)
+);
+
+CREATE TABLE IF NOT EXISTS eqd_reviews (
+    review_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES scheduled_tasks(task_id),
+    project_id TEXT NOT NULL REFERENCES managed_projects(project_id),
+    reviewer_agent_id TEXT NOT NULL,
+    source_revision TEXT NOT NULL DEFAULT '',
+    diff_sha256 TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL CHECK (verdict IN ('accepted','rejected','needs_evidence')),
+    findings_json TEXT NOT NULL DEFAULT '[]',
+    deterministic_checks_json TEXT NOT NULL DEFAULT '{}',
+    verifier_receipt_id TEXT,
+    created_at TEXT NOT NULL
+);
 """
 
 

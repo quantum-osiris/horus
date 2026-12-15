@@ -425,6 +425,7 @@ def test_8_operator_asserted_scores_and_unattested_evals_excluded_from_sft_rl(
             score=0.91,
             capability_class="deterministic_verification",
             feedback="Operator asserted evaluation feedback XYZ_SECRET_MARKER",
+            require_verifier_receipt=False,
         )
 
         out = tmp_path / "sft.jsonl"
