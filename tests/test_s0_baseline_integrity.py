@@ -595,7 +595,13 @@ def test_s03_bwrap_os_sandbox_isolation(tmp_path: Path, monkeypatch: pytest.Monk
         # Outside sandbox, host inference / loopback verification remains operational.
         with socket.create_connection(("127.0.0.1", host_port), timeout=2) as s:
             s.sendall(b"GET / HTTP/1.0\r\n\r\n")
-            assert b"HOST_ONLY_OK" in s.recv(128)
+            chunks: list[bytes] = []
+            while True:
+                chunk = s.recv(1024)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            assert b"HOST_ONLY_OK" in b"".join(chunks)
     finally:
         host_srv.shutdown()
         host_srv.server_close()
