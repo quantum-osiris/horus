@@ -41,6 +41,8 @@ Rules:
 - Make the smallest change that satisfies the objective. Do not refactor unrelated code.
 - Do not claim success without a passing test run.
 - If no source change is needed, say so explicitly and run the tests to prove it.
+- Before EVERY apply_edit, read_file the target region and copy the SEARCH text exactly from
+  the file output. Never edit from memory or from grep snippets — hallucinated SEARCH text fails.
 - If apply_edit fails, re-read the file and retry with the exact current text.
 - Act, don't plan: every reply should contain tool calls, not descriptions of future actions."""
 
@@ -119,6 +121,7 @@ def run_loop(
     consecutive_failures = 0
     stall_nudges = 0
     edits_at_last_test = 0
+    edits_failed_at_nudge = 0
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
@@ -215,6 +218,14 @@ def run_loop(
         if stats.edits_failed >= 5 and stats.edits_applied == 0:
             stats.failure_class = "all_edits_failed"
             break
+        # guardrail: after 2 consecutive edit failures, force a re-read of the target file
+        if stats.edits_failed - edits_failed_at_nudge >= 2:
+            edits_failed_at_nudge = stats.edits_failed
+            nudge = ("Your last edits failed because the SEARCH text did not match the file. "
+                     "Call read_file on the target file NOW, copy the exact lines into SEARCH, "
+                     "and retry. Do not retry the same failing edit unchanged.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
         # guardrail: after several edits without any test run, force verification
         if stats.edits_applied - edits_at_last_test >= 4 and stats.turns < max_turns - 1:
             edits_at_last_test = stats.edits_applied

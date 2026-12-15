@@ -220,3 +220,18 @@ def apply_edit_to_content(content: str, search: str, replace: str) -> str:
     if res is None:
         raise ValueError("SEARCH text not found (even fuzzily) in file")
     return res
+
+
+def find_similar_lines(search: str, content: str, threshold: float = 0.6, limit: int = 5) -> list[str]:
+    """Return the most similar lines of `content` to the SEARCH block (aider-style helper)."""
+    search_lines = [l for l in search.splitlines() if l.strip()]
+    if not search_lines:
+        return []
+    content_lines = content.splitlines()
+    scored: list[tuple[float, str]] = []
+    for cline in content_lines:
+        best = max((SequenceMatcher(None, cline, sline).ratio() for sline in search_lines), default=0.0)
+        if best >= threshold:
+            scored.append((best, cline))
+    scored.sort(key=lambda t: -t[0])
+    return [line for _, line in scored[:limit]]

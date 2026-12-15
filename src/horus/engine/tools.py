@@ -18,7 +18,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from .edits import apply_edit_to_content
+from .edits import apply_edit_to_content, find_similar_lines
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -97,7 +97,12 @@ class Toolbox:
         try:
             new_content = apply_edit_to_content(content, search, replace)
         except ValueError as exc:
-            raise ToolError_(f"edit failed for {path!r}: {exc}. Re-read the file and retry with exact text.")
+            similar = find_similar_lines(search, content)
+            hint = (" Closest lines actually in the file:\n" + "\n".join(similar[:5])) if similar else ""
+            raise ToolError_(
+                f"edit failed for {path!r}: {exc}. Re-read the file with read_file and copy the "
+                f"exact text into SEARCH.{hint}"
+            )
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(new_content, encoding="utf-8")
         return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars)"
