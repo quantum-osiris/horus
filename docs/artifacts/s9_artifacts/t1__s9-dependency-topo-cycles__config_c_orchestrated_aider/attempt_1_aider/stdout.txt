@@ -1,0 +1,113 @@
+Analytics have been permanently disabled.
+────────────────────────────────────────────────────────────────────────────────
+Aider v0.86.3.dev53+g5dc9490bb
+Model: ollama_chat/qwen25c-7b-16k:latest with whole edit format
+Git repo: .git with 4 files
+Repo-map: using 1024 tokens, auto refresh
+Added src/waves/__init__.py to the chat.
+Added src/waves/planner.py to the chat.
+
+
+tests/test_waves_base.py
+To implement deterministic parallel wave scheduling, we need to:                
+
+ 1 Calculate the in-degree of each task.                                        
+ 2 Identify tasks with zero in-degree and add them to the current wave.         
+ 3 Process each task in the current wave, decrementing the in-degree of its     
+   dependents.                                                                  
+ 4 If a dependent's in-degree reaches zero, add it to the next wave.            
+ 5 If a cycle is detected (i.e., a task is added to the wave before its         
+   dependents are completed), raise a ValueError.                               
+
+Let's update src/waves/planner.py and create a new test file                    
+tests/test_waves_s9.py.                                                         
+
+src/waves/planner.py                                                            
+
+                                                                                
+ @@ -1,2 +1,31 @@                                                               
+ +from collections import defaultdict, deque                                    
+ +                                                                              
+  def build_waves(deps: dict[str, list[str]]) -> list[list[str]]:               
+ -    return [sorted(deps.keys())] if deps else []                              
+ +    in_degree = defaultdict(int)                                              
+ +    graph = defaultdict(list)                                                 
+ +                                                                              
+ +    # Build the graph and in-degree count                                     
+ +    for task, prereqs in deps.items():                                        
+ +        for prereq in prereqs:                                                
+ +            graph[prereq].append(task)                                        
+ +            in_degree[task] += 1                                              
+ +                                                                              
+ +    waves = []                                                                
+ +    queue = deque([task for task in deps if in_degree[task] == 0])            
+ +                                                                              
+ +    while queue:                                                              
+ +        wave = []                                                             
+ +        for _ in range(len(queue)):                                           
+ +            task = queue.popleft()                                            
+ +            wave.append(task)                                                 
+ +            for dependent in graph[task]:                                     
+ +                in_degree[dependent] -= 1                                     
+ +                if in_degree[dependent] == 0:                                 
+ +                    queue.append(dependent)                                   
+ +                                                                              
+ +        if len(wave) != len(wave) - len(queue):                               
+ +            raise ValueError("Cycle detected")                                
+ +                                                                              
+ +        waves.append(sorted(wave))                                            
+ +                                                                              
+ +    return waves                                                              
+                                                                                
+
+tests/test_waves_s9.py                                                          
+
+                                                                                
+ from waves.planner import build_waves                                          
+                                                                                
+                                                                                
+                                                                                
+ def test_empty_waves() -> None:                                                
+                                                                                
+     assert build_waves({}) == []                                               
+                                                                                
+                                                                                
+                                                                                
+ def test_single_task() -> None:                                                
+                                                                                
+     assert build_waves({'a': []}) == [['a']]                                   
+                                                                                
+                                                                                
+                                                                                
+ def test_two_tasks_no_dependency() -> None:                                    
+                                                                                
+     assert build_waves({'a': [], 'b': []}) == [['a', 'b']]                     
+                                                                                
+                                                                                
+                                                                                
+ def test_two_tasks_with_dependency() -> None:                                  
+                                                                                
+     assert build_waves({'a': ['b'], 'b': []}) == [['b'], ['a']]                
+                                                                                
+                                                                                
+                                                                                
+ def test_cycle() -> None:                                                      
+                                                                                
+     try:                                                                       
+                                                                                
+         build_waves({'a': ['b'], 'b': ['a']})                                  
+                                                                                
+     except ValueError as e:                                                    
+                                                                                
+         assert 'Cycle detected' in str(e)                                      
+                                                                                
+
+These changes implement the deterministic parallel wave scheduling algorithm and
+include a new test file with various scenarios to ensure the implementation     
+works correctly.                                                                
+
+Tokens: 1.0k sent, 551 received.
+
+tests/test_waves_s9.py
+Applied edit to tests/test_waves_s9.py
+Applied edit to src/waves/planner.py

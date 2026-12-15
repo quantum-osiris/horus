@@ -1,0 +1,44 @@
+diff --git a/src/waves/planner.py b/src/waves/planner.py
+index b87398b..4763641 100644
+--- a/src/waves/planner.py
++++ b/src/waves/planner.py
+@@ -1,2 +1,31 @@
++from collections import defaultdict, deque
++
+ def build_waves(deps: dict[str, list[str]]) -> list[list[str]]:
+-    return [sorted(deps.keys())] if deps else []
++    in_degree = defaultdict(int)
++    graph = defaultdict(list)
++    
++    # Build the graph and in-degree count
++    for task, prereqs in deps.items():
++        for prereq in prereqs:
++            graph[prereq].append(task)
++            in_degree[task] += 1
++    
++    waves = []
++    queue = deque([task for task in deps if in_degree[task] == 0])
++    
++    while queue:
++        wave = []
++        for _ in range(len(queue)):
++            task = queue.popleft()
++            wave.append(task)
++            for dependent in graph[task]:
++                in_degree[dependent] -= 1
++                if in_degree[dependent] == 0:
++                    queue.append(dependent)
++        
++        if len(wave) != len(wave) - len(queue):
++            raise ValueError("Cycle detected")
++        
++        waves.append(sorted(wave))
++    
++    return waves
+
+# STATUS:
+ M src/waves/planner.py
+?? .aider.chat.history.md
+?? .aider.input.history
+?? .aider.tags.cache.v4/
+?? tests/test_waves_s9.py

@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -113,6 +115,8 @@ def prepare_recoverable_candidate_upgrade(
     require_os_sandbox: bool = True,
     max_iterations: int = 2,
     max_turns_per_step: int = 6,
+    verification_targets: Sequence[str] | None = None,
+    final_verification_targets: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Prepare a baseline-backed isolated candidate upgrade without mutating the live runtime."""
     perm_targets = [str(p).strip() for p in target_files if str(p).strip()]
@@ -161,26 +165,105 @@ def prepare_recoverable_candidate_upgrade(
         use_os_sandbox=True,
         require_os_sandbox=require_os_sandbox,
         permitted_files=perm_targets,
+        verification_targets=verification_targets,
         candidate_base_dir=base_upg_dir / "eqd_candidates",
     )
 
     eqd_cand_path = Path(str(eqd_res["candidate_worktree"])).resolve()
+    final_receipt_id = str(eqd_res.get("verifier_receipt_id") or "")
+    final_accepted = bool(eqd_res.get("accepted"))
+    if final_accepted and final_verification_targets:
+        from horus.db import record_verification_receipt
+        from horus.verifier import run_independent_verification
+
+        final_v = run_independent_verification(
+            eqd_cand_path,
+            task_id=f"{upgrade_id}_final",
+            command_argv=[
+                sys.executable,
+                "-m",
+                "pytest",
+                "-p",
+                "no:cacheprovider",
+                "-v",
+                "--tb=short",
+                *(str(t) for t in final_verification_targets),
+            ],
+            protected_tests=list(protected_tests) if protected_tests else None,
+            required_new_tests=list(required_new_tests) if required_new_tests else None,
+            use_os_sandbox=True,
+            require_os_sandbox=require_os_sandbox,
+        )
+        record_verification_receipt(conn, final_v)
+        final_receipt_id = final_v.receipt_id
+        final_accepted = final_v.outcome_class == "passed" and not final_v.protected_test_tampered
+
     synced_files: list[str] = []
-    if eqd_res.get("accepted"):
+    if final_accepted:
         from horus.quality.verifier import _detect_workspace_changed_files
 
         changed = _detect_workspace_changed_files(eqd_cand_path)
         synced_files = _sync_permitted_candidate_files(eqd_cand_path, wt_dir, perm_targets, changed)
+        if synced_files:
+            subprocess.run(
+                ["git", "-C", str(wt_dir), "add", "--", *synced_files],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            subprocess.run(
+                ["git", "-C", str(wt_dir), "config", "user.email", "horus-upgrade@horus.local"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            subprocess.run(
+                ["git", "-C", str(wt_dir), "config", "user.name", "HORUS Self-Upgrade"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            subprocess.run(
+                ["git", "-C", str(wt_dir), "commit", "-q", "-m", f"horus(self-upgrade): {upgrade_id}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if final_verification_targets:
+                from horus.db import record_verification_receipt
+                from horus.verifier import run_independent_verification
+
+                wt_final = run_independent_verification(
+                    wt_dir,
+                    task_id=f"{upgrade_id}_wt_final",
+                    command_argv=[
+                        sys.executable,
+                        "-m",
+                        "pytest",
+                        "-p",
+                        "no:cacheprovider",
+                        "-v",
+                        "--tb=short",
+                        *(str(t) for t in final_verification_targets),
+                    ],
+                    protected_tests=list(protected_tests) if protected_tests else None,
+                    required_new_tests=list(required_new_tests) if required_new_tests else None,
+                    use_os_sandbox=True,
+                    require_os_sandbox=require_os_sandbox,
+                )
+                record_verification_receipt(conn, wt_final)
+                final_receipt_id = wt_final.receipt_id
+                final_accepted = wt_final.outcome_class == "passed" and not wt_final.protected_test_tampered
 
     base_rev = baseline_snap.source_revision or "HEAD"
     activation_commands = [
         f"git -C {wt_dir} status --short",
-        f"git -C {wt_dir} diff",
+        f"git -C {wt_dir} diff {base_rev}..{branch}",
         f"git -C {repo} merge --no-ff {branch}",
         f"horus self status --repo {repo} --json",
     ]
     rollback_commands = [
-        f"git -C {repo} checkout {base_rev}",
+        f"git -C {repo} reset --hard {base_rev}",
         f"git -C {repo} worktree remove --force {wt_dir}",
         f"git -C {repo} branch -D {branch}",
     ]
@@ -198,9 +281,9 @@ def prepare_recoverable_candidate_upgrade(
         "eqd_candidate_worktree": str(eqd_cand_path),
         "target_files": perm_targets,
         "synced_files": synced_files,
-        "accepted": bool(eqd_res.get("accepted")),
-        "status": str(eqd_res.get("status") or "failed"),
-        "verifier_receipt_id": str(eqd_res.get("verifier_receipt_id") or ""),
+        "accepted": final_accepted,
+        "status": "completed" if final_accepted else "failed",
+        "verifier_receipt_id": final_receipt_id,
         "review_id": str(eqd_res.get("review_id") or ""),
         "sandbox_mode": str(eqd_res.get("sandbox_mode") or ""),
         "source_diff_sha256": str(eqd_res.get("source_diff_sha256") or ""),

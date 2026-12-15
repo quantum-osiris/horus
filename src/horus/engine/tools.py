@@ -16,6 +16,7 @@ import ast
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -24,9 +25,19 @@ import textwrap
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from horus.assimilated.aider_linter import lint_python_compile
+from horus.assimilated.gemini_guards import detect_omission_placeholders
+from horus.assimilated.vibe_io import atomic_replace, read_lines_safe, read_safe
+from horus.assimilated.vibe_python_ro import is_read_only_python
+from horus.assimilated.vibe_shell_policy import (
+    analyze_shell_command_policy,
+    git_repository_requires_approval,
+    is_read_only_command,
+    path_candidates,
+)
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
-from .edits import apply_edit_to_content, find_similar_lines
+from .edits import apply_edit_to_content, build_edit_miss_hint
 from horus.sandbox_os import SandboxUnavailableError, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
@@ -35,11 +46,14 @@ DANGEROUS_PATTERNS = [
     r"\bchmod\s+(-R\s+)?777\b", r">\s*/dev/sd", r"\bmv\s+\S+\s+/dev/",
     r"\bgit\s+(clone|fetch|pull|push|reset\s+--hard|clean\s+-f)\b",
     r"\b(curl|wget|ssh|scp|rsync|nc|ncat|netcat)\b",
+    r"\b(bash|sh|zsh)\s+<\(",
+    r"\bpython3?\s+-c\b[^\n]*(?:urllib|http\.client|subprocess\.|os\.system)",
     r"\bpip3?\s+install\b", r"\bnpm\s+(install|ci|i)\b", r"\buv\s+(pip\s+install|sync)\b",
     r"\bollama\s+(pull|run|rm|create)\b",  # no weight downloads / model changes
 ]
 
 _ALLOWED_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TERM", "VIRTUAL_ENV")
+_REDIRECT_RE = re.compile(r"(?:^|[\s;|&])(?:\d*>>?|>{1,2}\|?)\s*(['\"]?)([^\s'\"|;&]+)\1")
 
 
 class ToolError_(Exception):
@@ -49,14 +63,97 @@ class ToolError_(Exception):
 def _python_syntax_note(path: Path, text: str) -> str:
     if path.suffix != ".py":
         return ""
-    try:
-        ast.parse(text, filename=str(path))
-    except SyntaxError as exc:
+    res = lint_python_compile(path.name, text)
+    if res is not None:
         return (
-            f"\n[WARNING: Python {type(exc).__name__} at line {exc.lineno}: "
-            f"{exc.msg}. Re-read {path.name} and fix indentation/syntax before running pytest.]"
+            f"\n[WARNING: Python syntax/compile issue in {path.name}:\n"
+            f"{res.text.strip()}\nRe-read {path.name} and fix indentation/syntax before running pytest.]"
         )
     return ""
+
+
+def _split_shell_segments(command: str) -> list[str]:
+    """Split shell command on &&, ||, ;, |, and newlines while respecting quotes."""
+    segments: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    escaped = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            i += 1
+            continue
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            buf.append(ch)
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quote = None
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in (";", "|", "\n"):
+            if ch == "|" and i + 1 < n and command[i + 1] == "|":
+                i += 1
+            seg = "".join(buf).strip()
+            if seg:
+                segments.append(seg)
+            buf.clear()
+            i += 1
+            continue
+        if ch == "&" and i + 1 < n and command[i + 1] == "&":
+            seg = "".join(buf).strip()
+            if seg:
+                segments.append(seg)
+            buf.clear()
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
+def _is_test_path(rel_posix: str) -> bool:
+    parts = Path(rel_posix).parts
+    if not parts:
+        return False
+    if "tests" in parts or "test" in parts:
+        return True
+    name = parts[-1]
+    return name.startswith("test_") and name.endswith(".py") or name.endswith("_test.py")
+
+
+def _is_test_runner_invocation(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    cmd = tokens[0].rsplit("/", 1)[-1].lower()
+    if cmd in ("pytest", "py.test"):
+        return True
+    if cmd in ("python", "python3") and len(tokens) >= 3 and tokens[1] == "-m":
+        return tokens[2] in ("pytest", "unittest")
+    return False
 
 
 def _normalize_rel_posix(raw_path: str) -> str:
@@ -104,12 +201,13 @@ class Toolbox:
         self.last_sandbox_mode = "uninitialized"
         self._extra_schemas: list[dict[str, Any]] = []
         self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
-        tests_dir = self.root / "tests"
-        self._initial_test_files: set[Path] = (
-            {p.resolve() for p in tests_dir.rglob("*") if p.is_file()}
-            if tests_dir.exists()
-            else set()
-        )
+        self._initial_test_files: set[Path] = set()
+        for p in self.root.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(self.root).as_posix()
+            if _is_test_path(rel):
+                self._initial_test_files.add(p.resolve())
 
     def _resolve(self, rel: str, *, allow_nonexistent: bool = True) -> Path:
         try:
@@ -117,13 +215,30 @@ class Toolbox:
         except SafePathError as exc:
             raise ToolError_(str(exc)) from exc
 
-    def _protected(self, rel: str, *, allow_create_new: bool = False) -> None:
+    def _protected(self, rel: str, *, allow_create_new: bool = False, from_shell: bool = False) -> None:
         p = self._resolve(rel, allow_nonexistent=True)
-        rel_parts = p.relative_to(self.root).parts
-        if self.protect_tests and rel_parts and rel_parts[0] == "tests":
-            if self.allow_new_tests and p not in self._initial_test_files:
-                return
+        rel_posix = p.relative_to(self.root).as_posix()
+        if not self.protect_tests:
+            return
+        if p in self._initial_test_files:
             raise ToolError_(f"modifying test files is not allowed: {rel!r}")
+        if _is_test_path(rel_posix):
+            if from_shell or (not allow_create_new and isinstance(self.allow_new_tests, bool) and not self.allow_new_tests):
+                raise ToolError_(f"modifying test files is not allowed: {rel!r}")
+            if isinstance(self.allow_new_tests, bool):
+                if self.allow_new_tests:
+                    return
+                raise ToolError_(f"modifying test files is not allowed: {rel!r}")
+            allowed = {
+                str(x).strip().replace("\\", "/").lstrip("./")
+                for x in self.allow_new_tests
+                if str(x).strip()
+            }
+            if rel_posix in allowed:
+                return
+            raise ToolError_(
+                f"creating test file {rel_posix!r} not in allowlisted new tests: {sorted(allowed)}"
+            )
 
     def _check_permitted(self, rel: str) -> None:
         if not self.permitted_files:
@@ -175,14 +290,18 @@ class Toolbox:
         p = self._resolve(path, allow_nonexistent=False)
         if not p.is_file():
             raise ToolError_(f"not a file: {path!r}")
-        text = p.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
-        chunk = lines[offset : offset + limit]
-        header = f"{path} [{len(lines)} lines total, showing {offset + 1}-{offset + len(chunk)}]"
-        return header + "\n" + "\n".join(chunk)
+        res = read_lines_safe(p, start_line=max(1, offset + 1), limit=max(1, limit), max_bytes=262_144)
+        total_desc = str(res.total_lines) if res.total_lines is not None else "truncated"
+        end_line = offset + len(res.lines)
+        start_disp = offset + 1 if res.lines else offset
+        header = f"{path} [{total_desc} lines total, showing {start_disp}-{end_line}]"
+        return header + "\n" + "\n".join(res.lines)
 
     def grep(self, pattern: str, path: str = ".") -> str:
-        rx = re.compile(pattern)
+        try:
+            rx = re.compile(pattern)
+        except re.error as exc:
+            raise ToolError_(f"invalid regex {pattern!r}: {exc}") from exc
         base = self._resolve(path, allow_nonexistent=False)
         hits: list[str] = []
         if base.is_file():
@@ -197,7 +316,7 @@ class Toolbox:
             if p.suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and p.suffix:
                 continue
             try:
-                text = p.read_text(encoding="utf-8", errors="replace")
+                text = read_safe(p).text
             except OSError:
                 continue
             for i, line in enumerate(text.splitlines(), 1):
@@ -211,16 +330,37 @@ class Toolbox:
         self._protected(path, allow_create_new=not bool(search.strip()))
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
-        content = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+        if p.is_file():
+            decoded = read_safe(p)
+            content, enc, nl = decoded.text, decoded.encoding, decoded.newline
+        else:
+            content, enc, nl = "", "utf-8", "\n"
+        placeholders = detect_omission_placeholders(replace)
+        if placeholders and p.is_file():
+            raise ToolError_(
+                f"refused edit to {path!r}: omission placeholder detected ({placeholders[0]!r}); "
+                "provide complete code instead of shorthand stubs."
+            )
+        if p.is_file() and search == replace:
+            raise ToolError_(
+                f"no-op edit for {path!r}: search and replace are identical; "
+                "change the replacement block so it actually modifies the code."
+            )
+        if p.is_file() and search.strip() and content.count(search) > 1:
+            n_hits = content.count(search)
+            raise ToolError_(
+                f"ambiguous SEARCH in {path!r}: matched {n_hits} locations; "
+                "include 2+ surrounding context lines to make SEARCH unique."
+            )
         try:
             new_content = apply_edit_to_content(content, search, replace)
         except ValueError as exc:
-            similar = find_similar_lines(search, content)
-            hint = (" Closest lines actually in the file:\n" + "\n".join(similar[:5])) if similar else ""
+            hint = build_edit_miss_hint(content, search, replace)
             raise ToolError_(
                 f"edit failed for {path!r}: {exc}. Re-read the file with read_file and copy the "
                 f"exact text into SEARCH.{hint}"
             )
+        realigned_applied = False
         if p.suffix == ".py":
             prev_valid = True
             if content.strip():
@@ -252,13 +392,18 @@ class Toolbox:
                             realigned = None
                     if realigned is not None:
                         new_content = realigned
+                        realigned_applied = True
                     else:
                         raise ToolError_(
                             f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
                             f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
                         ) from exc
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(new_content, encoding="utf-8")
+        if p.is_file() and new_content == content and not realigned_applied:
+            raise ToolError_(
+                f"no-op edit for {path!r}: search and replace produced identical file contents; "
+                "change the replacement block so it actually modifies the code."
+            )
+        atomic_replace(p, new_content, encoding=enc, newline=nl)
         note = _python_syntax_note(p, new_content)
         return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars){note}"
 
@@ -266,22 +411,35 @@ class Toolbox:
         self._protected(path, allow_create_new=not overwrite)
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
-        if p.exists() and not overwrite:
-            old = p.read_text(encoding="utf-8", errors="replace")
-            if len(content) < 0.5 * len(old):
+        enc, nl = "utf-8", "\n"
+        if p.exists():
+            decoded = read_safe(p)
+            old, enc, nl = decoded.text, decoded.encoding, decoded.newline
+            placeholders = detect_omission_placeholders(content)
+            if placeholders:
+                raise ToolError_(
+                    f"refusing to write {path!r}: omission placeholder detected ({placeholders[0]!r}); "
+                    "write full file contents or use apply_edit."
+                )
+            if not overwrite and len(content) < 0.5 * len(old):
                 raise ToolError_(
                     f"refusing to overwrite {path!r}: new content ({len(content)} chars) is much "
                     f"shorter than the existing file ({len(old)} chars) — likely truncated. "
                     "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
                     "if you really intend whole-file replacement."
                 )
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
+        atomic_replace(p, content, encoding=enc, newline=nl)
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
     def _run_shell_bounded(self, command: str, env: dict[str, str]) -> tuple[int, str]:
         if self.use_os_sandbox:
+            ro_subs: list[Path] = []
+            if self.protect_tests:
+                ro_subs.extend(sorted(self._initial_test_files))
+            git_dir = self.root / ".git"
+            if git_dir.exists():
+                ro_subs.append(git_dir)
             try:
                 rc, stdout, stderr, meta = run_in_os_sandbox(
                     command,
@@ -290,6 +448,7 @@ class Toolbox:
                     timeout_s=self.cmd_timeout_s,
                     env=env,
                     allow_network=False,
+                    ro_subpaths=ro_subs,
                     require_os_sandbox=self.require_os_sandbox,
                 )
             except SandboxUnavailableError as exc:
@@ -325,6 +484,44 @@ class Toolbox:
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
+        for r_match in _REDIRECT_RE.finditer(command):
+            redir_target = r_match.group(2)
+            if is_forbidden_secret_name(redir_target):
+                raise ToolError_(f"command rejected by Vibe path policy (forbidden secret path): {redir_target!r}")
+            self._protected(redir_target, allow_create_new=False, from_shell=True)
+            self._resolve(redir_target, allow_nonexistent=True)
+
+        for seg_str in _split_shell_segments(command):
+            try:
+                tokens = shlex.split(seg_str)
+            except ValueError:
+                tokens = seg_str.split()
+            if not tokens:
+                continue
+            policy = analyze_shell_command_policy(tokens)
+            if policy.requires_approval:
+                raise ToolError_(f"command rejected by Vibe option policy (side-effecting flag): {seg_str!r}")
+            if git_repository_requires_approval(tokens, cwd=self.root):
+                raise ToolError_(f"command rejected by Vibe git config policy: {seg_str!r}")
+            cmd_name = tokens[0].rsplit("/", 1)[-1].lower()
+            if cmd_name in ("python", "python3") and len(tokens) >= 3 and tokens[1] == "-c":
+                inline_src = tokens[2]
+                if not is_read_only_python(inline_src) and (
+                    re.search(r"\btests/|test_[A-Za-z0-9_]+\.py\b", inline_src) is not None
+                    or re.search(r"(?<![A-Za-z0-9_])\.env(?![A-Za-z0-9_])", inline_src) is not None
+                ):
+                    raise ToolError_(f"command rejected by Vibe python read-only guard: {seg_str!r}")
+            ro_cmd = is_read_only_command(tokens)
+            test_runner = _is_test_runner_invocation(tokens)
+            for cand_path in path_candidates(tokens, inspect_positional_paths=True):
+                if is_forbidden_secret_name(cand_path):
+                    raise ToolError_(f"command rejected by Vibe path policy (forbidden secret path): {cand_path!r}")
+                if cand_path in {".", ".."} or cand_path.startswith("-"):
+                    continue
+                if not ro_cmd and not test_runner:
+                    self._protected(cand_path, allow_create_new=False, from_shell=True)
+                if "/" in cand_path or Path(cand_path).is_absolute():
+                    self._resolve(cand_path, allow_nonexistent=True)
         env = self._sanitized_env()
         resolved_cmd = command
         if shutil.which("python", path=env.get("PATH")) is None and re.search(
@@ -360,9 +557,6 @@ class Toolbox:
     # --- schema + dispatch ---
 
     def schemas(self) -> list[dict[str, Any]]:
-        def p(name, t, desc, required=False, **kw):
-            return {"name": name, "type": t, "description": desc, "required": required, **kw}
-
         return [
             {
                 "type": "function",

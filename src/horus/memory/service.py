@@ -191,6 +191,9 @@ def update_memory(
 
     old_content = str(row["content"])
     new_cat = validate_memory_category(category) if category is not None else str(row["category"])
+    row_is_fixture = bool(row["is_fixture"]) or str(row["capability_class"]) == "fixture_driven"
+    if new_cat == "professional_experience" and row_is_fixture:
+        raise ValueError("Fixture-derived experience cannot be updated to 'professional_experience'")
     new_title = title.strip() if title is not None else str(row["title"])
     new_content = content.strip() if content is not None else old_content
     if not new_title:
@@ -520,6 +523,60 @@ def record_experience(
         lesson_learned=clean_lesson,
         promoted_memory_id=promoted_id,
         created_at=ts,
+    )
+
+
+def record_engineering_episode(
+    conn: sqlite3.Connection,
+    *,
+    agent_id: str,
+    task_type: str,
+    context_summary: str,
+    failure_mechanism: str = "",
+    tool_sequence: Sequence[str] = (),
+    corrective_intervention: str = "",
+    verified_outcome: str = "failed",
+    score: float = 0.0,
+    capability_class: str = "deterministic_verification",
+    model_digest: str = "",
+    receipt_sha256: str = "",
+    source_hash: str = "",
+    is_sealed_benchmark: bool = False,
+    promote_to_memory: bool = False,
+) -> ExperienceRecord:
+    """Persist structured S8 engineering trajectory while blocking sealed benchmark leakage."""
+    action_summary = (
+        f"tools={list(tool_sequence)[:25]}; "
+        f"intervention={corrective_intervention or 'none'}; "
+        f"model_digest={model_digest or 'unknown'}; "
+        f"receipt_sha256={receipt_sha256 or 'none'}; "
+        f"source_hash={source_hash or 'none'}; "
+        f"sealed_benchmark={str(bool(is_sealed_benchmark)).lower()}"
+    )
+    lesson = (
+        f"mechanism={failure_mechanism or 'none'} | "
+        f"intervention={corrective_intervention or 'none'} | "
+        f"verified_outcome={verified_outcome}"
+        + (" | sealed_benchmark:true" if is_sealed_benchmark else "")
+    )
+    eff_promote = bool(promote_to_memory and not is_sealed_benchmark)
+    tags = [task_type, f"outcome:{verified_outcome}"]
+    if is_sealed_benchmark:
+        tags.append("sealed_benchmark:true")
+    if failure_mechanism:
+        tags.append(f"mech:{failure_mechanism}")
+    return record_experience(
+        conn,
+        agent_id=agent_id,
+        task_type=task_type,
+        context_summary=context_summary,
+        action_summary=action_summary,
+        outcome=verified_outcome,
+        score=score,
+        capability_class="unverified" if is_sealed_benchmark else capability_class,
+        lesson_learned=lesson,
+        promote_to_memory=eff_promote,
+        tags=tags,
     )
 
 

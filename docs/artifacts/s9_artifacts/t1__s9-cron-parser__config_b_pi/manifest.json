@@ -1,0 +1,23 @@
+{
+  "engine_id": "pi",
+  "version": "1.10.0",
+  "license_spdx": "MIT",
+  "outcome": "EXECUTION_TIMEOUT",
+  "wall_s": 75.14,
+  "exit_code": 143,
+  "changed_files": [],
+  "rolled_back": [],
+  "metadata": {
+    "pytest_passed": true,
+    "pytest_sandbox": "bwrap_isolated",
+    "validation_ok": false,
+    "missing_required_tests": [
+      "tests/test_cron_s9.py"
+    ],
+    "weak_tests": [],
+    "duplicate_imports": {},
+    "syntax_errors": [],
+    "no_change_violated": false,
+    "run_id": "run_5c527a87c2"
+  }
+}

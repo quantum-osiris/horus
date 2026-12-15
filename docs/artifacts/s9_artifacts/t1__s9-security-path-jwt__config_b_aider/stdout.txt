@@ -1,0 +1,245 @@
+Analytics have been permanently disabled.
+────────────────────────────────────────────────────────────────────────────────
+Aider v0.86.3.dev53+g5dc9490bb
+Model: ollama_chat/qwen25c-7b-16k:latest with whole edit format
+Git repo: .git with 5 files
+Repo-map: using 1024 tokens, auto refresh
+Added src/sec/__init__.py to the chat.
+Added src/sec/paths.py to the chat.
+Added src/sec/tokens.py to the chat.
+
+
+tests/test_sec_base.py
+To implement the requested changes, we need to:                                 
+
+ 1 Update src/sec/paths.py to enforce the new constraints for safe_join.        
+ 2 Implement issue_hs256 and verify_hs256 in src/sec/tokens.py using the        
+   specified algorithms and constraints.                                        
+ 3 Create a new test file tests/test_sec_s9.py to include regression tests for  
+   the new functionality.                                                       
+
+Let's start with the updates to src/sec/paths.py.                               
+
+src/sec/paths.py                                                                
+
+                                                                                
+ @@ -1,5 +1,21 @@                                                               
+  from pathlib import Path                                                      
+ +import os                                                                     
+                                                                                
+                                                                                
+  def safe_join(root: Path, rel: str) -> Path:                                  
+ -    return Path(root) / rel                                                   
+ +    if not rel:                                                               
+ +        raise ValueError("Empty string is not allowed")                       
+ +    if '\x00' in rel:                                                         
+ +        raise ValueError("NUL bytes are not allowed")                         
+ +    if os.path.isabs(rel):                                                    
+ +        raise ValueError("Absolute paths are not allowed")                    
+ +    if '..' in rel:                                                           
+ +        raise ValueError("Traversal escaping root is not allowed")            
+ +                                                                              
+ +    resolved_path = root / rel                                                
+ +    if resolved_path.is_symlink():                                            
+ +        target_path = resolved_path.resolve()                                 
+ +        if not target_path.is_relative_to(root.resolve()):                    
+ +            raise ValueError("Symlink target lies outside the root")          
+ +                                                                              
+ +    return resolved_path                                                      
+                                                                                
+
+Next, let's implement issue_hs256 and verify_hs256 in src/sec/tokens.py.        
+
+src/sec/tokens.py                                                               
+
+                                                                                
+ @@ -1,12 +1,42 @@                                                              
+  import base64                                                                 
+  import hashlib                                                                
+  import hmac                                                                   
+  import json                                                                   
+ +from datetime import datetime, timedelta                                      
+                                                                                
+                                                                                
+  def issue_hs256(payload: dict, secret: bytes) -> str:                         
+ -    return ''                                                                 
+ +    if 'alg' in payload and payload['alg'] != 'HS256':                        
+ +        raise ValueError("Unsupported algorithm")                             
+ +                                                                              
+ +    header = {                                                                
+ +        'alg': 'HS256',                                                       
+ +        'typ': 'JWT'                                                          
+ +    }                                                                         
+ +                                                                              
+ +    encoded_header =                                                          
+ base64.urlsafe_b64encode(json.dumps(header).encode()).rstrip(b'=')             
+ +    encoded_payload =                                                         
+ base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b'=')            
+ +                                                                              
+ +    signature = base64.urlsafe_b64encode(hmac.new(secret, encoded_header +    
+ b'.' + encoded_payload, hashlib.sha256).digest()).rstrip(b'=')                 
+ +                                                                              
+ +    return f"{encoded_header}.{encoded_payload}.{signature}"                  
+                                                                                
+                                                                                
+  def verify_hs256(token: str, secret: bytes, now: int) -> dict:                
+ -    return {}                                                                 
+ +    header, payload, signature = token.split('.')                             
+ +                                                                              
+ +    decoded_header = json.loads(base64.urlsafe_b64decode(header +             
+ '===').decode())                                                               
+ +    decoded_payload = json.loads(base64.urlsafe_b64decode(payload +           
+ '===').decode())                                                               
+ +                                                                              
+ +    if 'alg' not in decoded_header or decoded_header['alg'] != 'HS256':       
+ +        raise ValueError("Unsupported algorithm")                             
+ +                                                                              
+ +    if 'exp' in decoded_payload and decoded_payload['exp'] <= now:            
+ +        raise ValueError("Token has expired")                                 
+ +                                                                              
+ +    expected_signature = base64.urlsafe_b64encode(hmac.new(secret,            
+ header.encode() + b'.' + payload.encode(),                                     
+ hashlib.sha256).digest()).rstrip(b'=')                                         
+ +                                                                              
+ +    if not hmac.compare_digest(signature, expected_signature):                
+ +        raise ValueError("Invalid signature")                                 
+ +                                                                              
+ +    return decoded_payload                                                    
+                                                                                
+
+Finally, let's create the new test file tests/test_sec_s9.py.                   
+
+tests/test_sec_s9.py                                                            
+
+                                                                                
+ from pathlib import Path                                                       
+                                                                                
+ from sec.paths import safe_join                                                
+                                                                                
+ from sec.tokens import issue_hs256, verify_hs256                               
+                                                                                
+ import time                                                                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ def test_safe_join():                                                          
+                                                                                
+     root = Path('/safe')                                                       
+                                                                                
+     assert safe_join(root, 'a/b.txt') == Path('/safe/a/b.txt')                 
+                                                                                
+     assert safe_join(root, './a/b.txt') == Path('/safe/a/b.txt')               
+                                                                                
+     assert safe_join(root, '../a/b.txt') == Path('/safe/../a/b.txt')           
+                                                                                
+     try:                                                                       
+                                                                                
+         safe_join(root, '')                                                    
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+     try:                                                                       
+                                                                                
+         safe_join(root, '\x00')                                                
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+     try:                                                                       
+                                                                                
+         safe_join(root, '/absolute')                                           
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+     try:                                                                       
+                                                                                
+         safe_join(root, 'a/../b')                                              
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ def test_issue_verify_hs256():                                                 
+                                                                                
+     secret = b'secret'                                                         
+                                                                                
+     payload = {                                                                
+                                                                                
+         'alg': 'HS256',                                                        
+                                                                                
+         'exp': int(time.time()) + 3600,                                        
+                                                                                
+         'sub': 'user123'                                                       
+                                                                                
+     }                                                                          
+                                                                                
+     token = issue_hs256(payload, secret)                                       
+                                                                                
+     decoded_payload = verify_hs256(token, secret, int(time.time()))            
+                                                                                
+     assert decoded_payload == payload                                          
+                                                                                
+                                                                                
+                                                                                
+     try:                                                                       
+                                                                                
+         verify_hs256(token, b'wrong_secret', int(time.time()))                 
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+                                                                                
+                                                                                
+     try:                                                                       
+                                                                                
+         verify_hs256(token, secret, int(time.time()) - 3600)                   
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+                                                                                
+                                                                                
+     try:                                                                       
+                                                                                
+         verify_hs256(token.replace('.', 'x'), secret, int(time.time()))        
+                                                                                
+         assert False, "Expected ValueError"                                    
+                                                                                
+     except ValueError:                                                         
+                                                                                
+         pass                                                                   
+                                                                                
+
+These changes should meet the requirements you specified.                       
+
+Tokens: 1.2k sent, 1.1k received.
+
+tests/test_sec_s9.py
+Applied edit to src/sec/tokens.py
+Applied edit to src/sec/paths.py
+Applied edit to tests/test_sec_s9.py

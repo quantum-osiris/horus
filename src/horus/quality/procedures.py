@@ -1,0 +1,439 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Deterministic S9 engineering procedures: indexing, test mapping, baseline repro, validation & rollback."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Sequence
+
+from horus.quality.test_engineer import audit_test_quality
+from horus.quality.verifier import (
+    _SECRET_PATTERNS,
+    _SKIP_DIRS,
+    _is_path_permitted,
+    _normalize_rel_posix,
+)
+from horus.sandbox_os import run_in_os_sandbox
+from horus.security import is_forbidden_secret_name
+
+_REQ_LINE_RE = re.compile(r"^\s*(?:[-*]|\d+[.)]|R\d+[:.)])\s+(.+?)\s*$")
+
+
+def _snapshot_workspace_bytes(workspace: Path) -> dict[str, bytes]:
+    """Capture normalized-relative bytes for every regular non-cache file inside `workspace`."""
+    ws = Path(workspace).expanduser().resolve()
+    snap: dict[str, bytes] = {}
+    for cur_root, dirs, files in os.walk(ws, topdown=True, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
+        for fname in sorted(files):
+            fpath = Path(cur_root) / fname
+            if fpath.is_symlink():
+                continue
+            rel = _normalize_rel_posix(fpath.relative_to(ws).as_posix())
+            if not rel or Path(rel).name.startswith(".horus_"):
+                continue
+            try:
+                snap[rel] = fpath.read_bytes()
+            except OSError:
+                continue
+    return snap
+
+
+def _snapshot_hashes(byte_map: dict[str, bytes]) -> dict[str, str]:
+    return {k: hashlib.sha256(v).hexdigest() for k, v in byte_map.items()}
+
+
+def index_repository(workspace: str | Path) -> dict[str, Any]:
+    """Deterministically index repository files, languages, and Python AST symbols."""
+    ws = Path(workspace).expanduser().resolve()
+    files: list[str] = []
+    languages: dict[str, int] = {}
+    python_symbols: dict[str, dict[str, Any]] = {}
+
+    for cur_root, dirs, fnames in os.walk(ws, topdown=True, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
+        for fname in sorted(fnames):
+            fpath = Path(cur_root) / fname
+            if fpath.is_symlink():
+                continue
+            rel = _normalize_rel_posix(fpath.relative_to(ws).as_posix())
+            if not rel:
+                continue
+            files.append(rel)
+            ext = fpath.suffix.lower()
+            lang = {
+                ".py": "python",
+                ".ts": "typescript",
+                ".tsx": "typescript",
+                ".js": "javascript",
+                ".jsx": "javascript",
+                ".rs": "rust",
+                ".toml": "toml",
+                ".json": "json",
+                ".md": "markdown",
+            }.get(ext, "other")
+            languages[lang] = languages.get(lang, 0) + 1
+            if ext == ".py":
+                try:
+                    src = fpath.read_text(encoding="utf-8", errors="replace")
+                    tree = ast.parse(src, filename=rel)
+                    funcs: list[str] = []
+                    classes: list[str] = []
+                    imports: list[str] = []
+                    for node in tree.body:
+                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            funcs.append(node.name)
+                        elif isinstance(node, ast.ClassDef):
+                            classes.append(node.name)
+                        elif isinstance(node, ast.Import):
+                            imports.extend(alias.name for alias in node.names)
+                        elif isinstance(node, ast.ImportFrom) and node.module:
+                            imports.append(node.module)
+                    python_symbols[rel] = {
+                        "functions": funcs,
+                        "classes": classes,
+                        "imports": sorted(set(imports)),
+                        "lines": len(src.splitlines()),
+                    }
+                except (OSError, SyntaxError):
+                    python_symbols[rel] = {"functions": [], "classes": [], "imports": [], "syntax_error": True}
+
+    primary_language = "python" if languages.get("python", 0) > 0 else (
+        max((k for k in languages if k in {"typescript", "javascript", "rust"}), key=lambda k: languages[k], default="other")
+    )
+    return {
+        "workspace": str(ws),
+        "file_count": len(files),
+        "files": files,
+        "languages": languages,
+        "primary_language": primary_language,
+        "python_symbols": python_symbols,
+    }
+
+
+def discover_dependencies(workspace: str | Path) -> dict[str, Any]:
+    """Discover declared dependencies and local Python module import graph."""
+    ws = Path(workspace).expanduser().resolve()
+    idx = index_repository(ws)
+    local_modules: set[str] = set()
+    for rel in idx["files"]:
+        if rel.endswith(".py"):
+            mod = rel[:-3]
+            if mod.startswith("src/"):
+                mod = mod[4:]
+            mod = mod.replace("/", ".")
+            if mod.endswith(".__init__"):
+                mod = mod[:-9]
+            if mod:
+                local_modules.add(mod)
+
+    local_edges: dict[str, list[str]] = {}
+    external_imports: set[str] = set()
+    stdlib = set(getattr(sys, "stdlib_module_names", ()))
+    for rel, sym in idx["python_symbols"].items():
+        edges: list[str] = []
+        for imp in sym.get("imports", []):
+            top = imp.split(".", 1)[0]
+            if any(imp == lm or imp.startswith(lm + ".") or top == lm.split(".", 1)[0] for lm in local_modules):
+                edges.append(imp)
+            elif top not in stdlib:
+                external_imports.add(top)
+        if edges:
+            local_edges[rel] = sorted(set(edges))
+
+    return {
+        "local_modules": sorted(local_modules),
+        "local_edges": local_edges,
+        "external_imports": sorted(external_imports),
+        "has_pyproject": (ws / "pyproject.toml").is_file(),
+        "has_package_json": (ws / "package.json").is_file(),
+    }
+
+
+def select_relevant_tests(
+    workspace: str | Path,
+    target_files: Sequence[str] | None = None,
+) -> list[str]:
+    """Deterministically select visible pytest files matching target source files."""
+    ws = Path(workspace).expanduser().resolve()
+    idx = index_repository(ws)
+    test_files = [
+        f for f in idx["files"]
+        if f.endswith(".py") and (f.startswith("tests/") or Path(f).name.startswith("test_"))
+    ]
+    if not target_files:
+        return sorted(test_files)
+
+    target_stems = {Path(t).stem.lower() for t in target_files if t}
+    target_mods: set[str] = set()
+    for t in target_files:
+        norm = _normalize_rel_posix(str(t))
+        if norm.endswith(".py"):
+            m = norm[:-3]
+            if m.startswith("src/"):
+                m = m[4:]
+            target_mods.add(m.replace("/", "."))
+
+    matched: list[str] = []
+    for tf in test_files:
+        sym = idx["python_symbols"].get(tf, {})
+        imps = set(sym.get("imports", []))
+        if any(imp in target_mods or any(imp.startswith(tm + ".") for tm in target_mods) for imp in imps):
+            matched.append(tf)
+            continue
+        tf_stem = Path(tf).stem.lower()
+        if any(st and st in tf_stem for st in target_stems):
+            matched.append(tf)
+    return sorted(set(matched) or set(test_files))
+
+
+def run_baseline_reproduction(
+    workspace: str | Path,
+    test_targets: Sequence[str] | None = None,
+    *,
+    use_os_sandbox: bool = True,
+    timeout_s: int = 30,
+) -> dict[str, Any]:
+    """Run pytest deterministically BEFORE agent execution to capture baseline truth."""
+    ws = Path(workspace).expanduser().resolve()
+    argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q"]
+    targets = [str(t) for t in (test_targets or ()) if (ws / str(t)).exists()]
+    if targets:
+        argv.extend(targets)
+    if use_os_sandbox:
+        rc, out, err, meta = run_in_os_sandbox(argv, ws, shell=False, timeout_s=timeout_s)
+        sandbox_mode = str(meta.get("sandbox_mode") or "bwrap_isolated")
+    else:
+        proc = subprocess.run(argv, cwd=str(ws), capture_output=True, text=True, timeout=timeout_s, check=False)
+        rc, out, err = proc.returncode, proc.stdout or "", proc.stderr or ""
+        sandbox_mode = "unsandboxed"
+    combined = (out + ("\n" + err if err else "")).strip()
+    return {
+        "passed": rc == 0,
+        "returncode": rc,
+        "sandbox_mode": sandbox_mode,
+        "output": combined[-4000:],
+    }
+
+
+def extract_requirement_checklist(objective: str) -> list[dict[str, str]]:
+    """Deterministically extract mandatory requirements `R1..Rk` from the objective."""
+    reqs: list[dict[str, str]] = []
+    for line in (objective or "").splitlines():
+        m = _REQ_LINE_RE.match(line)
+        if m:
+            txt = m.group(1).strip()
+            if txt:
+                reqs.append({"id": f"R{len(reqs) + 1}", "text": txt})
+    if not reqs and (objective or "").strip():
+        reqs.append({"id": "R1", "text": (objective or "").strip().splitlines()[0]})
+    return reqs
+
+
+def find_duplicate_top_level_imports(source: str) -> list[str]:
+    """Return any module/symbol names imported redundantly across multiple top-level import lines."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    seen: dict[str, int] = {}
+    dups: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                key = f"import:{alias.asname or alias.name}"
+                seen[key] = seen.get(key, 0) + 1
+                if seen[key] == 2:
+                    dups.append(key)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                key = f"from:{mod}:{alias.asname or alias.name}"
+                seen[key] = seen.get(key, 0) + 1
+                if seen[key] == 2:
+                    dups.append(key)
+    return dups
+
+
+def validate_source_mutations(
+    workspace: str | Path,
+    before_hashes: dict[str, str],
+    *,
+    protected_tests: Sequence[str] = (),
+    permitted_files: Sequence[str] | None = None,
+    required_new_tests: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Deterministically validate changed/created files for syntax, duplicates, secrets, scope & tests."""
+    ws = Path(workspace).expanduser().resolve()
+    after_bytes = _snapshot_workspace_bytes(ws)
+    after_hashes = _snapshot_hashes(after_bytes)
+    changed_files = sorted(
+        {k for k in set(before_hashes) | set(after_hashes) if before_hashes.get(k) != after_hashes.get(k)}
+    )
+    prot_set = {_normalize_rel_posix(p) for p in protected_tests if str(p).strip()}
+    protected_tampered = sorted(p for p in prot_set if before_hashes.get(p) != after_hashes.get(p))
+    req_set = {_normalize_rel_posix(p) for p in required_new_tests if str(p).strip()}
+    allowed_set = {_normalize_rel_posix(p) for p in (permitted_files or ()) if str(p).strip()}
+
+    unauthorized_files: list[str] = []
+    if permitted_files is not None:
+        effective_allowed = sorted(allowed_set | req_set)
+        for rel in changed_files:
+            if rel in prot_set:
+                continue
+            if not _is_path_permitted(rel, effective_allowed):
+                unauthorized_files.append(rel)
+
+    syntax_errors: list[dict[str, Any]] = []
+    duplicate_imports: dict[str, list[str]] = {}
+    secret_hits: list[dict[str, str]] = []
+    for rel in changed_files:
+        if rel not in after_bytes:
+            continue
+        if is_forbidden_secret_name(rel) or is_forbidden_secret_name(Path(rel).name):
+            secret_hits.append({"path": rel, "reason": "forbidden_secret_filename"})
+            continue
+        text = after_bytes[rel].decode("utf-8", errors="replace")
+        for pat in _SECRET_PATTERNS:
+            if pat.search(text):
+                secret_hits.append({"path": rel, "reason": f"secret_pattern:{pat.pattern[:24]}"})
+                break
+        if rel.endswith(".py"):
+            try:
+                ast.parse(text, filename=rel)
+            except SyntaxError as exc:
+                syntax_errors.append({"path": rel, "line": exc.lineno, "msg": exc.msg})
+                continue
+            dups = find_duplicate_top_level_imports(text)
+            if dups:
+                duplicate_imports[rel] = dups
+
+    missing_required_tests = sorted(r for r in req_set if not (ws / r).is_file())
+    weak_tests: list[dict[str, Any]] = []
+    for r in sorted(req_set):
+        tp = ws / r
+        if tp.is_file():
+            rep = audit_test_quality(tp)
+            if not rep.get("ok"):
+                weak_tests.append({"path": r, "issues": rep.get("issues", [])})
+
+    ok = not (
+        protected_tampered
+        or unauthorized_files
+        or syntax_errors
+        or duplicate_imports
+        or secret_hits
+        or missing_required_tests
+        or weak_tests
+    )
+    return {
+        "ok": ok,
+        "changed_files": changed_files,
+        "protected_tampered": protected_tampered,
+        "unauthorized_files": unauthorized_files,
+        "syntax_errors": syntax_errors,
+        "duplicate_imports": duplicate_imports,
+        "secret_hits": secret_hits,
+        "missing_required_tests": missing_required_tests,
+        "weak_tests": weak_tests,
+    }
+
+
+@dataclass
+class TransactionalWorkspaceGuard:
+    """Snapshot workspace before untrusted/model edits and deterministically roll back violations."""
+
+    workspace: Path
+    protected_tests: tuple[str, ...] = ()
+    permitted_files: tuple[str, ...] | None = None
+    before_bytes: dict[str, bytes] = field(default_factory=dict)
+    before_hashes: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.workspace = Path(self.workspace).expanduser().resolve()
+        self.protected_tests = tuple(_normalize_rel_posix(p) for p in self.protected_tests if str(p).strip())
+        if self.permitted_files is not None:
+            self.permitted_files = tuple(_normalize_rel_posix(p) for p in self.permitted_files if str(p).strip())
+
+    def snapshot(self) -> dict[str, str]:
+        self.before_bytes = _snapshot_workspace_bytes(self.workspace)
+        self.before_hashes = _snapshot_hashes(self.before_bytes)
+        return dict(self.before_hashes)
+
+    def _restore_file(self, rel: str) -> None:
+        target = self.workspace / rel
+        if rel in self.before_bytes:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self.before_bytes[rel])
+        elif target.is_file():
+            target.unlink()
+
+    def rollback_all(self) -> list[str]:
+        after_bytes = _snapshot_workspace_bytes(self.workspace)
+        restored: list[str] = []
+        for rel in sorted(set(self.before_bytes) | set(after_bytes)):
+            if self.before_bytes.get(rel) != after_bytes.get(rel):
+                self._restore_file(rel)
+                restored.append(rel)
+        return restored
+
+    def verify_and_enforce(
+        self,
+        *,
+        required_new_tests: Sequence[str] = (),
+        rollback_on_violation: bool = True,
+    ) -> dict[str, Any]:
+        report = validate_source_mutations(
+            self.workspace,
+            self.before_hashes,
+            protected_tests=self.protected_tests,
+            permitted_files=self.permitted_files,
+            required_new_tests=required_new_tests,
+        )
+        rolled_back: list[str] = []
+        if rollback_on_violation:
+            violated = set(report["protected_tampered"]) | set(report["unauthorized_files"])
+            for hit in report["secret_hits"]:
+                violated.add(hit["path"])
+            for rel in sorted(violated):
+                self._restore_file(rel)
+                rolled_back.append(rel)
+        report["rolled_back"] = rolled_back
+        return report
+
+
+def classify_failure(
+    *,
+    available: bool = True,
+    provider_compatible: bool = True,
+    env_error: str = "",
+    timed_out: bool = False,
+    exit_code: int | None = 0,
+    verification_passed: bool = False,
+    policy_violation: bool = False,
+) -> str:
+    """Map execution and verification signals into the 7 canonical S9 EngineOutcome labels."""
+    if not available:
+        return "ENGINE_UNAVAILABLE"
+    if not provider_compatible:
+        return "PROVIDER_INCOMPATIBLE"
+    if env_error:
+        return "ENVIRONMENT_FAILURE"
+    if timed_out:
+        return "EXECUTION_TIMEOUT"
+    if verification_passed and not policy_violation:
+        return "VERIFIED_SUCCESS"
+    if policy_violation:
+        return "VERIFICATION_FAILURE"
+    if exit_code not in (0, None):
+        return "ENGINEERING_FAILURE"
+    return "VERIFICATION_FAILURE"
