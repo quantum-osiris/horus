@@ -508,6 +508,18 @@ def run_loop(
     stats.sandbox_mode = box.last_sandbox_mode
     if not stats.failure_class:
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
+    # A dead inference socket is not a completed run: if every LLM call errored
+    # (or the transport timed out) and no tool turn ever succeeded, reclassify and
+    # never report attested=true for a run that produced no model output.
+    if stats.llm_errors > 0 and stats.tool_calls == 0:
+        if any("timed out" in e or "timeout" in e for e in stats.errors):
+            stats.failure_class = "provider_timeout"
+        else:
+            stats.failure_class = "llm_transport_error"
+        stats.attested = False
+        stats.attestation_tier = "endpoint_observed_heuristic"
+    if stats.llm_errors > 0 and stats.failure_class == "completed":
+        stats.attested = False
     if verify_command is not None:
         vrcpt = run_independent_verification(
             repo,

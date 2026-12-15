@@ -63,14 +63,23 @@ def _jcs_number(n: Any) -> str:
         raise ReceiptVerificationError("bool is not a JCS number")
     if isinstance(n, int):
         if abs(n) > 2**53 - 1:
-            raise ReceiptVerificationError("integer outside I-JSON safe range; use string")
+            raise ReceiptVerificationError("integer outside RFC 8785 I-JSON 53-bit safe range; use string")
         return str(n)
     if isinstance(n, float):
         if math.isnan(n) or math.isinf(n):
             raise ReceiptVerificationError("NaN/Inf not allowed in I-JSON")
-        if n == int(n) and abs(n) <= 2**53 - 1:
+        if n == 0.0:
+            return "0"  # RFC 8785: -0.0 serializes as "0"
+        if n.is_integer() and abs(n) <= 2**53 - 1:
             return str(int(n))
-        return repr(n)
+        # Normalize Python scientific notation toward ECMA-262 Number::toString
+        raw = repr(n)
+        if "e" in raw or "E" in raw:
+            mant, exp = raw.lower().split("e")
+            exp_int = int(exp)
+            sign = "+" if exp_int >= 0 else "-"
+            return f"{mant}e{sign}{abs(exp_int)}"
+        return raw
     raise ReceiptVerificationError(f"not a number: {n!r}")
 
 
