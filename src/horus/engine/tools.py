@@ -102,9 +102,18 @@ class Toolbox:
         p.write_text(new_content, encoding="utf-8")
         return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars)"
 
-    def write_file(self, path: str, content: str) -> str:
+    def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path)
         p = self._resolve(path)
+        if p.exists() and not overwrite:
+            old = p.read_text(encoding="utf-8", errors="replace")
+            if len(content) < 0.5 * len(old):
+                raise ToolError_(
+                    f"refusing to overwrite {path!r}: new content ({len(content)} chars) is much "
+                    f"shorter than the existing file ({len(old)} chars) — likely truncated. "
+                    "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
+                    "if you really intend whole-file replacement."
+                )
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
         return f"wrote {path} ({len(content)} chars)"
@@ -211,12 +220,17 @@ class Toolbox:
                 "type": "function",
                 "function": {
                     "name": "write_file",
-                    "description": "Write a whole (usually new or small) file. Never use for tests/.",
+                    "description": (
+                        "Write a whole NEW file (or a small file you have fully read). "
+                        "Refuses to overwrite a much larger existing file — use apply_edit for that. "
+                        "Never use for existing tests/."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "path": {"type": "string", "description": "repo-relative path"},
                             "content": {"type": "string", "description": "full file content"},
+                            "overwrite": {"type": "boolean", "description": "allow replacing an existing file", "default": False},
                         },
                         "required": ["path", "content"],
                     },
@@ -250,7 +264,8 @@ class Toolbox:
         if name == "apply_edit":
             return self.apply_edit(arguments["path"], arguments.get("search", ""), arguments.get("replace", ""))
         if name == "write_file":
-            return self.write_file(arguments["path"], arguments.get("content", ""))
+            return self.write_file(arguments["path"], arguments.get("content", ""),
+                                   bool(arguments.get("overwrite", False)))
         if name == "run_command":
             return self.run_command(arguments["command"])
         raise ToolError_(f"unknown tool: {name!r}")
