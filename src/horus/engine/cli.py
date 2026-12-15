@@ -49,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--num-ctx", type=int, default=16384)
     run.add_argument("--temperature", type=float, default=0.1)
     run.add_argument("--num-predict", type=int, default=4096)
+    run.add_argument("--think", action="store_true", help="allow model reasoning (default off: saves the token budget for tool calls)")
     run.add_argument("--with-files", action="store_true",
                      help="inject top-ranked relevant file contents into the first user message")
     run.add_argument("--no-protect-tests", action="store_true")
@@ -94,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             repo=repo, objective=task, model=args.model, session=session,
             max_turns=args.max_turns, num_ctx=args.num_ctx, temperature=args.temperature,
             num_predict=getattr(args, "num_predict", 4096), with_files=with_files,
-            protect_tests=protect,
+            protect_tests=protect, think=getattr(args, "think", False),
         )
     except OllamaChatError as exc:
         print(json.dumps({"error": str(exc), "failure_class": "inference_unavailable"}), file=sys.stderr)

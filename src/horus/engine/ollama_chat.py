@@ -82,12 +82,14 @@ class OllamaChat:
         temperature: float = 0.1,
         num_ctx: int = 16384,
         num_predict: int = 4096,
+        think: bool = False,
     ) -> dict[str, Any]:
         """One non-streaming chat turn. Returns the raw /api/chat response dict."""
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "stream": False,
+            "think": think,
             "options": {
                 "temperature": temperature,
                 "num_ctx": num_ctx,
@@ -102,6 +104,7 @@ class OllamaChat:
         message = resp.get("message") or {}
         return {
             "content": message.get("content", ""),
+            "thinking": message.get("thinking", ""),
             "tool_calls": message.get("tool_calls") or [],
             "role": message.get("role", "assistant"),
             "done": resp.get("done", True),

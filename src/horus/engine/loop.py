@@ -81,6 +81,7 @@ def run_loop(
     num_ctx: int = 16384,
     temperature: float = 0.1,
     num_predict: int = 4096,
+    think: bool = False,
     with_files: bool = False,
     protect_tests: bool = True,
     chat_fn: Callable[..., dict[str, Any]] | None = None,
@@ -91,7 +92,8 @@ def run_loop(
     chat_fn = chat_fn or (lambda **kw: client.chat(model, kw["messages"], tools=kw.get("tools"),
                                                    temperature=kw.get("temperature", temperature),
                                                    num_ctx=kw.get("num_ctx", num_ctx),
-                                                   num_predict=kw.get("num_predict", num_predict)))
+                                                   num_predict=kw.get("num_predict", num_predict),
+                                                   think=kw.get("think", think)))
     session = session or Session(Path("/tmp/horus-engine-session.jsonl"), task=objective, model=model)
     box = Toolbox(repo, protect_tests=protect_tests)
     tools = box.schemas()
@@ -108,6 +110,7 @@ def run_loop(
     stats = LoopStats()
     started = time.monotonic()
     consecutive_failures = 0
+    empty_nudges = 0
     while stats.turns < max_turns:
         stats.turns += 1
         try:
@@ -135,8 +138,19 @@ def run_loop(
         messages.append(assistant)
 
         if not tool_calls:
+            content = resp.get("content", "")
+            if not content.strip() and empty_nudges < 3:
+                # reasoning models can burn the whole budget thinking and emit nothing;
+                # nudge instead of accepting an empty final answer
+                empty_nudges += 1
+                nudge = ("You produced no output. You MUST act now: call read_file/list_files "
+                         "to inspect the repo, then apply_edit to make changes, then run_command "
+                         "to run the tests. Start with a tool call.")
+                session.event("user_message", content=nudge)
+                messages.append({"role": "user", "content": nudge})
+                continue
             # fallback: parse SEARCH/REPLACE blocks from text
-            edits = parse_search_replace_blocks(resp.get("content", ""))
+            edits = parse_search_replace_blocks(content)
             applied = 0
             for path, search, replace in edits:
                 if path is None:
