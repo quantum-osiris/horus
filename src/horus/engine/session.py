@@ -31,17 +31,47 @@ class Session:
     def event(self, event: str, **fields: Any) -> None:
         self._append({"event": event, "ts": time.time(), **fields})
 
+    def record_applied_action(self, action_key: str, tool_name: str, summary: str) -> None:
+        self.event("applied_action", action_key=action_key, tool_name=tool_name, summary=summary)
+
+    def _iter_records(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        out: list[dict[str, Any]] = []
+        for idx, line in enumerate(lines):
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                # Crash tolerance: ignore truncated trailing JSONL line during recovery.
+                if idx == len(lines) - 1:
+                    break
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
+        return out
+
+    def applied_action_keys(self) -> dict[str, dict[str, Any]]:
+        """Return map of action_key -> applied_action event record for idempotent resume."""
+        applied: dict[str, dict[str, Any]] = {}
+        for rec in self._iter_records():
+            if rec.get("event") == "applied_action" and rec.get("action_key"):
+                applied[str(rec["action_key"])] = rec
+        return applied
+
     def messages(self) -> list[dict[str, Any]]:
         """Replay session into an Ollama-style message list."""
         msgs: list[dict[str, Any]] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            rec = json.loads(line)
+        for rec in self._iter_records():
             ev = rec.get("event")
             if ev == "llm_turn":
-                msgs.append({"role": "assistant", "content": rec.get("content", ""),
-                             "tool_calls": rec.get("tool_calls", [])})
+                msg: dict[str, Any] = {"role": "assistant", "content": rec.get("content", "")}
+                tcalls = rec.get("tool_calls") or []
+                if tcalls:
+                    msg["tool_calls"] = tcalls
+                msgs.append(msg)
             elif ev == "tool_result":
                 msgs.append({"role": "tool", "name": rec.get("name", ""),
                              "tool_call_id": rec.get("call_id", ""),
@@ -55,10 +85,7 @@ class Session:
     def summary(self) -> dict[str, Any]:
         counts: dict[str, int] = {}
         last: dict[str, Any] = {}
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            rec = json.loads(line)
+        for rec in self._iter_records():
             counts[rec.get("event", "?")] = counts.get(rec.get("event", "?"), 0) + 1
             last = rec
         return {"path": str(self.path), "events": counts, "last_event": last}

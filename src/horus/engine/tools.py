@@ -12,18 +12,22 @@ Security properties (documented, not claimed as complete isolation):
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any, Callable
 
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
 from .edits import apply_edit_to_content, find_similar_lines
+from horus.sandbox_os import SandboxUnavailableError, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -42,6 +46,19 @@ class ToolError_(Exception):
     pass
 
 
+def _python_syntax_note(path: Path, text: str) -> str:
+    if path.suffix != ".py":
+        return ""
+    try:
+        ast.parse(text, filename=str(path))
+    except SyntaxError as exc:
+        return (
+            f"\n[WARNING: Python {type(exc).__name__} at line {exc.lineno}: "
+            f"{exc.msg}. Re-read {path.name} and fix indentation/syntax before running pytest.]"
+        )
+    return ""
+
+
 class Toolbox:
     def __init__(
         self,
@@ -50,12 +67,19 @@ class Toolbox:
         protect_tests: bool = True,
         allow_new_tests: bool = False,
         cmd_timeout_s: int = 120,
+        use_os_sandbox: bool = True,
+        require_os_sandbox: bool = False,
     ):
         self.root = Path(workspace).resolve()
         self._guard = SafePathGuard(self.root)
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
         self.cmd_timeout_s = cmd_timeout_s
+        self.use_os_sandbox = bool(use_os_sandbox)
+        self.require_os_sandbox = bool(require_os_sandbox)
+        self.last_sandbox_mode = "uninitialized"
+        self._extra_schemas: list[dict[str, Any]] = []
+        self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
         tests_dir = self.root / "tests"
         self._initial_test_files: set[Path] = (
             {p.resolve() for p in tests_dir.rglob("*") if p.is_file()}
@@ -96,6 +120,9 @@ class Toolbox:
         env["HTTPS_PROXY"] = "http://127.0.0.1:9"
         env["NO_PROXY"] = ""
         env["no_proxy"] = ""
+        src_dir = self.root / "src"
+        if src_dir.is_dir():
+            env["PYTHONPATH"] = str(src_dir.resolve())
         return env
 
     # --- tool implementations ---
@@ -158,9 +185,46 @@ class Toolbox:
                 f"edit failed for {path!r}: {exc}. Re-read the file with read_file and copy the "
                 f"exact text into SEARCH.{hint}"
             )
+        if p.suffix == ".py":
+            prev_valid = True
+            if content.strip():
+                try:
+                    ast.parse(content, filename=str(p))
+                except SyntaxError:
+                    prev_valid = False
+            if prev_valid:
+                try:
+                    ast.parse(new_content, filename=str(p))
+                except SyntaxError as exc:
+                    realigned: str | None = None
+                    s_lines = [ln for ln in search.splitlines() if ln.strip()]
+                    if s_lines and replace.strip():
+                        base_indent = min(len(ln) - len(ln.lstrip()) for ln in s_lines)
+                        s_prefix = " " * base_indent
+                        dedented = textwrap.dedent(replace)
+                        aligned_replace = "\n".join(
+                            (s_prefix + ln if ln.strip() else ln)
+                            for ln in dedented.splitlines()
+                        )
+                        if replace.endswith("\n"):
+                            aligned_replace += "\n"
+                        try:
+                            candidate = apply_edit_to_content(content, search, aligned_replace)
+                            ast.parse(candidate, filename=str(p))
+                            realigned = candidate
+                        except (ValueError, SyntaxError):
+                            realigned = None
+                    if realigned is not None:
+                        new_content = realigned
+                    else:
+                        raise ToolError_(
+                            f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
+                            f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
+                        ) from exc
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(new_content, encoding="utf-8")
-        return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars)"
+        note = _python_syntax_note(p, new_content)
+        return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars){note}"
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path, allow_create_new=not overwrite)
@@ -176,9 +240,29 @@ class Toolbox:
                 )
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
-        return f"wrote {path} ({len(content)} chars)"
+        note = _python_syntax_note(p, content)
+        return f"wrote {path} ({len(content)} chars){note}"
 
     def _run_shell_bounded(self, command: str, env: dict[str, str]) -> tuple[int, str]:
+        if self.use_os_sandbox:
+            try:
+                rc, stdout, stderr, meta = run_in_os_sandbox(
+                    command,
+                    self.root,
+                    shell=True,
+                    timeout_s=self.cmd_timeout_s,
+                    env=env,
+                    allow_network=False,
+                    require_os_sandbox=self.require_os_sandbox,
+                )
+            except SandboxUnavailableError as exc:
+                raise ToolError_(str(exc)) from exc
+            self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
+            if meta.get("timed_out"):
+                raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
+            return rc, ((stdout or "") + (stderr or "")).strip()
+
+        self.last_sandbox_mode = "unsandboxed_disabled"
         proc = subprocess.Popen(
             command,
             shell=True,
@@ -205,14 +289,36 @@ class Toolbox:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
         env = self._sanitized_env()
-        rc, out = self._run_shell_bounded(command, env)
-        # deterministic recovery: bare `python` is often absent on minimal systems
-        if rc == 127 and re.search(r"\bpython: not found\b", out):
-            fixed = re.sub(r"\bpython\b(?!3)", "python3", command)
-            if fixed != command:
-                rc, out = self._run_shell_bounded(fixed, env)
-                return f"exit={rc} (auto-retried with python3)\n{out[-4000:]}"
+        resolved_cmd = command
+        if shutil.which("python", path=env.get("PATH")) is None and re.search(
+            r"(^|[;&|]\s*)python(?=\s|$)", resolved_cmd
+        ):
+            resolved_cmd = re.sub(
+                r"(^|[;&|]\s*)python(?=\s|$)",
+                r"\1python3",
+                resolved_cmd,
+            )
+        rc, out = self._run_shell_bounded(resolved_cmd, env)
         return f"exit={rc}\n{out[-4000:]}"
+
+    def register_tool(
+        self,
+        schema: dict[str, Any],
+        handler: Callable[[dict[str, Any]], str],
+    ) -> None:
+        """Register an additional external tool onto the shared Toolbox registry."""
+        fn = schema.get("function") if isinstance(schema, dict) else None
+        name = fn.get("name") if isinstance(fn, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Custom tool schema must define function.name")
+        clean_name = name.strip()
+        self._extra_schemas = [
+            s
+            for s in self._extra_schemas
+            if (s.get("function") or {}).get("name") != clean_name
+        ]
+        self._extra_schemas.append(schema)
+        self._extra_handlers[clean_name] = handler
 
     # --- schema + dispatch ---
 
@@ -319,6 +425,7 @@ class Toolbox:
                     },
                 },
             },
+            *self._extra_schemas,
         ]
 
     def dispatch(self, name: str, arguments: dict[str, Any]) -> str:
@@ -336,6 +443,8 @@ class Toolbox:
                                    bool(arguments.get("overwrite", False)))
         if name == "run_command":
             return self.run_command(arguments["command"])
+        if name in self._extra_handlers:
+            return self._extra_handlers[name](arguments)
         raise ToolError_(f"unknown tool: {name!r}")
 
 

@@ -1,5 +1,12 @@
 # Project HORUS — H6–H7 Verification Report
 
+> **Post-H7 Epistemic Reconciliation Addendum (2026-12-15, ACT-05):**
+> 1. Raw H6–H7 artifacts and original database state are preserved unmodified under `~/.horus/baselines/post-h7/raw/`.
+> 2. Intermediate workforce evaluations **`eval_2a2db8844af84e`** and **`eval_649159f6cec943`** (recorded prior to Sprint S0's fail-closed verifier) are **quarantined** in the audited database `~/.horus/baselines/post-h7/horus_live_audited.db`. Their derived positive solution memories (`mem_4fddb1b64c634f`, `mem_cc4d4f84efe144`) and experience rows (`exp_ccbfeefc9a544a`, `exp_442bd86e98bf4e`, `xrec_2d7d0e4e4b9640`, `xrec_0a1c557d6cf84d`) are excluded from ordinary retrieval (`retrieve_memories`) and dataset exports (`contextual` and `sft_rl`), while verified failure records (`mem_3d5f469d42ed43`, `mem_51cfc90a96e341`) remain retrievable.
+> 3. Because Section 4 (**Task 2 Condition B**) retrieved `mem_cc4d4f84efe144` and `mem_4fddb1b64c634f` prior to S0 quarantine, **Phase 6 Task 2 is formally reclassified as an exploratory contaminated-corpus pilot** rather than validated memory-transfer proof; clean-corpus preregistered replication belongs to **Sprint S5**.
+> 4. `horus.workforce.service.evaluate_assignment` now enforces fail-closed `VerificationReceipt` (`vrcpt_*`) outcome, exit-code, test-count, diff-digest, and replay validation before promoting verified professional experience.
+> *(The original H6–H7 report body is preserved verbatim below.)*
+
 **Date:** 2026-12-15T03:07:19Z (2026-12-14 local EST)  
 **Repository:** `quantum-osiris/horus` (private) — `/home/osiris/src/quantum-osiris/horus`  
 **Organization / Lead Architect:** Agile Defense Systems LLC / Devin Phillip Davis  

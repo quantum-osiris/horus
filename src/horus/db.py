@@ -826,6 +826,65 @@ CREATE TABLE IF NOT EXISTS experience_records (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS verification_receipts (
+    receipt_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    workspace_path TEXT NOT NULL,
+    command_argv_json TEXT NOT NULL,
+    returncode INTEGER NOT NULL,
+    signal_num INTEGER,
+    timed_out INTEGER NOT NULL CHECK (timed_out IN (0,1)),
+    collected_tests INTEGER NOT NULL CHECK (collected_tests >= 0),
+    passed_tests INTEGER NOT NULL CHECK (passed_tests >= 0),
+    failed_tests INTEGER NOT NULL CHECK (failed_tests >= 0),
+    error_tests INTEGER NOT NULL CHECK (error_tests >= 0),
+    required_new_tests_json TEXT NOT NULL DEFAULT '[]',
+    protected_tests_before_json TEXT NOT NULL DEFAULT '{}',
+    protected_tests_after_json TEXT NOT NULL DEFAULT '{}',
+    protected_test_tampered INTEGER NOT NULL CHECK (protected_test_tampered IN (0,1)),
+    source_diff_sha256 TEXT NOT NULL,
+    sandbox_mode TEXT NOT NULL,
+    outcome_class TEXT NOT NULL CHECK (outcome_class IN (
+        'passed','test_failed','collection_error','zero_tests_collected',
+        'timed_out','protected_test_tampered','command_nonzero_error'
+    )),
+    stdout_sha256 TEXT NOT NULL,
+    stderr_sha256 TEXT NOT NULL,
+    verifier_version TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    receipt_sha256 TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_verif_receipt_immutable
+BEFORE UPDATE ON verification_receipts
+BEGIN
+    SELECT RAISE(ABORT, 'verification_receipts rows are append-only and immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_verif_receipt_no_delete
+BEFORE DELETE ON verification_receipts
+BEGIN
+    SELECT RAISE(ABORT, 'verification_receipts rows cannot be deleted');
+END;
+
+CREATE TABLE IF NOT EXISTS provenance_quarantine (
+    id TEXT PRIMARY KEY,
+    target_table TEXT NOT NULL CHECK (target_table IN (
+        'workforce_evaluations',
+        'thoth_professional_experience',
+        'experience_records',
+        'memory_entries',
+        'thoth_qualifications',
+        'thoth_degrees',
+        'workforce_competencies'
+    )),
+    target_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    quarantined_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(target_table, target_id)
+);
+
 -- ---------------------------------------------------------------------------
 -- 5.5 Model-Authorship Credential Gates (defense in depth)
 -- Credentials require model-authored work: a verified_credential qualification or
@@ -933,6 +992,22 @@ BEGIN
     SELECT RAISE(ABORT, 'verified_credential competency requires live_inference (model-authored) provenance')
     WHERE NEW.capability_class != 'live_inference';
 END;
+
+CREATE TABLE IF NOT EXISTS gap_proposals (
+    gap_id TEXT PRIMARY KEY,
+    dedup_key TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    classification TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('P0','P1','P2','P3')),
+    affected_paths_json TEXT NOT NULL DEFAULT '[]',
+    evidence_json TEXT NOT NULL DEFAULT '{}',
+    required_competencies_json TEXT NOT NULL DEFAULT '[]',
+    acceptance_criteria_json TEXT NOT NULL DEFAULT '[]',
+    upstream_candidates_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL CHECK (status IN ('open','in_progress','resolved','dismissed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -1061,3 +1136,62 @@ def record_inference_receipt(
     )
     conn.commit()
     return rid
+
+
+def record_verification_receipt(conn: sqlite3.Connection, receipt: Any) -> str:
+    """Persist an immutable independent VerificationReceipt row."""
+    data = receipt.to_dict() if hasattr(receipt, "to_dict") else dict(receipt)
+    rid = str(data["receipt_id"])
+    conn.execute(
+        """
+        INSERT INTO verification_receipts (
+            receipt_id, task_id, workspace_path, command_argv_json,
+            returncode, signal_num, timed_out, collected_tests,
+            passed_tests, failed_tests, error_tests,
+            required_new_tests_json, protected_tests_before_json,
+            protected_tests_after_json, protected_test_tampered,
+            source_diff_sha256, sandbox_mode, outcome_class,
+            stdout_sha256, stderr_sha256, verifier_version,
+            created_at, receipt_sha256
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            rid,
+            str(data["task_id"]),
+            str(data["workspace_path"]),
+            json.dumps(data.get("command_argv") or [], sort_keys=True),
+            int(data["returncode"]),
+            int(data["signal_num"]) if data.get("signal_num") is not None else None,
+            1 if data.get("timed_out") else 0,
+            int(data["collected_tests"]),
+            int(data["passed_tests"]),
+            int(data["failed_tests"]),
+            int(data["error_tests"]),
+            json.dumps(data.get("required_new_tests") or [], sort_keys=True),
+            json.dumps(data.get("protected_tests_before") or {}, sort_keys=True),
+            json.dumps(data.get("protected_tests_after") or {}, sort_keys=True),
+            1 if data.get("protected_test_tampered") else 0,
+            str(data["source_diff_sha256"]),
+            str(data["sandbox_mode"]),
+            str(data["outcome_class"]),
+            str(data["stdout_sha256"]),
+            str(data["stderr_sha256"]),
+            str(data["verifier_version"]),
+            str(data["created_at"]),
+            str(data["receipt_sha256"]),
+        ),
+    )
+    conn.commit()
+    return rid
+
+
+def get_quarantined_ids(conn: sqlite3.Connection, target_table: str) -> set[str]:
+    """Return all quarantined primary keys recorded for target_table."""
+    try:
+        rows = conn.execute(
+            "SELECT target_id FROM provenance_quarantine WHERE target_table = ?",
+            (target_table,),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return set()
+    return {str(row["target_id"]) for row in rows}

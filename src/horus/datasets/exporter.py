@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from horus.assimilated.nemo_schema import NeMoRolloutRecord, filter_training_rollouts
+from horus.db import get_quarantined_ids
 from horus.memory.retrieval import is_row_stale, parse_tags_json
 from horus.thoth.grader import verify_receipt_attestation
 
@@ -21,6 +22,31 @@ VALID_EXPORT_MODES: tuple[str, ...] = ("contextual", "sft_rl")
 
 def _clamp_reward(value: float) -> float:
     return max(0.0, min(1.0, float(value)))
+
+
+def _verified_receipt_passes(conn: sqlite3.Connection, vrid: str | None) -> bool:
+    """Return True if vrid is absent/legacy or matches a clean passing verification_receipts row."""
+    if not vrid or not str(vrid).startswith("vrcpt_"):
+        return True
+    try:
+        row = conn.execute(
+            """
+            SELECT outcome_class, returncode, collected_tests, protected_test_tampered
+            FROM verification_receipts
+            WHERE receipt_id = ?
+            """,
+            (str(vrid),),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    if row is None:
+        return False
+    return (
+        str(row["outcome_class"]) == "passed"
+        and int(row["returncode"]) == 0
+        and int(row["collected_tests"]) >= 1
+        and int(row["protected_test_tampered"]) == 0
+    )
 
 
 def _export_contextual(
@@ -33,6 +59,10 @@ def _export_contextual(
     now = datetime.now(timezone.utc)
     records: list[dict[str, Any]] = []
     excluded_count = 0
+    q_mem = get_quarantined_ids(conn, "memory_entries")
+    q_exp = get_quarantined_ids(conn, "experience_records")
+    q_prof = get_quarantined_ids(conn, "thoth_professional_experience")
+    q_eval = get_quarantined_ids(conn, "workforce_evaluations")
 
     mem_rows = conn.execute(
         """
@@ -46,6 +76,9 @@ def _export_contextual(
     ).fetchall()
 
     for row in mem_rows:
+        if str(row["id"]) in q_mem:
+            excluded_count += 1
+            continue
         mem_cap = str(row["capability_class"]) if "capability_class" in row.keys() else "unverified"
         mem_fix = (bool(int(row["is_fixture"])) if "is_fixture" in row.keys() else False) or (
             mem_cap == "fixture_driven"
@@ -89,6 +122,11 @@ def _export_contextual(
     ).fetchall()
 
     for row in exp_rows:
+        if str(row["id"]) in q_exp or (
+            row["promoted_memory_id"] and str(row["promoted_memory_id"]) in q_mem
+        ):
+            excluded_count += 1
+            continue
         cap = str(row["capability_class"])
         is_fix = cap == "fixture_driven"
         if not include_fixtures and cap in ("fixture_driven", "unverified"):
@@ -128,6 +166,23 @@ def _export_contextual(
         """
     ).fetchall()
     for row in prof_rows:
+        eval_ref = str(row["verified_by_eval_id"]) if row["verified_by_eval_id"] is not None else None
+        if str(row["id"]) in q_prof or (eval_ref and eval_ref in q_eval):
+            excluded_count += 1
+            continue
+        if eval_ref:
+            ev_meta = conn.execute(
+                "SELECT verification_receipt_id FROM workforce_evaluations WHERE eval_id = ?",
+                (eval_ref,),
+            ).fetchone()
+            if ev_meta is not None and not _verified_receipt_passes(
+                conn,
+                str(ev_meta["verification_receipt_id"])
+                if ev_meta["verification_receipt_id"] is not None
+                else None,
+            ):
+                excluded_count += 1
+                continue
         prompt_context = (
             f"[professional_experience:{row['project_name']}] subject={row['subject_id']} "
             f"role={row['role_title']} outcome={row['outcome']}"
@@ -174,6 +229,9 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
     """Collect NeMoRolloutRecord trajectories across receipts, labs, exams, evals, and experiences."""
     candidates: list[NeMoRolloutRecord] = []
     linked_receipt_ids: set[str] = set()
+    q_eval = get_quarantined_ids(conn, "workforce_evaluations")
+    q_exp = get_quarantined_ids(conn, "experience_records")
+    q_mem = get_quarantined_ids(conn, "memory_entries")
 
     # 1. THOTH lab runs joined with laboratory prompt and receipt metadata.
     lab_rows = conn.execute(
@@ -309,12 +367,19 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
     ).fetchall()
 
     for row in eval_rows:
+        if str(row["eval_id"]) in q_eval:
+            if row["verification_receipt_id"] is not None:
+                linked_receipt_ids.add(str(row["verification_receipt_id"]))
+            continue
         cap = str(row["capability_class"])
         is_fix = cap == "fixture_driven"
         has_artifact = bool(str(row["artifact_digest"] or "").strip())
-        has_receipt = row["verification_receipt_id"] is not None
+        vrid = str(row["verification_receipt_id"]) if row["verification_receipt_id"] is not None else None
+        has_receipt = vrid is not None
         if not has_artifact and not has_receipt and cap in ("deterministic_verification", "live_inference"):
             # Operator-asserted evaluation without a verification artifact or receipt.
+            cap = "unverified"
+        if vrid and vrid.startswith("vrcpt_") and not _verified_receipt_passes(conn, vrid):
             cap = "unverified"
         assistant_msg = (
             str(row["feedback"] or "").strip()
@@ -358,6 +423,10 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
     ).fetchall()
 
     for row in exp_rows:
+        if str(row["id"]) in q_exp or (
+            row["promoted_memory_id"] and str(row["promoted_memory_id"]) in q_mem
+        ):
+            continue
         cap = str(row["capability_class"])
         is_fix = cap == "fixture_driven"
         candidates.append(

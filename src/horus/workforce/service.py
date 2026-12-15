@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from horus.config import retrieve_pre_work_context
-from horus.db import record_inference_receipt, sha256_text, utc_now_iso
+from horus.db import get_quarantined_ids, record_inference_receipt, sha256_text, utc_now_iso
 from horus.inference.base import VALID_CAPABILITY_CLASSES, InferenceRequest
 from horus.inference.router import InferenceRouter
 from horus.security import SafePathGuard
@@ -1010,6 +1010,7 @@ def evaluate_assignment(
     improvement_action: str = "",
     artifact_digest: str = "",
     verification_receipt_id: str | None = None,
+    require_verifier_receipt: bool = False,
 ) -> Evaluation:
     """Stage 9 (Evaluate): Record evaluation, close assignment, and record verified professional experience."""
     clean_cap = (capability_class or "").strip()
@@ -1042,6 +1043,58 @@ def evaluate_assignment(
         )
 
     agent_id = str(assign_row["agent_id"])
+    vrid = (verification_receipt_id or "").strip() or None
+    clean_art = (artifact_digest or "").strip()
+
+    if require_verifier_receipt and passed:
+        if vrid is None or not vrid.startswith("vrcpt_"):
+            raise ValueError(
+                "require_verifier_receipt=True requires a passing 'vrcpt_*' independent "
+                f"verification receipt; got {verification_receipt_id!r}"
+            )
+
+    if vrid is not None:
+        vrow = conn.execute(
+            "SELECT * FROM verification_receipts WHERE receipt_id = ?",
+            (vrid,),
+        ).fetchone()
+        if vrid.startswith("vrcpt_") or vrow is not None:
+            if vrow is None:
+                raise ValueError(f"Unknown verification_receipt_id: {vrid!r}")
+            prior_eval = conn.execute(
+                "SELECT eval_id FROM workforce_evaluations WHERE verification_receipt_id = ?",
+                (vrid,),
+            ).fetchone()
+            if prior_eval is not None:
+                raise ValueError(
+                    f"Verification receipt {vrid!r} already bound to evaluation "
+                    f"{prior_eval['eval_id']!r}; replay blocked"
+                )
+            expected_diff = str(vrow["source_diff_sha256"])
+            if clean_art and clean_art != expected_diff:
+                if passed:
+                    raise ValueError(
+                        f"artifact_digest {clean_art!r} mismatches verification receipt "
+                        f"source_diff_sha256 {expected_diff!r}"
+                    )
+            elif not clean_art:
+                clean_art = expected_diff
+            if passed:
+                checks_ok = (
+                    str(vrow["outcome_class"]) == "passed"
+                    and int(vrow["returncode"]) == 0
+                    and int(vrow["collected_tests"]) >= 1
+                    and int(vrow["protected_test_tampered"]) == 0
+                )
+                if not checks_ok:
+                    raise ValueError(
+                        f"Verification receipt {vrid!r} failed independent checks "
+                        f"(outcome_class={vrow['outcome_class']}, returncode={vrow['returncode']}, "
+                        f"collected_tests={vrow['collected_tests']}, "
+                        f"protected_test_tampered={vrow['protected_test_tampered']}); "
+                        f"cannot record passed=True"
+                    )
+
     retrieve_pre_work_context(
         conn,
         f"{assign_row['project_slug']} {assign_row['task_description']} {feedback}",
@@ -1067,8 +1120,8 @@ def evaluate_assignment(
             clean_cap,
             feedback,
             improvement_action,
-            (artifact_digest or "").strip(),
-            verification_receipt_id,
+            clean_art,
+            vrid,
             ts,
         ),
     )
@@ -1095,7 +1148,7 @@ def evaluate_assignment(
             project_name=str(assign_row["project_slug"]),
             role_title=role_title,
             outcome=outcome,
-            artifact_digest=artifact_digest,
+            artifact_digest=clean_art,
             verified_by_eval_id=eval_id,
         )
 
@@ -1127,6 +1180,8 @@ def improve_agent(
     ).fetchone()
     if eval_row is None:
         raise ValueError(f"Unknown workforce eval_id: {eval_id!r}")
+    if eval_id in get_quarantined_ids(conn, "workforce_evaluations"):
+        raise ValueError(f"Evaluation {eval_id!r} is quarantined and cannot be promoted")
     if str(eval_row["agent_id"]) != agent_id:
         raise ValueError(
             f"Evaluation {eval_id!r} belongs to agent {eval_row['agent_id']!r}, not {agent_id!r}"
@@ -1376,4 +1431,136 @@ def get_status(conn: sqlite3.Connection, agent_id: str | None = None) -> dict[st
             dict(r)
             for r in conn.execute("SELECT * FROM experience_records ORDER BY created_at DESC").fetchall()
         ],
+    }
+
+
+def _ensure_quarantine_entry(
+    conn: sqlite3.Connection,
+    *,
+    target_table: str,
+    target_id: str,
+    reason: str,
+    quarantined_by: str,
+    created_at: str,
+) -> bool:
+    existing = conn.execute(
+        "SELECT id FROM provenance_quarantine WHERE target_table = ? AND target_id = ?",
+        (target_table, target_id),
+    ).fetchone()
+    if existing is not None:
+        return False
+    conn.execute(
+        """
+        INSERT INTO provenance_quarantine (
+            id, target_table, target_id, reason, quarantined_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            f"pq_{uuid.uuid4().hex[:14]}",
+            target_table,
+            target_id,
+            reason,
+            quarantined_by,
+            created_at,
+        ),
+    )
+    return True
+
+
+def quarantine_evaluation(
+    conn: sqlite3.Connection,
+    eval_id: str,
+    reason: str,
+    *,
+    quarantined_by: str = "auditor",
+) -> dict[str, Any]:
+    """Quarantine an unverified/suspect evaluation and all descendant experience & memory rows."""
+    clean_eval_id = (eval_id or "").strip()
+    clean_reason = (reason or "").strip()
+    clean_by = (quarantined_by or "").strip() or "auditor"
+    if not clean_reason:
+        raise ValueError("Quarantine reason must be non-empty")
+
+    eval_row = conn.execute(
+        "SELECT eval_id, agent_id FROM workforce_evaluations WHERE eval_id = ?",
+        (clean_eval_id,),
+    ).fetchone()
+    if eval_row is None:
+        raise ValueError(f"Unknown workforce eval_id: {eval_id!r}")
+
+    ts = utc_now_iso()
+    _ensure_quarantine_entry(
+        conn,
+        target_table="workforce_evaluations",
+        target_id=clean_eval_id,
+        reason=clean_reason,
+        quarantined_by=clean_by,
+        created_at=ts,
+    )
+
+    prof_rows = conn.execute(
+        "SELECT id FROM thoth_professional_experience WHERE verified_by_eval_id = ?",
+        (clean_eval_id,),
+    ).fetchall()
+    prof_ids = [str(r["id"]) for r in prof_rows]
+    for pid in prof_ids:
+        _ensure_quarantine_entry(
+            conn,
+            target_table="thoth_professional_experience",
+            target_id=pid,
+            reason=f"descendant of quarantined {clean_eval_id}: {clean_reason}",
+            quarantined_by=clean_by,
+            created_at=ts,
+        )
+
+    mem_rows = conn.execute(
+        "SELECT id FROM memory_entries WHERE source_ref = ?",
+        (f"workforce_eval:{clean_eval_id}",),
+    ).fetchall()
+    mem_ids = [str(r["id"]) for r in mem_rows]
+    for mid in mem_ids:
+        _ensure_quarantine_entry(
+            conn,
+            target_table="memory_entries",
+            target_id=mid,
+            reason=f"promoted from quarantined {clean_eval_id}: {clean_reason}",
+            quarantined_by=clean_by,
+            created_at=ts,
+        )
+        conn.execute(
+            """
+            UPDATE memory_entries
+            SET status = 'superseded', updated_at = ?
+            WHERE id = ? AND status IN ('active', 'stale')
+            """,
+            (ts, mid),
+        )
+
+    exp_rec_ids: list[str] = []
+    if mem_ids:
+        placeholders = ", ".join("?" for _ in mem_ids)
+        xrows = conn.execute(
+            f"SELECT id FROM experience_records WHERE promoted_memory_id IN ({placeholders})",
+            mem_ids,
+        ).fetchall()
+        exp_rec_ids = [str(r["id"]) for r in xrows]
+        for xid in exp_rec_ids:
+            _ensure_quarantine_entry(
+                conn,
+                target_table="experience_records",
+                target_id=xid,
+                reason=f"promoted memory quarantined for {clean_eval_id}: {clean_reason}",
+                quarantined_by=clean_by,
+                created_at=ts,
+            )
+
+    conn.commit()
+    return {
+        "eval_id": clean_eval_id,
+        "agent_id": str(eval_row["agent_id"]),
+        "reason": clean_reason,
+        "quarantined_by": clean_by,
+        "prof_experience_ids": prof_ids,
+        "memory_ids": mem_ids,
+        "experience_record_ids": exp_rec_ids,
     }

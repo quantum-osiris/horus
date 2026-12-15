@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Sequence
 
 from horus.config import quote_fts5_query
+from horus.db import get_quarantined_ids
 from horus.memory.models import MemorySearchHit
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
@@ -197,10 +198,16 @@ def _query_fts5_ranks(
     params.append(max(20, int(limit)))
 
     rows = conn.execute(sql, params).fetchall()
+    quarantined = get_quarantined_ids(conn, "memory_entries")
     ranks: dict[str, tuple[int, float]] = {}
-    for idx, row in enumerate(rows, start=1):
+    rank_idx = 0
+    for row in rows:
+        entry_id = str(row["entry_id"])
+        if entry_id in quarantined:
+            continue
+        rank_idx += 1
         raw_bm25 = float(row["fts_rank"]) if row["fts_rank"] is not None else 0.0
-        ranks[str(row["entry_id"])] = (idx, raw_bm25)
+        ranks[entry_id] = (rank_idx, raw_bm25)
     return ranks
 
 
@@ -242,12 +249,15 @@ def retrieve_memories(
     if not candidate_rows:
         return []
 
+    quarantined = get_quarantined_ids(conn, "memory_entries")
     now = datetime.now(timezone.utc)
     rows_by_id: dict[str, sqlite3.Row] = {}
     stale_by_id: dict[str, bool] = {}
     filtered_rows: list[sqlite3.Row] = []
     for row in candidate_rows:
         entry_id = str(row["id"])
+        if entry_id in quarantined:
+            continue
         stale_flag = is_row_stale(row, now)
         if not include_stale and stale_flag:
             continue
