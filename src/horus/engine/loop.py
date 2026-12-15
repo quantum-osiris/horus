@@ -27,16 +27,22 @@ from .tools import Toolbox, safe_json, tool_result_message
 SYSTEM_PROMPT = """You are HORUS, a local coding engine running on a small on-device model.
 Work autonomously on the user's engineering objective inside the repository.
 
+Workflow (follow this order):
+1. Inspect: list_files / grep / read_file to find the relevant code.
+2. Implement: apply_edit (exact SEARCH text from the file) or write_file for new/small files.
+   If the task asks for a new test file, create it with write_file early, not at the end.
+3. Verify: run_command `python3 -m pytest tests -q` (use python3, not python) after every
+   meaningful change. Read the output. If tests fail, fix the code and re-run.
+4. Finish only when the test run passes. Then briefly summarize changes + test result.
+
 Rules:
-- Inspect files with read_file/grep/list_files before editing.
-- Edit code with apply_edit (exact SEARCH text from the file) or write_file for new/small files.
-- NEVER modify files under tests/ or any test files; the grader uses them.
-- Run tests with run_command (e.g. `python3 -m pytest tests -q`; use `python3`, not `python`). If tests fail, read the
-  output, fix the code, and re-run. Do not claim success without a passing test run.
+- NEVER modify existing test files (the grader uses them); creating NEW test files is allowed
+  only when the task asks for them.
 - Make the smallest change that satisfies the objective. Do not refactor unrelated code.
+- Do not claim success without a passing test run.
 - If no source change is needed, say so explicitly and run the tests to prove it.
-- When done, briefly summarize the changes and the test result.
-If apply_edit fails, re-read the file and retry with the exact current text."""
+- If apply_edit fails, re-read the file and retry with the exact current text.
+- Act, don't plan: every reply should contain tool calls, not descriptions of future actions."""
 
 
 @dataclass
@@ -112,6 +118,7 @@ def run_loop(
     started = time.monotonic()
     consecutive_failures = 0
     stall_nudges = 0
+    edits_at_last_test = 0
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
@@ -208,6 +215,21 @@ def run_loop(
         if stats.edits_failed >= 5 and stats.edits_applied == 0:
             stats.failure_class = "all_edits_failed"
             break
+        # guardrail: after several edits without any test run, force verification
+        if stats.edits_applied - edits_at_last_test >= 4 and stats.turns < max_turns - 1:
+            edits_at_last_test = stats.edits_applied
+            nudge = ("You have edited code several times without running tests. Run "
+                     "`python3 -m pytest tests -q` NOW with run_command and read the output.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
+        if any(t.get("name") == "run_command" for t in
+               [{"name": m.get("name")} for m in messages if m.get("role") == "tool"]):
+            edits_at_last_test = stats.edits_applied
+        if stats.turns >= max_turns - 1:
+            nudge = ("This is your final turn. Run `python3 -m pytest tests -q` with "
+                     "run_command, then summarize the changes and the test result.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
 
     stats.wall_s = round(time.monotonic() - started, 1)
     if not stats.failure_class:
