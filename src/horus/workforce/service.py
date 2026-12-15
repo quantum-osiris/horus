@@ -16,6 +16,7 @@ from horus.db import record_inference_receipt, sha256_text, utc_now_iso
 from horus.inference.base import VALID_CAPABILITY_CLASSES, InferenceRequest
 from horus.inference.router import InferenceRouter
 from horus.security import SafePathGuard
+from horus.thoth.audit import validate_exam_attempt_provenance
 from horus.thoth.catalog import PYTHON_FOUNDATIONS_COURSE_SLUG, seed_python_foundations
 from horus.thoth.compiler import infer_lab_module_name
 from horus.thoth.grader import resolve_authoritative_provenance
@@ -604,6 +605,15 @@ def qualify_agent(
 ) -> list[Competency]:
     """Stage 6 (Qualify): Issue THOTH qualification(s) and upsert workforce competencies via MAX(proficiency)."""
     _require_agent(conn, agent_id)
+    if not allow_non_credentialed_fixture:
+        reasons = validate_exam_attempt_provenance(
+            conn, exam_attempt_id, expected_subject_id=agent_id
+        )
+        if reasons:
+            raise FixtureCredentialBlockedError(
+                f"Blocked verified_credential qualification for agent {agent_id!r}: "
+                f"exam attempt {exam_attempt_id!r} failed provenance verification ({', '.join(reasons)})"
+            )
 
     quals: list[Qualification]
     if skill_slug is not None and skill_slug.strip():
@@ -800,11 +810,37 @@ def hire_agent(
                     f"Agent {agent_id!r} proficiency {float(vrow['proficiency']):.3f} for skill {skill_slug!r} "
                     f"is below required minimum {req_min:.3f}"
                 )
+            qrow = conn.execute(
+                "SELECT exam_attempt_id FROM thoth_qualifications WHERE id = ?",
+                (str(vrow["qualification_id"]),),
+            ).fetchone()
+            prov_reasons = (
+                ["missing_backing_qualification"]
+                if qrow is None
+                else validate_exam_attempt_provenance(
+                    conn, str(qrow["exam_attempt_id"]), expected_subject_id=agent_id
+                )
+            )
+            if prov_reasons:
+                raise FixtureCredentialBlockedError(
+                    f"Agent {agent_id!r} competency {vrow['id']!r} failed runtime provenance check: "
+                    f"{', '.join(prov_reasons)}"
+                )
             matched_ids.append(str(vrow["id"]))
         else:
             vrow = verified_by_skill.get(skill_slug)
             frow = fixture_by_skill.get(skill_slug)
+            vrow_valid = False
             if vrow is not None and float(vrow["proficiency"]) >= req_min:
+                qrow = conn.execute(
+                    "SELECT exam_attempt_id FROM thoth_qualifications WHERE id = ?",
+                    (str(vrow["qualification_id"]),),
+                ).fetchone()
+                if qrow is not None and not validate_exam_attempt_provenance(
+                    conn, str(qrow["exam_attempt_id"]), expected_subject_id=agent_id
+                ):
+                    vrow_valid = True
+            if vrow is not None and vrow_valid:
                 matched_ids.append(str(vrow["id"]))
             elif frow is not None and float(frow["proficiency"]) >= req_min:
                 matched_ids.append(str(frow["id"]))
@@ -889,6 +925,37 @@ def assign_agent(
             raise PermissionDeniedError(
                 f"Hire {hire_id!r} is 'fixture_sandbox_only' and cannot execute project assignments"
             )
+        # Fail-closed runtime provenance verification on every matched production competency.
+        try:
+            matched_cids = json.loads(str(hire_row["matched_competencies_json"] or "[]"))
+        except json.JSONDecodeError:
+            matched_cids = []
+        if not matched_cids:
+            raise FixtureCredentialBlockedError(
+                f"Hire {hire_id!r} has no matched production competencies"
+            )
+        for cid in matched_cids:
+            crow = conn.execute(
+                """
+                SELECT c.credential_tier, c.is_fixture, q.exam_attempt_id
+                FROM workforce_competencies c
+                JOIN thoth_qualifications q ON q.id = c.qualification_id
+                WHERE c.id = ? AND c.agent_id = ?
+                """,
+                (str(cid), agent_id),
+            ).fetchone()
+            if crow is None or str(crow["credential_tier"]) != "verified_credential" or int(crow["is_fixture"]) != 0:
+                raise FixtureCredentialBlockedError(
+                    f"Hire {hire_id!r} matched competency {cid!r} is not a verified_credential"
+                )
+            prov_reasons = validate_exam_attempt_provenance(
+                conn, str(crow["exam_attempt_id"]), expected_subject_id=agent_id
+            )
+            if prov_reasons:
+                raise FixtureCredentialBlockedError(
+                    f"Hire {hire_id!r} competency {cid!r} failed runtime provenance check: "
+                    f"{', '.join(prov_reasons)}"
+                )
         require_permission(conn, agent_id, "execute_assignment")
         assign_status = "assigned"
 
@@ -942,6 +1009,7 @@ def evaluate_assignment(
     feedback: str = "",
     improvement_action: str = "",
     artifact_digest: str = "",
+    verification_receipt_id: str | None = None,
 ) -> Evaluation:
     """Stage 9 (Evaluate): Record evaluation, close assignment, and record verified professional experience."""
     clean_cap = (capability_class or "").strip()
@@ -986,8 +1054,9 @@ def evaluate_assignment(
         """
         INSERT INTO workforce_evaluations (
             eval_id, assignment_id, agent_id, passed, score,
-            capability_class, feedback, improvement_action, evaluated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            capability_class, feedback, improvement_action,
+            artifact_digest, verification_receipt_id, evaluated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             eval_id,
@@ -998,6 +1067,8 @@ def evaluate_assignment(
             clean_cap,
             feedback,
             improvement_action,
+            (artifact_digest or "").strip(),
+            verification_receipt_id,
             ts,
         ),
     )
@@ -1093,12 +1164,14 @@ def improve_agent(
     )
     tags_json = json.dumps([project_slug, agent_id, mem_category])
 
+    is_fixture_mem = 1 if cap_class == "fixture_driven" else 0
     conn.execute(
         """
         INSERT INTO memory_entries (
             id, category, title, content, source_ref, tags_json,
-            confidence, status, stale_after_s, revalidated_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?)
+            confidence, status, stale_after_s, revalidated_at,
+            capability_class, is_fixture, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?)
         """,
         (
             mem_id,
@@ -1109,6 +1182,8 @@ def improve_agent(
             tags_json,
             score,
             ts,
+            cap_class,
+            is_fixture_mem,
             ts,
             ts,
         ),

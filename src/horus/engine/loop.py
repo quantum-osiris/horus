@@ -58,12 +58,20 @@ class LoopStats:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     wall_s: float = 0.0
+    test_runs: int = 0
+    first_pass_test_success: bool | None = None
+    repeated_errors: int = 0
+    model_digest: str = ""
+    attestation_tier: str = ""
+    attested: bool = False
     failure_class: str = ""
     errors: list[str] = field(default_factory=list)
 
 
-def _user_message(objective: str, repo: Path, with_files: bool) -> str:
+def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "") -> str:
     parts = [f"# Objective\n{objective}\n"]
+    if memory_context.strip():
+        parts.append(f"# Retrieved Verified Experience\n{memory_context.strip()}\n")
     rmap = build_repo_map(repo, objective)
     parts.append("# Repository map (ranked by relevance)\n```\n" + (rmap or "(empty)") + "\n```\n")
     if with_files:
@@ -74,7 +82,7 @@ def _user_message(objective: str, repo: Path, with_files: bool) -> str:
                 parts.append(f"## {rel}\n```\n{content}\n```\n")
     parts.append(
         "# Instructions\nExplore as needed, make the required changes, run the tests, "
-        "and iterate until they pass. Do not modify tests."
+        "and iterate until they pass. Do not modify existing test files."
     )
     return "\n".join(parts)
 
@@ -93,6 +101,8 @@ def run_loop(
     think: bool = False,
     with_files: bool = False,
     protect_tests: bool = True,
+    allow_new_tests: bool = False,
+    memory_context: str = "",
     chat_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
@@ -104,7 +114,7 @@ def run_loop(
                                                    num_predict=kw.get("num_predict", num_predict),
                                                    think=kw.get("think", think)))
     session = session or Session(Path("/tmp/horus-engine-session.jsonl"), task=objective, model=model)
-    box = Toolbox(repo, protect_tests=protect_tests)
+    box = Toolbox(repo, protect_tests=protect_tests, allow_new_tests=allow_new_tests)
     tools = box.schemas()
 
     messages: list[dict[str, Any]] = session.messages()
@@ -112,7 +122,7 @@ def run_loop(
         messages.insert(0, {"role": "system", "content": SYSTEM_PROMPT})
         session.event("system_message", content=SYSTEM_PROMPT)
     if not any(m.get("role") == "user" for m in messages):
-        um = _user_message(objective, repo, with_files)
+        um = _user_message(objective, repo, with_files, memory_context=memory_context)
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
 
@@ -120,6 +130,9 @@ def run_loop(
     started = time.monotonic()
     consecutive_failures = 0
     stall_nudges = 0
+    read_nudges = 0
+    turns_without_edit = 0
+    seen_error_keys: set[tuple[str, str]] = set()
     edits_at_last_test = 0
     edits_failed_at_nudge = 0
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Now I|I'm going to)\b", re.I)
@@ -139,6 +152,14 @@ def run_loop(
             continue
         stats.prompt_tokens += resp.get("prompt_eval_count") or 0
         stats.completion_tokens += resp.get("eval_count") or 0
+        att = resp.get("runtime_attestation")
+        if isinstance(att, dict):
+            stats.attested = bool(att.get("attested"))
+            stats.attestation_tier = str(att.get("attestation_tier") or "")
+            if att.get("model_digest"):
+                stats.model_digest = str(att["model_digest"])
+        elif resp.get("model_digest"):
+            stats.model_digest = str(resp["model_digest"])
 
         assistant: dict[str, Any] = {"role": "assistant", "content": resp.get("content", "")}
         tool_calls = resp.get("tool_calls") or []
@@ -189,6 +210,7 @@ def run_loop(
             continue
 
         consecutive_failures = 0
+        turn_edited = False
         for call in tool_calls:
             fn = call.get("function", {})
             name = fn.get("name", "")
@@ -200,17 +222,33 @@ def run_loop(
                     raise ValueError(f"arguments not valid JSON object: {args['_raw'][:200]}")
                 output = box.dispatch(name, args)
                 ok = True
+                if name in ("apply_edit", "write_file"):
+                    turn_edited = True
                 if name == "apply_edit":
                     stats.edits_applied += 1
+                elif name == "run_command":
+                    cmd_str = str(args.get("command", ""))
+                    if "pytest" in cmd_str or "unittest" in cmd_str:
+                        stats.test_runs += 1
+                        passed_cmd = output.startswith("exit=0")
+                        if stats.first_pass_test_success is None:
+                            stats.first_pass_test_success = passed_cmd
             except Exception as exc:
                 output = str(exc)
                 ok = False
                 stats.invalid_tool_calls += 1
+                err_key = (name, output[:80])
+                if err_key in seen_error_keys:
+                    stats.repeated_errors += 1
+                else:
+                    seen_error_keys.add(err_key)
                 if name == "apply_edit":
                     stats.edits_failed += 1
                 stats.errors.append(f"{name}: {exc}")
             session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
             messages.append(tool_result_message(name, call_id, ok, output))
+
+        turns_without_edit = 0 if turn_edited else (turns_without_edit + 1)
 
         if stats.invalid_tool_calls >= 8:
             stats.failure_class = "invalid_tool_call_storm"
@@ -218,14 +256,13 @@ def run_loop(
         if stats.edits_failed >= 5 and stats.edits_applied == 0:
             stats.failure_class = "all_edits_failed"
             break
-        # guardrail: endless exploration without any write — force action
-        if stats.turns >= 10 and stats.edits_applied == 0 and not any(
-            m.get("role") == "tool" and m.get("name") in ("apply_edit", "write_file") and not str(m.get("content", "")).startswith("ERROR")
-            for m in messages
-        ):
+        # guardrail: bounded read/grep-loop nudge after 6 read-only turns
+        if turns_without_edit >= 6 and read_nudges < 2 and stats.turns < max_turns - 1:
+            read_nudges += 1
+            turns_without_edit = 0
             nudge = ("You have explored for many turns without changing anything. STOP exploring. "
                      "Now make the edit with apply_edit (read_file the exact region first) or "
-                     "write_file for the new test file, then run the tests.")
+                     "write_file for a new file, then run the tests.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
         # guardrail: after 2 consecutive edit failures, force a re-read of the target file

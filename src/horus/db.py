@@ -45,6 +45,18 @@ BEGIN
        OR OLD.is_fixture != NEW.is_fixture;
 END;
 
+CREATE TRIGGER IF NOT EXISTS trg_receipt_block_content_update
+BEFORE UPDATE ON inference_receipts
+BEGIN
+    SELECT RAISE(ABORT, 'inference_receipts content fields (model, hashes, request, response, metadata) are immutable')
+    WHERE OLD.model != NEW.model
+       OR OLD.prompt_sha256 != NEW.prompt_sha256
+       OR OLD.response_sha256 != NEW.response_sha256
+       OR OLD.request_json != NEW.request_json
+       OR OLD.response_text != NEW.response_text
+       OR OLD.metadata_json != NEW.metadata_json;
+END;
+
 -- ---------------------------------------------------------------------------
 -- 5.2 THOTH Educational Progression Tables
 -- ---------------------------------------------------------------------------
@@ -224,6 +236,18 @@ BEGIN
     )
     AND NEW.capability_class IN ('deterministic_verification', 'live_inference');
 END;
+
+CREATE TABLE IF NOT EXISTS thoth_exam_receipt_bindings (
+    receipt_id TEXT PRIMARY KEY REFERENCES inference_receipts(receipt_id),
+    exam_attempt_id TEXT NOT NULL REFERENCES thoth_exam_attempts(id),
+    exam_slug TEXT NOT NULL,
+    lab_slug TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    model_digest TEXT NOT NULL DEFAULT '',
+    submission_sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS thoth_qualifications (
     id TEXT PRIMARY KEY,
@@ -699,6 +723,8 @@ CREATE TABLE IF NOT EXISTS workforce_evaluations (
     capability_class TEXT NOT NULL CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
     feedback TEXT NOT NULL DEFAULT '',
     improvement_action TEXT NOT NULL DEFAULT '',
+    artifact_digest TEXT NOT NULL DEFAULT '',
+    verification_receipt_id TEXT,
     evaluated_at TEXT NOT NULL
 );
 
@@ -736,6 +762,8 @@ CREATE TABLE IF NOT EXISTS memory_entries (
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','stale','superseded','deleted')),
     stale_after_s INTEGER CHECK (stale_after_s IS NULL OR stale_after_s >= 0),
     revalidated_at TEXT,
+    capability_class TEXT NOT NULL DEFAULT 'unverified' CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified')),
+    is_fixture INTEGER NOT NULL DEFAULT 0 CHECK (is_fixture IN (0,1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -939,6 +967,36 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_schema_upgrades(conn: sqlite3.Connection) -> None:
+    """Apply additive idempotent column upgrades for pre-H6 SQLite databases."""
+    upgrades: tuple[tuple[str, str, str], ...] = (
+        (
+            "memory_entries",
+            "capability_class",
+            "TEXT NOT NULL DEFAULT 'unverified' CHECK (capability_class IN ('live_inference','deterministic_verification','fixture_driven','unverified'))",
+        ),
+        (
+            "memory_entries",
+            "is_fixture",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (is_fixture IN (0,1))",
+        ),
+        (
+            "workforce_evaluations",
+            "artifact_digest",
+            "TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "workforce_evaluations",
+            "verification_receipt_id",
+            "TEXT",
+        ),
+    )
+    for table_name, col_name, col_ddl in upgrades:
+        cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}")
+
+
 def init_db(db_path: str | Path | None = None) -> Path | str:
     """Initialize SQLite schema with WAL journaling and integrity triggers."""
     resolved = resolve_db_path(db_path)
@@ -946,6 +1004,7 @@ def init_db(db_path: str | Path | None = None) -> Path | str:
     try:
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(SCHEMA_SQL)
+        _ensure_schema_upgrades(conn)
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA busy_timeout = 5000;")
         conn.commit()

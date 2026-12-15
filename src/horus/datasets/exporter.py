@@ -14,6 +14,7 @@ from typing import Any
 
 from horus.assimilated.nemo_schema import NeMoRolloutRecord, filter_training_rollouts
 from horus.memory.retrieval import is_row_stale, parse_tags_json
+from horus.thoth.grader import verify_receipt_attestation
 
 VALID_EXPORT_MODES: tuple[str, ...] = ("contextual", "sft_rl")
 
@@ -37,7 +38,7 @@ def _export_contextual(
         """
         SELECT id, category, title, content, source_ref, tags_json,
                confidence, status, stale_after_s, revalidated_at,
-               created_at, updated_at
+               capability_class, is_fixture, created_at, updated_at
         FROM memory_entries
         WHERE status IN ('active', 'stale')
         ORDER BY category ASC, updated_at DESC, id ASC
@@ -45,6 +46,13 @@ def _export_contextual(
     ).fetchall()
 
     for row in mem_rows:
+        mem_cap = str(row["capability_class"]) if "capability_class" in row.keys() else "unverified"
+        mem_fix = (bool(int(row["is_fixture"])) if "is_fixture" in row.keys() else False) or (
+            mem_cap == "fixture_driven"
+        )
+        if not include_fixtures and mem_fix:
+            excluded_count += 1
+            continue
         stale_flag = is_row_stale(row, now)
         tags = parse_tags_json(row["tags_json"])
         stale_prefix = "[STALE] " if stale_flag else ""
@@ -62,8 +70,8 @@ def _export_contextual(
                 "confidence": float(row["confidence"]),
                 "status": "stale" if stale_flag else str(row["status"]),
                 "is_stale": stale_flag,
-                "capability_class": "deterministic_verification",
-                "is_fixture": False,
+                "capability_class": "fixture_driven" if mem_fix else mem_cap,
+                "is_fixture": mem_fix,
                 "prompt_context": prompt_context,
                 "created_at": str(row["created_at"]),
                 "updated_at": str(row["updated_at"]),
@@ -291,7 +299,8 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
     eval_rows = conn.execute(
         """
         SELECT ev.eval_id, ev.assignment_id, ev.agent_id, ev.passed, ev.score,
-               ev.capability_class, ev.feedback, ev.improvement_action, ev.evaluated_at,
+               ev.capability_class, ev.feedback, ev.improvement_action,
+               ev.artifact_digest, ev.verification_receipt_id, ev.evaluated_at,
                asn.project_slug, asn.task_description
         FROM workforce_evaluations ev
         JOIN workforce_assignments asn ON asn.assignment_id = ev.assignment_id
@@ -302,6 +311,11 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
     for row in eval_rows:
         cap = str(row["capability_class"])
         is_fix = cap == "fixture_driven"
+        has_artifact = bool(str(row["artifact_digest"] or "").strip())
+        has_receipt = row["verification_receipt_id"] is not None
+        if not has_artifact and not has_receipt and cap in ("deterministic_verification", "live_inference"):
+            # Operator-asserted evaluation without a verification artifact or receipt.
+            cap = "unverified"
         assistant_msg = (
             str(row["feedback"] or "").strip()
             or str(row["improvement_action"] or "").strip()
@@ -381,7 +395,7 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
     receipt_rows = conn.execute(
         """
         SELECT receipt_id, provider, model, capability_class, is_fixture,
-               request_json, response_text, latency_ms, metadata_json, created_at
+               response_sha256, request_json, response_text, latency_ms, metadata_json, created_at
         FROM inference_receipts
         ORDER BY created_at ASC, receipt_id ASC
         """
@@ -408,6 +422,12 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
         is_fix = bool(int(row["is_fixture"])) or cap == "fixture_driven"
         if is_fix:
             cap = "fixture_driven"
+        elif str(row["model"]) == "operator-asserted":
+            cap = "unverified"
+        elif cap == "live_inference" and str(row["provider"]) in ("ollama", "litert_lm"):
+            att_ok, _, _ = verify_receipt_attestation(row)
+            if not att_ok:
+                cap = "unverified"
         reward = 1.0 if cap in ("live_inference", "deterministic_verification") else 0.0
 
         messages: list[dict[str, str]] = []

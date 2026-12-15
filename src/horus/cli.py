@@ -41,6 +41,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.memory.cli",
     "horus.datasets.cli",
     "horus.demo.cli",
+    "horus.engine.cli",
 )
 
 
@@ -101,6 +102,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     db_exists = db_target.is_file()
     table_count = 0
     wal_mode = "unknown"
+    invalid_credentials_count = 0
     if db_exists:
         conn = connect(db_target)
         try:
@@ -109,6 +111,14 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             ).fetchone()[0]
             wal_row = conn.execute("PRAGMA journal_mode;").fetchone()
             wal_mode = str(wal_row[0]) if wal_row else "unknown"
+            try:
+                from horus.thoth.audit import audit_and_remediate_credentials
+
+                invalid_credentials_count = int(
+                    audit_and_remediate_credentials(conn, apply=False)["invalid_count"]
+                )
+            except (ModuleNotFoundError, sqlite3.OperationalError):
+                invalid_credentials_count = 0
         finally:
             conn.close()
 
@@ -129,6 +139,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "db_exists": db_exists,
         "db_table_count": table_count,
         "db_journal_mode": wal_mode,
+        "invalid_credentials_count": invalid_credentials_count,
         "providers": {
             "ollama": asdict(ollama.health()),
             "litert_lm": asdict(litert.health()),

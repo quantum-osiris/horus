@@ -10,14 +10,19 @@ num_predict, cancellation via timeout, and token-usage capture.
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
 
-from horus.inference.ollama import _validate_ollama_url  # reused guard (same package family)
 from horus.inference.base import ProviderUnavailableError
+from horus.inference.ollama import (
+    _validate_ollama_url,
+    build_ollama_attestation,
+    resolve_model_tag,
+)
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 
@@ -39,38 +44,79 @@ class OllamaChat:
         timeout_s: float = 300.0,
         allow_non_loopback: bool = False,
     ) -> None:
-        raw = base_url or DEFAULT_HOST
+        raw = base_url or os.environ.get("HORUS_OLLAMA_HOST") or DEFAULT_HOST
         self.base_url = _validate_ollama_url(raw, allow_non_loopback=allow_non_loopback)
         self.timeout_s = timeout_s
         self._opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), _NoRedirectHandler()
         )
+        self._tags_cache: tuple[dict[str, dict[str, Any]], dict[str, str]] | None = None
+        self._version_cache: tuple[str | None, dict[str, str]] | None = None
 
-    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _request_with_headers(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        timeout_s: float | None = None,
+    ) -> tuple[dict[str, Any], dict[str, str]]:
         url = f"{self.base_url}{path}"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
-            method="POST",
-        )
+        data: bytes | None = None
+        headers = {"Accept": "application/json"}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        eff_timeout = self.timeout_s if timeout_s is None else timeout_s
         try:
-            with self._opener.open(req, timeout=self.timeout_s) as resp:
-                return json.loads(resp.read().decode("utf-8") or "{}")
+            with self._opener.open(req, timeout=eff_timeout) as resp:
+                raw = resp.read().decode("utf-8") or "{}"
+                resp_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+                parsed = json.loads(raw)
+                return (parsed if isinstance(parsed, dict) else {"data": parsed}), resp_hdrs
         except urllib.error.HTTPError as exc:
             raise OllamaChatError(f"Ollama HTTP {exc.code} on {path}: {exc.reason}") from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             raise OllamaChatError(f"Ollama unreachable at {url}: {exc}") from exc
 
-    def list_models(self) -> list[str]:
-        req = urllib.request.Request(
-            f"{self.base_url}/api/tags", headers={"Accept": "application/json"}, method="GET"
-        )
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        body, _ = self._request_with_headers("POST", path, payload=payload)
+        return body
+
+    def probe_version(self) -> tuple[str | None, dict[str, str]]:
+        if self._version_cache is not None:
+            return self._version_cache
         try:
-            with self._opener.open(req, timeout=10.0) as resp:
-                data = json.loads(resp.read().decode("utf-8") or "{}")
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
-            raise OllamaChatError(f"Ollama /api/tags failed: {exc}") from exc
+            data, hdrs = self._request_with_headers("GET", "/api/version", timeout_s=5.0)
+            ver = data.get("version")
+            res = (str(ver).strip() if ver else None), hdrs
+        except OllamaChatError:
+            res = (None, {})
+        self._version_cache = res
+        return res
+
+    def probe_tags_detailed(self) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+        if self._tags_cache is not None:
+            return self._tags_cache
+        try:
+            data, hdrs = self._request_with_headers("GET", "/api/tags", timeout_s=5.0)
+        except OllamaChatError:
+            return {}, {}
+        out: dict[str, dict[str, Any]] = {}
+        for m in data.get("models", []):
+            if isinstance(m, dict) and m.get("name"):
+                out[str(m["name"])] = {
+                    "digest": m.get("digest"),
+                    "size": m.get("size"),
+                    "details": m.get("details") or {},
+                    "capabilities": m.get("capabilities") or [],
+                }
+        self._tags_cache = (out, hdrs)
+        return self._tags_cache
+
+    def list_models(self) -> list[str]:
+        data, _ = self._request_with_headers("GET", "/api/tags", timeout_s=10.0)
         return [m["name"] for m in data.get("models", []) if m.get("name")]
 
     def chat(
@@ -84,9 +130,13 @@ class OllamaChat:
         num_predict: int = 4096,
         think: bool = False,
     ) -> dict[str, Any]:
-        """One non-streaming chat turn. Returns the raw /api/chat response dict."""
+        """One non-streaming chat turn. Returns raw /api/chat response + runtime_attestation."""
+        tags_map, tags_hdrs = self.probe_tags_detailed()
+        resolved_model = resolve_model_tag(model, tags_map) if tags_map else model
+        version_str, ver_hdrs = self.probe_version()
+
         payload: dict[str, Any] = {
-            "model": model,
+            "model": resolved_model,
             "messages": messages,
             "stream": False,
             "think": think,
@@ -99,8 +149,17 @@ class OllamaChat:
         if tools:
             payload["tools"] = tools
         start = time.monotonic()
-        resp = self._post("/api/chat", payload)
+        resp, chat_hdrs = self._request_with_headers("POST", "/api/chat", payload=payload)
         latency_ms = int((time.monotonic() - start) * 1000)
+
+        attestation = build_ollama_attestation(
+            base_url=self.base_url,
+            headers={**tags_hdrs, **ver_hdrs, **chat_hdrs},
+            ollama_version=version_str,
+            requested_model=resolved_model,
+            tag_info=tags_map.get(resolved_model),
+            generate_resp=resp,
+        )
         message = resp.get("message") or {}
         return {
             "content": message.get("content", ""),
@@ -112,5 +171,7 @@ class OllamaChat:
             "prompt_eval_count": resp.get("prompt_eval_count"),
             "eval_count": resp.get("eval_count"),
             "total_duration_ns": resp.get("total_duration"),
-            "model": resp.get("model", model),
+            "model": resp.get("model", resolved_model),
+            "model_digest": attestation.get("model_digest"),
+            "runtime_attestation": attestation,
         }

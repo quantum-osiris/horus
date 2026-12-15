@@ -167,6 +167,7 @@ def _query_fts5_ranks(
     query: str,
     *,
     categories: Sequence[str] | None = None,
+    include_fixtures: bool = False,
     limit: int = 50,
 ) -> dict[str, tuple[int, float]]:
     """Query SQLite FTS5 safely with quoted tokens; returns {entry_id: (1-based rank, raw bm25)}."""
@@ -183,6 +184,8 @@ def _query_fts5_ranks(
         WHERE memory_fts MATCH ?
           AND m.status IN ('active', 'stale')
     """
+    if not include_fixtures:
+        sql += " AND m.is_fixture = 0 AND m.capability_class != 'fixture_driven'"
     params: list[Any] = [fts_query]
     if categories:
         cat_list = [str(c) for c in categories]
@@ -209,6 +212,7 @@ def retrieve_memories(
     limit: int = 5,
     token_budget: int = 1200,
     include_stale: bool = True,
+    include_fixtures: bool = False,
     rrf_k: int = RRF_K,
 ) -> list[MemorySearchHit]:
     """Search institutional memory using BM25F + SQLite FTS5 fused via RRF with staleness demotion."""
@@ -221,10 +225,12 @@ def retrieve_memories(
     sql = """
         SELECT id, category, title, content, source_ref, tags_json,
                confidence, status, stale_after_s, revalidated_at,
-               created_at, updated_at
+               capability_class, is_fixture, created_at, updated_at
         FROM memory_entries
         WHERE status IN ('active', 'stale')
     """
+    if not include_fixtures:
+        sql += " AND is_fixture = 0 AND capability_class != 'fixture_driven'"
     params: list[Any] = []
     if categories:
         cat_list = [str(c) for c in categories]
@@ -263,6 +269,7 @@ def retrieve_memories(
         conn,
         query,
         categories=categories,
+        include_fixtures=include_fixtures,
         limit=max(len(filtered_rows), limit * 6),
     )
 
@@ -305,6 +312,8 @@ def retrieve_memories(
                 revalidated_at=str(row["revalidated_at"]) if row["revalidated_at"] is not None else None,
                 created_at=str(row["created_at"]),
                 updated_at=str(row["updated_at"]),
+                capability_class=str(row["capability_class"]),
+                is_fixture=bool(int(row["is_fixture"])),
             )
         )
 
@@ -341,6 +350,8 @@ def retrieve_memories(
                 revalidated_at=hit.revalidated_at,
                 created_at=hit.created_at,
                 updated_at=hit.updated_at,
+                capability_class=hit.capability_class,
+                is_fixture=hit.is_fixture,
             )
             est_tokens = max(1, (len(hit.title) + len(hit.content) + 3) // 4)
         selected.append(hit)
@@ -357,7 +368,7 @@ def pre_work_retriever(
     limit: int = 5,
     token_budget: int = 1200,
 ) -> list[dict[str, Any]]:
-    """PreWorkRetriever hook adapter returning BM25F + FTS5 + RRF hits."""
+    """PreWorkRetriever hook adapter returning non-fixture BM25F + FTS5 + RRF hits."""
     hits = retrieve_memories(
         conn,
         query,
@@ -365,5 +376,6 @@ def pre_work_retriever(
         limit=limit,
         token_budget=token_budget,
         include_stale=True,
+        include_fixtures=False,
     )
     return [hit.to_pre_work_dict() for hit in hits]

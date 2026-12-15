@@ -13,6 +13,7 @@ from typing import Any
 
 from horus.db import connect, init_db
 from horus.inference.base import ProviderUnavailableError
+from horus.thoth.audit import audit_and_remediate_credentials
 from horus.thoth.catalog import list_catalog, seed_python_foundations
 from horus.thoth.service import (
     FixtureCredentialBlockedError,
@@ -244,6 +245,23 @@ def _cmd_credentials(args: argparse.Namespace) -> int:
         conn.close()
 
 
+def _cmd_audit_credentials(args: argparse.Namespace) -> int:
+    db_path = init_db(args.db)
+    conn = connect(db_path)
+    try:
+        report = audit_and_remediate_credentials(conn, apply=bool(args.remediate))
+        if args.json:
+            _emit(report, as_json=True)
+        else:
+            print(
+                f"THOTH credential audit (apply={report['applied']}): "
+                f"invalid_count={report['invalid_count']}, remediated={report['remediated']}"
+            )
+        return 0 if (report["invalid_count"] == 0 or report["applied"]) else 1
+    finally:
+        conn.close()
+
+
 def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register `horus thoth ...` subcommands onto the root HORUS parser."""
     p_thoth = subparsers.add_parser("thoth", help="THOTH computational education pilot")
@@ -344,3 +362,9 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_cred.add_argument("--db", default=None, help="Path to SQLite database")
     p_cred.add_argument("--json", action="store_true", help="Emit JSON output")
     p_cred.set_defaults(func=_cmd_credentials)
+
+    p_audit = thoth_sub.add_parser("audit-credentials", help="Audit and optionally remediate invalid verified credentials")
+    p_audit.add_argument("--remediate", action="store_true", help="Downgrade invalid verified_credential rows and revoke invalid hires")
+    p_audit.add_argument("--db", default=None, help="Path to SQLite database")
+    p_audit.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_audit.set_defaults(func=_cmd_audit_credentials)

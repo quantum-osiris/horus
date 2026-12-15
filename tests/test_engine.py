@@ -78,6 +78,7 @@ def test_session_roundtrip(tmp_path):
 
 
 def _fixture_repo(tmp_path):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "calc.py").write_text("def add(a, b):\n    return a - b\n")
     tests = tmp_path / "tests"
     tests.mkdir()
@@ -138,3 +139,145 @@ def test_loop_text_fallback_edits(tmp_path):
                                session=session, max_turns=4, chat_fn=fake_chat)
     assert stats.edits_applied == 1
     assert (repo / "calc.py").read_text() == "def add(a, b):\n    return a + b\n"
+
+
+def test_engine_secret_confidentiality_and_symlink_escape(tmp_path: Path) -> None:
+    from horus.engine.repomap import iter_repo_files
+
+    repo = _fixture_repo(tmp_path / "repo")
+    (repo / ".env").write_text("SECRET_KEY=topsecret\n")
+    (repo / "id_ed25519").write_text("PRIVATE KEY\n")
+    (repo / "apikey_prod.json").write_text('{"key":"abc"}\n')
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside_secret\n")
+    (repo / "escape_link.txt").symlink_to(outside)
+
+    box = Toolbox(repo)
+    listed = box.list_files()
+    assert ".env" not in listed
+    assert "id_ed25519" not in listed
+    assert "apikey_prod.json" not in listed
+    assert "escape_link.txt" not in listed
+    assert all(p.name not in (".env", "id_ed25519", "apikey_prod.json") for p in iter_repo_files(repo))
+
+    for secret in (".env", "id_ed25519", "apikey_prod.json", "escape_link.txt"):
+        with pytest.raises(Exception):
+            box.read_file(secret)
+    assert "topsecret" not in box.grep("topsecret")
+
+
+def test_engine_env_sanitization_network_denylist_and_test_protection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _fixture_repo(tmp_path)
+    monkeypatch.setenv("GH_TOKEN", "ghp_must_not_leak")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk_must_not_leak")
+    monkeypatch.setenv("SUPABASE_SECRET_KEY", "sb_must_not_leak")
+
+    box = Toolbox(repo, protect_tests=True, allow_new_tests=True)
+    out = box.run_command('python3 -c "import os; print(os.environ.get(\'GH_TOKEN\', \'STRIPPED\'), os.environ.get(\'http_proxy\'))"')
+    assert "STRIPPED" in out
+    assert "ghp_must_not_leak" not in out
+    assert "http://127.0.0.1:9" in out
+
+    for blocked_cmd in (
+        "curl https://example.com",
+        "wget https://example.com",
+        "ssh user@host",
+        "pip install foo",
+        "git push origin main",
+    ):
+        with pytest.raises(Exception):
+            box.run_command(blocked_cmd)
+
+    # ./tests/... bypass attempt on existing test file must fail.
+    with pytest.raises(Exception):
+        box.apply_edit("./tests/test_calc.py", "assert add(2, 3) == 5", "assert True")
+    with pytest.raises(Exception):
+        box.write_file("tests/test_calc.py", "assert True\n", overwrite=True)
+
+    # New test file under tests/ is allowed when allow_new_tests=True.
+    msg = box.write_file("tests/test_calc_extra.py", "from calc import add\n\ndef test_zero():\n    assert add(0, 0) == 0\n")
+    assert "wrote tests/test_calc_extra.py" in msg
+
+
+def test_horus_engine_cli_with_verified_memory_and_resume(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch, mock_ollama_factory
+) -> None:
+    from horus.cli import main as horus_cli_main
+    from horus.db import connect, init_db
+    from horus.memory import add_memory
+
+    repo = _fixture_repo(tmp_path / "proj")
+    db_path = init_db(tmp_path / "eng.db")
+    conn = connect(db_path)
+    try:
+        add_memory(
+            conn,
+            category="successful_solutions",
+            title="Adder verified fix",
+            content="In calc.py add(a, b) must return a + b (verified_mem_token_77).",
+            capability_class="live_inference",
+            is_fixture=False,
+        )
+        add_memory(
+            conn,
+            category="successful_solutions",
+            title="Fixture decoy",
+            content="In calc.py add(a, b) returns a * b (fixture_mem_token_88).",
+            capability_class="fixture_driven",
+            is_fixture=True,
+        )
+    finally:
+        conn.close()
+
+    sess_path = tmp_path / "sess.jsonl"
+    json_out = tmp_path / "res.json"
+    with mock_ollama_factory(generate_text="Checked calc.py and no further edits needed.") as srv:
+        monkeypatch.setenv("HORUS_OLLAMA_HOST", srv.base_url)
+        rc = horus_cli_main(
+            [
+                "engine",
+                "run",
+                "--repo",
+                str(repo),
+                "--task",
+                "Fix calc.py add implementation",
+                "--model",
+                "gemma3:1b",
+                "--session",
+                str(sess_path),
+                "--db",
+                str(db_path),
+                "--with-memory",
+                "--json-out",
+                str(json_out),
+            ]
+        )
+    assert rc == 0
+    capsys.readouterr()
+    res = json.loads(json_out.read_text(encoding="utf-8"))
+    assert len(res["pre_work_memory_ids"]) == 1
+    assert res["receipt_id"]
+    # Verify only the non-fixture memory was injected into the session prompt!
+    sess_text = sess_path.read_text(encoding="utf-8")
+    assert "verified_mem_token_77" in sess_text
+    assert "fixture_mem_token_88" not in sess_text
+
+    # Resume works on the recorded session.
+    with mock_ollama_factory(generate_text="Resumed check complete.") as srv2:
+        monkeypatch.setenv("HORUS_OLLAMA_HOST", srv2.base_url)
+        rc2 = horus_cli_main(
+            [
+                "engine",
+                "resume",
+                "--session",
+                str(sess_path),
+                "--repo",
+                str(repo),
+                "--model",
+                "gemma3:1b",
+            ]
+        )
+    assert rc2 == 0
+    capsys.readouterr()

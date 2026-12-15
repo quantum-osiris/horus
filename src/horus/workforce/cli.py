@@ -396,6 +396,7 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
                 feedback=args.feedback,
                 improvement_action=args.improvement_action,
                 artifact_digest=args.artifact_digest,
+                verification_receipt_id=args.verification_receipt_id,
             )
         except ValueError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -635,6 +636,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_eval.add_argument("--feedback", default="", help="Evaluation feedback")
     p_eval.add_argument("--improvement-action", default="", help="Recommended improvement focus")
     p_eval.add_argument("--artifact-digest", default="", help="Optional artifact SHA-256 digest")
+    p_eval.add_argument("--verification-receipt-id", default=None, help="Optional verification receipt ID")
     p_eval.add_argument("--db", default=None, help="Path to SQLite database")
     p_eval.add_argument("--json", action="store_true", help="Emit JSON output")
     p_eval.set_defaults(func=_cmd_evaluate)

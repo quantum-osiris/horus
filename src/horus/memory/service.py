@@ -56,6 +56,8 @@ def _row_to_entry(row: sqlite3.Row, *, now: datetime | None = None) -> MemoryEnt
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
         is_stale=stale_flag,
+        capability_class=str(row["capability_class"]) if "capability_class" in row.keys() else "unverified",
+        is_fixture=bool(int(row["is_fixture"])) if "is_fixture" in row.keys() else False,
     )
 
 
@@ -86,6 +88,8 @@ def add_memory(
     confidence: float = 1.0,
     status: str = "active",
     stale_after_s: int | None = None,
+    capability_class: str = "unverified",
+    is_fixture: bool = False,
     actor_id: str = "operator",
     role: str = "user",
     created_at: str | None = None,
@@ -95,6 +99,16 @@ def add_memory(
     clean_cat = validate_memory_category(category)
     clean_status = validate_memory_status(status)
     clean_conf = validate_confidence(confidence)
+    clean_cap = (capability_class or "unverified").strip()
+    if clean_cap not in VALID_CAPABILITY_CLASSES:
+        raise ValueError(
+            f"Unsupported capability_class {capability_class!r}; must be one of {sorted(VALID_CAPABILITY_CLASSES)}"
+        )
+    effective_fixture = bool(is_fixture) or clean_cap == "fixture_driven"
+    if effective_fixture:
+        clean_cap = "fixture_driven"
+    if clean_cat == "professional_experience" and effective_fixture:
+        raise ValueError("Fixture-derived experience cannot be stored as 'professional_experience'")
     clean_title = (title or "").strip()
     clean_content = (content or "").strip()
     if not clean_title:
@@ -116,8 +130,8 @@ def add_memory(
         INSERT INTO memory_entries (
             id, category, title, content, source_ref, tags_json,
             confidence, status, stale_after_s, revalidated_at,
-            created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            capability_class, is_fixture, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             mem_id,
@@ -130,6 +144,8 @@ def add_memory(
             clean_status,
             stale_val,
             reval_ts,
+            clean_cap,
+            1 if effective_fixture else 0,
             ts,
             ts,
         ),
@@ -286,6 +302,7 @@ def search_memory(
     limit: int = 5,
     token_budget: int = 1200,
     include_stale: bool = True,
+    include_fixtures: bool = False,
 ) -> list[MemorySearchHit]:
     """Search institutional memory via BM25F + SQLite FTS5 + RRF."""
     if categories is not None:
@@ -298,6 +315,7 @@ def search_memory(
         limit=limit,
         token_budget=token_budget,
         include_stale=include_stale,
+        include_fixtures=include_fixtures,
     )
 
 
@@ -431,8 +449,15 @@ def record_experience(
     if not clean_lesson:
         raise ValueError("lesson_learned must be non-empty")
 
+    is_fixture = clean_cap == "fixture_driven"
     promoted_id: str | None = None
     if promote_to_memory:
+        if memory_category == "professional_experience" and clean_cap in ("fixture_driven", "unverified"):
+            from horus.thoth.service import FixtureCredentialBlockedError
+
+            raise FixtureCredentialBlockedError(
+                f"Blocked promoting {clean_cap!r} experience into 'professional_experience' memory"
+            )
         resolved_tags = _normalize_tags(tags)
         for auto_tag in (clean_task, clean_agent, clean_cap):
             if auto_tag not in resolved_tags:
@@ -451,6 +476,8 @@ def record_experience(
             source_ref=f"experience:{clean_agent}:{clean_task}",
             tags=resolved_tags,
             confidence=norm_score,
+            capability_class=clean_cap,
+            is_fixture=is_fixture,
             actor_id=actor_id or clean_agent,
             role="agent",
         )

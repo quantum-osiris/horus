@@ -13,10 +13,15 @@ Security properties (documented, not claimed as complete isolation):
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
+
+from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
 from .edits import apply_edit_to_content, find_similar_lines
 
@@ -24,10 +29,13 @@ DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
     r"\bmkfs\b", r"\bdd\s+.*of=/dev/", r":\(\)\s*\{", r"\bshutdown\b", r"\breboot\b",
     r"\bchmod\s+(-R\s+)?777\b", r">\s*/dev/sd", r"\bmv\s+\S+\s+/dev/",
-    r"\bgit\s+push\b", r"\bgit\s+reset\s+--hard\b", r"\bgit\s+clean\s+-f",
-    r"\bcurl\b.*\|\s*(ba)?sh\b", r"\bwget\b.*\|\s*(ba)?sh\b",
-    r"\bollama\s+(pull|run)\b",  # no weight downloads
+    r"\bgit\s+(clone|fetch|pull|push|reset\s+--hard|clean\s+-f)\b",
+    r"\b(curl|wget|ssh|scp|rsync|nc|ncat|netcat)\b",
+    r"\bpip3?\s+install\b", r"\bnpm\s+(install|ci|i)\b", r"\buv\s+(pip\s+install|sync)\b",
+    r"\bollama\s+(pull|run|rm|create)\b",  # no weight downloads / model changes
 ]
+
+_ALLOWED_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TERM", "VIRTUAL_ENV")
 
 
 class ToolError_(Exception):
@@ -35,20 +43,54 @@ class ToolError_(Exception):
 
 
 class Toolbox:
-    def __init__(self, workspace: Path, *, protect_tests: bool = True, cmd_timeout_s: int = 120):
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        protect_tests: bool = True,
+        allow_new_tests: bool = False,
+        cmd_timeout_s: int = 120,
+    ):
         self.root = Path(workspace).resolve()
+        self._guard = SafePathGuard(self.root)
         self.protect_tests = protect_tests
+        self.allow_new_tests = allow_new_tests
         self.cmd_timeout_s = cmd_timeout_s
 
-    def _resolve(self, rel: str) -> Path:
-        p = (self.root / rel).resolve()
-        if p != self.root and self.root not in p.parents:
-            raise ToolError_(f"path escapes workspace: {rel!r}")
-        return p
+    def _resolve(self, rel: str, *, allow_nonexistent: bool = True) -> Path:
+        try:
+            return self._guard.resolve_safe(rel, allow_nonexistent=allow_nonexistent)
+        except SafePathError as exc:
+            raise ToolError_(str(exc)) from exc
 
-    def _protected(self, rel: str) -> None:
-        if self.protect_tests and ("tests" in Path(rel).parts[:1] or Path(rel).parts[0] == "tests"):
+    def _protected(self, rel: str, *, allow_create_new: bool = False) -> None:
+        p = self._resolve(rel, allow_nonexistent=True)
+        rel_parts = p.relative_to(self.root).parts
+        if self.protect_tests and rel_parts and rel_parts[0] == "tests":
+            if self.allow_new_tests and allow_create_new and not p.exists():
+                return
             raise ToolError_(f"modifying test files is not allowed: {rel!r}")
+
+    def _sanitized_env(self) -> dict[str, str]:
+        env: dict[str, str] = {}
+        for key in _ALLOWED_ENV_KEYS:
+            val = os.environ.get(key)
+            if val:
+                env[key] = val
+        env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+        isolated_home = Path(tempfile.gettempdir()) / f"horus_engine_cmd_{os.getpid()}"
+        isolated_home.mkdir(parents=True, exist_ok=True)
+        env["HOME"] = str(isolated_home)
+        env["TMPDIR"] = str(isolated_home)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONNOUSERSITE"] = "1"
+        env["http_proxy"] = "http://127.0.0.1:9"
+        env["https_proxy"] = "http://127.0.0.1:9"
+        env["HTTP_PROXY"] = "http://127.0.0.1:9"
+        env["HTTPS_PROXY"] = "http://127.0.0.1:9"
+        env["NO_PROXY"] = ""
+        env["no_proxy"] = ""
+        return env
 
     # --- tool implementations ---
 
@@ -62,7 +104,7 @@ class Toolbox:
         return "\n".join(files[:500]) or "(no files)"
 
     def read_file(self, path: str, offset: int = 0, limit: int = 400) -> str:
-        p = self._resolve(path)
+        p = self._resolve(path, allow_nonexistent=False)
         if not p.is_file():
             raise ToolError_(f"not a file: {path!r}")
         text = p.read_text(encoding="utf-8", errors="replace")
@@ -73,11 +115,18 @@ class Toolbox:
 
     def grep(self, pattern: str, path: str = ".") -> str:
         rx = re.compile(pattern)
-        base = self._resolve(path)
+        base = self._resolve(path, allow_nonexistent=False)
         hits: list[str] = []
-        paths = [base] if base.is_file() else sorted(base.rglob("*"))
+        if base.is_file():
+            paths = [base]
+        else:
+            from .repomap import iter_repo_files
+
+            paths = [p for p in iter_repo_files(self.root) if p == base or base in p.parents]
         for p in paths:
-            if not p.is_file() or p.suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and p.suffix:
+            if not p.is_file() or is_forbidden_secret_name(p.name):
+                continue
+            if p.suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and p.suffix:
                 continue
             try:
                 text = p.read_text(encoding="utf-8", errors="replace")
@@ -91,8 +140,8 @@ class Toolbox:
         return "\n".join(hits) or "(no matches)"
 
     def apply_edit(self, path: str, search: str, replace: str) -> str:
-        self._protected(path)
-        p = self._resolve(path)
+        self._protected(path, allow_create_new=not bool(search.strip()))
+        p = self._resolve(path, allow_nonexistent=True)
         content = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
         try:
             new_content = apply_edit_to_content(content, search, replace)
@@ -108,8 +157,8 @@ class Toolbox:
         return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars)"
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
-        self._protected(path)
-        p = self._resolve(path)
+        self._protected(path, allow_create_new=not overwrite)
+        p = self._resolve(path, allow_nonexistent=True)
         if p.exists() and not overwrite:
             old = p.read_text(encoding="utf-8", errors="replace")
             if len(content) < 0.5 * len(old):
@@ -123,33 +172,41 @@ class Toolbox:
         p.write_text(content, encoding="utf-8")
         return f"wrote {path} ({len(content)} chars)"
 
+    def _run_shell_bounded(self, command: str, env: dict[str, str]) -> tuple[int, str]:
+        proc = subprocess.Popen(
+            command,
+            shell=True,
+            cwd=str(self.root),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=self.cmd_timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}") from exc
+        return proc.returncode, ((stdout or "") + (stderr or "")).strip()
+
     def run_command(self, command: str) -> str:
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
-        try:
-            proc = subprocess.run(
-                command,
-                shell=True,
-                cwd=str(self.root),
-                capture_output=True,
-                text=True,
-                timeout=self.cmd_timeout_s,
-            )
-        except subprocess.TimeoutExpired:
-            raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
-        out = (proc.stdout + proc.stderr).strip()
+        env = self._sanitized_env()
+        rc, out = self._run_shell_bounded(command, env)
         # deterministic recovery: bare `python` is often absent on minimal systems
-        if proc.returncode == 127 and re.search(r"\bpython: not found\b", out):
+        if rc == 127 and re.search(r"\bpython: not found\b", out):
             fixed = re.sub(r"\bpython\b(?!3)", "python3", command)
             if fixed != command:
-                proc = subprocess.run(
-                    fixed, shell=True, cwd=str(self.root), capture_output=True, text=True,
-                    timeout=self.cmd_timeout_s,
-                )
-                out = (proc.stdout + proc.stderr).strip()
-                return f"exit={proc.returncode} (auto-retried with python3)\n{out[-4000:]}"
-        return f"exit={proc.returncode}\n{out[-4000:]}"
+                rc, out = self._run_shell_bounded(fixed, env)
+                return f"exit={rc} (auto-retried with python3)\n{out[-4000:]}"
+        return f"exit={rc}\n{out[-4000:]}"
 
     # --- schema + dispatch ---
 

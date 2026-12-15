@@ -72,6 +72,8 @@ class MemoryEntry:
     created_at: str = ""
     updated_at: str = ""
     is_stale: bool = False
+    capability_class: str = "unverified"
+    is_fixture: bool = False
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,8 @@ class MemorySearchHit:
     revalidated_at: str | None
     created_at: str
     updated_at: str
+    capability_class: str = "unverified"
+    is_fixture: bool = False
 
     def to_pre_work_dict(self) -> dict[str, object]:
         """Serialize into the dictionary contract expected by PreWorkRetriever callers."""
@@ -116,6 +120,8 @@ class MemorySearchHit:
             "revalidated_at": self.revalidated_at,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "capability_class": self.capability_class,
+            "is_fixture": self.is_fixture,
         }
 
 

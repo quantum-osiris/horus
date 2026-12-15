@@ -16,6 +16,8 @@ import os
 import re
 from pathlib import Path
 
+from horus.security import is_forbidden_secret_name
+
 SKIP_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", ".tox",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build", ".idea", ".vscode",
@@ -59,11 +61,27 @@ def _generic_symbols(content: str) -> list[tuple[str, int]]:
 
 
 def iter_repo_files(root: Path, max_files: int = 2000) -> list[Path]:
+    root_resolved = Path(root).resolve()
     files: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".git")]
+    for dirpath, dirnames, filenames in os.walk(root_resolved):
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d not in SKIP_DIRS and not d.startswith(".git") and not is_forbidden_secret_name(d)
+        ]
         for fn in filenames:
+            if is_forbidden_secret_name(fn):
+                continue
             p = Path(dirpath) / fn
+            if p.is_symlink():
+                try:
+                    target = p.resolve(strict=False)
+                except OSError:
+                    continue
+                if not target.is_relative_to(root_resolved):
+                    continue
+                if any(is_forbidden_secret_name(part) for part in target.relative_to(root_resolved).parts):
+                    continue
             if p.suffix.lower() in TEXT_EXTS or fn in ("Dockerfile", "Makefile"):
                 try:
                     if p.stat().st_size <= MAX_FILE_BYTES:

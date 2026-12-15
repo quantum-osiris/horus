@@ -26,6 +26,7 @@ from horus.thoth.grader import (
     extract_python_code,
     grade_examination,
     resolve_authoritative_provenance,
+    verify_receipt_attestation,
 )
 from horus.thoth.models import (
     Course,
@@ -41,9 +42,32 @@ class FixtureCredentialBlockedError(ValueError):
     """Raised when non-model-authored (fixture/unverified) provenance attempts to earn a credential."""
 
 
-def _is_credential_eligible(capability_class: str, is_fixture: bool) -> bool:
-    """Credentials require model-authored work backed by a live_inference authorship receipt."""
-    return capability_class == "live_inference" and not is_fixture
+def _is_credential_eligible(
+    conn: sqlite3.Connection,
+    attempt_row: sqlite3.Row,
+) -> tuple[bool, str]:
+    """Verify full attestation chain before issuing any verified_credential."""
+    cap = str(attempt_row["capability_class"])
+    is_fix = bool(int(attempt_row["is_fixture"]))
+    if cap != "live_inference" or is_fix:
+        return False, f"capability_class={cap!r}, is_fixture={is_fix}"
+    rrow = conn.execute(
+        """
+        SELECT receipt_id, provider, model, capability_class, is_fixture,
+               response_text, response_sha256, metadata_json
+        FROM inference_receipts
+        WHERE receipt_id = ?
+        """,
+        (str(attempt_row["receipt_id"]),),
+    ).fetchone()
+    if rrow is None:
+        return False, "missing_inference_receipt"
+    if str(rrow["provider"]) not in ("ollama", "litert_lm") or str(rrow["capability_class"]) != "live_inference" or int(rrow["is_fixture"]) != 0:
+        return False, f"non_live_receipt_provider={rrow['provider']!r}"
+    att_ok, reasons, _ = verify_receipt_attestation(rrow)
+    if not att_ok:
+        return False, f"unattested_receipt:{','.join(reasons)}"
+    return True, "ok"
 
 
 def create_course(
@@ -167,15 +191,21 @@ def run_lab(
         )
     elif provider is not None:
         router = inference_router or InferenceRouter(conn, allow_gpu_contend=allow_gpu_contend)
-        prompt = (
-            f"Implement Python module `{module_name}.py` for laboratory `{lab_slug}`.\n\n"
-            f"Instructions:\n{lab_row['instruction_md']}\n\n"
-            f"Starter Code:\n{lab_row['starter_code']}\n"
-        )
         req = InferenceRequest(
-            prompt=prompt,
+            prompt=(
+                f"Implement Python module `{module_name}.py` for laboratory `{lab_slug}`.\n\n"
+                f"Instructions:\n{lab_row['instruction_md']}\n\n"
+                f"Starter Code:\n{lab_row['starter_code']}\n\n"
+                "Return ONLY the complete Python module code (no prose)."
+            ),
             model=model,
-            metadata={"lab_slug": lab_slug, "subject_id": subject_id, "fixture_key": lab_slug},
+            max_tokens=2048,
+            metadata={
+                "lab_slug": lab_slug,
+                "subject_id": subject_id,
+                "think": False,
+                "fixture_key": lab_slug,
+            },
         )
         resp = router.infer(req, provider=provider, with_memory=True)
         submission_code = extract_python_code(resp.text)
@@ -278,6 +308,8 @@ def grade_exam(
     source_is_fixture: bool | None = None,
     timeout_s: int = DEFAULT_SANDBOX_TIMEOUT_S,
     source_receipt_ids_by_lab: dict[str, str] | None = None,
+    expected_model: str | None = None,
+    expected_digests_by_lab: dict[str, str] | None = None,
 ) -> ExamAttempt:
     """Run pre-work retrieval and independently grade an examination against held-out tests.
 
@@ -329,10 +361,18 @@ def grade_exam(
                 prompt=(
                     f"Implement Python module `{module_name}.py` for exam lab `{lab_slug}`.\n\n"
                     f"Instructions:\n{lab['instruction_md']}\n\n"
-                    f"Starter Code:\n{lab['starter_code']}\n"
+                    f"Starter Code:\n{lab['starter_code']}\n\n"
+                    "Return ONLY the complete Python module code (no prose)."
                 ),
                 model=model,
-                metadata={"exam_slug": exam_slug, "lab_slug": lab_slug, "fixture_key": lab_slug},
+                max_tokens=2048,
+                metadata={
+                    "exam_slug": exam_slug,
+                    "lab_slug": lab_slug,
+                    "subject_id": subject_id,
+                    "think": False,
+                    "fixture_key": lab_slug,
+                },
             )
             resp = router.infer(req, provider=provider, with_memory=True)
             resolved_code_by_lab[lab_slug] = extract_python_code(resp.text)
@@ -355,6 +395,8 @@ def grade_exam(
         pre_work_memory_ids=pre_work_ids,
         timeout_s=timeout_s,
         source_receipt_ids_by_lab=receipt_ids_by_lab or None,
+        expected_model=expected_model,
+        expected_digests_by_lab=expected_digests_by_lab,
     )
 
 
@@ -389,13 +431,13 @@ def issue_qualification(
 
     att_is_fixture = bool(int(attempt_row["is_fixture"]))
     att_cap = str(attempt_row["capability_class"])
-    if not _is_credential_eligible(att_cap, att_is_fixture):
+    eligible, reason = _is_credential_eligible(conn, attempt_row)
+    if not eligible:
         if not allow_non_credentialed_fixture:
             raise FixtureCredentialBlockedError(
                 f"Blocked verified_credential qualification for subject {subject_id!r}: "
-                f"exam attempt {exam_attempt_id!r} has provenance capability_class={att_cap!r}, "
-                f"is_fixture={att_is_fixture}; credentials require model-authored work "
-                f"backed by a live_inference receipt"
+                f"exam attempt {exam_attempt_id!r} failed provenance check ({reason}); "
+                f"credentials require attested model-authored work"
             )
         credential_tier = "non_credentialed_fixture"
     else:
@@ -545,13 +587,13 @@ def award_degree(
 
     att_is_fixture = bool(int(attempt_row["is_fixture"]))
     att_cap = str(attempt_row["capability_class"])
-    if not _is_credential_eligible(att_cap, att_is_fixture):
+    eligible, reason = _is_credential_eligible(conn, attempt_row)
+    if not eligible:
         if not allow_non_credentialed_fixture:
             raise FixtureCredentialBlockedError(
                 f"Blocked verified_credential degree for subject {subject_id!r}: "
-                f"exam attempt {exam_attempt_id!r} has provenance capability_class={att_cap!r}, "
-                f"is_fixture={att_is_fixture}; credentials require model-authored work "
-                f"backed by a live_inference receipt"
+                f"exam attempt {exam_attempt_id!r} failed provenance check ({reason}); "
+                f"degrees require attested model-authored work"
             )
         credential_tier = "non_credentialed_fixture"
     else:

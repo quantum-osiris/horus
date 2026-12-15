@@ -538,13 +538,31 @@ def test_workforce_cli_full_lifecycle(
     assert horus_cli_main(["workforce", "qualify", "--agent", agent_id, "--attempt", operator_attempt["id"], "--skill", skill_slug, "--db", str(db_path), "--json"]) == 3
     assert json.loads(capsys.readouterr().out)["blocked_fixture_credential"] is True
 
-    # ... while --provider ollama (loopback MOCK Ollama server, no real model) is model-authored.
+    # ... and --provider ollama against MockOllamaServer is detected as mock/fixture_driven (rc=3 on qualify) ...
     with mock_ollama_factory(generate_text="def add(a, b):\n    return a + b\n") as srv:
         monkeypatch.setenv("HORUS_OLLAMA_HOST", srv.base_url)
         assert horus_cli_main(["workforce", "examine", "--agent", agent_id, "--exam", exam_slug, "--provider", "ollama", "--db", str(db_path), "--json"]) == 0
-    live_attempt = json.loads(capsys.readouterr().out)
-    assert live_attempt["capability_class"] == "live_inference"
-    attempt_id = live_attempt["id"]
+    mock_attempt = json.loads(capsys.readouterr().out)
+    assert mock_attempt["capability_class"] == "fixture_driven"
+    assert mock_attempt["is_fixture"] is True
+    assert horus_cli_main(["workforce", "qualify", "--agent", agent_id, "--attempt", mock_attempt["id"], "--skill", skill_slug, "--db", str(db_path), "--json"]) == 3
+    assert json.loads(capsys.readouterr().out)["blocked_fixture_credential"] is True
+
+    # ... while a TEST-CONSTRUCTED attested live_inference receipt backs the production CLI lifecycle.
+    conn_att = connect(db_path)
+    try:
+        live_code = {"lab-mini-add": "def add(a, b):\n    return a + b\n"}
+        live_attempt = examine_agent(
+            conn_att,
+            agent_id,
+            exam_slug,
+            code_by_lab=live_code,
+            source_receipt_ids_by_lab=live_receipts_for(conn_att, live_code, subject_id=agent_id),
+        )
+        assert live_attempt.capability_class == "live_inference"
+        attempt_id = live_attempt.id
+    finally:
+        conn_att.close()
 
     # 6. qualify
     assert horus_cli_main(["workforce", "qualify", "--agent", agent_id, "--attempt", attempt_id, "--skill", skill_slug, "--db", str(db_path), "--json"]) == 0

@@ -71,6 +71,7 @@ def _cmd_search(args: argparse.Namespace) -> int:
                 limit=args.limit,
                 token_budget=args.token_budget,
                 include_stale=not args.exclude_stale,
+                include_fixtures=bool(args.include_fixtures),
             )
         except ValueError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -212,6 +213,11 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_search.add_argument("--limit", type=int, default=5, help="Max results")
     p_search.add_argument("--token-budget", type=int, default=1200, help="Token budget cap")
     p_search.add_argument("--exclude-stale", action="store_true", help="Exclude stale entries")
+    p_search.add_argument(
+        "--include-fixtures",
+        action="store_true",
+        help="Include fixture_driven memory entries (excluded by default)",
+    )
     p_search.add_argument("--db", default=None, help="Path to SQLite database")
     p_search.add_argument("--json", action="store_true", help="Emit JSON output")
     p_search.set_defaults(func=_cmd_search)

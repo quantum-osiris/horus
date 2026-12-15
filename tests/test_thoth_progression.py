@@ -345,11 +345,11 @@ def test_thoth_manifest_create_compile_and_cli_e2e(
     )
     assert json.loads(capsys.readouterr().out)["blocked_fixture_credential"] is True
 
-    # 5b. grade-exam --provider ollama against a loopback MOCK Ollama server (no real model):
-    #     the model-authored submission is bound to its live receipt and earns a qualification.
+    # 5b. grade-exam --provider ollama against MockOllamaServer is detected as fixture_driven
+    #     and BLOCKED from earning verified_credential (exit 3) ...
     with mock_ollama_factory(generate_text="def add(a, b):\n    return a + b\n") as srv:
         monkeypatch.setenv("HORUS_OLLAMA_HOST", srv.base_url)
-        rc_live = horus_cli_main(
+        rc_mock = horus_cli_main(
             [
                 "thoth",
                 "grade-exam",
@@ -364,13 +364,28 @@ def test_thoth_manifest_create_compile_and_cli_e2e(
                 "--json",
             ]
         )
-    assert rc_live == 0
-    exam_res = json.loads(capsys.readouterr().out)
-    assert exam_res["passed"] is True
-    assert exam_res["score"] == pytest.approx(1.0)
-    assert exam_res["capability_class"] == "live_inference"
-    assert len(exam_res["awarded_qualifications"]) == 1
-    assert exam_res["awarded_qualifications"][0]["credential_tier"] == "verified_credential"
+    assert rc_mock == 3
+    assert json.loads(capsys.readouterr().out)["blocked_fixture_credential"] is True
+
+    # ... while a TEST-CONSTRUCTED attested live_inference receipt earns verified qualifications.
+    conn_live = connect(db_path)
+    try:
+        live_code = {"lab-arith-add": "def add(a, b):\n    return a + b\n"}
+        live_attempt = grade_exam(
+            conn_live,
+            "exam-mini-arith",
+            subject_id="cli_learner",
+            code_by_lab=live_code,
+            source_receipt_ids_by_lab=live_receipts_for(conn_live, live_code, subject_id="cli_learner"),
+        )
+        assert live_attempt.capability_class == "live_inference"
+        quals = issue_course_qualifications(
+            conn_live, subject_id="cli_learner", exam_attempt_id=live_attempt.id
+        )
+        assert len(quals) == 1
+        assert quals[0].credential_tier == "verified_credential"
+    finally:
+        conn_live.close()
 
     # 6. award-degree
     assert (
@@ -408,7 +423,7 @@ def test_thoth_manifest_create_compile_and_cli_e2e(
         == 0
     )
     creds_res = json.loads(capsys.readouterr().out)
-    assert len(creds_res["exam_attempts"]) == 2
+    assert len(creds_res["exam_attempts"]) == 3
     assert len(creds_res["qualifications"]) == 1
     assert len(creds_res["degrees"]) == 1
 

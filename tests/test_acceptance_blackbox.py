@@ -344,7 +344,12 @@ def test_workforce_hires_to_professional_experience_cross_restart_cli_recovery(t
             agent_id,
             "python-foundations-final",
             code_by_lab=reference_code_by_lab,
-            source_receipt_ids_by_lab=live_receipts_for(conn, reference_code_by_lab),
+            source_receipt_ids_by_lab=live_receipts_for(
+                conn,
+                reference_code_by_lab,
+                model="deterministic-reference",
+                subject_id=agent_id,
+            ),
         )
     finally:
         conn.close()

@@ -49,7 +49,7 @@ from horus.workforce.service import (
     recruit_agent,
 )
 
-from authorship_helpers import live_receipts_for
+from authorship_helpers import live_receipts_for, record_test_live_receipt
 
 
 def _two_fer_test_code() -> str:
@@ -253,17 +253,8 @@ def test_sqlite_blocks_cross_agent_qualification_and_permission_theft(tmp_path: 
         agent_a = recruit_agent(conn, name="AgentA", role_specialization="dev", base_model="gemma3:1b")
         agent_b = recruit_agent(conn, name="AgentB", role_specialization="dev", base_model="gemma3:1b")
 
-        # TEST-CONSTRUCTED live_inference authorship receipt (no real model involved).
-        r_live = record_inference_receipt(
-            conn,
-            provider="ollama",
-            model="gemma3:1b",
-            capability_class="live_inference",
-            is_fixture=False,
-            request_payload={"prompt": "test-constructed live receipt", "test_constructed": True},
-            response_text="ok",
-            latency_ms=1,
-        )
+        # TEST-CONSTRUCTED attested live_inference authorship receipt (no real model involved).
+        r_live = record_test_live_receipt(conn, "ok", lab_slug="test-challenger", subject_id=agent_a.agent_id)
 
         # Legitimate verified qualification for Agent A.
         conn.execute(

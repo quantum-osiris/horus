@@ -20,6 +20,9 @@ All open-source checkouts are acquired shallowly/sparsely into `upstream/<name>/
 | `nemo-gym` | `NVIDIA-NeMo/Gym` | `1aa406079731b482b0823b740a175a8983344fed` | `Apache-2.0` | Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. | `src/horus/assimilated/nemo_schema.py`, `src/horus/datasets/exporter.py` (M5) |
 | `mem0` | `mem0ai/mem0` | `50d6f4435b39a94fcc410fc25b45e237849d3bc5` | `Apache-2.0` | Copyright (c) 2023 Taranjeet Singh / Mem0 Contributors | `src/horus/assimilated/mem0_history.py` |
 | `litert-lm` | `google-ai-edge/LiteRT-LM` | `77ed337a7266d20c7decf2b0128ec46698849bab` | `Apache-2.0` | Copyright 2026 The ODML Authors | `src/horus/inference/litert.py` (M1), `docs/LITERT_COMPATIBILITY.md` |
+| `aider` | `Aider-AI/aider` | `5dc9490bb35f9729ef2c95d00a19ccd30c26339c` | `Apache-2.0` | Copyright (c) 2023-2025 Aider-AI contributors | `src/horus/engine/edits.py`, `src/horus/engine/repomap.py` (H6) |
+| `pi` | `earendil-works/pi` | `0799481f2d4ef1d3ace3a514e0d05122f0d4d65f` | `MIT` | Copyright (c) 2026 Earendil Inc. | `src/horus/engine/loop.py` (architecture reference, H6) |
+| `mistral-vibe` | `mistralai/mistral-vibe` (`v2.25.5`) | `c069ffa1e12fb5f2487b489217c40ab97721d553` | `Apache-2.0` | Copyright 2025 Mistral AI | `src/horus/engine/loop.py` (architecture reference, H6) |
 
 ---
 
@@ -78,6 +81,16 @@ All open-source checkouts are acquired shallowly/sparsely into `upstream/<name>/
 #### `google-ai-edge/LiteRT-LM` -> M1 `src/horus/inference/litert.py` & `docs/LITERT_COMPATIBILITY.md`
 - **Upstream Source Files:** `python/litert_lm/interfaces.py`, `python/litert_lm/model_info.py`
 - **Inspected Contract:** `Backend` (`CPU`, `GPU`, `NPU`) descriptors, `AbstractEngine` (`model_path`, `backend`), and `.litertlm` / `.task` bundle detection. Verified against pinned commit `77ed337a7266d20c7decf2b0128ec46698849bab`.
+
+#### `Aider-AI/aider`, `earendil-works/pi`, `mistralai/mistral-vibe` (`v2.25.5`) -> `src/horus/engine/` (H6 Reconciliation)
+- **Incorporated Source (`aider`, `Apache-2.0`, `5dc9490bb35f`):**
+  - `aider/coders/editblock_coder.py` -> `src/horus/engine/edits.py` (`prep`, `perfect_replace`, `replace_part_with_missing_leading_whitespace`, `match_but_for_leading_whitespace`, `perfect_or_whitespace`, `try_dotdotdots`, `replace_closest_edit_distance`, `replace_most_similar_chunk`). Modified to decouple from Aider's `Coder` class, operate on plain strings, and parse `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks.
+  - `aider/repomap.py` (concept reference) -> `src/horus/engine/repomap.py`: clean stdlib-only repository outline ranked by objective term overlap (`ast` for Python, regex for other languages, zero `tree-sitter` dependency).
+- **Architecture References (`pi` MIT `0799481f2d4e`, `mistral-vibe v2.25.5` Apache-2.0 `c069ffa1e12f`):**
+  - `src/horus/engine/loop.py`: single authoritative bounded agent loop (stream of assistant/tool messages, max-turns bound, tool-call dispatch, SEARCH/REPLACE text fallback, JSONL session replay).
+- **Read-Only Qualification Benchmark Provenance (`/home/osiris/src/upstream-agents/qualification/results/` & `results2/`):**
+  - On `qwen3-8b-16k` across the 5 benchmark tasks (`stats`, `slug`, `pager`, `refactor`, `nochange`): `horus-engine` (`--with-files`) passed **5/5** unique tasks (6/6 runs in `results2/`), `aider` passed **4/5** (`results2/`), and `vibe-hint` passed **3/5** across `results/` (`stats`, `pager`) and `results2/` (`nochange`).
+  - Integrated from branch `engine/ve3-intelligence-engine` (`5b051d8`) via `git merge --no-ff`.
 
 ---
 

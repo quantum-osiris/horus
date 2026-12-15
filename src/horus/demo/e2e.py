@@ -844,7 +844,7 @@ def run_section15_demo(
                 "--json",
             ]
         )
-        experience_search_res = invoke(
+        default_exp_search = invoke(
             [
                 "memory",
                 "search",
@@ -857,6 +857,31 @@ def run_section15_demo(
                 db_arg,
                 "--json",
             ]
+        )
+        default_retrieved_ids = [str(h["id"]) for h in default_exp_search.get("hits", [])]
+        if fixture_mode and improve_res["memory_entry_id"] in default_retrieved_ids:
+            raise RuntimeError(
+                f"Fixture-derived experience memory {improve_res['memory_entry_id']} must be excluded "
+                "from default memory retrieval"
+            )
+        experience_search_res = (
+            invoke(
+                [
+                    "memory",
+                    "search",
+                    "horus-sec15-project sandbox verification two_fer binary_search lesson",
+                    "--category",
+                    str(improve_res["memory_category"]),
+                    "--limit",
+                    "20",
+                    "--include-fixtures",
+                    "--db",
+                    db_arg,
+                    "--json",
+                ]
+            )
+            if fixture_mode
+            else default_exp_search
         )
 
         if post_status["agent"]["lifecycle_stage"] != "improved":

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from horus.cli import main as horus_cli_main
 from horus.datasets import export_dataset
-from horus.db import connect, init_db, record_inference_receipt
+from horus.db import connect, init_db, record_inference_receipt, sha256_text
 from horus.inference.base import InferenceRequest
 from horus.inference.fixture import FixtureInferenceProvider
 from horus.inference.router import InferenceRouter
@@ -29,7 +29,7 @@ from horus.workforce.service import (
     recruit_agent,
 )
 
-from authorship_helpers import live_receipts_for
+from authorship_helpers import live_receipts_for, record_test_live_receipt
 
 
 def _seed_mixed_provenance_db(db_path: Path) -> None:
@@ -73,6 +73,17 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             score=0.95,
             capability_class="deterministic_verification",
             feedback="Clean verified implementation",
+            artifact_digest=sha256_text("verified_two_fer_patch"),
+        )
+        # Operator-asserted evaluation (no artifact_digest or verification_receipt_id) MUST be excluded from sft_rl.
+        asn_op = assign_agent(conn, hire.hire_id, "ds-proj-op", "Operator asserted check")
+        evaluate_assignment(
+            conn,
+            asn_op.assignment_id,
+            passed=True,
+            score=0.88,
+            capability_class="deterministic_verification",
+            feedback="Operator asserted score without verification artifact",
         )
         record_experience(
             conn,
@@ -86,16 +97,11 @@ def _seed_mixed_provenance_db(db_path: Path) -> None:
             lesson_learned="Use default parameter rather than None branching when possible.",
         )
 
-        # Add live_inference receipt (eligible for SFT/RL).
-        record_inference_receipt(
+        # Add attested TEST-CONSTRUCTED live_inference receipt (eligible for SFT/RL).
+        record_test_live_receipt(
             conn,
-            provider="ollama",
-            model="gemma3:1b",
-            capability_class="live_inference",
-            is_fixture=False,
-            request_payload={"prompt": "Explain two_fer in one sentence."},
-            response_text="two_fer returns 'One for <name>, one for me.' defaulting to 'you'.",
-            latency_ms=42,
+            "two_fer returns 'One for <name>, one for me.' defaulting to 'you'.",
+            lab_slug="standalone-explain",
         )
 
         # Add fixture_driven receipt + lab run + experience + unverified receipt (MUST be excluded by default in sft_rl).
@@ -184,6 +190,7 @@ def test_contextual_vs_sft_rl_export_and_fixture_exclusion(tmp_path: Path) -> No
         for row in sft_rows:
             assert row["is_fixture"] is False
             assert row["capability_class"] in ("deterministic_verification", "live_inference")
+            assert "Operator asserted score" not in json.dumps(row)
             assert 0.0 <= row["verifier_reward"] <= 1.0
             assert len(row["messages"]) >= 2
             assert row["provenance"]["learning_mode"] == "parameter_adaptation"

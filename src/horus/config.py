@@ -132,6 +132,8 @@ def _default_fts5_retriever(
         JOIN memory_entries m ON m.id = memory_fts.entry_id
         WHERE memory_fts MATCH ?
           AND m.status IN ('active', 'stale')
+          AND m.is_fixture = 0
+          AND m.capability_class != 'fixture_driven'
     """
     params: list[Any] = [fts_query]
     if categories:

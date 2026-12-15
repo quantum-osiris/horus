@@ -16,14 +16,42 @@ import sqlite3
 from horus.db import record_inference_receipt
 
 
+DEFAULT_TEST_DIGEST = "b" * 64
+
+
 def record_test_live_receipt(
     conn: sqlite3.Connection,
     code: str,
     *,
     lab_slug: str,
     model: str = "gemma3:1b",
+    subject_id: str | None = None,
+    exam_slug: str | None = None,
+    model_digest: str = DEFAULT_TEST_DIGEST,
 ) -> str:
-    """Insert a TEST-CONSTRUCTED live_inference receipt whose model output is ``code``."""
+    """Insert a TEST-CONSTRUCTED attested live_inference receipt whose output is ``code``."""
+    meta: dict[str, object] = {
+        "test_constructed": True,
+        "lab_slug": lab_slug,
+        "model_digest": model_digest,
+        "runtime_attestation": {
+            "attested": True,
+            "attestation_tier": "attested_local_runtime",
+            "endpoint": "http://127.0.0.1:11434",
+            "is_default_port": True,
+            "ollama_version": "0.40.21-test",
+            "model_digest": model_digest,
+            "response_model": model,
+            "done": True,
+            "total_duration_ns": 12_000_000,
+            "mock_header_detected": False,
+            "failure_reasons": [],
+        },
+    }
+    if subject_id is not None:
+        meta["subject_id"] = subject_id
+    if exam_slug is not None:
+        meta["exam_slug"] = exam_slug
     return record_inference_receipt(
         conn,
         provider="ollama",
@@ -36,10 +64,29 @@ def record_test_live_receipt(
         },
         response_text=code,
         latency_ms=1,
-        metadata={"test_constructed": True, "lab_slug": lab_slug},
+        metadata=meta,
     )
 
 
-def live_receipts_for(conn: sqlite3.Connection, code_by_lab: dict[str, str]) -> dict[str, str]:
+def live_receipts_for(
+    conn: sqlite3.Connection,
+    code_by_lab: dict[str, str],
+    *,
+    model: str = "gemma3:1b",
+    subject_id: str | None = None,
+    exam_slug: str | None = None,
+    model_digest: str = DEFAULT_TEST_DIGEST,
+) -> dict[str, str]:
     """Return {lab_slug: receipt_id} of TEST-CONSTRUCTED live receipts binding each lab's code."""
-    return {lab: record_test_live_receipt(conn, code, lab_slug=lab) for lab, code in code_by_lab.items()}
+    return {
+        lab: record_test_live_receipt(
+            conn,
+            code,
+            lab_slug=lab,
+            model=model,
+            subject_id=subject_id,
+            exam_slug=exam_slug,
+            model_digest=model_digest,
+        )
+        for lab, code in code_by_lab.items()
+    }

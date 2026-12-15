@@ -16,7 +16,7 @@ from horus.db import connect, init_db
 from horus.inference.base import InferenceRequest, ProviderUnavailableError
 from horus.inference.fixture import FixtureInferenceProvider
 from horus.inference.litert import LiteRTLMProvider
-from horus.inference.ollama import OllamaInferenceProvider
+from horus.inference.ollama import OllamaInferenceProvider, build_ollama_attestation
 from horus.inference.router import InferenceRouter
 
 
@@ -113,17 +113,37 @@ def test_ollama_gpu_contention_guard_and_receipt_persistence(
             with pytest.raises(ProviderUnavailableError, match="--provider fixture"):
                 router.infer(InferenceRequest(prompt="test"), provider="auto")
 
-            # Explicit allow_gpu_contend=True permits inference.
+            # MockOllamaServer sends X-Horus-Mock-Server -> classified fixture_driven, NEVER live_inference.
             allowed = OllamaInferenceProvider(base_url=srv.base_url, allow_gpu_contend=True)
             router_allowed = InferenceRouter(conn, ollama_provider=allowed, allow_gpu_contend=True)
             resp = router_allowed.infer(InferenceRequest(prompt="Write two_fer", model="gemma3:1b"), provider="auto")
             assert resp.provider == "ollama"
-            assert resp.capability_class == "live_inference"
-            assert resp.is_fixture is False
+            assert resp.capability_class == "fixture_driven"
+            assert resp.is_fixture is True
+            assert resp.metadata["runtime_attestation"]["mock_header_detected"] is True
+            assert resp.metadata["runtime_attestation"]["attested"] is False
             assert resp.receipt_id.startswith("rcpt_")
             assert all("/api/pull" not in path for _, path in srv.requests_seen)
 
-        # 2. Uncontended /api/ps + with_memory=True injects memory and persists receipt metadata.
+        # 2. Silent endpoint impersonator (no mock header, non-11434 loopback port) -> unverified!
+        with mock_ollama_factory(tags=["gemma3:1b"], resident=[], send_mock_header=False) as srv_imp:
+            imp_provider = OllamaInferenceProvider(base_url=srv_imp.base_url)
+            imp_health = imp_provider.health()
+            assert imp_health.available is True
+            assert imp_health.capability_class == "unverified"
+            assert imp_health.metadata["attestation_tier"] == "unattested_endpoint"
+
+            imp_router = InferenceRouter(conn, ollama_provider=imp_provider)
+            imp_resp = imp_router.infer(InferenceRequest(prompt="Write two_fer"), provider="auto")
+            assert imp_resp.capability_class == "unverified"
+            assert imp_resp.is_fixture is False
+            assert imp_resp.metadata["runtime_attestation"]["attested"] is False
+            assert any(
+                "non_default_ollama_port" in r
+                for r in imp_resp.metadata["runtime_attestation"]["failure_reasons"]
+            )
+
+        # 3. Uncontended /api/ps + with_memory=True injects memory and persists receipt metadata.
         conn.execute(
             """
             INSERT INTO memory_entries
@@ -147,8 +167,21 @@ def test_ollama_gpu_contention_guard_and_receipt_persistence(
                 (resp2.receipt_id,),
             ).fetchone()
             assert row is not None
-            assert row["capability_class"] == "live_inference"
-            assert row["is_fixture"] == 0
+            assert row["capability_class"] == "fixture_driven"
+            assert row["is_fixture"] == 1
             assert "[PRE-WORK MEMORY]" in json.loads(row["request_json"])["system_prompt"]
+
+        # 4. Positive attestation helper check (11434 port, valid version, 64-hex digest, done=True, duration>0).
+        pos_att = build_ollama_attestation(
+            base_url="http://127.0.0.1:11434",
+            headers={"content-type": "application/json"},
+            ollama_version="0.40.21",
+            requested_model="qwen3-8b-16k",
+            tag_info={"digest": "f" * 64},
+            generate_resp={"model": "qwen3-8b-16k:latest", "done": True, "total_duration": 50_000_000},
+        )
+        assert pos_att["attested"] is True
+        assert pos_att["attestation_tier"] == "attested_local_runtime"
+        assert pos_att["failure_reasons"] == []
     finally:
         conn.close()
