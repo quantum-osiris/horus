@@ -123,6 +123,7 @@ def run_loop(
     stall_nudges = 0
     edits_at_last_test = 0
     edits_failed_at_nudge = 0
+    test_nudges = 0
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Let's|Now I|We'll|I'm going to)\b", re.I)
     while stats.turns < max_turns:
         stats.turns += 1
@@ -255,6 +256,18 @@ def run_loop(
         if stats.turns >= max_turns - 1:
             nudge = ("This is your final turn. Run `python3 -m pytest tests -q` with "
                      "run_command, then summarize the changes and the test result.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
+        # guardrail: if the most recent test run failed, keep working instead of stopping
+        last_cmd = next((m for m in reversed(messages)
+                         if m.get("role") == "tool" and m.get("name") == "run_command"), None)
+        if (last_cmd is not None and test_nudges < 6
+                and re.search(r"exit=[1-9]", str(last_cmd.get("content", "")))
+                and "failed" in str(last_cmd.get("content", "")).lower()
+                and stats.turns < max_turns - 1):
+            test_nudges += 1
+            nudge = ("The test run FAILED. Read the failure output, fix the code with apply_edit, "
+                     "and re-run `python3 -m pytest tests -q`. Do not stop while tests fail.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
 
