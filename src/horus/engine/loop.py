@@ -39,7 +39,7 @@ from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
-from .tools import Toolbox, safe_json, tool_result_message
+from .tools import Toolbox, safe_json, tool_result_message, _split_shell_segments, _is_test_runner_invocation
 from .verification import (
     CHECK_TOOL_SCHEMA,
     FAILING_STATES,
@@ -334,7 +334,13 @@ def run_loop(
     use_os_sandbox: bool = True,
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
+    enable_structured_tools: bool = True,
+    dynamic_tool_exposure: bool = False,
+    append_user_turn: bool = False,
     completion_gate: bool = False,
+    deadline_s: float | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    on_token: Callable[[str], None] | None = None,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection.
 
@@ -475,6 +481,10 @@ def run_loop(
 
     stats = LoopStats()
     started = time.monotonic()
+    seen_call_keys: dict[tuple[str, str], int] = {}
+    udiffs: list = []
+    patch_actions: list = []
+    turn_ran_test = False
     consecutive_failures = 0
     stall_nudges = 0
     read_nudges = 0

@@ -245,10 +245,15 @@ def parse_search_replace_blocks(text: str) -> list[tuple[str | None, str, str]]:
 
 
 def apply_edit_to_content(content: str, search: str, replace: str) -> str:
-    """Apply one SEARCH/REPLACE to file content; raises ValueError if not found."""
+    """Apply one SEARCH/REPLACE to file content; raises ValueError if not found or ambiguous."""
     if not search.strip():
         # whole-file replacement / creation
         return replace if replace.endswith("\n") or not replace else replace + "\n"
+    # Strict ambiguity guard (S9 contract): an exact SEARCH matching more than one location must be
+    # rejected, never silently applied to an arbitrary/fuzzy-best chunk.
+    n_exact = content.count(search)
+    if n_exact > 1:
+        raise ValueError(f"ambiguous SEARCH: matched {n_exact} locations; include more context to disambiguate")
     res = replace_most_similar_chunk(content, search, replace)
     if res is None:
         raise ValueError("SEARCH text not found (even fuzzily) in file")
