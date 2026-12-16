@@ -125,6 +125,8 @@ def classify_run(command: str, output: str, root: Path, edited_files: Iterable[s
 # --- structured behaviour check ------------------------------------------------------------
 
 MAX_CHECK_CASES = 8
+CHECK_TIMEOUT_S = 30
+_REPORT_PREFIX = "HORUS_CHECK_REPORT "
 
 CHECK_TOOL_SCHEMA = {
     "type": "function",
@@ -161,13 +163,12 @@ CHECK_TOOL_SCHEMA = {
 _ERROR_NAME_RE = re.compile(r"^[A-Za-z_][\w.]*$")
 
 _PY_RUNNER = """
-import copy, importlib, sys
+import importlib, json, sys
 sys.path[:0] = ["src", "."]
 _m = importlib.import_module(MODULE)
 globals().update({k: v for k, v in vars(_m).items() if not k.startswith("__")})
-_bad = 0
+_report = []
 def _case(n, text, call, expected, raw, raises):
-    global _bad
     if raises:
         value, want = None, f"to raise {raises}"
     else:
@@ -179,16 +180,15 @@ def _case(n, text, call, expected, raw, raises):
     try:
         got = call()
         ok, seen = not raises and (got == value or (isinstance(got, str) and got == raw)), f"returned {got!r}"
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         ok = bool(raises) and raises in [c.__name__ for c in type(exc).__mro__]
         seen = f"raised {type(exc).__name__}: {exc}"
-    _bad += not ok
-    print(f"{'PASS' if ok else 'FAIL'} {n}. {text} {seen[:300]}" + ("" if ok else f", expected {want[:300]}"))
+    _report.append({"case": n, "passed": bool(ok), "expression": text[:300], "observed": seen[:300], "expected": want[:300]})
 """
 
 _JS_RUNNER = """
 import {isDeepStrictEqual, inspect} from 'node:util';
-let _bad = 0;
+const _report = [];
 async function _case(n, text, call, expected, raw, raises) {
   let ok = false, seen = '', value, want = `to throw ${raises}`;
   if (!raises) {
@@ -202,8 +202,7 @@ async function _case(n, text, call, expected, raw, raises) {
     const names = []; for (let p = e; p; p = Object.getPrototypeOf(p)) if (p.constructor) names.push(p.constructor.name);
     ok = Boolean(raises) && names.includes(raises); seen = `threw ${e?.name}: ${e?.message}`;
   }
-  if (!ok) _bad += 1;
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${n}. ${text} ${seen.slice(0, 300)}` + (ok ? '' : `, expected ${want.slice(0, 300)}`));
+  _report.push({case: n, passed: ok, expression: text.slice(0, 300), observed: seen.slice(0, 300), expected: want.slice(0, 300)});
 }
 """
 
@@ -211,8 +210,9 @@ async function _case(n, text, call, expected, raw, raises) {
 def build_check_command(path: str, cases: object, source: str) -> str:
     """Turn structured cases into one sandboxed shell command. Raises ValueError on bad input.
 
-    Expressions are placed in the script as lambdas, so each runs and reports on its own and a
-    `raises` case can never pass silently. The script has the same privileges as run_command.
+    This process only parses the cases; it never evaluates them. Expressions are placed in the
+    script as lambdas, so each runs and reports on its own and a `raises` case can never pass
+    silently. The script goes to the interpreter on stdin and ends with one JSON report line.
     """
     if not isinstance(cases, list) or not cases:
         raise ValueError("`cases` must be a non-empty list of {expression, expected | raises}")
@@ -251,13 +251,66 @@ def build_check_command(path: str, cases: object, source: str) -> str:
             lines.append(f"await _case({n}, {json.dumps(expression)}, () => ({expression}\n), () => ({expected}\n), {json.dumps(raw)}, {json.dumps(raises)});")
     if is_python:
         module = re.sub(r"^src\.", "", path[:-3].replace("/", "."))
-        script = f"MODULE = {module!r}\n{_PY_RUNNER}" + "\n".join(lines) + "\nsys.exit(1 if _bad else 0)\n"
+        script = f"MODULE = {module!r}\n{_PY_RUNNER}" + "\n".join(lines) + f"\nprint({chr(10) + _REPORT_PREFIX!r} + json.dumps(_report), flush=True)\n"
         return f"python3 - <<'HORUS_CHECK'\n{script}HORUS_CHECK"
     names = re.findall(r"^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum)\s+([A-Za-z_$][\w$]*)", source, re.M)
     if not names:
         raise ValueError(f"{path} has no named exports to check")
-    script = f"import {{{', '.join(dict.fromkeys(names))}}} from './{path}';\n{_JS_RUNNER}" + "\n".join(lines) + "\nprocess.exit(_bad ? 1 : 0);\n"
+    script = f"import {{{', '.join(dict.fromkeys(names))}}} from './{path}';\n{_JS_RUNNER}" + "\n".join(lines) + f"\nconsole.log({json.dumps(chr(10) + _REPORT_PREFIX)} + JSON.stringify(_report));\n"
     return f"node --input-type=module - <<'HORUS_CHECK'\n{script}HORUS_CHECK"
+
+
+def read_check_report(rc: int, output: str, expected_cases: int) -> tuple[str, list[dict[str, object]]]:
+    """Turn raw check output into text for the model plus structured per-case results.
+
+    Passing needs a report covering every case. Exit status alone is not enough: code under
+    test that ends the process early would otherwise look like a clean run.
+    """
+    printed, marker, tail = output.rpartition("\n" + _REPORT_PREFIX)
+    if not marker and output.startswith(_REPORT_PREFIX):
+        printed, marker, tail = "", _REPORT_PREFIX, output[len(_REPORT_PREFIX):]
+    cases: list[dict[str, object]] = []
+    if marker:
+        line, _, stderr = tail.partition("\n")
+        try:
+            cases = json.loads(line)
+        except json.JSONDecodeError:
+            cases = []
+        printed = (printed + "\n" + stderr).strip()
+    if len(cases) != expected_cases:
+        why = "" if rc else "The code under test ended the process before every case had run.\n"
+        return f"exit={rc or 1}\n{why}{output[-3000:]}", []
+    lines = [
+        f"{'PASS' if c['passed'] else 'FAIL'} {c['case']}. {c['expression']} {c['observed']}"
+        + ("" if c["passed"] else f", expected {c['expected']}")
+        for c in cases
+    ]
+    if printed:
+        lines.append("[printed by the code under test]\n" + printed[-600:])
+    return f"exit={0 if all(c['passed'] for c in cases) else 1}\n" + "\n".join(lines), cases
+
+
+_REJECT_RE = re.compile(r"\b(?:reject|refuse)(?:s|d|ed|ing)?\b", re.I)
+_RAISE_RE = re.compile(r"\b(?:rais|throw)(?:e|es|ed|s|n|ing)?\b", re.I)
+_BAD_INPUT_RE = re.compile(r"\b(?:invalid|malformed|illegal|unknown|missing|empty|negative|non-\w+|inputs?|arguments?)\b", re.I)
+_ERROR_WORD_RE = re.compile(r"(?:\berrors?\b|\bexceptions?\b|\b[A-Z][A-Za-z]*(?:Error|Exception)\b)")
+_NEGATED_RE = re.compile(r"(?:\b(?:not|never|without|cannot|instead of)|n't)\s+(?:\w+\s+)?$", re.I)
+
+
+def requires_rejection(objective: str) -> bool:
+    """True when a sentence of the objective says some input must be rejected with an error."""
+    for sentence in re.split(r"(?<=[.;!?])\s+|\n", objective or ""):
+        for verb, context in ((_REJECT_RE, _BAD_INPUT_RE), (_RAISE_RE, _ERROR_WORD_RE)):
+            m = verb.search(sentence)
+            if m and context.search(sentence) and not _NEGATED_RE.search(sentence[: m.start()]):
+                return True
+    return False
+
+
+MISSING_REJECTION_CASE = (
+    "the objective says some input must be rejected, but no check has a `raises` case for it. "
+    "Add at least one case with `raises` set to the error class"
+)
 
 
 def error_names(text: str) -> list[str]:

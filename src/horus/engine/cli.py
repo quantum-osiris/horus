@@ -69,6 +69,11 @@ def _add_engine_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentPar
         action="store_true",
         help="Retrieve verified non-fixture institutional memory from --db before starting",
     )
+    run.add_argument(
+        "--context-file",
+        default=None,
+        help="Reference text to show the model. It is never read as part of the objective",
+    )
     run.add_argument("--host", default=None, help="Optional Ollama loopback base URL override")
     run.add_argument("--json-out", default=None)
     run.add_argument("--experience-dir", default=None)
@@ -279,6 +284,9 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
         conn = connect(db_path)
         if getattr(args, "with_memory", False):
             memory_context, pre_work_memory_ids = _format_verified_memory(conn, task)
+    if getattr(args, "context_file", None):
+        reference = Path(args.context_file).read_text(encoding="utf-8")
+        memory_context = "\n\n".join(part for part in (memory_context, reference) if part.strip())
 
     client = OllamaChat(base_url=host)
     if getattr(args, "profile", False):

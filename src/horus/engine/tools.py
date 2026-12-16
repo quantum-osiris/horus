@@ -230,12 +230,38 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
+_TRUNCATION_MIN_CHARS = 500
+_TRUNCATION_RATIO = 0.35
+
+
+def _top_level_symbols(source: str) -> set[str] | None:
+    """Names of module-level functions and classes, or None when the source does not parse."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    return {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
+
 def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
-    if len(new) < 0.5 * len(old):
+    """Refuse a whole-file overwrite that looks cut off.
+
+    Small files are exempt: a concise implementation is often much shorter than the verbose
+    stub it replaces.
+    """
+    if len(old) < _TRUNCATION_MIN_CHARS:
+        return
+    reason = ""
+    if path.endswith(".py"):
+        before, after = _top_level_symbols(old), _top_level_symbols(new)
+        if before and after is not None and before - after:
+            reason = f"new content drops top-level {', '.join(sorted(before - after))}"
+    if not reason and len(new) < _TRUNCATION_RATIO * len(old):
+        reason = f"new content ({len(new)} chars) is much shorter than the existing file ({len(old)} chars)"
+    if reason:
         raise ToolError_(
-            f"refusing to overwrite {path!r}: new content ({len(new)} chars) is much "
-            f"shorter than the existing file ({len(old)} chars) — likely truncated. "
-            "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
+            f"refusing to overwrite {path!r}: {reason} — likely truncated. "
+            "Use apply_edit with exact SEARCH text instead, or write_file with overwrite=true only "
             "if you really intend whole-file replacement."
         )
 
@@ -620,6 +646,28 @@ class Toolbox:
             )
         rc, out = self._run_shell_bounded(resolved_cmd, env)
         return f"exit={rc}\n{out[-4000:]}"
+
+    def run_check(self, command: str, timeout_s: int) -> tuple[int, str]:
+        """Run an engine-built behaviour check. Unlike run_command it never falls back to the host."""
+        for pat in DANGEROUS_PATTERNS:
+            if re.search(pat, command):
+                raise ToolError_("check rejected by safety denylist")
+        try:
+            rc, stdout, stderr, meta = run_in_os_sandbox(
+                command,
+                self.root,
+                shell=True,
+                timeout_s=timeout_s,
+                env=self._sanitized_env(),
+                allow_network=False,
+                require_os_sandbox=True,
+            )
+        except SandboxUnavailableError as exc:
+            raise ToolError_(str(exc)) from exc
+        self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
+        if meta.get("timed_out"):
+            raise ToolError_(f"check timed out after {timeout_s}s: the code under test may never finish for one of these cases")
+        return rc, ((stdout or "") + (stderr or "")).strip()
 
     def register_tool(
         self,
