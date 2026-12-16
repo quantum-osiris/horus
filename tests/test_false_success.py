@@ -33,9 +33,9 @@ from horus.quality.acceptance import (
 )
 from horus.quality.orchestrator import orchestrate_engineering_task
 from horus.quality.procedures import extract_requirement_checklist
-from horus.tui.input.composer import ComposerEvent
+from horus.tui.input.composer import ComposerEvent, ComposerState
 from horus.tui.runtime import HorusRuntimeController
-from horus.tui.views.inline import run_interactive_session
+from horus.tui.views.inline import _read_interactive_events, run_interactive_session
 
 OBJECTIVE = "Fix clamp(v, lo, hi) in src/calc.py so the result is never below lo or above hi."
 WRONG = "def clamp(v, lo, hi):\n    return min(v, hi)\n"
@@ -272,3 +272,43 @@ def test_ctrl_c_as_a_signal_clears_the_typed_text(controller: HorusRuntimeContro
     monkeypatch.setattr("horus.tui.views.inline._read_interactive_events", read)
     run_interactive_session(controller, force_plain=True, output_fn=lambda _text: None)
     assert left_over == ["", ""]
+
+
+def test_ctrl_c_during_a_running_job_keeps_the_session(controller: HorusRuntimeController, monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(controller, "run_conversational_objective", interrupted)
+    shown: list[str] = []
+    run_interactive_session(
+        controller, force_plain=True, scripted_inputs=["fix the bug", "/model other:latest"], output_fn=shown.append
+    )
+    text = "\n".join(shown)
+    assert "Interrupted" in text
+    assert controller.model == "other:latest"
+
+
+def test_ctrl_c_pressed_between_two_reads_is_kept_as_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    termios = pytest.importorskip("termios")
+    master, slave = os.openpty()
+    with os.fdopen(slave, "r", encoding="utf-8") as terminal:
+        monkeypatch.setattr("sys.stdin", terminal)
+        normal = termios.tcgetattr(slave)
+        composer = ComposerState()
+
+        def read(keys: bytes) -> list[str]:
+            os.write(master, keys)
+            events = _read_interactive_events(
+                composer, prompt_str="", emit_fn=lambda _t: None, use_raw_tty=True, normal_mode=normal
+            )
+            return [ev.kind for ev in events]
+
+        assert read(b"/ver\t") == ["complete"]
+        between = termios.tcgetattr(slave)
+        assert not between[3] & termios.ISIG
+        assert between[1] == normal[1]
+        assert read(b"\x03") == ["interrupt"]
+        composer.clear()
+        assert read(b"hello\r") == ["submit"]
+        assert termios.tcgetattr(slave)[3] & termios.ISIG  # a running job can be stopped
+    os.close(master)

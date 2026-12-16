@@ -299,6 +299,11 @@ class TerminalStateGuard:
                 except OSError:
                     pass
 
+    @property
+    def normal_mode(self) -> list[Any] | None:
+        """Terminal settings from before HORUS started; None when stdin is not a terminal."""
+        return self._saved_termios
+
     def set_cbreak_no_echoctl(self) -> bool:
         """Disable `ECHOCTL` (`^[[200~` echo on Termux) while keeping line/signal safety or raw input."""
         if self._stdin_fd is None or termios is None or self._saved_termios is None:
