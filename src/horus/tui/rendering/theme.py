@@ -51,7 +51,10 @@ class RenderProfile:
         if st in {"VERIFIED_SUCCESS", "QUALIFIED", "READY", "ENFORCED", "AVAILABLE", "ACCEPTANCE"}:
             glyph = "●" if self.unicode_ok else "[OK]"
             return self.style("state_green", f"{glyph} {st}")
-        if st in {"EXECUTING", "VERIFYING", "PROPOSED", "AUTHORIZED", "LIMITED", "IDLE"}:
+        if st in {
+            "EXECUTING", "VERIFYING", "PROPOSED", "AUTHORIZED", "LIMITED", "IDLE",
+            "INTERNAL_CHECKS_PASSED", "INDEPENDENT_VERIFICATION_PENDING",
+        }:
             glyph = "◆" if self.unicode_ok else "[..]"
             return self.style("state_amber", f"{glyph} {st}")
         if st in {"FAILED", "BLOCKED", "DENIED", "UNAVAILABLE", "CANCELLED", "REQUALIFICATION_REQUIRED"}:

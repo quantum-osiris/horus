@@ -13,13 +13,12 @@ import re
 import shlex
 import subprocess
 import textwrap
-import time
-import uuid
 from pathlib import Path
 from typing import Any, Sequence
 
-from horus.assimilated.vibe_io import atomic_replace, read_safe
-from horus.engine.tools import ToolError_, Toolbox, _ALLOWED_ENV_KEYS
+from horus.assimilated.vibe_io import read_safe
+from horus.engine.tools import ToolError_, Toolbox, _ALLOWED_ENV_KEYS, _refuse_truncating_overwrite
+from horus.engine.transaction import EditTransaction, TransactionError, recover_incomplete_transactions as recover_incomplete_transactions
 from horus.security import is_forbidden_secret_name
 
 _SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "dist"})
@@ -159,54 +158,6 @@ def _verify_precondition_sha256(content: str, expected_sha256: str | None, rel_d
                 f"expected_sha256={exp}, actual={actual[:16]}..."
             )
     return actual
-
-
-def _tx_manifest_path(root: Path, tx_id: str) -> Path:
-    return root.resolve() / f".horus_tx_{tx_id}.json"
-
-
-def recover_incomplete_transactions(root: str | Path) -> list[dict[str, Any]]:
-    """Restore any incomplete `.horus_tx_*.json` transaction manifests after a crash."""
-    ws = Path(root).resolve()
-    recovered: list[dict[str, Any]] = []
-    for manifest in sorted(ws.glob(".horus_tx_*.json")):
-        if manifest.is_symlink() or not manifest.is_file():
-            continue
-        restored_paths: list[str] = []
-        try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            recovered.append({"manifest": manifest.name, "status": "corrupt_skipped", "error": str(exc)})
-            continue
-        files = data.get("files") if isinstance(data, dict) else None
-        if not isinstance(files, dict):
-            recovered.append({"manifest": manifest.name, "status": "invalid_skipped", "restored_paths": []})
-            continue
-        for rel, entry in files.items():
-            if not isinstance(entry, dict):
-                continue
-            fp = (ws / str(rel)).resolve()
-            if not fp.is_relative_to(ws) or fp.is_symlink() or is_forbidden_secret_name(str(rel)):
-                continue
-            existed = bool(entry.get("existed"))
-            backup = entry.get("backup_content")
-            if existed and isinstance(backup, str):
-                fp.parent.mkdir(parents=True, exist_ok=True)
-                fp.write_text(backup, encoding="utf-8")
-                restored_paths.append(str(rel))
-            elif not existed and fp.is_file():
-                fp.unlink(missing_ok=True)
-                restored_paths.append(str(rel))
-        manifest.unlink(missing_ok=True)
-        recovered.append(
-            {
-                "manifest": manifest.name,
-                "tx_id": str(data.get("tx_id") or ""),
-                "status": "rolled_back",
-                "restored_paths": sorted(restored_paths),
-            }
-        )
-    return recovered
 
 
 def _symbol_span(node: ast.AST, include_decorators: bool) -> tuple[int, int]:
@@ -400,6 +351,15 @@ def _compute_add_symbol(content: str, code: str, after_symbol: str | None, rel_d
 def register_structured_tools(toolbox: Toolbox) -> None:
     """Register AST-aware structured editing, inspection, diff, and test tools on `toolbox`."""
 
+    def _open_tx() -> EditTransaction:
+        return EditTransaction(toolbox.root)
+
+    def _commit(tx: EditTransaction) -> list[str]:
+        try:
+            return tx.commit()
+        except TransactionError as exc:
+            raise ToolError_(str(exc)) from exc
+
     def _read_symbol(args: dict[str, Any]) -> str:
         rel = str(args.get("path") or "").strip()
         sym = str(args.get("symbol") or "").strip()
@@ -425,11 +385,12 @@ def register_structured_tools(toolbox: Toolbox) -> None:
         toolbox._check_permitted(rel)
         p = toolbox._resolve(rel, allow_nonexistent=False)
         rel_disp = p.relative_to(toolbox.root).as_posix()
-        decoded = read_safe(p)
-        old, enc, nl = decoded.text, decoded.encoding, decoded.newline
+        tx = _open_tx()
+        old = tx.read(p) or ""
         _verify_precondition_sha256(old, exp_sha, rel_disp)
         updated = _compute_symbol_replacement(old, sym, new_code, rel_disp)
-        atomic_replace(p, updated, encoding=enc, newline=nl)
+        tx.write(p, updated)
+        _commit(tx)
         new_sha = hashlib.sha256(updated.encode("utf-8")).hexdigest()[:16]
         return f"replaced symbol {sym!r} in {rel_disp} ({len(old)} -> {len(updated)} chars, sha256={new_sha})"
 
@@ -443,16 +404,15 @@ def register_structured_tools(toolbox: Toolbox) -> None:
         toolbox._check_permitted(rel)
         p = toolbox._resolve(rel, allow_nonexistent=True)
         rel_disp = p.relative_to(toolbox.root).as_posix()
+        tx = _open_tx()
+        old = tx.read(p) or ""
         if p.is_file():
-            decoded = read_safe(p)
-            old, enc, nl = decoded.text, decoded.encoding, decoded.newline
             _verify_precondition_sha256(old, exp_sha, rel_disp)
-        else:
-            old, enc, nl = "", "utf-8", "\n"
         updated, changed = _compute_insert_import(old, stmt, rel_disp)
         if not changed:
             return f"import already present in {rel_disp} (no-op)"
-        atomic_replace(p, updated, encoding=enc, newline=nl)
+        tx.write(p, updated)
+        _commit(tx)
         return f"inserted import in {rel_disp} ({len(old)} -> {len(updated)} chars)"
 
     def _add_symbol(args: dict[str, Any]) -> str:
@@ -466,26 +426,29 @@ def register_structured_tools(toolbox: Toolbox) -> None:
         toolbox._check_permitted(rel)
         p = toolbox._resolve(rel, allow_nonexistent=True)
         rel_disp = p.relative_to(toolbox.root).as_posix()
+        tx = _open_tx()
+        old = tx.read(p) or ""
         if p.is_file():
-            decoded = read_safe(p)
-            old, enc, nl = decoded.text, decoded.encoding, decoded.newline
             _verify_precondition_sha256(old, exp_sha, rel_disp)
-        else:
-            old, enc, nl = "", "utf-8", "\n"
         updated = _compute_add_symbol(old, code, after_sym, rel_disp)
-        atomic_replace(p, updated, encoding=enc, newline=nl)
+        tx.write(p, updated)
+        _commit(tx)
         return f"added symbol to {rel_disp} ({len(old)} -> {len(updated)} chars)"
 
     def _apply_multi_edit(args: dict[str, Any]) -> str:
+        try:
+            return _staged_multi_edit(args)
+        except TransactionError as exc:
+            raise ToolError_(str(exc)) from exc
+
+    def _staged_multi_edit(args: dict[str, Any]) -> str:
         edits = args.get("edits")
         if not isinstance(edits, list) or not edits:
             raise ToolError_("apply_multi_edit requires a non-empty 'edits' array")
 
         from .edits import apply_edit_to_content
 
-        staged: dict[Path, str] = {}
-        file_meta: dict[Path, tuple[str, str]] = {}
-        originals: dict[Path, tuple[bool, str, str]] = {}
+        tx = _open_tx()
         for idx, item in enumerate(edits):
             if not isinstance(item, dict):
                 raise ToolError_(f"edit #{idx} must be an object")
@@ -499,25 +462,18 @@ def register_structured_tools(toolbox: Toolbox) -> None:
             toolbox._check_permitted(rel)
             p = toolbox._resolve(rel, allow_nonexistent=True)
             rel_disp = p.relative_to(toolbox.root).as_posix()
-            if p not in originals:
-                exists = p.is_file()
-                if exists:
-                    decoded = read_safe(p)
-                    cur_txt, enc, nl = decoded.text, decoded.encoding, decoded.newline
-                else:
-                    cur_txt, enc, nl = "", "utf-8", "\n"
-                pre_sha = _verify_precondition_sha256(cur_txt, item.get("expected_sha256"), rel_disp) if exists else hashlib.sha256(b"").hexdigest()
-                originals[p] = (exists, cur_txt, pre_sha)
-                file_meta[p] = (enc, nl)
-                staged[p] = cur_txt
-            elif item.get("expected_sha256"):
-                _verify_precondition_sha256(originals[p][1], item.get("expected_sha256"), rel_disp)
-            cur = staged[p]
+            on_disk = tx.original(p)
+            if on_disk is not None or item.get("expected_sha256"):
+                _verify_precondition_sha256(on_disk or "", item.get("expected_sha256"), rel_disp)
+            cur = tx.read(p) or ""
             if "symbol" in item and "new_code" in item:
                 nxt = _compute_symbol_replacement(cur, str(item["symbol"]), str(item["new_code"]), rel_disp)
             elif "search" in item and "replace" in item:
+                search, replace = str(item["search"]), str(item["replace"])
+                if cur.strip() and not search.strip():
+                    _refuse_truncating_overwrite(rel_disp, cur, replace)
                 try:
-                    nxt = apply_edit_to_content(cur, str(item["search"]), str(item["replace"]))
+                    nxt = apply_edit_to_content(cur, search, replace)
                 except ValueError as exc:
                     raise ToolError_(f"edit #{idx} ({rel_disp}) failed: {exc}") from exc
                 if p.suffix == ".py":
@@ -527,47 +483,12 @@ def register_structured_tools(toolbox: Toolbox) -> None:
                         raise ToolError_(f"edit #{idx} ({rel_disp}) syntax error at L{exc.lineno}: {exc.msg}") from exc
             else:
                 raise ToolError_(f"edit #{idx} must provide either (symbol, new_code) or (search, replace)")
-            staged[p] = nxt
+            tx.write(p, nxt)
 
-        tx_id = uuid.uuid4().hex[:12]
-        manifest_path = _tx_manifest_path(toolbox.root, tx_id)
-        manifest_payload = {
-            "tx_id": tx_id,
-            "created_at": time.time(),
-            "files": {
-                p.relative_to(toolbox.root).as_posix(): {
-                    "existed": existed,
-                    "pre_sha256": pre_sha,
-                    "backup_content": old_txt,
-                }
-                for p, (existed, old_txt, pre_sha) in originals.items()
-            },
-        }
-        tmp_manifest = manifest_path.with_suffix(".json.tmp")
-        tmp_manifest.write_text(json.dumps(manifest_payload), encoding="utf-8")
-        os.replace(tmp_manifest, manifest_path)
-
-        written: list[str] = []
-        try:
-            for p, new_txt in staged.items():
-                enc, nl = file_meta.get(p, ("utf-8", "\n"))
-                atomic_replace(p, new_txt, encoding=enc, newline=nl)
-                written.append(p.relative_to(toolbox.root).as_posix())
-        except Exception as exc:
-            for p, (existed, old_txt, _pre_sha) in originals.items():
-                try:
-                    if existed:
-                        enc, nl = file_meta.get(p, ("utf-8", "\n"))
-                        atomic_replace(p, old_txt, encoding=enc, newline=nl)
-                    elif p.exists():
-                        p.unlink()
-                except OSError:
-                    pass
-            manifest_path.unlink(missing_ok=True)
-            raise ToolError_(f"Transactional rollback completed after error: {exc}") from exc
-
-        manifest_path.unlink(missing_ok=True)
-        return f"applied {len(edits)} transactional edits across {len(written)} file(s) (tx={tx_id}): {', '.join(written)}"
+        written = _commit(tx)
+        if not written:
+            raise ToolError_("no change: the edits leave every file exactly as it is")
+        return f"applied {len(edits)} transactional edits across {len(written)} file(s): {', '.join(written)}"
 
     def _check_dead_code(args: dict[str, Any]) -> str:
         rel = str(args.get("path") or ".").strip() or "."

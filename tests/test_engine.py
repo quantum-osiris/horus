@@ -482,3 +482,27 @@ def test_loop_dead_inference_socket_is_not_completed(tmp_path: Path) -> None:
     assert stats.failure_class == "provider_timeout"
     assert stats.attested is False
     assert stats.tool_calls == 0
+
+
+def test_loop_refusal_treated_as_stall_and_nudged(tmp_path: Path) -> None:
+    repo = _fixture_repo(tmp_path)
+    session = Session(tmp_path / "s_refuse.jsonl", task="fix add", model="fixture")
+    state = {"n": 0}
+
+    def fake_chat(messages, tools, temperature, num_ctx, num_predict):
+        state["n"] += 1
+        if state["n"] == 1:
+            return {"content": "I'm sorry, but I cannot assist with that request.", "tool_calls": []}
+        assert "no policy refusal applies" in messages[-1]["content"]
+        return {"content": "Completed check.", "tool_calls": []}
+
+    msgs, stats = run_loop(
+        repo=repo,
+        objective="fix add",
+        model="fixture",
+        session=session,
+        max_turns=5,
+        chat_fn=fake_chat,
+    )
+    assert stats.turns == 2
+    assert any("no policy refusal applies" in str(m.get("content", "")) for m in msgs)

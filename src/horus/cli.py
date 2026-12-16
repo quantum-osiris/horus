@@ -298,6 +298,18 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
     from horus.tui.views.headless import run_headless_json
 
     objective = getattr(args, "task", None) or getattr(args, "objective", None) or ""
+    accept_with = list(getattr(args, "accept_with", None) or [])
+    if accept_with:
+        from horus.quality.acceptance import OperatorAcceptanceTests
+
+        if not getattr(args, "procedure", False):
+            print("ERROR: --accept-with needs --procedure", file=sys.stderr)
+            return 2
+        try:
+            OperatorAcceptanceTests.read(accept_with, getattr(args, "repo", "."))
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     ctrl = HorusRuntimeController(
         repo=getattr(args, "repo", "."),
         model=getattr(args, "model", "qwen25c-7b-16k:latest"),
@@ -311,9 +323,11 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
     )
     try:
         if getattr(args, "json", False):
-            return run_headless_json(ctrl, objective, procedure_mode=bool(getattr(args, "procedure", False)))
+            return run_headless_json(
+                ctrl, objective, procedure_mode=bool(getattr(args, "procedure", False)), acceptance_tests=accept_with
+            )
         if getattr(args, "procedure", False):
-            res = ctrl.dispatch_procedure_work(objective)
+            res = ctrl.dispatch_procedure_work(objective, acceptance_tests=accept_with)
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
         res = ctrl.run_conversational_objective(objective)
@@ -363,6 +377,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--task", "--prompt", dest="task", default=None, help="Explicit engineering objective")
     p_run.add_argument("--json", action="store_true", help="Stream structured `horus.protocol.v1` JSONL events")
     p_run.add_argument("--procedure", action="store_true", help="Run full S10 EQD+PQE+QCA procedure engine")
+    p_run.add_argument(
+        "--accept-with",
+        action="append",
+        default=[],
+        metavar="TEST_FILE",
+        help="Your own pytest file, kept outside the repo and hidden from the model. With --procedure, "
+        "only these tests can make the outcome VERIFIED_SUCCESS (repeatable)",
+    )
     p_run.add_argument("--repo", default=".", help="Target repository workspace")
     p_run.add_argument("--model", default="qwen25c-7b-16k:latest", help="Local inference model tag")
     p_run.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"))

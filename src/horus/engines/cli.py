@@ -41,10 +41,21 @@ def _cmd_probe(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
+    from horus.engines.base import EngineOutcome
+    from horus.quality.acceptance import (
+        AcceptanceLifecycleState,
+        compute_live_workspace_digest,
+        finalize_repository_acceptance,
+        independent_evidence_gap,
+    )
+    from horus.quality.procedures import extract_requirement_checklist
+
+    ws = Path(args.repo).expanduser().resolve()
+    init_sha, _ = compute_live_workspace_digest(ws)
     eng = get_engine(args.engine)
     spec = EngineTaskSpec(
         task_id=args.task_id or "cli-task",
-        workspace=Path(args.repo).expanduser().resolve(),
+        workspace=ws,
         objective=args.objective,
         model=args.model,
         timeout_s=args.timeout_s,
@@ -54,19 +65,44 @@ def _cmd_run(args: argparse.Namespace) -> int:
         use_os_sandbox=not args.no_sandbox,
     )
     res = eng.execute(spec)
+    final_outcome = res.outcome.value
+    acceptance_receipt = None
+    verification_note = independent_evidence_gap(
+        protected_tests=spec.protected_tests, operator_tests=None, changed_files=res.changed_files
+    )
+    checks_passed = res.outcome in {EngineOutcome.INTERNAL_CHECKS_PASSED, EngineOutcome.INDEPENDENT_VERIFICATION_PENDING}
+    if checks_passed and verification_note:
+        final_outcome = AcceptanceLifecycleState.INDEPENDENT_VERIFICATION_PENDING.value
+    elif checks_passed:
+        decision, validated_rcpt, _ = finalize_repository_acceptance(
+            ws,
+            task_id=spec.task_id,
+            objective=spec.objective,
+            requirements=extract_requirement_checklist(spec.objective),
+            initial_workspace_sha256=init_sha,
+            protected_tests=spec.protected_tests,
+            required_new_tests=spec.required_new_tests,
+            use_os_sandbox=spec.use_os_sandbox,
+            changed_files=res.changed_files,
+        )
+        final_outcome = decision.value
+        acceptance_receipt = validated_rcpt
     payload = {
         "engine_id": res.engine_id,
         "model": res.model,
-        "outcome": res.outcome.value,
+        "engine_candidate_outcome": res.outcome.value,
+        "outcome": final_outcome,
+        "verification_note": verification_note if checks_passed else "",
         "wall_s": res.wall_s,
-        "exit_code": res.exit_code,
+        "exit_code": 0 if final_outcome == AcceptanceLifecycleState.VERIFIED_SUCCESS.value else 1,
         "changed_files": res.changed_files,
         "rolled_back": res.rolled_back,
         "error": res.error,
+        "acceptance_receipt": acceptance_receipt,
         "metadata": res.metadata,
     }
     print(json.dumps(payload, indent=2))
-    return 0 if res.outcome.value == "VERIFIED_SUCCESS" else 1
+    return 0 if final_outcome == AcceptanceLifecycleState.VERIFIED_SUCCESS.value else 1
 
 
 def register_cli(subparsers: Any) -> None:

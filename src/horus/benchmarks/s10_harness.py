@@ -46,8 +46,8 @@ def run_s10_benchmark(
     *,
     configs: Sequence[str] | None = None,
     task_ids: Sequence[str] | None = None,
-    model: str = "qwen25c-7b-16k:latest",
-    heterogeneous_models: Sequence[str] = ("qwen25c-7b-16k:latest", "qwen3-8b-16k:latest", "mistral:7b"),
+    model: str = "qwen3-8b-16k:latest",
+    heterogeneous_models: Sequence[str] = ("qwen3-8b-16k:latest", "qwen25c-7b-16k:latest", "mistral:7b"),
     trials: int = 1,
     timeout_s: int = 180,
     max_turns: int = 14,
@@ -99,15 +99,22 @@ def run_s10_benchmark(
     with tempfile.TemporaryDirectory(prefix="horus_s10_bench_") as bench_tmp:
         root = Path(bench_tmp)
         for trial in range(1, max(1, int(trials)) + 1):
-            for tid in sel_tasks:
-                task: DiagnosticTask = S10_SEALED_TASKS[tid]
-                fixture_sha = _dict_sha256(task.files)
-                grader_sha = _dict_sha256(task.sealed_tests)
-                for cfg in sel_configs:
+            # Outer loop over `cfg` prevents Ollama KV-cache / num_ctx cold-reload thrashing
+            # between Native HORUS (num_ctx=16384) and external CLI adapters (e.g. Aider default ctx)!
+            for cfg in sel_configs:
+                meta = S10_CONFIGS[cfg]
+                kind = meta["kind"]
+                if engine_factory is None and kind != "commercial_probe":
+                    try:
+                        OllamaChat(timeout_s=30.0).unload_other_models(keep_model=model)
+                    except OllamaChatError:
+                        pass
+                for tid in sel_tasks:
                     if (trial, tid, cfg) in done_keys:
                         continue
-                    meta = S10_CONFIGS[cfg]
-                    kind = meta["kind"]
+                    task: DiagnosticTask = S10_SEALED_TASKS[tid]
+                    fixture_sha = _dict_sha256(task.files)
+                    grader_sha = _dict_sha256(task.sealed_tests)
                     ws = root / f"t{trial}__{tid}__{cfg}"
                     initial_hashes = materialize_benchmark_workspace(task, ws)
                     cell_art = (art_root / f"t{trial}__{tid}__{cfg}") if art_root else None
@@ -168,9 +175,21 @@ def run_s10_benchmark(
                         )
                         res = eng.execute(spec)
                         grade = grade_benchmark_workspace(task, ws, initial_hashes, use_os_sandbox=use_os_sandbox)
-                        outcome_val = res.outcome.value
-                        if outcome_val in {EngineOutcome.VERIFIED_SUCCESS.value, EngineOutcome.VERIFICATION_FAILURE.value}:
-                            outcome_val = EngineOutcome.VERIFIED_SUCCESS.value if grade["passed"] else EngineOutcome.VERIFICATION_FAILURE.value
+                        cand_outcome = res.outcome.value
+                        if cand_outcome in {
+                            EngineOutcome.INTERNAL_CHECKS_PASSED.value,
+                            EngineOutcome.INDEPENDENT_VERIFICATION_PENDING.value,
+                            EngineOutcome.CANDIDATE_READY.value,
+                            EngineOutcome.VERIFIED_SUCCESS.value,
+                            EngineOutcome.VERIFICATION_FAILURE.value,
+                        }:
+                            outcome_val = (
+                                EngineOutcome.VERIFIED_SUCCESS.value
+                                if (grade["passed"] and grade.get("authoritative_outcome") == "VERIFIED_SUCCESS")
+                                else EngineOutcome.VERIFICATION_FAILURE.value
+                            )
+                        else:
+                            outcome_val = cand_outcome
                         row = {
                             "trial": trial,
                             "task_id": tid,
@@ -181,6 +200,7 @@ def run_s10_benchmark(
                             "model": res.model,
                             "fixture_sha256": fixture_sha,
                             "grader_sha256": grader_sha,
+                            "engine_candidate_outcome": cand_outcome,
                             "outcome": outcome_val,
                             "wall_s": res.wall_s,
                             "prompt_tokens": res.prompt_tokens,
@@ -209,11 +229,24 @@ def run_s10_benchmark(
                             use_os_sandbox=use_os_sandbox,
                             engine_factory=factory,
                             artifact_dir=cell_art,
+                            external_verification_required=True,
                         )
                         grade = grade_benchmark_workspace(task, ws, initial_hashes, use_os_sandbox=use_os_sandbox)
-                        outcome_val = str(orch.get("outcome"))
-                        if outcome_val == EngineOutcome.VERIFIED_SUCCESS.value and not grade["passed"]:
-                            outcome_val = EngineOutcome.VERIFICATION_FAILURE.value
+                        cand_orch = str(orch.get("outcome"))
+                        if cand_orch in {
+                            EngineOutcome.INTERNAL_CHECKS_PASSED.value,
+                            EngineOutcome.INDEPENDENT_VERIFICATION_PENDING.value,
+                            EngineOutcome.CANDIDATE_READY.value,
+                            EngineOutcome.VERIFIED_SUCCESS.value,
+                            EngineOutcome.VERIFICATION_FAILURE.value,
+                        }:
+                            outcome_val = (
+                                EngineOutcome.VERIFIED_SUCCESS.value
+                                if (grade["passed"] and grade.get("authoritative_outcome") == "VERIFIED_SUCCESS")
+                                else EngineOutcome.VERIFICATION_FAILURE.value
+                            )
+                        else:
+                            outcome_val = cand_orch
                         row = {
                             "trial": trial,
                             "task_id": tid,
@@ -224,6 +257,7 @@ def run_s10_benchmark(
                             "model": str((orch.get("selection") or {}).get("model") or model),
                             "fixture_sha256": fixture_sha,
                             "grader_sha256": grader_sha,
+                            "engine_candidate_outcome": cand_orch,
                             "outcome": outcome_val,
                             "procedure_id": orch.get("procedure_id"),
                             "procedure_state": orch.get("procedure_state"),
