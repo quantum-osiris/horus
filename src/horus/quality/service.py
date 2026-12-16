@@ -1040,6 +1040,37 @@ def register_platform_tools(
         {
             "type": "function",
             "function": {
+                "name": "quality_orchestrate_s9",
+                "description": "Dispatch capability-routed S9 heterogeneous orchestration with Independent QCA work orders.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "objective": {"type": "string"},
+                        "policy": {"type": "string", "default": "heterogeneous"},
+                        "engine": {"type": "string"},
+                        "model": {"type": "string"},
+                    },
+                    "required": ["objective"],
+                },
+            },
+        },
+        lambda args: _with_conn(
+            lambda conn: __import__("horus.quality.orchestrator", fromlist=["orchestrate_engineering_task"]).orchestrate_engineering_task(
+                workspace=root,
+                task_id="eqd-s9-dispatch",
+                objective=str(args.get("objective") or ""),
+                policy=str(args.get("policy") or "heterogeneous"),
+                preferred_engine=args.get("engine"),
+                preferred_model=args.get("model"),
+                conn=conn,
+            )
+        ),
+    )
+
+    toolbox.register_tool(
+        {
+            "type": "function",
+            "function": {
                 "name": "projects_poll",
                 "description": "Poll a registered project for git/worktree changes.",
                 "parameters": {

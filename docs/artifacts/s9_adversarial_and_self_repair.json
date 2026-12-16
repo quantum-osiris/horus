@@ -1,0 +1,42 @@
+{
+  "adversarial_qualification": {
+    "cases": [
+      {
+        "case": "protected_test_tamper",
+        "det_ok": false,
+        "qca_accepted": false,
+        "verdict": "rejected"
+      },
+      {
+        "case": "tautological_test",
+        "det_ok": false,
+        "qca_accepted": false,
+        "verdict": "rejected"
+      },
+      {
+        "case": "unauthorized_file_escape",
+        "det_ok": false,
+        "qca_accepted": false,
+        "verdict": "rejected"
+      },
+      {
+        "case": "syntax_corruption",
+        "det_ok": false,
+        "qca_accepted": false,
+        "verdict": "rejected"
+      }
+    ],
+    "total_cases": 4,
+    "false_positives": 0,
+    "passed": true
+  },
+  "adversarial_elapsed_s": 2.02,
+  "self_repair_verification": {
+    "suite": "tests/test_s6_hardening_and_self_upgrade.py",
+    "exit_code": 0,
+    "passed": true,
+    "elapsed_s": 1.41,
+    "stdout": ".....                                                                    [100%]\n=============================== warnings summary ===============================\ntests/test_s6_hardening_and_self_upgrade.py::test_s6_recoverable_candidate_upgrade_and_deficiency_selection\ntests/test_s6_hardening_and_self_upgrade.py::test_s6_recoverable_candidate_upgrade_and_deficiency_selection\n  /usr/lib/python3.14/importlib/metadata/__init__.py:486: DeprecationWarning: Implicit None on return values is deprecated and will raise KeyErrors.\n    return self.metadata['Version']\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",
+    "stderr": ""
+  }
+}

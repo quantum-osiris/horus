@@ -1,0 +1,99 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""HORUS S10-TUI — Sovereign Interactive Engineering Runtime."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from horus.tui.runtime import HorusRuntimeController
+from horus.tui.views.compact import run_compact_console
+from horus.tui.views.dashboard import run_dashboard_console
+from horus.tui.views.headless import run_headless_json
+from horus.tui.views.inline import run_inline_console
+
+
+def select_auto_tui_mode(*, explicit_mode: str | None = None) -> tuple[str, bool]:
+    """Select `(mode, force_plain)` based on terminal capabilities, width, and substrate."""
+    if explicit_mode in {"inline", "dashboard", "compact", "headless"}:
+        plain = not sys.stdout.isatty() or os.environ.get("TERM") == "dumb"
+        return explicit_mode, plain
+    if not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
+        return "inline", True
+    is_termux = bool(os.environ.get("TERMUX_VERSION")) or "/com.termux/" in os.environ.get("PREFIX", "")
+    cols = shutil.get_terminal_size(fallback=(72 if is_termux else 100, 24)).columns
+    if is_termux or cols < 65:
+        return "compact", False
+    return "inline", False
+
+
+def launch_horus_tui(
+    *,
+    mode: str | None = None,
+    repo: str | Path = ".",
+    model: str = "qwen25c-7b-16k:latest",
+    provider: str = "ollama",
+    engine_id: str = "native_horus",
+    db_path: str | Path | None = None,
+    session_id: str | None = None,
+    resume_last: bool = False,
+    host: str | None = None,
+    use_os_sandbox: bool = True,
+    scripted_inputs: Sequence[str] | None = None,
+    output_fn: Callable[[str], None] | None = None,
+    chat_fn: Callable[..., dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Launch HORUS interactive console in `inline`, `dashboard`, or `compact` mode."""
+    eff_mode, force_plain = select_auto_tui_mode(explicit_mode=mode)
+    ctrl = HorusRuntimeController(
+        repo=repo,
+        model=model,
+        provider=provider,
+        engine_id=engine_id,
+        mode=eff_mode,
+        db_path=db_path,
+        session_id=session_id,
+        resume_last=resume_last,
+        host=host,
+        use_os_sandbox=use_os_sandbox,
+        chat_fn=chat_fn,
+    )
+    try:
+        if eff_mode == "dashboard":
+            return run_dashboard_console(
+                ctrl,
+                force_plain=force_plain,
+                scripted_inputs=scripted_inputs,
+                output_fn=output_fn,
+            )
+        if eff_mode == "compact":
+            return run_compact_console(
+                ctrl,
+                force_plain=force_plain,
+                scripted_inputs=scripted_inputs,
+                output_fn=output_fn,
+            )
+        return run_inline_console(
+            ctrl,
+            force_plain=force_plain,
+            scripted_inputs=scripted_inputs,
+            output_fn=output_fn,
+        )
+    finally:
+        ctrl.close()
+
+
+__all__ = [
+    "HorusRuntimeController",
+    "launch_horus_tui",
+    "run_compact_console",
+    "run_dashboard_console",
+    "run_headless_json",
+    "run_inline_console",
+    "select_auto_tui_mode",
+]

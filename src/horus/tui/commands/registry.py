@@ -1,0 +1,628 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Typed 34-Command Registry backed exclusively by real HORUS backend capabilities."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from horus.assimilated.vibe_compaction import approx_token_count
+from horus.engine.loop import _compact_messages
+from horus.memory.experience_ledger import retrieve_verified_experience
+from horus.quality.procedures import discover_dependencies, extract_requirement_checklist, index_repository
+from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
+from horus.tui.components.approval import AuthorizationError, render_approval_dialog
+from horus.tui.rendering.diff_view import render_diff_lines
+from horus.tui.rendering.theme import RenderProfile
+from horus.tui.runtime import HorusRuntimeController
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    name: str
+    group: str  # "Engineering" | "Intelligence" | "Governance" | "Runtime"
+    arg_schema: str
+    summary: str
+    capability: str
+
+
+@dataclass
+class CommandResult:
+    command: str
+    ok: bool
+    should_exit: bool = False
+    code: str = "OK"  # "OK" | "UNAVAILABLE" | "DENIED" | "INVALID_ARGS" | "ERROR"
+    text: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+COMMAND_SPECS: tuple[CommandSpec, ...] = (
+    # Engineering (9)
+    CommandSpec("/plan", "Engineering", "<objective>", "Build deterministic S10 10-stage execution plan & checklist", "quality.procedures.plan"),
+    CommandSpec("/work", "Engineering", "<objective>", "Execute procedure-directed PQE + QCA work in current workspace", "quality.orchestrator.work"),
+    CommandSpec("/tasks", "Engineering", "[filter]", "Inspect active/scheduled engineering task queue & dependencies", "tui.runtime.tasks"),
+    CommandSpec("/dispatch", "Engineering", "<objective>", "Delegate engineering task through Engineering Quality Dispatcher", "quality.orchestrator.dispatch"),
+    CommandSpec("/diff", "Engineering", "[path]", "Inspect syntax-highlighted git source modifications", "git.working_tree_diff"),
+    CommandSpec("/test", "Engineering", "[target]", "Execute pytest inside bounded bwrap OS sandbox", "sandbox.pytest"),
+    CommandSpec("/verify", "Engineering", "", "Request independent QCA verification & tamper-evident receipt", "quality.qca.verify"),
+    CommandSpec("/checkpoint", "Engineering", "[label]", "Create reversible Vibe workspace checkpoint & reconcile baseline", "assimilated.vibe_checkpoints.save"),
+    CommandSpec("/undo", "Engineering", "", "Governed rollback to most recent workspace checkpoint", "assimilated.vibe_checkpoints.undo"),
+    # Intelligence (10)
+    CommandSpec("/model", "Intelligence", "[model_tag]", "Discover installed Ollama models or switch active model", "inference.ollama.models"),
+    CommandSpec("/provider", "Intelligence", "[ollama|litert|auto]", "Inspect or switch local inference provider (zero-spend)", "inference.router.provider"),
+    CommandSpec("/engine", "Intelligence", "[engine_id]", "Inspect or select qualified engineering execution engine", "engines.registry.select"),
+    CommandSpec("/agents", "Intelligence", "", "Inspect HORUS engineering workforce operational state", "workforce.runtime_state"),
+    CommandSpec("/workforce", "Intelligence", "", "Inspect multidisciplinary workforce & competency designations", "workforce.designations"),
+    CommandSpec("/skills", "Intelligence", "[filter]", "Discover registered THOTH skills and engine tools", "thoth.skills_and_tools"),
+    CommandSpec("/thoth", "Intelligence", "[subject_or_model]", "Inspect THOTH courses, exams, and 10-competency matrix", "thoth.competencies.inspect"),
+    CommandSpec("/qualifications", "Intelligence", "", "Inspect HORUS internal designations (H-CAPM..H-IQA)", "thoth.designations.list"),
+    CommandSpec("/research", "Intelligence", "[verify]", "Run deterministic GF(2) Wen-plaquette & CODATA research verification", "assimilated.physics_bounds"),
+    CommandSpec("/memory", "Intelligence", "[query]", "Search leak-free persistent engineering experience & memory", "memory.experience_ledger"),
+    # Governance (5)
+    CommandSpec("/permissions", "Governance", "", "Inspect active authorization policy, pending requests & scoped grants", "governance.authorization_broker"),
+    CommandSpec("/approve", "Governance", "<auth_id> [once|scoped]", "Explicitly authorize a pending action by ID", "governance.approve"),
+    CommandSpec("/deny", "Governance", "<auth_id>", "Explicitly reject a pending action by ID", "governance.deny"),
+    CommandSpec("/audit", "Governance", "", "Inspect authorization audit trail & provenance triggers", "governance.audit_trail"),
+    CommandSpec("/evidence", "Governance", "", "Inspect independent verification receipts in SQLite & session", "db.verification_receipts"),
+    # Runtime (10)
+    CommandSpec("/status", "Runtime", "", "Inspect runtime, procedure state, acceptance state & budgets", "tui.runtime.status"),
+    CommandSpec("/nodes", "Runtime", "", "Discover Node Beta (WSL2/GPU) & Node Alpha (Termux/ARM64) state", "resources.dual_substrate"),
+    CommandSpec("/route", "Runtime", "[local|node_beta|node_alpha]", "Configure governed workload routing across substrates", "resources.workload_routing"),
+    CommandSpec("/context", "Runtime", "", "Inspect active context window capacity & token utilization", "engine.session.context"),
+    CommandSpec("/compact", "Runtime", "", "Compact intermediate session context preserving objective", "assimilated.vibe_compaction"),
+    CommandSpec("/sessions", "Runtime", "", "Browse persisted durable engineering sessions", "db.tui_engineering_sessions"),
+    CommandSpec("/resume", "Runtime", "[session_id]", "Inspect or switch to a persisted session with baseline check", "tui.runtime.resume"),
+    CommandSpec("/settings", "Runtime", "[key=value]", "Inspect or update runtime settings (details, temperature, tab)", "tui.runtime.settings"),
+    CommandSpec("/help", "Runtime", "[group_or_cmd]", "List all registered HORUS commands and keyboard shortcuts", "tui.commands.help"),
+    CommandSpec("/exit", "Runtime", "", "Save session state, restore terminal, and exit cleanly", "tui.runtime.exit"),
+)
+
+_SPEC_BY_NAME: dict[str, CommandSpec] = {s.name: s for s in COMMAND_SPECS}
+
+
+def list_command_names() -> list[str]:
+    return [s.name for s in COMMAND_SPECS]
+
+
+def execute_slash_command(
+    raw_line: str,
+    controller: HorusRuntimeController,
+    profile: RenderProfile,
+    *,
+    transport_provenance: str = "typed",
+) -> CommandResult:
+    """Resolve and execute a `/command` against authoritative HORUS backend services."""
+    parts = (raw_line or "").strip().split(None, 1)
+    if not parts:
+        return CommandResult(command="", ok=False, code="INVALID_ARGS", text="Empty command.")
+    cmd = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    if cmd == "/quit":
+        cmd = "/exit"
+    if cmd == "/models":
+        cmd = "/model"
+
+    if cmd not in _SPEC_BY_NAME:
+        return CommandResult(
+            command=cmd,
+            ok=False,
+            code="INVALID_ARGS",
+            text=f"Unknown command `{cmd}`. Type `/help` to inspect all {len(COMMAND_SPECS)} registered commands.",
+        )
+
+    # Security gate: `/approve` MUST NEVER execute from a pasted block!
+    if cmd == "/approve" and transport_provenance != "typed":
+        return CommandResult(
+            command=cmd,
+            ok=False,
+            code="DENIED",
+            text="DENIED: `/approve` requires direct interactive operator typing and cannot be triggered from pasted content.",
+        )
+
+    if cmd == "/exit":
+        return CommandResult(command=cmd, ok=True, should_exit=True, text="Session persisted. Exiting HORUS console.")
+
+    if cmd == "/help":
+        flt = arg.lower()
+        lines = ["HORUS S10 Command Registry (type `/command` or press Ctrl+P):"]
+        for grp in ("Engineering", "Intelligence", "Governance", "Runtime"):
+            g_specs = [
+                s for s in COMMAND_SPECS
+                if s.group == grp and (not flt or flt in s.name.lower() or flt in grp.lower() or flt in s.summary.lower())
+            ]
+            if not g_specs:
+                continue
+            lines.append(f"  [{grp}]")
+            for sp in g_specs:
+                usage = f"{sp.name} {sp.arg_schema}".strip()
+                lines.append(f"    {usage:<28} {sp.summary}")
+        lines.append("  [Keybindings] Ctrl+P Palette · Ctrl+O Details · Ctrl+R History · Ctrl+C Interrupt · Shift/Alt+Enter Newline · F2..F5 Panels")
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"count": len(COMMAND_SPECS)})
+
+    if cmd == "/plan":
+        obj = arg or "Inspect current repository requirements and verification obligations"
+        reqs = extract_requirement_checklist(obj)
+        idx = index_repository(controller.repo)
+        deps = discover_dependencies(controller.repo)
+        plan = {
+            "objective": obj,
+            "lifecycle": [
+                "INTAKE",
+                "REQUIREMENTS",
+                "REPOSITORY_DISCOVERY",
+                "BASELINE_REPRODUCTION",
+                "LOCALIZATION",
+                "IMPLEMENTATION",
+                "STATIC_ANALYSIS",
+                "REGRESSION_TESTING",
+                "INDEPENDENT_VERIFICATION",
+                "ACCEPTANCE",
+            ],
+            "requirements": reqs,
+            "primary_language": idx["primary_language"],
+            "indexed_files": idx["file_count"],
+            "local_modules": deps["local_modules"][:15],
+            "selected_worker": f"{controller.engine_id}:{controller.model}",
+        }
+        txt = (
+            f"Deterministic S10 Plan ({idx['file_count']} files, lang={idx['primary_language']}, worker={controller.engine_id}:{controller.model}):\n"
+            + "\n".join(f"  {r['id']}: {r['text']}" for r in reqs)
+            + "\n  Stages: INTAKE -> REQUIREMENTS -> REPOSITORY_DISCOVERY -> BASELINE_REPRODUCTION -> LOCALIZATION -> IMPLEMENTATION -> STATIC_ANALYSIS -> REGRESSION_TESTING -> INDEPENDENT_VERIFICATION -> ACCEPTANCE"
+        )
+        return CommandResult(command=cmd, ok=True, text=txt, data=plan)
+
+    if cmd in ("/work", "/dispatch"):
+        if not arg:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Usage: `{cmd} <engineering objective>`")
+        res = controller.dispatch_procedure_work(arg)
+        ok = res.get("outcome") == "VERIFIED_SUCCESS"
+        txt = (
+            f"[{cmd[1:].upper()}] task={res.get('task_id')} outcome={res.get('outcome')} "
+            f"procedure_state={res.get('procedure_state')} transitions={res.get('procedure_transitions')} "
+            f"receipt={res.get('acceptance_receipt_id') or 'none'} changed={res.get('changed_files')} wall={res.get('wall_s')}s"
+        )
+        return CommandResult(command=cmd, ok=ok, code="OK" if ok else "ERROR", text=txt, data=res)
+
+    if cmd == "/tasks":
+        db_tasks = [
+            dict(r)
+            for r in controller.conn.execute(
+                "SELECT task_id, title, status, priority, updated_at FROM scheduled_tasks ORDER BY priority DESC, updated_at DESC LIMIT 20"
+            ).fetchall()
+        ]
+        all_tasks = [*controller.state.tasks, *db_tasks]
+        if not all_tasks:
+            return CommandResult(command=cmd, ok=True, text="No active or queued tasks in this session.", data={"tasks": []})
+        lines = ["Engineering Tasks:"]
+        for t in all_tasks:
+            lines.append(
+                f"  - {t.get('task_id')}: status={t.get('status')} state={t.get('procedure_state', '-')} "
+                f"{str(t.get('objective') or t.get('title') or '')[:72]}"
+            )
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"tasks": all_tasks})
+
+    if cmd == "/diff":
+        cmd_argv = ["git", "-C", str(controller.repo), "diff", "HEAD"]
+        if arg:
+            cmd_argv.extend(["--", arg])
+        proc = subprocess.run(cmd_argv, capture_output=True, text=True, timeout=10, check=False)
+        rendered = render_diff_lines(proc.stdout or "", profile)
+        return CommandResult(command=cmd, ok=True, text="\n".join(rendered), data={"lines": len(rendered)})
+
+    if cmd == "/test":
+        target = arg or ("tests" if (controller.repo / "tests").exists() else ".")
+        res_sh = controller.execute_governed_shell(f"pytest -p no:cacheprovider -q {target}")
+        # Note: pytest is read-only under vibe_shell_policy OR if gated, execute directly via toolbox inspect_test_failures!
+        if res_sh.get("requires_authorization"):
+            # Cancel redundant shell auth request and run through sandboxed read-only test inspector
+            req_obj = res_sh["authorization_request"]
+            controller.auth_broker.decide(req_obj.authorization_id, decision="deny", actor_source="operator_command")
+            out_t = controller.toolbox.dispatch("inspect_test_failures", {"target": target})
+            return CommandResult(command=cmd, ok=("FAILED" not in out_t and "ERROR" not in out_t), text=out_t)
+        return CommandResult(command=cmd, ok=bool(res_sh.get("ok")), text=str(res_sh.get("output") or ""), data=res_sh)
+
+    if cmd == "/verify":
+        vrep = controller.run_independent_verify()
+        txt = (
+            f"Independent Verification: verdict={vrep['verdict']} accepted={vrep['accepted']} "
+            f"receipt={vrep['receipt_id']} tests={vrep['passed_tests']}/{vrep['collected_tests']} "
+            f"sandbox={vrep['sandbox_mode']}"
+        )
+        return CommandResult(command=cmd, ok=bool(vrep["accepted"]), text=txt, data=vrep)
+
+    if cmd == "/checkpoint":
+        ck = controller.checkpointer.save_checkpoint(arg or f"manual-{controller.checkpointer.count + 1}")
+        sha = controller.reconcile_workspace_baseline()
+        controller.journal.emit(
+            "checkpoint.created",
+            producer="horus.checkpoints",
+            payload={"count": controller.checkpointer.count, "tracked_files": ck["tracked_files"], "tree_sha256": sha},
+            execution_node=controller.node_id,
+        )
+        return CommandResult(
+            command=cmd,
+            ok=True,
+            text=f"Checkpoint #{controller.checkpointer.count} saved ({ck['tracked_files']} tracked files, tree_sha256={sha[:12]}).",
+            data={"checkpoint": ck, "tree_sha256": sha},
+        )
+
+    if cmd == "/undo":
+        if controller.checkpointer.count == 0:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="No workspace checkpoints recorded in this session.")
+        restored = controller.checkpointer.undo_last()
+        sha = controller.reconcile_workspace_baseline()
+        controller.journal.emit(
+            "checkpoint.restored",
+            producer="horus.checkpoints",
+            payload={"label": restored["label"], "restored": restored["restored"], "tree_sha256": sha},
+            execution_node=controller.node_id,
+        )
+        return CommandResult(
+            command=cmd,
+            ok=True,
+            text=f"Rolled back to checkpoint `{restored['label']}` ({len(restored['restored'])} file(s) synced).",
+            data=restored,
+        )
+
+    if cmd == "/model":
+        if arg:
+            try:
+                sw = controller.switch_model(arg)
+                return CommandResult(
+                    command=cmd,
+                    ok=True,
+                    text=f"Active model switched to `{sw['model']}` (num_ctx={sw['num_ctx']}). Session state preserved.",
+                    data=sw,
+                )
+            except ValueError as exc:
+                return CommandResult(command=cmd, ok=False, code="DENIED", text=str(exc))
+        tel = controller.inspect_models_telemetry()
+        lines = [f"Local Inference Models (ollama_reachable={tel['ollama_reachable']}):"]
+        for m in tel["models"]:
+            mark = "*" if m["active"] else " "
+            res_tag = "RESIDENT" if m["resident"] else "cold"
+            lines.append(
+                f" {mark} {m['name']:<25} digest={m['digest']} ctx={m['context_used_tokens']}/{m['num_ctx']} "
+                f"tok/s={m['gen_tok_s'] or '-'} vram={m['vram_mib'] or '-'}MiB [{res_tag}] tools={m['native_tools']} "
+                f"THOTH={m['thoth_qualified_competencies']} ({m['limitations']})"
+            )
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=tel)
+
+    if cmd == "/provider":
+        if not arg:
+            return CommandResult(
+                command=cmd,
+                ok=True,
+                text=f"Active provider: `{controller.provider}` (supported local zero-spend providers: `ollama`, `litert`, `auto`).",
+                data={"provider": controller.provider},
+            )
+        res_p = controller.switch_provider(arg)
+        if not res_p.get("ok"):
+            return CommandResult(command=cmd, ok=False, code=str(res_p.get("code") or "UNAVAILABLE"), text=str(res_p.get("message")))
+        return CommandResult(command=cmd, ok=True, text=f"Inference provider switched to `{res_p['provider']}`.", data=res_p)
+
+    if cmd == "/engine":
+        if arg:
+            res_e = controller.switch_engine(arg)
+            if not res_e.get("ok"):
+                return CommandResult(command=cmd, ok=False, code="UNAVAILABLE", text=str(res_e.get("message")))
+            return CommandResult(command=cmd, ok=True, text=f"Active engineering engine switched to `{controller.engine_id}`.", data=res_e)
+        engines = controller.workforce_snapshot()["engines"]
+        lines = ["Engineering Execution Engines:"]
+        for e in engines:
+            mark = "*" if e["engine_id"] == controller.engine_id else " "
+            lines.append(
+                f" {mark} {e['engine_id']:<14} status={e['status']:<18} ver={str(e.get('version') or '-'):<22} "
+                f"license={e['license_spdx']} bwrap={e['supports_bwrap_isolation']}"
+            )
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"engines": engines})
+
+    if cmd in ("/agents", "/workforce"):
+        snap = controller.workforce_snapshot()
+        lines = ["HORUS Engineering Workforce:"]
+        for svc in snap["services"]:
+            des = f" [{svc['designation']}]" if svc.get("designation") else ""
+            lines.append(f"  - {svc['id']:<10} {svc['name']:<38} state={svc['state']}{des}")
+        lines.append(f"  Active Worker Pairing: {controller.engine_id} + {controller.model}")
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=snap)
+
+    if cmd == "/skills":
+        th_skills = [
+            dict(r)
+            for r in controller.conn.execute("SELECT slug, name, level FROM thoth_skills ORDER BY slug ASC LIMIT 25").fetchall()
+        ]
+        tool_names = sorted(s["function"]["name"] for s in controller.toolbox.schemas())
+        lines = [
+            f"Engine Tools ({len(tool_names)}): {', '.join(tool_names)}",
+            f"THOTH Registered Skills ({len(th_skills)}): "
+            + (", ".join(f"{s['slug']}({s['level']})" for s in th_skills) if th_skills else "none compiled yet"),
+        ]
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"tools": tool_names, "thoth_skills": th_skills})
+
+    if cmd == "/thoth":
+        target_model = arg or controller.model
+        qual = inspect_pairing_qualifications(controller.conn, engine_id=controller.engine_id, model=target_model)
+        courses = [
+            dict(r) for r in controller.conn.execute("SELECT slug, title FROM thoth_courses ORDER BY slug ASC").fetchall()
+        ]
+        lines = [f"THOTH Competency Matrix for `{controller.engine_id}` + `{target_model}` (courses={len(courses)}):"]
+        for comp, info in qual["competencies"].items():
+            lines.append(f"  - {comp:<28} status={info['status']:<24} score={info['score']:.2f} trials={info['trials']}")
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"qualifications": qual, "courses": courses})
+
+    if cmd == "/qualifications":
+        qual = inspect_pairing_qualifications(controller.conn, engine_id=controller.engine_id, model=controller.model)
+        lines = [
+            "HORUS Internal Agentic Competency Designations (not human PMP/CSEP/PE/MBA/PhD licenses):"
+        ]
+        for code, info in qual["internal_designations"].items():
+            spec = HORUS_INTERNAL_DESIGNATIONS[code]
+            lines.append(
+                f"  - {code:<7} ({spec.agent_classification:<9}) {info['title']:<44} status={info['status']}"
+            )
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=qual["internal_designations"])
+
+    if cmd == "/research":
+        from horus.assimilated.physics_bounds import check_chsh, check_not_refuted_constant, verify_wen_plaquette_code
+
+        wen = verify_wen_plaquette_code(check_distance=False)
+        chsh = check_chsh(2.0 * (2.0 ** 0.5))
+        refuted = check_not_refuted_constant(51.843, label="theta_lock")
+        txt = (
+            f"Scientific Research Verifier (CLASSICAL_SIMULATION): Wen [[{wen['n_data_qubits']},{wen['n_logical_qubits_k']},{wen['distance']}]] "
+            f"commute={wen['all_pairs_commute']} rank={wen['stabilizer_rank']} | Tsirelson={chsh.verdict} | RefutedGuard={refuted.verdict}"
+        )
+        return CommandResult(command=cmd, ok=True, text=txt, data={"wen": wen, "chsh": chsh.__dict__, "refuted_guard": refuted.__dict__})
+
+    if cmd == "/memory":
+        hits = retrieve_verified_experience(controller.conn, arg or "engineering repair verification", limit=6)
+        if not hits:
+            return CommandResult(
+                command=cmd,
+                ok=True,
+                text="Persistent Experience Store: 0 matching `professional_experience` records (fixtures & sealed benchmarks isolated).",
+                data={"hits": []},
+            )
+        lines = [f"Persistent Engineering Experience ({len(hits)} verified non-fixture hits):"]
+        for h in hits:
+            lines.append(f"  - [{h.get('source')}] {h.get('title') or h.get('task_class')}: {str(h.get('content') or h.get('repair_strategy'))[:120]}")
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"hits": hits})
+
+    if cmd == "/permissions":
+        pending = controller.auth_broker.pending_requests()
+        lines = [
+            f"Governance Policy: ENFORCED | OS Sandbox: {controller.use_os_sandbox} | Pending Approvals: {len(pending)}"
+        ]
+        for req in pending:
+            lines.append(render_approval_dialog(req, profile))
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"pending": [r.to_dict() for r in pending]})
+
+    if cmd == "/approve":
+        toks = arg.split()
+        if not toks:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/approve <authorization_id> [once|scoped]`")
+        aid = toks[0]
+        mode_tok = toks[1].lower() if len(toks) > 1 else "once"
+        dec = "approve_scoped" if mode_tok == "scoped" else "approve_once"
+        try:
+            req = controller.auth_broker.decide(aid, decision=dec, actor_source="operator_command")
+        except AuthorizationError as exc:
+            return CommandResult(command=cmd, ok=False, code="DENIED", text=f"Authorization failed: {exc}")
+        controller.journal.emit(
+            "auth.decided",
+            producer="horus.governance",
+            authorization_id=aid,
+            payload={"authorization_id": aid, "decision": dec, "status": req.status},
+            execution_node=controller.node_id,
+        )
+        # If the approved action was a `!shell` command, execute it immediately with revalidation!
+        if req.requested_action.startswith("!"):
+            sh_res = controller.execute_governed_shell(req.requested_action[1:], authorization_id=aid)
+            return CommandResult(
+                command=cmd,
+                ok=bool(sh_res.get("ok")),
+                text=f"Approved `{aid}` ({req.status}) & executed `{req.requested_action}`:\n{sh_res.get('output', '')}",
+                data=sh_res,
+            )
+        return CommandResult(command=cmd, ok=True, text=f"Authorized `{aid}` ({req.status}).", data=req.to_dict())
+
+    if cmd == "/deny":
+        if not arg:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/deny <authorization_id>`")
+        aid = arg.split()[0]
+        try:
+            req = controller.auth_broker.decide(aid, decision="deny", actor_source="operator_command")
+        except AuthorizationError as exc:
+            return CommandResult(command=cmd, ok=False, code="ERROR", text=f"Deny failed: {exc}")
+        controller.journal.emit(
+            "auth.decided",
+            producer="horus.governance",
+            authorization_id=aid,
+            payload={"authorization_id": aid, "decision": "deny", "status": req.status},
+            execution_node=controller.node_id,
+        )
+        return CommandResult(command=cmd, ok=True, text=f"Denied authorization `{aid}`.", data=req.to_dict())
+
+    if cmd == "/audit":
+        trail = controller.auth_broker.audit_trail
+        q_count = controller.conn.execute("SELECT COUNT(*) FROM provenance_quarantine").fetchone()[0]
+        txt = f"Governance Audit Trail ({len(trail)} auth events, {q_count} quarantined records):\n" + (
+            "\n".join(f"  - {e['ts']} {e['event']} id={e['authorization_id']}" for e in trail[-12:])
+            if trail
+            else "  (no authorization requests issued in this session)"
+        )
+        return CommandResult(command=cmd, ok=True, text=txt, data={"audit_trail": trail, "quarantined_count": q_count})
+
+    if cmd == "/evidence":
+        rows = [
+            dict(r)
+            for r in controller.conn.execute(
+                """
+                SELECT receipt_id, task_id, outcome_class, passed_tests, collected_tests,
+                       sandbox_mode, receipt_sha256, created_at
+                FROM verification_receipts
+                ORDER BY created_at DESC
+                LIMIT 10
+                """
+            ).fetchall()
+        ]
+        if not rows and not controller.state.evidence_receipts:
+            return CommandResult(command=cmd, ok=True, text="No independent verification receipts recorded yet. Run `/verify`.", data={"receipts": []})
+        lines = ["Independent Verification Receipts:"]
+        for r in rows:
+            lines.append(
+                f"  - {r['receipt_id']} task={r['task_id']} outcome={r['outcome_class']} "
+                f"tests={r['passed_tests']}/{r['collected_tests']} sandbox={r['sandbox_mode']} sha256={str(r['receipt_sha256'])[:12]}"
+            )
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"receipts": rows})
+
+    if cmd == "/status":
+        st = {
+            "session_id": controller.state.session_id,
+            "mode": controller.state.mode,
+            "substrate": controller.state.substrate,
+            "repo": controller.state.repo_path,
+            "branch": controller.state.repo_branch,
+            "reconcile_required": controller.state.reconcile_required,
+            "provider": controller.provider,
+            "model": controller.model,
+            "engine": controller.engine_id,
+            "procedure_state": controller.state.procedure_state,
+            "acceptance_state": controller.state.acceptance_state.value,
+            "prompt_tokens": controller.state.prompt_tokens_used,
+            "completion_tokens": controller.state.completion_tokens_used,
+            "checkpoints": controller.checkpointer.count,
+        }
+        return CommandResult(command=cmd, ok=True, text=json.dumps(st, indent=2, sort_keys=True), data=st)
+
+    if cmd == "/nodes":
+        ns = controller.nodes_snapshot()
+        txt = (
+            f"Dual-Substrate Topology (active={ns['active_node']}, route={ns['route_target']}):\n"
+            f"  - Node Beta  : reachable={ns['node_beta']['reachable']} sandbox={ns['node_beta']['os_sandbox'].get('available')}\n"
+            f"  - Node Alpha : status={ns['node_alpha']['status']} nexus_ime={ns['node_alpha']['nexus_ime_compatible']}"
+        )
+        return CommandResult(command=cmd, ok=True, text=txt, data=ns)
+
+    if cmd == "/route":
+        if not arg:
+            return CommandResult(command=cmd, ok=True, text=f"Active workload route: `{controller.route_target}`.", data={"route": controller.route_target})
+        target = arg.strip().lower()
+        ns = controller.nodes_snapshot()
+        if target == "node_alpha" and not ns["node_alpha"]["connected"]:
+            return CommandResult(
+                command=cmd,
+                ok=False,
+                code="UNAVAILABLE",
+                text="UNAVAILABLE: Node Alpha (ARM64 Termux) is currently disconnected. Verify ADB/SSH loopback forward before routing to Node Alpha.",
+            )
+        if target not in {"local", "node_beta", "node_alpha"}:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/route [local|node_beta|node_alpha]`")
+        controller.route_target = target
+        return CommandResult(command=cmd, ok=True, text=f"Governed workload routing set to `{target}`.", data={"route": target})
+
+    if cmd == "/context":
+        msgs = controller.loop_session.messages()
+        est_tok = sum(approx_token_count(str(m.get("content") or "")) for m in msgs)
+        pct = round(100.0 * est_tok / max(1, controller.num_ctx), 1)
+        data = {
+            "num_ctx": controller.num_ctx,
+            "session_messages": len(msgs),
+            "estimated_session_tokens": est_tok,
+            "utilization_pct": pct,
+            "cumulative_prompt_tokens": controller.state.prompt_tokens_used,
+            "cumulative_completion_tokens": controller.state.completion_tokens_used,
+        }
+        txt = (
+            f"Context Window: {est_tok} / {controller.num_ctx} tokens ({pct}%) across {len(msgs)} message(s) | "
+            f"cumulative={controller.state.prompt_tokens_used}+{controller.state.completion_tokens_used}"
+        )
+        return CommandResult(command=cmd, ok=True, text=txt, data=data)
+
+    if cmd == "/compact":
+        msgs = controller.loop_session.messages()
+        before = sum(len(str(m.get("content") or "")) for m in msgs)
+        ops = _compact_messages(msgs, max_chars=12000)
+        after = sum(len(str(m.get("content") or "")) for m in msgs)
+        return CommandResult(
+            command=cmd,
+            ok=True,
+            text=f"Compacted context ({ops} operation(s), {before} -> {after} chars across {len(msgs)} messages).",
+            data={"operations": ops, "before_chars": before, "after_chars": after},
+        )
+
+    if cmd == "/sessions":
+        rows = [
+            dict(r)
+            for r in controller.conn.execute(
+                """
+                SELECT session_id, workspace_path, model, engine_id, acceptance_state, updated_at
+                FROM tui_engineering_sessions
+                ORDER BY updated_at DESC
+                LIMIT 12
+                """
+            ).fetchall()
+        ]
+        lines = [f"Persisted Engineering Sessions ({len(rows)}):"]
+        for r in rows:
+            mark = "*" if r["session_id"] == controller.state.session_id else " "
+            lines.append(
+                f" {mark} {r['session_id']} model={r['model']} engine={r['engine_id']} "
+                f"state={r['acceptance_state']} updated={r['updated_at'][:19]}"
+            )
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"sessions": rows})
+
+    if cmd == "/resume":
+        if not arg:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/resume <session_id>` (see `/sessions`)")
+        row = controller.conn.execute(
+            "SELECT * FROM tui_engineering_sessions WHERE session_id = ?",
+            (arg.strip(),),
+        ).fetchone()
+        if row is None:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Unknown session_id `{arg.strip()}`.")
+        events = Path(str(row["journal_path"])).is_file()
+        from horus.tui.runtime import _fast_workspace_fingerprint
+
+        cur_sha = _fast_workspace_fingerprint(Path(str(row["workspace_path"])))
+        saved_sha = str(row["latest_tree_sha256"] or "")
+        drift = bool(saved_sha and saved_sha != cur_sha)
+        txt = (
+            f"Session `{row['session_id']}` (journal_present={events}, model={row['model']}, engine={row['engine_id']}, "
+            f"state={row['acceptance_state']}, baseline_drift={drift})"
+        )
+        if drift:
+            txt += " — workspace changed since session snapshot; run `/checkpoint` to reconcile before mutating source."
+        return CommandResult(command=cmd, ok=True, text=txt, data={**dict(row), "baseline_drift": drift})
+
+    if cmd == "/settings":
+        if arg and "=" in arg:
+            k, v = [x.strip() for x in arg.split("=", 1)]
+            if k == "details":
+                controller.state.details_expanded = v.lower() in ("1", "true", "on", "open")
+                for c in controller.state.tool_cards:
+                    c.expanded = controller.state.details_expanded
+            elif k == "tab" and v.capitalize() in ("Console", "Workforce", "System", "Evidence"):
+                controller.state.active_tab = v.capitalize()
+            elif k == "temperature":
+                controller.temperature = max(0.0, min(1.0, float(v)))
+            else:
+                return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Unknown setting `{k}` (supported: details, tab, temperature).")
+        cfg = {
+            "mode": controller.mode,
+            "active_tab": controller.state.active_tab,
+            "details_expanded": controller.state.details_expanded,
+            "temperature": controller.temperature,
+            "num_ctx": controller.num_ctx,
+            "num_predict": controller.num_predict,
+            "use_os_sandbox": controller.use_os_sandbox,
+        }
+        return CommandResult(command=cmd, ok=True, text=json.dumps(cfg, indent=2, sort_keys=True), data=cfg)
+
+    return CommandResult(command=cmd, ok=False, code="UNAVAILABLE", text=f"Command `{cmd}` is UNAVAILABLE.")

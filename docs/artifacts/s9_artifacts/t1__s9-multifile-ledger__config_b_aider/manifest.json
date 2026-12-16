@@ -1,0 +1,29 @@
+{
+  "engine_id": "aider",
+  "version": "0.86.3.dev+5dc9490bb35f",
+  "license_spdx": "Apache-2.0",
+  "outcome": "EXECUTION_TIMEOUT",
+  "wall_s": 75.09,
+  "exit_code": -15,
+  "changed_files": [
+    "aider.chat.history.md",
+    "aider.input.history",
+    "aider.tags.cache.v4/cache.db",
+    "aider.tags.cache.v4/cache.db-shm",
+    "aider.tags.cache.v4/cache.db-wal"
+  ],
+  "rolled_back": [],
+  "metadata": {
+    "pytest_passed": true,
+    "pytest_sandbox": "bwrap_isolated",
+    "validation_ok": false,
+    "missing_required_tests": [
+      "tests/test_billing_s9.py"
+    ],
+    "weak_tests": [],
+    "duplicate_imports": {},
+    "syntax_errors": [],
+    "no_change_violated": false,
+    "run_id": "run_f646880d35"
+  }
+}

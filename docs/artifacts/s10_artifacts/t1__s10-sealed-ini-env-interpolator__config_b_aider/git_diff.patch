@@ -1,0 +1,77 @@
+diff --git a/src/cfg/interp.py b/src/cfg/interp.py
+index 7f1c188..00acd62 100644
+--- a/src/cfg/interp.py
++++ b/src/cfg/interp.py
+@@ -1,2 +1,26 @@
++import re
++
+ def interpolate_values(raw: dict[str, str], env: dict[str, str]) -> dict[str, str]:
+-    return dict(raw)
++    result = raw.copy()
++    pattern = re.compile(r'\$\{([^}]+)\}')
++    
++    def replace(match):
++        var = match.group(1)
++        if ':' in var:
++            var, fallback = var.split(':', 1)
++        else:
++            fallback = None
++        
++        value = result.get(var) or env.get(var)
++        if value is None:
++            if fallback is not None:
++                return fallback
++            else:
++                raise ValueError(f"Unresolved variable: ${var}")
++        
++        return value
++    
++    for key, value in result.items():
++        result[key] = pattern.sub(replace, value)
++    
++    return result
+diff --git a/src/cfg/parser.py b/src/cfg/parser.py
+index a5d7976..b7debf4 100644
+--- a/src/cfg/parser.py
++++ b/src/cfg/parser.py
+@@ -1,2 +1,34 @@
++import re
++
+ def parse_sections(text: str) -> dict[str, dict[str, str]]:
+-    return {}
++    sections = {}
++    current_section = None
++    lines = text.splitlines()
++    
++    for line in lines:
++        line = line.strip()
++        if not line or line.startswith('#') or line.startswith(';'):
++            continue
++        
++        if line.startswith('[') and line.endswith(']'):
++            if current_section is not None and not sections[current_section]:
++                raise ValueError(f"Empty section '{current_section}'")
++            current_section = line[1:-1].strip()
++            if not current_section:
++                raise ValueError("Empty section name")
++            sections[current_section] = {}
++        else:
++            if current_section is None:
++                raise ValueError("Key-value line before any section")
++            match = re.match(r'(\w+)\s*=\s*(.*)', line)
++            if not match:
++                raise ValueError(f"Malformed line: {line}")
++            key, value = match.groups()
++            if not key:
++                raise ValueError("Empty key name")
++            sections[current_section][key] = value
++    
++    if current_section is not None and not sections[current_section]:
++        raise ValueError(f"Empty section '{current_section}'")
++    
++    return sections
+
+# STATUS:
+ M src/cfg/interp.py
+ M src/cfg/parser.py
+?? tests/test_cfg_s10.py

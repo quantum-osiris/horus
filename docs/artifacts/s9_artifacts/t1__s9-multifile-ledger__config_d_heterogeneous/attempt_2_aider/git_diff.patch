@@ -1,0 +1,57 @@
+diff --git a/src/billing/invoice.py b/src/billing/invoice.py
+index c0abf56..e2f1a45 100644
+--- a/src/billing/invoice.py
++++ b/src/billing/invoice.py
+@@ -1,2 +1,4 @@
+ def compute_tax_cents(subtotal_cents: int, rate_bps: int) -> int:
+-    return int(subtotal_cents * (rate_bps / 10000.0))
++    if subtotal_cents < 0 or rate_bps < 0 or rate_bps > 10000:
++        raise ValueError("Invalid subtotal or rate_bps")
++    return (subtotal_cents * rate_bps + 5000) // 10000
+diff --git a/src/billing/ledger.py b/src/billing/ledger.py
+index 8cdd95a..e6f41b9 100644
+--- a/src/billing/ledger.py
++++ b/src/billing/ledger.py
+@@ -5,6 +5,17 @@ class AccountLedger:
+         self.balance_cents: int = 0
+ 
+     def post(self, tx_id: str, cents: int) -> bool:
++        if not tx_id:
++            raise ValueError("tx_id must be non-empty")
++        if not isinstance(cents, int) or isinstance(cents, bool):
++            raise ValueError("cents must be an integer")
++        if tx_id in self._txs:
++            if self._txs[tx_id] == cents:
++                return False
++            else:
++                raise ValueError("Duplicate tx_id with different cents")
++        if cents < 0 and not self.allow_overdraft:
++            raise ValueError("Negative balance not allowed unless allow_overdraft is True")
+         self._txs[tx_id] = cents
+         self.balance_cents += cents
+         return True
+diff --git a/src/billing/summary.py b/src/billing/summary.py
+index 9da8238..8495bc4 100644
+--- a/src/billing/summary.py
++++ b/src/billing/summary.py
+@@ -2,4 +2,10 @@ from billing.ledger import AccountLedger
+ 
+ 
+ def reconcile(ledger: AccountLedger, invoices: list[int]) -> dict[str, int]:
+-    return {'balance_cents': ledger.balance_cents, 'invoiced_cents': sum(invoices)}
++    invoiced_cents = sum(invoices)
++    return {
++        'balance_cents': ledger.balance_cents,
++        'invoiced_cents': invoiced_cents,
++        'delta_cents': ledger.balance_cents - invoiced_cents,
++        'tx_count': ledger.tx_count
++    }
+
+# STATUS:
+ M src/billing/invoice.py
+ M src/billing/ledger.py
+ M src/billing/summary.py
+?? .aider.chat.history.md
+?? .aider.input.history
+?? .aider.tags.cache.v4/
+?? tests/test_billing_s9.py

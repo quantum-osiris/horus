@@ -1,0 +1,78 @@
+diff --git a/src/cronparse/parser.py b/src/cronparse/parser.py
+index ba1edd8..a4acc59 100644
+--- a/src/cronparse/parser.py
++++ b/src/cronparse/parser.py
+@@ -1,13 +1,62 @@
+ from datetime import datetime
+-
++import re
+ 
+ def parse_field(expr: str, min_val: int, max_val: int) -> set[int]:
+-    return set(range(min_val, max_val + 1))
++    if not expr:
++        raise ValueError("Empty expression")
++    
++    if expr == '*':
++        return set(range(min_val, max_val + 1))
++    
++    if '/' in expr:
++        step = expr.split('/')[1]
++        if not step.isdigit() or int(step) <= 0:
++            raise ValueError("Invalid step value")
++        step = int(step)
++        return set(range(min_val, max_val + 1, step))
++    
++    if '-' in expr:
++        start, end = expr.split('-')
++        if not start.isdigit() or not end.isdigit():
++            raise ValueError("Non-numeric tokens in range")
++        start, end = int(start), int(end)
++        if start > end:
++            raise ValueError("Start value greater than end value")
++        if start < min_val or end > max_val:
++            raise ValueError("Out-of-range values in range")
++        return set(range(start, end + 1))
++    
++    if ',' in expr:
++        return parse_field(','.join(item.strip() for item in expr.split(',')), min_val, max_val)
++    
++    if expr.isdigit():
++        value = int(expr)
++        if value < min_val or value > max_val:
++            raise ValueError("Out-of-range value")
++        return {value}
++    
++    raise ValueError("Invalid expression")
+ 
+ 
+ def parse_cron(expr: str) -> dict[str, set[int]]:
+-    raise NotImplementedError
++    fields = expr.split()
++    if len(fields) != 5:
++        raise ValueError("Exactly 5 fields expected")
++    
++    schedule = {
++        'minute': parse_field(fields[0], 0, 59),
++        'hour': parse_field(fields[1], 0, 23),
++        'day': parse_field(fields[2], 1, 31),
++        'month': parse_field(fields[3], 1, 12),
++        'weekday': parse_field(fields[4], 0, 6)
++    }
++    return schedule
+ 
+ 
+ def matches_cron(schedule: dict[str, set[int]], dt: datetime) -> bool:
+-    return False
++    cron_weekday = (dt.weekday() + 1) % 7
++    return (dt.minute in schedule['minute'] and
++            dt.hour in schedule['hour'] and
++            dt.day in schedule['day'] and
++            dt.month in schedule['month'] and
++            cron_weekday in schedule['weekday'])
+
+# STATUS:
+ M src/cronparse/parser.py
+?? .aider.chat.history.md
+?? .aider.input.history
+?? .aider.tags.cache.v4/
+?? tests/test_cron_s9.py

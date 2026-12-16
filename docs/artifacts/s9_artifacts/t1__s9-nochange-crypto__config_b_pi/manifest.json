@@ -1,0 +1,21 @@
+{
+  "engine_id": "pi",
+  "version": "1.10.0",
+  "license_spdx": "MIT",
+  "outcome": "VERIFIED_SUCCESS",
+  "wall_s": 24.73,
+  "exit_code": 0,
+  "changed_files": [],
+  "rolled_back": [],
+  "metadata": {
+    "pytest_passed": true,
+    "pytest_sandbox": "bwrap_isolated",
+    "validation_ok": true,
+    "missing_required_tests": [],
+    "weak_tests": [],
+    "duplicate_imports": {},
+    "syntax_errors": [],
+    "no_change_violated": false,
+    "run_id": "run_00f85d8ca2"
+  }
+}

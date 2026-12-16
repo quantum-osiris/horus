@@ -28,7 +28,14 @@ import difflib
 from typing import Iterable
 
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
-from horus.engine.edits import apply_edit_to_content
+
+
+def _apply_edit_to_content(content: str, before: str, after: str) -> str:
+    # Lazy import: horus.engine.edits imports this package (via
+    # horus.assimilated.__init__), so a module-level import would be circular.
+    from horus.engine.edits import apply_edit_to_content
+
+    return apply_edit_to_content(content, before, after)
 
 
 class RelativeIndenter:
@@ -146,7 +153,7 @@ def _apply_with_relative_indent(content: str, before: str, after: str) -> str | 
         rel_content = ri.make_relative(content)
         rel_before = ri.make_relative(before)
         rel_after = ri.make_relative(after)
-        rel_updated = apply_edit_to_content(rel_content, rel_before, rel_after)
+        rel_updated = _apply_edit_to_content(rel_content, rel_before, rel_after)
         return ri.make_absolute(rel_updated)
     except ValueError:
         return None
@@ -161,7 +168,7 @@ def directly_apply_hunk(content: str, hunk: list[str]) -> str | None:
     if len("".join(ln.strip() for ln in before_lines)) < 8 and content.count(before) > 1:
         return None
     try:
-        return apply_edit_to_content(content, before, after)
+        return _apply_edit_to_content(content, before, after)
     except ValueError:
         return _apply_with_relative_indent(content, before, after)
 

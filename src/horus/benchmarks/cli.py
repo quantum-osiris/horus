@@ -11,6 +11,7 @@ from horus.benchmarks.competitive import (
     qualify_local_models,
     run_track_a_benchmark,
 )
+from horus.benchmarks.s9_harness import S9_CONFIGS, run_s9_benchmark
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
@@ -98,3 +99,43 @@ def register_cli(subparsers: Any) -> None:
     p_qual.add_argument("--out", help="Write JSON model qualification report to path")
     p_qual.add_argument("--json", action="store_true")
     p_qual.set_defaults(func=_cmd_qualify_models)
+    p_s9 = sub.add_parser("s9", help="Run S9 5-config heterogeneous unseen engineering qualification")
+    p_s9.add_argument("--config", help=f"Comma-separated configs ({','.join(S9_CONFIGS.keys())})")
+    p_s9.add_argument("--task", help="Comma-separated S9 unseen task IDs")
+    p_s9.add_argument("--model", default="qwen3-8b-16k:latest")
+    p_s9.add_argument("--trials", type=int, default=1)
+    p_s9.add_argument("--max-turns", type=int, default=14)
+    p_s9.add_argument("--timeout-s", type=int, default=180)
+    p_s9.add_argument("--no-sandbox", action="store_true")
+    p_s9.add_argument("--out", help="Write full S9 JSON report to path")
+    p_s9.add_argument("--resume", action="store_true")
+    p_s9.add_argument("--json", action="store_true")
+    p_s9.set_defaults(func=_cmd_s9)
+
+
+def _cmd_s9(args: argparse.Namespace) -> int:
+    configs = [c.strip() for c in args.config.split(",") if c.strip()] if args.config else None
+    tasks = [t.strip() for t in args.task.split(",") if t.strip()] if args.task else None
+    report = run_s9_benchmark(
+        configs=configs,
+        task_ids=tasks,
+        model=args.model,
+        trials=args.trials,
+        timeout_s=args.timeout_s,
+        max_turns=args.max_turns,
+        use_os_sandbox=not args.no_sandbox,
+        out_path=args.out,
+        resume=args.resume,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        for row in report["summary"]:
+            print(
+                f"  {row['config']:30s} pass={row['tasks_passed']}/{row['tasks_attempted']} "
+                f"unavail={row['unavailable_count']} wall={row['total_wall_s']}s "
+                f"tok={row['total_prompt_tokens']}+{row['total_completion_tokens']}"
+            )
+    return 0
+
+

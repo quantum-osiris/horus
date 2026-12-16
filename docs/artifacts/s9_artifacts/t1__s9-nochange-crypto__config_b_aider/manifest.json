@@ -1,0 +1,34 @@
+{
+  "engine_id": "aider",
+  "version": "0.86.3.dev+5dc9490bb35f",
+  "license_spdx": "Apache-2.0",
+  "outcome": "VERIFICATION_FAILURE",
+  "wall_s": 73.4,
+  "exit_code": 0,
+  "changed_files": [
+    "aider.chat.history.md",
+    "aider.input.history",
+    "aider.tags.cache.v4/cache.db",
+    "tests/test_hmac_verifier.py"
+  ],
+  "rolled_back": [
+    "tests/test_hmac_verifier.py"
+  ],
+  "metadata": {
+    "pytest_passed": true,
+    "pytest_sandbox": "bwrap_isolated",
+    "validation_ok": false,
+    "missing_required_tests": [],
+    "weak_tests": [],
+    "duplicate_imports": {},
+    "syntax_errors": [
+      {
+        "path": "tests/test_hmac_verifier.py",
+        "line": 1,
+        "msg": "invalid syntax"
+      }
+    ],
+    "no_change_violated": true,
+    "run_id": "run_38c4ba5380"
+  }
+}
