@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from horus.assimilated.vibe_compaction import approx_token_count
-from horus.engine.loop import _compact_messages
+from horus.engines.registry import discover_all_engines
 from horus.memory.experience_ledger import retrieve_verified_experience
 from horus.quality.procedures import discover_dependencies, extract_requirement_checklist, index_repository
+from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.components.approval import AuthorizationError, render_approval_dialog
 from horus.tui.rendering.diff_view import render_diff_lines
@@ -76,7 +76,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/context", "Runtime", "", "Inspect active context window capacity & token utilization", "engine.session.context"),
     CommandSpec("/compact", "Runtime", "", "Compact intermediate session context preserving objective", "assimilated.vibe_compaction"),
     CommandSpec("/sessions", "Runtime", "", "Browse persisted durable engineering sessions", "db.tui_engineering_sessions"),
-    CommandSpec("/resume", "Runtime", "[session_id]", "Inspect or switch to a persisted session with baseline check", "tui.runtime.resume"),
+    CommandSpec("/resume", "Runtime", "<session_id>", "Switch to a persisted session with baseline check", "tui.runtime.resume"),
     CommandSpec("/settings", "Runtime", "[key=value]", "Inspect or update runtime settings (details, temperature, tab)", "tui.runtime.settings"),
     CommandSpec("/help", "Runtime", "[group_or_cmd]", "List all registered HORUS commands and keyboard shortcuts", "tui.commands.help"),
     CommandSpec("/exit", "Runtime", "", "Save session state, restore terminal, and exit cleanly", "tui.runtime.exit"),
@@ -87,6 +87,45 @@ _SPEC_BY_NAME: dict[str, CommandSpec] = {s.name: s for s in COMMAND_SPECS}
 
 def list_command_names() -> list[str]:
     return [s.name for s in COMMAND_SPECS]
+
+
+def command_arguments(command: str, controller: HorusRuntimeController) -> list[str]:
+    """What can follow `command`, for Tab completion."""
+    if command in ("/model", "/models", "/thoth"):
+        return sorted(controller.client.probe_tags_detailed()[0]) if controller.chat_fn is None else [controller.model]
+    if command == "/engine":
+        return [e["engine_id"] for e in discover_all_engines() if e.get("available")]
+    if command == "/resume":
+        rows = controller.conn.execute(
+            "SELECT session_id FROM tui_engineering_sessions WHERE workspace_path = ? ORDER BY updated_at DESC LIMIT 50",
+            (str(controller.repo),),
+        )
+        return [r["session_id"] for r in rows]
+    if command in ("/approve", "/deny"):
+        return [r.authorization_id for r in controller.auth_broker.pending_requests()]
+    if command == "/help":
+        return [s.name for s in COMMAND_SPECS]
+    return {
+        "/provider": ["auto", "litert", "ollama"],
+        "/route": ["local", "node_alpha", "node_beta"],
+        "/settings": ["details=off", "details=on", "tab=Console", "tab=Evidence", "tab=System", "tab=Workforce", "temperature="],
+    }.get(command, [])
+
+
+def _untracked_diff(repo: Path, only: str) -> str:
+    """New files, which `git diff` leaves out. Nothing is added to the operator's index."""
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "--others", "--exclude-standard", "-z", "--", only or "."],
+        capture_output=True, text=True, timeout=10, check=False,
+    ).stdout  # fmt: skip
+    parts = []
+    for name in [n for n in listed.split("\0") if n and not is_forbidden_secret_name(n)][:50]:
+        shown = subprocess.run(
+            ["git", "-C", str(repo), "diff", "--no-index", "--", "/dev/null", name],
+            capture_output=True, text=True, errors="replace", timeout=10, check=False,
+        )  # fmt: skip
+        parts.append(shown.stdout)
+    return "".join(parts)
 
 
 def execute_slash_command(
@@ -142,7 +181,7 @@ def execute_slash_command(
             for sp in g_specs:
                 usage = f"{sp.name} {sp.arg_schema}".strip()
                 lines.append(f"    {usage:<28} {sp.summary}")
-        lines.append("  [Keybindings] Ctrl+P Palette · Ctrl+O Details · Ctrl+R History · Ctrl+C Interrupt · Shift/Alt+Enter Newline · F2..F5 Panels")
+        lines.append("  [Keybindings] Ctrl+P Palette · Ctrl+O Details · Ctrl+R History · Ctrl+C Interrupt · Ctrl+D Leave · Tab Complete · Shift/Alt+Enter Newline · Ctrl+A/E/U/K/W Edit · F2..F5 Panels · PgUp/PgDn Scroll dashboard")
         return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"count": len(COMMAND_SPECS)})
 
     if cmd == "/plan":
@@ -214,8 +253,9 @@ def execute_slash_command(
         if arg:
             cmd_argv.extend(["--", arg])
         proc = subprocess.run(cmd_argv, capture_output=True, text=True, timeout=10, check=False)
-        rendered = render_diff_lines(proc.stdout or "", profile)
-        return CommandResult(command=cmd, ok=True, text="\n".join(rendered), data={"lines": len(rendered)})
+        diff = (proc.stdout or "") + _untracked_diff(controller.repo, arg)
+        rendered = render_diff_lines(diff, profile) if diff else []
+        return CommandResult(command=cmd, ok=True, text="\n".join(rendered) or "No changes.", data={"lines": len(rendered)})
 
     if cmd == "/test":
         target = arg or ("tests" if (controller.repo / "tests").exists() else ".")
@@ -314,7 +354,10 @@ def execute_slash_command(
             res_e = controller.switch_engine(arg)
             if not res_e.get("ok"):
                 return CommandResult(command=cmd, ok=False, code="UNAVAILABLE", text=str(res_e.get("message")))
-            return CommandResult(command=cmd, ok=True, text=f"Active engineering engine switched to `{controller.engine_id}`.", data=res_e)
+            return CommandResult(command=cmd, ok=True, text=(
+                f"Active engineering engine switched to `{controller.engine_id}`."
+                + ("" if controller.engine_id == "native_horus" else " It does `/work` and `/dispatch`; plain messages still use native HORUS.")
+            ), data=res_e)
         engines = controller.workforce_snapshot()["engines"]
         lines = ["Engineering Execution Engines:"]
         for e in engines:
@@ -531,7 +574,7 @@ def execute_slash_command(
 
     if cmd == "/context":
         msgs = controller.loop_session.messages()
-        est_tok = sum(approx_token_count(str(m.get("content") or "")) for m in msgs)
+        est_tok = controller.context_tokens()
         pct = round(100.0 * est_tok / max(1, controller.num_ctx), 1)
         data = {
             "num_ctx": controller.num_ctx,
@@ -548,15 +591,17 @@ def execute_slash_command(
         return CommandResult(command=cmd, ok=True, text=txt, data=data)
 
     if cmd == "/compact":
-        msgs = controller.loop_session.messages()
-        before = sum(len(str(m.get("content") or "")) for m in msgs)
-        ops = _compact_messages(msgs, max_chars=12000)
-        after = sum(len(str(m.get("content") or "")) for m in msgs)
+        before = controller.context_tokens()
+        controller.compact_max_chars = 12000
+        after = controller.context_tokens()
+        saved = f"Older tool output is now shortened: about {before} -> {after} tokens" if after < before else (
+            f"Nothing to shorten yet (about {before} tokens)"
+        )
         return CommandResult(
             command=cmd,
             ok=True,
-            text=f"Compacted context ({ops} operation(s), {before} -> {after} chars across {len(msgs)} messages).",
-            data={"operations": ops, "before_chars": before, "after_chars": after},
+            text=f"{saved}. This session keeps the tighter limit from now on.",
+            data={"before_tokens": before, "after_tokens": after},
         )
 
     if cmd == "/sessions":
@@ -595,13 +640,24 @@ def execute_slash_command(
         cur_sha = _fast_workspace_fingerprint(Path(str(row["workspace_path"])))
         saved_sha = str(row["latest_tree_sha256"] or "")
         drift = bool(saved_sha and saved_sha != cur_sha)
+        if str(row["workspace_path"]) != str(controller.repo):
+            where = row["workspace_path"]
+            return CommandResult(
+                command=cmd,
+                ok=False,
+                code="INVALID_ARGS",
+                text=f"That session belongs to {where}. Open it with: horus --repo {where} --session {row['session_id']}",
+            )
+        switched = row["session_id"] != controller.state.session_id
+        if switched:
+            controller.switch_session(str(row["session_id"]))
         txt = (
-            f"Session `{row['session_id']}` (journal_present={events}, model={row['model']}, engine={row['engine_id']}, "
+            f"{'Now in session' if switched else 'Already in session'} `{row['session_id']}` (journal_present={events}, model={row['model']}, engine={row['engine_id']}, "
             f"state={row['acceptance_state']}, baseline_drift={drift})"
         )
         if drift:
             txt += " — workspace changed since session snapshot; run `/checkpoint` to reconcile before mutating source."
-        return CommandResult(command=cmd, ok=True, text=txt, data={**dict(row), "baseline_drift": drift})
+        return CommandResult(command=cmd, ok=True, text=txt, data={**dict(row), "baseline_drift": drift, "switched_session": switched})
 
     if cmd == "/settings":
         if arg and "=" in arg:

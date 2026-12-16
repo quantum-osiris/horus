@@ -51,6 +51,7 @@ class TuiState:
     active_worker: str = "IDLE"
     details_expanded: bool = False
     paused: bool = False
+    scroll_offset: int = 0  # dashboard lines scrolled back from the newest
     max_scrollback: int = 400
     scrollback: collections.deque[dict[str, Any]] = field(
         default_factory=lambda: collections.deque(maxlen=400)
