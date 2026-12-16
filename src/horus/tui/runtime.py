@@ -192,7 +192,11 @@ class HorusRuntimeController:
         self._active_proc: subprocess.Popen[str] | None = None
         self.route_target = "local"  # "local" | "node_beta_remote"
         self._nodes_cache: tuple[float, dict[str, Any]] | None = None
+        self.compact_max_chars = 28000
+        self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
+        self._open_session(session_id, resume_last=resume_last)
 
+    def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
         substrate_label, self.node_id = _detect_substrate_label()
         branch = _detect_git_branch(self.repo)
         cur_tree_sha = _fast_workspace_fingerprint(self.repo)
@@ -226,7 +230,7 @@ class HorusRuntimeController:
 
         self.state = TuiState(
             session_id=sid,
-            mode=mode,
+            mode=self.mode,
             repo_path=str(self.repo),
             repo_branch=branch,
             baseline_tree_sha256=recorded_sha,
@@ -239,7 +243,7 @@ class HorusRuntimeController:
         self.journal = SessionEventJournal(jpath, session_id=sid)
         for old_ev in self.journal.load_durable_events():
             reduce_event(self.state, old_ev)
-        self.journal.subscribe(lambda ev: reduce_event(self.state, ev))
+        self.journal.subscribe(self._on_event)
 
         self.loop_session = Session(sess_dir / f"{sid}.engine.jsonl", task="tui-session", model=self.model)
         self.toolbox = Toolbox(
@@ -314,6 +318,31 @@ class HorusRuntimeController:
                 },
                 execution_node=self.node_id,
             )
+
+    def _on_event(self, ev: ProtocolEvent) -> None:
+        reduce_event(self.state, ev)
+        if self.listener is not None:
+            self.listener(ev)
+
+    def switch_session(self, session_id: str) -> None:
+        """Leave this session as it is and continue another one of the same repository."""
+        self._sync_session_row()
+        self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
+        details, tab = self.state.details_expanded, self.state.active_tab
+        self._open_session(session_id, resume_last=False)
+        self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or self.num_ctx)
+        self.state.num_ctx = self.num_ctx
+        self.state.details_expanded, self.state.active_tab = details, tab
+
+    def prompt_history(self) -> list[str]:
+        """What the operator sent earlier in this session, oldest first."""
+        return [str(i["text"]) for i in self.state.scrollback if i.get("role") == "operator"]
+
+    def context_tokens(self) -> int:
+        """Estimated size of the conversation that the next message sends along."""
+        msgs = self.loop_session.messages()
+        _compact_messages(msgs, max_chars=self.compact_max_chars)
+        return sum(approx_token_count(str(m.get("content") or "")) for m in msgs)
 
     def _sync_session_row(self, *, last_objective: str | None = None, receipt_id: str | None = None) -> None:
         now = utc_now_iso()
@@ -636,7 +665,7 @@ class HorusRuntimeController:
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
         if self.state.reconcile_required:
-            msg = "Blocked: repository state changed outside session. Run `/status` or `/checkpoint` to reconcile baseline before source mutations."
+            msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
             self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
             return {"ok": False, "error": msg}
 
@@ -709,10 +738,14 @@ class HorusRuntimeController:
                 allow_new_tests=True,
                 use_os_sandbox=self.use_os_sandbox,
                 append_user_turn=True,
+                compact_max_chars=self.compact_max_chars,
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
                 on_event=_handle_loop_event,
             )
+            if stats.llm_errors >= 3:  # the loop gave up on the model
+                failures = [e for e in stats.errors if e.startswith("llm_error: ")]
+                raise OllamaChatError(failures[-1].removeprefix("llm_error: "))
         except OllamaChatError as exc:
             err_s = sanitize_terminal_output(str(exc))
             self.journal.emit(
@@ -724,7 +757,11 @@ class HorusRuntimeController:
             )
             return {"ok": False, "code": "UNAVAILABLE", "error": err_s}
 
-        final_txt = sanitize_terminal_output(str((msgs[-1].get("content") if msgs else "") or ""), allow_sgr=False, redact=True)
+        if msgs and msgs[-1].get("role") == "assistant":
+            answer = str(msgs[-1].get("content") or "")
+        else:  # the last message is a tool result or an instruction, not something the model said
+            answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
+        final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
         # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
         self.journal.emit(
             "stream.completed",

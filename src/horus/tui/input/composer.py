@@ -15,12 +15,17 @@ Inherits audited patterns from:
 
 from __future__ import annotations
 
+import codecs
 import re
 from dataclasses import dataclass, field
+
+from horus.tui.rendering.ansi import graphemes
 
 _PASTE_START = "\x1b[200~"
 _PASTE_END = "\x1b[201~"
 _UNSOLICITED_OSC_RE = re.compile(r"\x1b\]1[01];[^\x07\x1b]*(?:\x07|\x1b\\)")
+# An escape sequence whose end has not arrived yet.
+_UNFINISHED_ESC_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|O|\][^\x07\x1b]*\x1b?)?\Z")
 _MALFORMED_MOUSE_RE = re.compile(r"\x1b\[<[^Mm]*NaN[^Mm]*[Mm]")
 
 
@@ -31,6 +36,30 @@ class ComposerEvent:
     mode: str = "prompt"  # "prompt" | "slash" | "shell"
     transport_provenance: str = "typed"  # "typed" | "bracketed_paste"
     panel: str = ""
+    display: str = ""  # a submitted text as it looked in the editor, with long pastes folded
+
+
+class TerminalInput:
+    """Turns bytes from the terminal into text, holding back characters and key codes cut in two."""
+
+    def __init__(self) -> None:
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._held = ""
+        self.unread = ""  # arrived together with a key that HORUS had to handle first
+
+    @property
+    def waiting(self) -> bool:
+        return bool(self._held)
+
+    def feed(self, data: bytes) -> str:
+        text = self._held + self._decoder.decode(data)
+        cut = _UNFINISHED_ESC_RE.search(text)
+        self._held = text[cut.start() :] if cut else ""
+        return text[: cut.start()] if cut else text
+
+    def give_up(self) -> None:
+        """The rest never came, so it was a lone Esc key or a broken sequence."""
+        self._held = ""
 
 
 @dataclass
@@ -40,6 +69,7 @@ class ComposerState:
     col: int = 0
     history: list[str] = field(default_factory=list)
     history_idx: int = -1
+    draft: str = ""  # what was being typed before going back through the history
     pasted_blocks: dict[str, str] = field(default_factory=dict)
     paste_counter: int = 0
     in_bracketed_paste: bool = False
@@ -117,8 +147,9 @@ class ComposerState:
     def backspace(self) -> None:
         if self.col > 0:
             cur = self.buffer[self.row]
-            self.buffer[self.row] = cur[: self.col - 1] + cur[self.col :]
-            self.col -= 1
+            cut = self.col - self._step_left()
+            self.buffer[self.row] = cur[:cut] + cur[self.col :]
+            self.col = cut
         elif self.row > 0:
             cur = self.buffer.pop(self.row)
             self.row -= 1
@@ -127,6 +158,49 @@ class ComposerState:
             self.col = prev_len
         if self.is_empty():
             self.literal_pasted = False
+
+    def _step_left(self) -> int:
+        return len(graphemes(self.buffer[self.row][: self.col])[-1])
+
+    def _step_right(self) -> int:
+        return len(graphemes(self.buffer[self.row][self.col :])[0])
+
+    def delete_forward(self) -> None:
+        if self.row + 1 < len(self.buffer) or self.col < len(self.buffer[self.row]):
+            self.move_right()
+            self.backspace()
+
+    def delete_to_start(self) -> None:
+        self.buffer[self.row] = self.buffer[self.row][self.col :]
+        self.col = 0
+        if self.is_empty():
+            self.literal_pasted = False
+
+    def delete_to_end(self) -> None:
+        self.buffer[self.row] = self.buffer[self.row][: self.col]
+        if self.is_empty():
+            self.literal_pasted = False
+
+    def replace_before_cursor(self, length: int, text: str) -> None:
+        line = self.buffer[self.row]
+        start = self.col - length
+        self.buffer[self.row] = line[:start] + text + line[self.col :]
+        self.col = start + len(text)
+
+    def word_left(self) -> None:
+        if self.col == 0:
+            self.move_left()
+            return
+        left = self.buffer[self.row][: self.col].rstrip()
+        self.col = left.rfind(" ") + 1
+
+    def word_right(self) -> None:
+        line = self.buffer[self.row]
+        if self.col == len(line):
+            self.move_right()
+            return
+        m = re.compile(r"\s*\S*").match(line, self.col)
+        self.col = m.end() if m else len(line)
 
     def delete_word_backward(self) -> None:
         """`Ctrl+W` (`\x17`) word deletion — heavily used by OSIRIS NEXUS swipe-backspace."""
@@ -146,14 +220,14 @@ class ComposerState:
 
     def move_left(self) -> None:
         if self.col > 0:
-            self.col -= 1
+            self.col -= self._step_left()
         elif self.row > 0:
             self.row -= 1
             self.col = len(self.buffer[self.row])
 
     def move_right(self) -> None:
         if self.col < len(self.buffer[self.row]):
-            self.col += 1
+            self.col += self._step_right()
         elif self.row + 1 < len(self.buffer):
             self.row += 1
             self.col = 0
@@ -162,6 +236,7 @@ class ComposerState:
         if not self.history:
             return
         if self.history_idx < 0:
+            self.draft = self.expanded_text()
             self.history_idx = len(self.history) - 1
         elif self.history_idx > 0:
             self.history_idx -= 1
@@ -181,6 +256,27 @@ class ComposerState:
             self.col = len(self.buffer[-1])
         else:
             self.clear()
+            self.insert_text(self.draft)
+
+
+def _home(state: ComposerState) -> None:
+    state.col = 0
+
+
+def _end(state: ComposerState) -> None:
+    state.col = len(state.buffer[state.row])
+
+
+_EDIT_KEYS = {
+    **dict.fromkeys(("\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~"), _home),
+    **dict.fromkeys(("\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~"), _end),
+    "\x1b[3~": ComposerState.delete_forward,
+    # Ctrl+arrow, Alt+arrow, Alt+b/f
+    **dict.fromkeys(("\x1b[1;5D", "\x1b[1;3D", "\x1bb"), ComposerState.word_left),
+    **dict.fromkeys(("\x1b[1;5C", "\x1b[1;3C", "\x1bf"), ComposerState.word_right),
+    **dict.fromkeys(("\x1b\x7f", "\x1b\x08"), ComposerState.delete_word_backward),
+}
+_EDIT_KEYS_RE = re.compile("|".join(re.escape(k) for k in _EDIT_KEYS))
 
 
 def parse_input_chunk(state: ComposerState, chunk: str) -> list[ComposerEvent]:
@@ -189,19 +285,31 @@ def parse_input_chunk(state: ComposerState, chunk: str) -> list[ComposerEvent]:
     Crucial Security Invariant: Content inside `\x1b[200~...\x1b[201~` bracketed paste NEVER
     triggers submit (`\r`/`\n` inside paste inserts literal lines into the buffer as data!).
     """
-    if not chunk:
-        return []
-    cleaned = _UNSOLICITED_OSC_RE.sub("", chunk)
+    events: list[ComposerEvent] = []
+    while chunk:
+        event, chunk = parse_next_event(state, chunk)
+        if event is not None:
+            events.append(event)
+    return events
+
+
+def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | None, str]:
+    """Take in keys up to the first event. The rest must wait: handling the event can change the editor."""
+    if state.in_bracketed_paste:
+        cleaned = chunk
+    else:
+        cleaned = _UNSOLICITED_OSC_RE.sub("", chunk)
     cleaned = _MALFORMED_MOUSE_RE.sub("", cleaned)
     events: list[ComposerEvent] = []
 
     i = 0
     n = len(cleaned)
-    while i < n:
+    while i < n and not events:
         if state.in_bracketed_paste:
             end_idx = cleaned.find(_PASTE_END, i)
             if end_idx == -1:
                 state.paste_accum += cleaned[i:]
+                i = n
                 break
             state.paste_accum += cleaned[i:end_idx]
             state.insert_text(state.paste_accum, from_paste=True)
@@ -275,13 +383,15 @@ def parse_input_chunk(state: ComposerState, chunk: str) -> list[ComposerEvent]:
                 state.history_next()
             i += 3
             continue
-        if cleaned.startswith(("\x1b[H", "\x1bOH"), i):
-            state.col = 0
-            i += 3
+        m_key = _EDIT_KEYS_RE.match(cleaned, i)
+        if m_key:
+            _EDIT_KEYS[m_key.group()](state)
+            i = m_key.end()
             continue
-        if cleaned.startswith(("\x1b[F", "\x1bOF"), i):
-            state.col = len(state.buffer[state.row])
-            i += 3
+        m_page = re.compile(r"\x1b\[([56])~").match(cleaned, i)
+        if m_page:
+            events.append(ComposerEvent(kind="scroll", text="up" if m_page.group(1) == "5" else "down"))
+            i = m_page.end()
             continue
 
         # Skip any unknown CSI sequence safely
@@ -304,6 +414,14 @@ def parse_input_chunk(state: ComposerState, chunk: str) -> list[ComposerEvent]:
             events.append(ComposerEvent(kind="toggle_details"))
         elif ch == "\x12":  # Ctrl+R
             events.append(ComposerEvent(kind="reverse_search"))
+        elif ch == "\x01":  # Ctrl+A
+            state.col = 0
+        elif ch == "\x05":  # Ctrl+E
+            state.col = len(state.buffer[state.row])
+        elif ch == "\x15":  # Ctrl+U
+            state.delete_to_start()
+        elif ch == "\x0b":  # Ctrl+K
+            state.delete_to_end()
         elif ch == "\x17":  # Ctrl+W (NEXUS swipe word-delete)
             state.delete_word_backward()
         elif ch in ("\x7f", "\x08"):  # Backspace
@@ -321,13 +439,14 @@ def parse_input_chunk(state: ComposerState, chunk: str) -> list[ComposerEvent]:
             if ch == "\r" and i < n and cleaned[i] == "\n":
                 i += 1
             full = state.expanded_text()
+            shown = state.current_text()
             mode = state.active_mode()
             prov = "bracketed_paste" if state.literal_pasted else "typed"
-            if full.strip():
+            if full.strip() and state.history[-1:] != [full]:
                 state.history.append(full)
             state.clear()
-            events.append(ComposerEvent(kind="submit", text=full, mode=mode, transport_provenance=prov))
+            events.append(ComposerEvent(kind="submit", text=full, mode=mode, transport_provenance=prov, display=shown))
         elif ord(ch) >= 0x20:
             state.insert_text(ch, from_paste=False)
 
-    return events
+    return (events[0] if events else None), cleaned[i:]

@@ -10,6 +10,7 @@ progressive-disclosure tool cards, `@` file & `/` slash completion, and governed
 
 from __future__ import annotations
 
+import contextlib
 import os
 import select
 import shutil
@@ -19,12 +20,14 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from horus.tui.commands.registry import execute_slash_command, list_command_names
+from horus.protocol.events import ProtocolEvent
+from horus.tui.commands.registry import execute_slash_command
 from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
-from horus.tui.input.completion import complete_at_reference, complete_slash_command, complete_task_reference
-from horus.tui.input.composer import ComposerEvent, ComposerState, parse_input_chunk
+from horus.tui.input.completion import complete_at_cursor
+from horus.tui.input.composer import ComposerEvent, ComposerState, TerminalInput, parse_input_chunk, parse_next_event
 from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width, sanitize_terminal_output
+from horus.tui.rendering.prompt import LiveActivity, PromptPainter
 from horus.tui.rendering.theme import RenderProfile, detect_render_profile, render_startup_banner
 from horus.tui.runtime import HorusRuntimeController
 
@@ -44,8 +47,8 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
         txt = f"[{Path(st.repo_path).name}:{st.repo_branch}] {st.model.split(':')[0]} · {st.procedure_state}"
         return f"{profile.style('fg_muted', clip_to_width(txt, max(20, cols - 18)))} {badge}"
     meta = (
-        f"{Path(st.repo_path).name} ({st.repo_branch}) · {st.model} · {st.engine_id} · "
-        f"proc:{st.procedure_state} · tok:{st.prompt_tokens_used + st.completion_tokens_used}/{controller.num_ctx}"
+        f"{Path(st.repo_path).name} ({st.repo_branch}) · {st.model} · {st.engine_id}"
+        f"{'' if st.procedure_state == 'IDLE' else ' · ' + st.procedure_state} · ctx:{100 * controller.context_tokens() // max(1, controller.num_ctx)}%"
     )
     return f"{profile.style('fg_muted', clip_to_width(meta, max(28, cols - 22)))}  {badge}"
 
@@ -74,6 +77,28 @@ def render_remote_activity(controller: HorusRuntimeController, profile: RenderPr
     return "\n".join(lines)
 
 
+def render_session_recap(controller: HorusRuntimeController, profile: RenderProfile, *, items: int = 6) -> str:
+    """The end of a resumed session's conversation, so the operator sees where it stopped."""
+    recent = [i for i in controller.state.scrollback if i.get("role") in ("operator", "assistant", "error")][-items:]
+    if not recent:
+        return ""
+    lines = [profile.style("slate_blue", f"[Session {controller.state.session_id} resumed · last {len(recent)} messages]")]
+    for item in recent:
+        text = str(item.get("text") or "").strip()
+        if len(text) > 600:
+            text = text[:600] + " …"
+        if item["role"] == "operator":
+            text = profile.style("gold_accent", "> " + text)
+        elif item["role"] == "error":
+            text = profile.style("state_red", text)
+        lines.append(text)
+    if controller.state.reconcile_required:
+        lines.append(
+            profile.style("state_amber", "[Files changed since this session stopped. Run `/checkpoint` to accept them as they are.]")
+        )
+    return "\n".join(lines)
+
+
 def _read_interactive_events(
     composer: ComposerState,
     *,
@@ -82,6 +107,8 @@ def _read_interactive_events(
     use_raw_tty: bool,
     normal_mode: list[Any] | None = None,
     news_fn: Callable[[], str] = lambda: "",
+    keys: TerminalInput | None = None,
+    resized: Callable[[], bool] = lambda: False,
 ) -> list[ComposerEvent]:
     """Read keys until they produce an event.
 
@@ -96,49 +123,46 @@ def _read_interactive_events(
             return [ComposerEvent(kind="eof")]
         return parse_input_chunk(composer, line)
 
+    keys = keys or TerminalInput()
     fd = sys.stdin.fileno()
     after_attrs = normal_attrs = normal_mode or termios.tcgetattr(fd)
-    sys.stdout.write(prompt_str)
-    sys.stdout.flush()
+    painter = PromptPainter(prompt_str)
+
+    def paint(above: str = "") -> None:
+        painter.paint(composer.buffer, composer.row, composer.col, above=above)
+
     try:
         tty.setraw(fd, when=termios.TCSADRAIN)
         keys_attrs = termios.tcgetattr(fd)
         keys_attrs[1] = normal_attrs[1]  # raw input, normal output
         while True:
-            rlist, _, _ = select.select([fd], [], [], 0.25)
-            if not rlist:
+            event, keys.unread = parse_next_event(composer, keys.unread)
+            if event is not None:
+                if event.kind == "submit":
+                    # What is typed while the job runs shows up in the next prompt, not inside its output.
+                    after_attrs = [*normal_attrs[:3], normal_attrs[3] & ~termios.ECHO, *normal_attrs[4:]]
+                    lines = event.display.split("\n")
+                    painter.paint(lines, len(lines) - 1, len(lines[-1]))
+                else:
+                    paint()
+                    after_attrs = keys_attrs
+                painter.leave()
+                return [event]
+            paint()
+            while not select.select([fd], [], [], 0.25)[0]:
+                if keys.waiting and not composer.in_bracketed_paste:
+                    keys.give_up()
                 news = news_fn()
-                if news:
-                    sys.stdout.write("\r\x1b[2K" + news.replace("\n", "\r\n") + "\r\n" + prompt_str)
-                    sys.stdout.write(composer.buffer[composer.row])
-                    sys.stdout.flush()
-                continue
+                if news or resized():
+                    paint(news)
             raw_bytes = os.read(fd, 4096)
             if not raw_bytes:
+                painter.leave()
                 return [ComposerEvent(kind="eof")]
-            chunk = raw_bytes.decode("utf-8", errors="replace")
-            before_txt = composer.current_text()
-            evs = parse_input_chunk(composer, chunk)
-            after_txt = composer.current_text()
-            if evs:
-                if not any(ev.kind == "submit" for ev in evs):
-                    after_attrs = keys_attrs
-                sys.stdout.write("\r\n")
-                sys.stdout.flush()
-                return evs
-            if after_txt != before_txt:
-                tail_line = composer.buffer[composer.row]
-                prefix = "... " if composer.row > 0 else prompt_str
-                sys.stdout.write(f"\r\x1b[2K{prefix}{tail_line}")
-                back = len(tail_line) - composer.col
-                if back > 0:
-                    sys.stdout.write(f"\x1b[{back}D")
-                sys.stdout.flush()
+            keys.unread = keys.feed(raw_bytes)
     finally:
-        try:
+        with contextlib.suppress(OSError):
             termios.tcsetattr(fd, termios.TCSADRAIN, after_attrs)
-        except OSError:
-            pass
 
 
 def run_interactive_session(
@@ -154,10 +178,13 @@ def run_interactive_session(
     emit = output_fn or (lambda s: print(s, flush=True))
     profile = detect_render_profile(force_plain=force_plain or (output_fn is not None and not sys.stdout.isatty()))
     composer = ComposerState()
+    composer.history = controller.prompt_history()
+    keys = TerminalInput()
     prev_dims = [profile.columns, profile.rows]
+    window_changed = False
 
     def _on_sigwinch(_signum: int, _frame: Any) -> None:
-        nonlocal profile
+        nonlocal profile, window_changed
         sz = shutil.get_terminal_size(fallback=(prev_dims[0], prev_dims[1]))
         new_cols = max(40, sz.columns)
         new_rows = max(12, sz.lines)
@@ -165,9 +192,15 @@ def run_interactive_session(
         prev_dims[0], prev_dims[1] = new_cols, new_rows
         profile = detect_render_profile(force_plain=force_plain, columns=new_cols, rows=new_rows)
         # Inherited from `pi` tui-main-screen.ts: skip full inline redraw on Termux soft-keyboard height-only toggle!
-        if mode == "dashboard" or (width_changed and frame_hook is not None):
-            if frame_hook is not None:
-                frame_hook(controller, profile)
+        # Only note it here: drawing inside a signal handler can land in the middle of other output.
+        window_changed = window_changed or width_changed or mode == "dashboard"
+
+    def _redraw_if_resized() -> bool:
+        nonlocal window_changed
+        changed, window_changed = window_changed, False
+        if changed and frame_hook is not None:
+            frame_hook(controller, profile)
+        return changed
 
     old_winch = None
     if hasattr(signal, "SIGWINCH") and scripted_inputs is None:
@@ -177,6 +210,35 @@ def run_interactive_session(
             old_winch = None
 
     use_alt = (mode == "dashboard") and profile.is_tty and scripted_inputs is None
+    full_screen = use_alt and output_fn is None
+
+    def say(text: str) -> None:
+        """Show text. The dashboard repaints the whole screen, so there it must go into the frame."""
+        if full_screen and frame_hook is not None:
+            controller.state.append_scrollback("horus", text)
+            controller.state.active_tab = "Console"
+            controller.state.scroll_offset = 0
+            frame_hook(controller, profile)
+        else:
+            emit(text)
+
+    live: LiveActivity | None = None
+    live_output = profile.is_tty and output_fn is None and frame_hook is None
+
+    def working(label: str) -> LiveActivity:
+        nonlocal live
+        live = LiveActivity(profile, label, enabled=live_output)
+        return live
+
+    def _on_event(ev: ProtocolEvent) -> None:
+        if ev.event_type != "tool.completed" or live is None:
+            return
+        if frame_hook is not None:
+            frame_hook(controller, profile)
+        elif live_output and controller.state.tool_cards:
+            live.block(render_tool_card(controller.state.tool_cards[-1], profile))
+
+    controller.listener = _on_event
     use_raw = profile.is_tty and scripted_inputs is None and output_fn is None and os.environ.get("HORUS_LINE_INPUT") != "1"
 
     try:
@@ -197,11 +259,15 @@ def run_interactive_session(
                         mode=mode,
                     )
                 )
+                recap = render_session_recap(controller, profile)
+                if recap:
+                    emit(recap)
 
             script_iter = iter(scripted_inputs) if scripted_inputs is not None else None
             turns_executed = 0
 
             while True:
+                live = None
                 try:
                     if script_iter is not None:
                         try:
@@ -223,6 +289,8 @@ def run_interactive_session(
                                 emit_fn=emit,
                                 use_raw_tty=use_raw,
                                 normal_mode=tguard.normal_mode,
+                                keys=keys,
+                                resized=_redraw_if_resized,
                                 news_fn=lambda: render_remote_activity(controller, profile) if frame_hook is None else "",
                             )
                         except EOFError:
@@ -234,30 +302,37 @@ def run_interactive_session(
                             should_quit = True
                             break
                         if ev.kind == "interrupt":
-                            ack_ms = controller.cancel_active()
+                            # Nothing is running while HORUS reads keys, so there is only text to drop.
                             composer.clear()
-                            emit(profile.style("state_amber", f"[Interrupted active operation in {ack_ms}ms]"))
+                            say(profile.style("state_amber", "[Interrupted · input cleared · /exit or Ctrl+D leaves HORUS]"))
+                            continue
+                        if ev.kind == "scroll":
+                            if frame_hook is not None:
+                                step = max(1, profile.rows // 2)
+                                offset = controller.state.scroll_offset + (step if ev.text == "up" else -step)
+                                controller.state.scroll_offset = max(0, offset)
+                                frame_hook(controller, profile)
                             continue
                         if ev.kind == "palette":
                             res_p = execute_slash_command("/help", controller, profile)
-                            emit(res_p.text)
+                            say(res_p.text)
                             continue
                         if ev.kind == "toggle_details":
                             controller.state.details_expanded = not controller.state.details_expanded
                             for c in controller.state.tool_cards:
                                 c.expanded = controller.state.details_expanded
-                            emit(
+                            say(
                                 profile.style(
                                     "slate_blue",
                                     f"[Execution details {'EXPANDED' if controller.state.details_expanded else 'COLLAPSED'}]",
                                 )
                             )
-                            if controller.state.tool_cards:
+                            if controller.state.tool_cards and not full_screen:
                                 emit(render_tool_card(controller.state.tool_cards[-1], profile))
                             continue
                         if ev.kind == "reverse_search":
                             recent = list(reversed(composer.history[-8:]))
-                            emit("Recent history:\n" + ("\n".join(f"  {i+1}. {h}" for i, h in enumerate(recent)) if recent else "  (empty)"))
+                            say("Recent history:\n" + ("\n".join(f"  {i+1}. {h}" for i, h in enumerate(recent)) if recent else "  (empty)"))
                             continue
                         if ev.kind == "hotkey_panel":
                             tab_map = {
@@ -267,25 +342,19 @@ def run_interactive_session(
                                 "Evidence": "Evidence",
                             }
                             controller.state.active_tab = tab_map.get(ev.panel, "Console")
-                            emit(profile.style("slate_blue", f"[Switched panel -> {controller.state.active_tab}]"))
+                            controller.state.scroll_offset = 0
+                            if not full_screen:
+                                emit(profile.style("slate_blue", f"[Switched panel -> {controller.state.active_tab}]"))
                             if frame_hook is not None:
                                 frame_hook(controller, profile)
                             continue
                         if ev.kind == "complete":
-                            txt_now = ev.text.strip()
-                            last_tok = txt_now.split()[-1] if txt_now.split() else ""
-                            if txt_now.startswith("/") and " " not in txt_now:
-                                cands = complete_slash_command(txt_now, list_command_names())
-                            elif last_tok.startswith("@"):
-                                cands = complete_at_reference(last_tok, controller.repo)
-                            elif last_tok.startswith("#"):
-                                cands = complete_task_reference(last_tok, controller.state.tasks)
-                            else:
-                                cands = complete_slash_command("/", list_command_names(), limit=8)
-                            if len(cands) == 1 and txt_now.startswith("/") and " " not in txt_now:
-                                composer.clear()
-                                composer.insert_text(cands[0] + " ")
-                            emit(profile.style("slate_blue", "Completions: " + (", ".join(cands) if cands else "(no matches)")))
+                            token, cands = complete_at_cursor(composer, controller)
+                            if cands:
+                                shared = cands[0] + " " if len(cands) == 1 else os.path.commonprefix(cands)
+                                if len(cands) == 1 or (len(shared) > len(token) and shared.startswith(token)):
+                                    composer.replace_before_cursor(len(token), shared)
+                            say(profile.style("slate_blue", "Completions: " + (", ".join(cands) if cands else "(no matches)")))
                             continue
                         if ev.kind != "submit":
                             continue
@@ -297,15 +366,20 @@ def run_interactive_session(
 
                         # Security invariant: pasted content is NEVER auto-executed as `/command` or `!shell`!
                         if ev.mode == "slash" and ev.transport_provenance == "typed":
-                            cmd_res = execute_slash_command(
-                                text,
-                                controller,
-                                profile,
-                                transport_provenance=ev.transport_provenance,
-                            )
+                            with working(f"{text.split()[0]} is running"):
+                                cmd_res = execute_slash_command(
+                                    text,
+                                    controller,
+                                    profile,
+                                    transport_provenance=ev.transport_provenance,
+                                )
                             if cmd_res.text:
-                                tok = "state_red" if not cmd_res.ok else "fg_high"
-                                emit(profile.style(tok, cmd_res.text) if not cmd_res.ok else cmd_res.text)
+                                say(profile.style("state_red", cmd_res.text) if not cmd_res.ok else cmd_res.text)
+                            if cmd_res.data.get("switched_session"):
+                                composer.history = controller.prompt_history()
+                                recap = render_session_recap(controller, profile)
+                                if recap and not full_screen:
+                                    emit(recap)
                             if frame_hook is not None and not cmd_res.should_exit:
                                 frame_hook(controller, profile)
                             if cmd_res.should_exit:
@@ -314,75 +388,68 @@ def run_interactive_session(
                             continue
 
                         if ev.mode == "shell" and ev.transport_provenance == "typed":
-                            sh_res = controller.execute_governed_shell(text[1:])
+                            with working("Command is running"):
+                                sh_res = controller.execute_governed_shell(text[1:])
                             if sh_res.get("requires_authorization"):
-                                emit(render_approval_dialog(sh_res["authorization_request"], profile))
+                                say(render_approval_dialog(sh_res["authorization_request"], profile))
                             else:
-                                if controller.state.tool_cards:
+                                if controller.state.tool_cards and not (full_screen or live_output):
                                     emit(render_tool_card(controller.state.tool_cards[-1], profile))
                                 if sh_res.get("output"):
-                                    emit(str(sh_res["output"]))
+                                    say(str(sh_res["output"]))
                             if frame_hook is not None:
                                 frame_hook(controller, profile)
                             continue
 
                         # Conversational engineering objective
-                        streamed_chars = [0]
-                        last_flush = [time.monotonic()]
-                        pending_chunk: list[str] = []
+                        streamed = False
+                        last_frame = time.monotonic()
 
                         def _stream_out(delta: str) -> None:
-                            streamed_chars[0] += len(delta)
-                            if frame_hook is not None:
-                                now_t = time.monotonic()
-                                if now_t - last_flush[0] >= 0.08:
-                                    last_flush[0] = now_t
-                                    frame_hook(controller, profile)
-                                return
-                            pending_chunk.append(delta)
-                            now_t = time.monotonic()
-                            if "\n" in delta or (now_t - last_flush[0]) >= 0.03:
-                                sys.stdout.write("".join(pending_chunk))
-                                sys.stdout.flush()
-                                pending_chunk.clear()
-                                last_flush[0] = now_t
+                            nonlocal streamed, last_frame
+                            streamed = True
+                            if frame_hook is None:
+                                activity.stream(delta)
+                            elif time.monotonic() - last_frame >= 0.08:
+                                last_frame = time.monotonic()
+                                frame_hook(controller, profile)
 
+                        controller.state.scroll_offset = 0
                         cards_before = len(controller.state.tool_cards)
-                        turn_res = controller.run_conversational_objective(
-                            text,
-                            on_delta=_stream_out if (profile.is_tty and output_fn is None) else None,
-                        )
-                        if pending_chunk and frame_hook is None:
-                            sys.stdout.write("".join(pending_chunk))
-                            pending_chunk.clear()
-                        if streamed_chars[0] > 0 and frame_hook is None:
-                            sys.stdout.write("\n")
-                            sys.stdout.flush()
-                        elif turn_res.get("content") and frame_hook is None:
-                            emit(str(turn_res["content"]))
-                        elif not turn_res.get("ok") and turn_res.get("error") and frame_hook is None:
-                            emit(profile.style("state_red", f"[{turn_res.get('code', 'ERROR')}] {turn_res['error']}"))
-
-                        new_cards = controller.state.tool_cards[cards_before:]
-                        if frame_hook is None:
-                            for nc in new_cards:
-                                emit(render_tool_card(nc, profile))
-                            emit(
-                                profile.style(
-                                    "fg_muted",
-                                    f"[proposal recorded · acceptance={controller.state.acceptance_state.value} · run `/verify` for independent QCA acceptance]",
-                                )
+                        with working(f"{controller.model} is working") as activity:
+                            turn_res = controller.run_conversational_objective(
+                                text,
+                                on_delta=_stream_out if (profile.is_tty and output_fn is None) else None,
                             )
-                        else:
+                        if frame_hook is not None:
                             frame_hook(controller, profile)
+                            continue
+                        if turn_res.get("content") and not streamed:
+                            emit(str(turn_res["content"]))
+                        if not live_output:
+                            for nc in controller.state.tool_cards[cards_before:]:
+                                emit(render_tool_card(nc, profile))
+                        if not turn_res.get("ok"):
+                            emit(profile.style("state_red", f"[{turn_res.get('code', 'ERROR')}] {turn_res.get('error', '')}"))
+                            continue
+                        edits = int((turn_res.get("stats") or {}).get("edits_applied") or 0)
+                        if edits:
+                            emit(profile.style("slate_blue", f"[{edits} edit(s) applied · `/diff` shows them · `/undo` takes them back]"))
+                        emit(
+                            profile.style(
+                                "fg_muted",
+                                f"[proposal recorded · acceptance={controller.state.acceptance_state.value} · run `/verify` for independent QCA acceptance]",
+                            )
+                        )
 
                     if should_quit:
                         break
                 except KeyboardInterrupt:
                     ack_ms = controller.cancel_active()
                     composer.clear()
-                    emit(profile.style("state_amber", f"[Interrupted active operation in {ack_ms}ms]"))
+                    say(profile.style("state_amber", f"[Interrupted active operation in {ack_ms}ms]"))
     finally:
+        controller.listener = None
         if old_winch is not None and hasattr(signal, "SIGWINCH"):
             try:
                 signal.signal(signal.SIGWINCH, old_winch)

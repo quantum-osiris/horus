@@ -234,7 +234,7 @@ def test_all_34_commands_four_modes_session_recovery_and_dual_substrate(tmp_path
     assert all(display_width(ln) <= 40 for ln in banner_40.splitlines())
     monkeypatch.delenv("TERMUX_VERSION", raising=False)
 
-    def fake_chat(_model: str, _msgs: list[dict[str, Any]], **_kw: Any) -> dict[str, Any]:
+    def fake_chat(*_args: Any, **_kw: Any) -> dict[str, Any]:
         return {"content": "Inspection complete (untrusted proposal).", "prompt_eval_count": 12, "eval_count": 8, "done": True}
 
     ctrl = HorusRuntimeController(
