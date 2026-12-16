@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import threading
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -287,7 +288,9 @@ def test_native_s9_engine_repair_nochange_and_audit_revision(tmp_path: Path) -> 
     assert st_nc.changed_files == []
 
 
-def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) -> None:
+def test_capability_orchestrator_qca_work_orders_and_escalation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = _init_git_repo(
         tmp_path / "orch_repo",
         {
@@ -337,6 +340,9 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) 
     def _factory(eid: str) -> EngineProvider:
         return _FailThenFixProvider(eid, should_fix=(eid != "native_horus"))
 
+    # Escalation needs a second engine. Supply one, so the test does not depend on what is installed.
+    installed = [asdict(_factory(eid).probe_capabilities()) for eid in ("native_horus", "aider")]
+    monkeypatch.setattr("horus.quality.orchestrator.discover_all_engines", lambda *_a, **_kw: installed)
     res = orchestrate_engineering_task(
         workspace=repo,
         task_id="orch_test",

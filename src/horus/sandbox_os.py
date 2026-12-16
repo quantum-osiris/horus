@@ -266,6 +266,15 @@ def _build_bwrap_argv(
     return cmd
 
 
+def host_test_env() -> dict[str, str]:
+    """Environment for running tests without the OS sandbox.
+
+    Python trusts a cached .pyc when the source has the same size and the same modification second.
+    An edit can meet both, and the tests would then judge code that is no longer on disk.
+    """
+    return {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+
+
 def run_in_os_sandbox(
     argv_or_cmd: list[str] | str,
     workspace: Path,

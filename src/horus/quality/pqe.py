@@ -74,7 +74,7 @@ from horus.quality.state_machine import (
 )
 from horus.quality.test_engineer import audit_test_quality, verify_regression_test_discriminates
 from horus.quality.verifier import _normalize_rel_posix
-from horus.sandbox_os import run_in_os_sandbox
+from horus.sandbox_os import host_test_env, run_in_os_sandbox
 from horus.security import SafePathError, SafePathGuard
 
 _FILE_BLOCK_RE = re.compile(
@@ -486,7 +486,7 @@ def _run_pytest_targets(
     if use_os_sandbox:
         rc, out, err, _ = run_in_os_sandbox(argv, repo, shell=False, timeout_s=timeout_s)
     else:
-        proc = subprocess.run(argv, cwd=str(repo), capture_output=True, text=True, timeout=timeout_s, check=False)
+        proc = subprocess.run(argv, cwd=str(repo), env=host_test_env(), capture_output=True, text=True, timeout=timeout_s, check=False)
         rc, out, err = proc.returncode, proc.stdout or "", proc.stderr or ""
     combined = (out + ("\n" + err if err else "")).strip()
     return rc == 0, rc, combined[-4000:]

@@ -171,15 +171,17 @@ def run_interactive_session(
                         raw_chunk += "\n"
                     evs = parse_input_chunk(composer, raw_chunk)
                 else:
-                    if frame_hook is None:
-                        emit(render_status_line(controller, profile))
                     glyph = "❯ " if profile.unicode_ok else "horus> "
                     prompt_s = profile.style("gold_accent", glyph)
                     try:
+                        if frame_hook is None:
+                            emit(render_status_line(controller, profile))
                         evs = _read_interactive_events(composer, prompt_str=prompt_s, emit_fn=emit, use_raw_tty=use_raw)
                     except KeyboardInterrupt:
+                        # Ctrl+C while the terminal is out of raw mode arrives as a signal, not as a key.
                         ack_ms = controller.cancel_active()
-                        emit(profile.style("state_amber", f"[interrupted in {ack_ms}ms; session preserved]"))
+                        composer.clear()
+                        emit(profile.style("state_amber", f"[Interrupted active operation in {ack_ms}ms]"))
                         continue
                     except EOFError:
                         break

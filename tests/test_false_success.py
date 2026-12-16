@@ -11,6 +11,7 @@ independent grader still fails the result.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,9 @@ from horus.quality.acceptance import (
 )
 from horus.quality.orchestrator import orchestrate_engineering_task
 from horus.quality.procedures import extract_requirement_checklist
+from horus.tui.input.composer import ComposerEvent
 from horus.tui.runtime import HorusRuntimeController
+from horus.tui.views.inline import run_interactive_session
 
 OBJECTIVE = "Fix clamp(v, lo, hi) in src/calc.py so the result is never below lo or above hi."
 WRONG = "def clamp(v, lo, hi):\n    return min(v, hi)\n"
@@ -230,3 +233,42 @@ def test_loop_stops_when_the_model_repeats_itself(repo: Path, tmp_path: Path) ->
     stats = _loop(repo, tmp_path, lambda _turn: {"content": line * 40, "tool_calls": []})
     assert stats.failure_class and "chant" in stats.failure_class
     assert stats.turns == 1
+
+
+@pytest.mark.parametrize("runner", ["procedure", "baseline", "engine"])
+def test_tests_judge_the_code_on_disk_not_a_cached_copy(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runner: str
+) -> None:
+    from horus.engine.s9_native import _run_pytest
+    from horus.quality.pqe import _run_pytest_targets
+    from horus.quality.procedures import run_baseline_reproduction
+
+    run = {
+        "procedure": lambda: _run_pytest_targets(repo, use_os_sandbox=False)[0],
+        "baseline": lambda: run_baseline_reproduction(repo, use_os_sandbox=False)["passed"],
+        "engine": lambda: _run_pytest(repo, use_os_sandbox=False)[0],
+    }[runner]
+    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.setenv("PYTHONPATH", str(repo / "src"))
+    source = repo / "src" / "calc.py"
+    source.write_text("def clamp(v, lo, hi):\n    return 5\n", encoding="utf-8")
+    os.utime(source, (1_700_000_000, 1_700_000_000))
+    assert run() is True
+    source.write_text("def clamp(v, lo, hi):\n    return 6\n", encoding="utf-8")  # same size, same second
+    os.utime(source, (1_700_000_000, 1_700_000_000))
+    assert run() is False
+
+
+def test_ctrl_c_as_a_signal_clears_the_typed_text(controller: HorusRuntimeController, monkeypatch: pytest.MonkeyPatch) -> None:
+    left_over: list[str] = []
+
+    def read(composer: Any, **_kw: Any) -> list[ComposerEvent]:
+        left_over.append(composer.current_text())
+        if len(left_over) == 1:
+            composer.insert_text("/ver")
+            raise KeyboardInterrupt
+        return [ComposerEvent(kind="eof")]
+
+    monkeypatch.setattr("horus.tui.views.inline._read_interactive_events", read)
+    run_interactive_session(controller, force_plain=True, output_fn=lambda _text: None)
+    assert left_over == ["", ""]

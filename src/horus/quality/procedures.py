@@ -22,7 +22,7 @@ from horus.quality.verifier import (
     _is_path_permitted,
     _normalize_rel_posix,
 )
-from horus.sandbox_os import run_in_os_sandbox
+from horus.sandbox_os import host_test_env, run_in_os_sandbox
 from horus.security import is_forbidden_secret_name
 
 _REQ_LINE_RE = re.compile(r"^\s*(?:[-*]|\d+[.)]|R\d+[:.)])\s+(.+?)\s*$")
@@ -213,7 +213,7 @@ def run_baseline_reproduction(
         rc, out, err, meta = run_in_os_sandbox(argv, ws, shell=False, timeout_s=timeout_s)
         sandbox_mode = str(meta.get("sandbox_mode") or "bwrap_isolated")
     else:
-        proc = subprocess.run(argv, cwd=str(ws), capture_output=True, text=True, timeout=timeout_s, check=False)
+        proc = subprocess.run(argv, cwd=str(ws), env=host_test_env(), capture_output=True, text=True, timeout=timeout_s, check=False)
         rc, out, err = proc.returncode, proc.stdout or "", proc.stderr or ""
         sandbox_mode = "unsandboxed"
     combined = (out + ("\n" + err if err else "")).strip()
