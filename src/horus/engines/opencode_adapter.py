@@ -61,6 +61,23 @@ def _parse_opencode_tokens(stdout: str, _stderr: str = "") -> tuple[int, int]:
     return ptok, ctok
 
 
+def confine_writes(argv: list[str], workspace: Path, scratch: Path) -> list[str]:
+    """Run ``argv`` with the filesystem read-only except the repository and a scratch folder.
+
+    The network stays up (the local model is reached over loopback); key folders are hidden.
+    """
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return argv
+    box = [bwrap, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    for secret in (".ssh", ".config/gh", ".horus"):
+        hidden = Path.home() / secret
+        if hidden.is_dir() and not workspace.is_relative_to(hidden):
+            box += ["--tmpfs", str(hidden)]
+    box += ["--bind", str(workspace), str(workspace), "--bind", str(scratch), str(scratch)]
+    return box + ["--chdir", str(workspace), "--", *argv]
+
+
 class OpenCodeEngine(EngineProvider):
     engine_id = "opencode"
     display_name = "OpenCode Linux ELF (MIT, v1.19.6)"
@@ -154,7 +171,7 @@ class OpenCodeEngine(EngineProvider):
                 engine_id=self.engine_id,
                 caps=caps,
                 spec=spec,
-                argv=argv,
+                argv=confine_writes(argv, Path(spec.workspace).expanduser().resolve(), troot),
                 env=env,
                 parse_tokens_fn=_parse_opencode_tokens,
                 on_event=on_event,
