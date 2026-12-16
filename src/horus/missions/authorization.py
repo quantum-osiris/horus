@@ -88,14 +88,32 @@ def load_operator_key(key_file: str | Path | None = None) -> bytes:
     return key
 
 
-def sign_manifest(manifest: dict[str, Any], key: bytes) -> dict[str, Any]:
-    """Attach an HMAC-SHA256 signature block over the canonical digest."""
-    digest = canonical_manifest_digest(manifest)
-    sig = hmac.new(key, digest.encode(), hashlib.sha256).hexdigest()
-    out = dict(manifest)
-    out["signature"] = {"alg": "HMAC-SHA256", "signer": "horus:operator", "digest": digest, "sig": sig}
-    return out
+def sign_manifest(manifest: dict[str, Any], key: bytes | None = None, *,
+                  priv_key: Any | None = None, pub_hex: str | None = None) -> dict[str, Any]:
+    """Attach a signature block over the canonical manifest digest.
 
+    Prefers operator-exclusive Ed25519 (asymmetric) when priv_key is given;
+    otherwise falls back to the explicitly-labeled symmetric HMAC-SHA256 mode.
+    """
+    from horus.missions.asymmetric import ALG_ED25519, ALG_HMAC, sign_digest
+
+    digest = canonical_manifest_digest(manifest)
+    out = dict(manifest)
+    if priv_key is not None:
+        out["signature"] = {
+            "alg": ALG_ED25519, "signer": "horus:operator", "digest": digest,
+            "sig": sign_digest(priv_key, digest), "pub": pub_hex or "",
+            "mode": "asymmetric_operator_exclusive",
+        }
+    else:
+        if key is None:
+            raise AuthorizationError("sign_manifest needs priv_key (Ed25519) or key (HMAC)")
+        sig = hmac.new(key, digest.encode(), hashlib.sha256).hexdigest()
+        out["signature"] = {
+            "alg": ALG_HMAC, "signer": "horus:operator", "digest": digest, "sig": sig,
+            "mode": "symmetric_shared_key_not_operator_exclusive",
+        }
+    return out
 
 def verify_signature(manifest: dict[str, Any], key: bytes) -> str:
     """Verify the signature block; returns the canonical digest or raises."""
@@ -110,6 +128,37 @@ def verify_signature(manifest: dict[str, Any], key: bytes) -> str:
     expected = hmac.new(key, digest.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, str(sig_block.get("sig", ""))):
         raise AuthorizationError("wrong signer: HMAC mismatch")
+def verify_signature(manifest: dict[str, Any], key: bytes | None = None,
+                     *, pub_hex: str | None = None) -> str:
+    """Verify the signature block; returns the canonical digest or raises.
+
+    Ed25519 verifies against the operator public key (pub_hex or the sig
+    block's embedded pub). HMAC-SHA256 is accepted only as the labeled
+    symmetric mode, never as operator-exclusive asymmetric signing.
+    """
+    from horus.missions.asymmetric import ALG_ED25519, ALG_HMAC, load_public_key_hex, verify_digest
+
+    sig_block = manifest.get("signature")
+    if not isinstance(sig_block, dict):
+        raise AuthorizationError("missing signature block")
+    alg = sig_block.get("alg")
+    digest = canonical_manifest_digest(manifest)
+    if not hmac.compare_digest(digest, str(sig_block.get("digest", ""))):
+        raise AuthorizationError("signature digest mismatch (manifest tampered)")
+    if alg == ALG_ED25519:
+        pub = pub_hex or sig_block.get("pub")
+        if not pub:
+            raise AuthorizationError("Ed25519 signature missing public key")
+        if not verify_digest(load_public_key_hex(str(pub)), digest, str(sig_block.get("sig", ""))):
+            raise AuthorizationError("wrong signer: Ed25519 mismatch")
+    elif alg == ALG_HMAC:
+        if key is None:
+            raise AuthorizationError("HMAC verification requires the symmetric key")
+        expected = hmac.new(key, digest.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, str(sig_block.get("sig", ""))):
+            raise AuthorizationError("wrong signer: HMAC mismatch")
+    else:
+        raise AuthorizationError(f"unsupported alg: {alg!r}")
     return digest
 
 

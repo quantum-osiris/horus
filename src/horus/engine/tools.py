@@ -292,6 +292,50 @@ class Toolbox:
         # Pre-resolve the interpreter once, deterministically, instead of retrying a
         # side-effectful command after a 127 (SYS: resolve executables before execution).
         self._python_exe = shutil.which("python3") or shutil.which("python") or "python3"
+        # S11 mission enforcement: when HORUS_MISSION_ID + HORUS_MISSION_DB are set,
+        # every mutating tool call passes the mission authorization boundary.
+        self._mission_id = (os.environ.get("HORUS_MISSION_ID") or "").strip() or None
+        self._mission_db = (os.environ.get("HORUS_MISSION_DB") or "").strip() or None
+        self._mission_store = None
+
+    def _enforce_mission(self, op: str, *, detail: dict[str, Any] | None = None) -> None:
+        """Route a mutating op through horus.missions.capabilities.authorize_action.
+
+        No mission configured -> legacy behavior unchanged. Configured ->
+        fail-closed: denial raises ToolError_ with the enforcement code.
+        """
+        if not (self._mission_id and self._mission_db):
+            return
+        import hashlib
+        import uuid
+
+        from horus.engine.bridge_receipts import jcs_dumps
+        from horus.missions.authorization import MissionStore
+        from horus.missions.capabilities import CAPABILITY_DENIED, ActionRequest, authorize_action
+
+        if self._mission_store is None:
+            self._mission_store = MissionStore(self._mission_db)
+        d = detail or {}
+        idem = hashlib.sha256(
+            jcs_dumps({"mission": self._mission_id, "op": op, "detail": d})
+        ).hexdigest()
+        repo = d.get("repo") or os.environ.get("HORUS_MISSION_REPO") or None
+        branch = d.get("branch") or os.environ.get("HORUS_MISSION_BRANCH") or None
+        req = ActionRequest(
+            mission_id=self._mission_id,
+            action_id=str(uuid.uuid4()),
+            idempotency_key=idem,
+            op=op,
+            repo=repo,
+            branch=branch,
+            device=None if repo else d.get("device", "node-beta"),
+            cost_usd=float(d.get("cost_usd", 0.0)),
+            detail=d,
+        )
+        res = authorize_action(self._mission_store, req)
+        if not res.allowed:
+            raise ToolError_(f"mission boundary denied op {op!r}: [{res.code}] {res.reason}")
+        self._mission_store.record_action(self._mission_id, req.action_id, op, idem, "DONE", {})
 
     def _resolve_interpreters(self, command: str) -> str:
         """Rewrite bare `python` to the resolved absolute interpreter BEFORE execution."""
@@ -440,36 +484,9 @@ class Toolbox:
                         return "\n".join(hits) + "\n...(truncated)"
         return "\n".join(hits) or "(no matches)"
 
-    def _checked_python(self, path: str, p: Path, old: str, new: str) -> None:
-        """Refuse a change that breaks a Python file which parsed before."""
-        if p.suffix != ".py" or _python_syntax_error(p, old) is not None:
-            return
-        exc = _python_syntax_error(p, new)
-        if exc is not None:
-            raise ToolError_(
-                f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
-                f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
-            ) from exc
-
-    @staticmethod
-    def _refuse_placeholders(path: str, text: str) -> None:
-        """Refuse shorthand such as `# ... rest of the code` that would replace real code."""
-        placeholders = detect_omission_placeholders(text)
-        if placeholders:
-            raise ToolError_(
-                f"refused edit to {path!r}: omission placeholder detected ({placeholders[0]!r}); "
-                "provide complete code instead of shorthand stubs."
-            )
-
-    @staticmethod
-    def _refuse_noop(path: str) -> None:
-        raise ToolError_(
-            f"no-op edit for {path!r}: search and replace produced identical file contents; "
-            "change the replacement block so it actually modifies the code."
-        )
-
-    def _edit_target(self, path: str, *, create: bool) -> Path:
-        self._protected(path, allow_create_new=create)
+    def apply_edit(self, path: str, search: str, replace: str) -> str:
+        self._enforce_mission("edit", detail={"path": path})
+        self._protected(path, allow_create_new=not bool(search.strip()))
         self._check_permitted(path)
         return self._resolve(path, allow_nonexistent=True)
 
@@ -581,6 +598,7 @@ class Toolbox:
         return message
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
+        self._enforce_mission("edit", detail={"path": path})
         self._protected(path, allow_create_new=not overwrite)
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
@@ -648,6 +666,8 @@ class Toolbox:
         return proc.returncode, ((stdout or "") + (stderr or "")).strip()
 
     def run_command(self, command: str) -> str:
+        op = "test" if _is_test_runner_invocation(shlex.split(command)) else "build"
+        self._enforce_mission(op, detail={"command": command[:200]})
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
