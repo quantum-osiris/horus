@@ -1,0 +1,70 @@
+{
+  "task_id": "diag-inventory-transfer",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": false,
+  "test_quality_failures": [
+    {
+      "path": "tests/test_inv_transfer.py",
+      "issues": [
+        "test_batch_transfer_negative_qty: swallowed exception without assert/raise (`except`)",
+        "test_batch_transfer_insufficient_stock: swallowed exception without assert/raise (`except`)",
+        "test_batch_transfer_repeated_skus: swallowed exception without assert/raise (`except`)"
+      ]
+    }
+  ],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/inv/transfer.py",
+    "tests/test_inv_transfer.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_7ad3cccfc4964a",
+    "task_id": "diag-inventory-transfer",
+    "workspace_path": "/tmp/horus_grade_diag-inventory-transfer_tjdu00jl/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 7,
+    "passed_tests": 4,
+    "failed_tests": 3,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_inv_transfer.py",
+        "exists": true,
+        "collected": 4,
+        "passed": 3,
+        "failed": 1,
+        "errors": 0,
+        "returncode": 1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+    },
+    "protected_tests_after": {
+      "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "2304884c6762a1deff033bb5aa98171b0510214fc0576b08a3be33d9d1ddaf7a",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "2756d66bb04296b82fcc46be750d5b1328366bbd2467a2f3ff5dd5955339c3c7",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:37:43.738023+00:00",
+    "receipt_sha256": "68bbb9e38d0b15f972abad30b0c922d5d66e4394bfc1ded420f297f855e06937"
+  }
+}

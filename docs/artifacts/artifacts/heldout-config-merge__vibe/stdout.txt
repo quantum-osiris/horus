@@ -1,0 +1,23 @@
+[
+  {
+    "id": "user-turn-6e8a8ffda92db53516e393c05cf9bd10-1",
+    "sessionId": "822319af-8985-17d5-ebed-bd927213dcb9",
+    "turnId": "turn-6e8a8ffda92db53516e393c05cf9bd10",
+    "inputEntryId": null,
+    "createdAt": 1797337248780,
+    "updatedAt": 1797337248780,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "message",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Repair `deep_merge_configs(base: dict, override: dict) -> dict` in `src/cfg/merge.py` so:\n- Neither `base` nor `override` (nor any nested dicts/lists inside them) is mutated in place or aliased to the returned dict.\n- Nested mappings (`dict` values in both `base` and `override`) merge recursively.\n- Non-dict values (including lists) in `override` cleanly replace the key in the result.\nAdd regression tests covering aliasing and nested merge in `tests/test_config_merge_extra.py`. Do NOT modify `tests/test_cfg_base.py`."
+      }
+    ],
+    "source": "turn_start",
+    "userDisplayContent": null,
+    "outcome": null
+  }
+]

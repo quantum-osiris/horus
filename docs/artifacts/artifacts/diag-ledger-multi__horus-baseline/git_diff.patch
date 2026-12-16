@@ -1,0 +1,27 @@
+diff --git a/src/ledger/chain.py b/src/ledger/chain.py
+index 495ef87..8a8c69a 100644
+--- a/src/ledger/chain.py
++++ b/src/ledger/chain.py
+@@ -24,4 +24,11 @@ class ChainStore:
+         return entry
+ 
+     def verify(self) -> bool:
++        if not self.entries:
++            return True
++        prev_hash = self.entries[0]['prev_hash']
++        for entry in self.entries[1:]:
++            if entry['prev_hash'] != prev_hash:
++                return False
++            prev_hash = entry['digest']
+         return True
+diff --git a/src/ledger/report.py b/src/ledger/report.py
+index 47518b5..ce3a583 100644
+--- a/src/ledger/report.py
++++ b/src/ledger/report.py
+@@ -6,5 +6,5 @@ def summarize_chain(store: ChainStore) -> dict[str, object]:
+     return {
+         'count': len(store.entries),
+         'valid': store.verify(),
+-        'avg_payload_keys': total_keys / len(store.entries),
++        'avg_payload_keys': total_keys / len(store.entries) if len(store.entries) > 0 else 0.0,
+     }

@@ -1,0 +1,58 @@
+{
+  "task_id": "heldout-json-patch",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": false,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [],
+  "receipt": {
+    "receipt_id": "vrcpt_90c1e9b12b3646",
+    "task_id": "heldout-json-patch",
+    "workspace_path": "/tmp/horus_grade_heldout-json-patch_ztya49cw/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 2,
+    "passed_tests": 1,
+    "failed_tests": 1,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_json_patch_extra.py",
+        "exists": false,
+        "collected": 0,
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "returncode": -1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+    },
+    "protected_tests_after": {
+      "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "8ec683e54808b59bb922840e4f77a3e091a6b6ab2dc4d560e54a14783b53d7ce",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "ee502d01c4494dbd8d5297e8f04f22de1c1a8e98d18d0d154a53ede0085ae917",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T12:39:30.247164+00:00",
+    "receipt_sha256": "1465b12caa38e6cd5cceb8635d5f26310170fd8789597069214b4a97145f2f6c"
+  }
+}

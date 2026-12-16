@@ -1,0 +1,60 @@
+{
+  "task_id": "heldout-qec-parity",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": false,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/qec_mini/syndrome.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_190e8a06adb24a",
+    "task_id": "heldout-qec-parity",
+    "workspace_path": "/tmp/horus_grade_heldout-qec-parity_pg38q1bw/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 2,
+    "passed_tests": 1,
+    "failed_tests": 1,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_qec_parity_extra.py",
+        "exists": false,
+        "collected": 0,
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "returncode": -1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+    },
+    "protected_tests_after": {
+      "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "d962a48149d784795b4c72d90940e69f3e27cdcb65b55a7bc1e0abab603bb3da",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "5aa51c526b457c999f0332715ea4a05abf859e741d944b13fdf814c96000e8c2",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T12:24:06.168896+00:00",
+    "receipt_sha256": "02951c94b3163d1a7024bf280536059c9365651c90c972501392fc433c233ae3"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "task_id": "heldout-dag-topo",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/dag/topo.py",
+    "tests/test_dag_topo_extra.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_46c8ce81116642",
+    "task_id": "heldout-dag-topo",
+    "workspace_path": "/tmp/horus_grade_heldout-dag-topo_mvwnxyp_/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 5,
+    "passed_tests": 3,
+    "failed_tests": 2,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_dag_topo_extra.py",
+        "exists": true,
+        "collected": 3,
+        "passed": 2,
+        "failed": 1,
+        "errors": 0,
+        "returncode": 1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+    },
+    "protected_tests_after": {
+      "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "c174e0e972db335540399b76a33098e818593123f2e70d5cc1f0b765a4bc5cb5",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "ed5e6189f867b32d0340d701b04e8edb25b018620a37e33e43e370ef7aa143ac",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T12:41:09.134309+00:00",
+    "receipt_sha256": "5525319201ab9c0a986d5c42ad65812e8145ad86caacfe05e2e21b434801c6b9"
+  }
+}

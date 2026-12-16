@@ -1,0 +1,41 @@
+diff --git a/src/compat/schema.py b/src/compat/schema.py
+index fa01bb8..5b61e83 100644
+--- a/src/compat/schema.py
++++ b/src/compat/schema.py
+@@ -1,8 +1,34 @@
+ def normalize_receipt(receipt: dict) -> dict:
+-    if receipt.get('schema_version') != '1.0':
+-        raise ValueError('unsupported schema')
++    schema_version = receipt.get('schema_version')
++    
++    if schema_version is None:
++        raise ValueError('missing schema_version')
++    
++    if isinstance(schema_version, int):
++        if schema_version == 1:
++            schema_version = '1.0'
++        else:
++            raise ValueError('unsupported schema version')
++    elif isinstance(schema_version, str):
++        if schema_version == '1.0':
++            pass
++        else:
++            raise ValueError('unsupported schema version')
++    else:
++        raise ValueError('invalid schema version type')
++
++    if 'task_id' not in receipt:
++        raise ValueError('missing task_id')
++    if 'passed' not in receipt:
++        raise ValueError('missing passed')
++
++    metadata = dict(receipt.get('metadata') or {})
++    if not isinstance(metadata, dict):
++        raise TypeError('metadata must be a dict')
++
+     return {
+         'schema_version': '1.0',
+         'task_id': str(receipt['task_id']),
+         'passed': bool(receipt['passed']),
++        'metadata': metadata,
+     }

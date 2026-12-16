@@ -1,0 +1,48 @@
+diff --git a/src/jpatch/patcher.py b/src/jpatch/patcher.py
+index 6ccc544..e2577f6 100644
+--- a/src/jpatch/patcher.py
++++ b/src/jpatch/patcher.py
+@@ -1,9 +1,40 @@
+ from typing import Any
+ 
++import copy
++import json
+ 
+ def apply_json_patch(doc: dict[str, Any], ops: list[dict[str, Any]]) -> dict[str, Any]:
++    doc = copy.deepcopy(doc)
+     for op in ops:
+-        key = op['path'].lstrip('/')
+-        if op['op'] in ('add', 'replace'):
+-            doc[key] = op['value']
++        path = op['path']
++        if '~' in path:
++            path = path.replace('~1', '/').replace('~0', '~')
++        key = path.lstrip('/').split('/')
++        op_type = op['op']
++        if op_type == 'add':
++            if not key:
++                doc = json.loads(json.dumps(doc))  # Ensure it's a new dict
++            current = doc
++            for i in range(len(key) - 1):
++                current = current.setdefault(key[i], {})
++            current[key[-1]] = op['value']
++        elif op_type == 'replace':
++            if not key:
++                doc = json.loads(json.dumps(doc))  # Ensure it's a new dict
++            current = doc
++            for i in range(len(key) - 1):
++                current = current.setdefault(key[i], {})
++            if key[-1] not in current:
++                raise ValueError(f"Key {key[-1]} not found in path {path}")
++            current[key[-1]] = op['value']
++        elif op_type == 'remove':
++            if not key:
++                doc = json.loads(json.dumps(doc))  # Ensure it's a new dict
++            current = doc
++            for i in range(len(key) - 1):
++                current = current.setdefault(key[i], {})
++            if key[-1] in current:
++                del current[key[-1]]
++        else:
++            raise ValueError(f"Unsupported operation {op_type}")
+     return doc

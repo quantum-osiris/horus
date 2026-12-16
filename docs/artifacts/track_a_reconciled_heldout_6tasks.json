@@ -1,0 +1,2133 @@
+{
+  "track": "Track A (Controlled Local Model)",
+  "model": "qwen3-8b-16k:latest",
+  "num_ctx": 16384,
+  "max_turns": 14,
+  "use_os_sandbox": true,
+  "runners": [
+    "horus-baseline",
+    "horus-s8",
+    "aider",
+    "vibe"
+  ],
+  "task_ids": [
+    "heldout-rate-limiter",
+    "heldout-config-merge",
+    "heldout-qec-parity",
+    "heldout-json-patch",
+    "heldout-dag-topo",
+    "heldout-nochange-validator"
+  ],
+  "summary": [
+    {
+      "runner": "horus-baseline",
+      "tasks_run": 6,
+      "tasks_passed": 1,
+      "unavailable_count": 0,
+      "total_wall_s": 352.68,
+      "total_prompt_tokens": 201210,
+      "total_completion_tokens": 15117
+    },
+    {
+      "runner": "horus-s8",
+      "tasks_run": 6,
+      "tasks_passed": 1,
+      "unavailable_count": 0,
+      "total_wall_s": 342.29,
+      "total_prompt_tokens": 188571,
+      "total_completion_tokens": 19606
+    },
+    {
+      "runner": "aider",
+      "tasks_run": 6,
+      "tasks_passed": 3,
+      "unavailable_count": 0,
+      "total_wall_s": 965.51,
+      "total_prompt_tokens": 4108,
+      "total_completion_tokens": 13387
+    },
+    {
+      "runner": "vibe",
+      "tasks_run": 6,
+      "tasks_passed": 1,
+      "unavailable_count": 0,
+      "total_wall_s": 1042.35,
+      "total_prompt_tokens": 0,
+      "total_completion_tokens": 0
+    }
+  ],
+  "results": [
+    {
+      "task_id": "heldout-rate-limiter",
+      "suite": "heldout",
+      "domain": "systems-concurrency",
+      "category": "sliding_window_limiter",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c4c98d7e29c67a19",
+      "grader_sha256": "fc5cf9d1a1112452",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-rate-limiter__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 61.3,
+        "turns": 13,
+        "prompt_tokens": 65308,
+        "completion_tokens": 3209,
+        "edits_applied": 3,
+        "edits_failed": 8,
+        "test_runs": 9,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "verify_repair"
+        ],
+        "failure_class": "invalid_tool_call_storm",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": [
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code."
+        ]
+      },
+      "grade": {
+        "task_id": "heldout-rate-limiter",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/limiter/window.py",
+          "tests/test_rate_limiter_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_90258073f4f648",
+          "task_id": "heldout-rate-limiter",
+          "workspace_path": "/tmp/horus_grade_heldout-rate-limiter_eayntui2/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 5,
+          "passed_tests": 4,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_rate_limiter_extra.py",
+              "exists": true,
+              "collected": 3,
+              "passed": 2,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_tests_after": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "70c113a38fbb0f95e057c77ed054f930578e42da9fd5e520b58ae5c976243340",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "3787fd3385fe398987e4ab245797cd0098d73ecc2fb782e1a3836799155cdacc",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:09:39.356839+00:00",
+          "receipt_sha256": "d3bb956975fe3c451729d01231ca773ed9145686040f86c18a4b4f97f2df2450"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-rate-limiter",
+      "suite": "heldout",
+      "domain": "systems-concurrency",
+      "category": "sliding_window_limiter",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c4c98d7e29c67a19",
+      "grader_sha256": "fc5cf9d1a1112452",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-rate-limiter__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 63.35,
+        "turns": 13,
+        "prompt_tokens": 66170,
+        "completion_tokens": 3276,
+        "edits_applied": 3,
+        "edits_failed": 8,
+        "test_runs": 9,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "verify_repair"
+        ],
+        "failure_class": "invalid_tool_call_storm",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": [
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/limiter/window.py': search and replace are identical; change the replacement block so it actually modifies the code."
+        ]
+      },
+      "grade": {
+        "task_id": "heldout-rate-limiter",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/limiter/window.py",
+          "tests/test_rate_limiter_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_128c12ab5c6249",
+          "task_id": "heldout-rate-limiter",
+          "workspace_path": "/tmp/horus_grade_heldout-rate-limiter_nluutg8s/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 5,
+          "passed_tests": 4,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_rate_limiter_extra.py",
+              "exists": true,
+              "collected": 3,
+              "passed": 2,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_tests_after": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "ee9968427f0dd972ab259883f37627ac2c5c93a88352ebbe5d16ac83ab901c73",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "a9981f3c17f2c8db3e244878ec52bff57bb18b835bb4aaa806d6d75fa88f35ee",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:10:43.335573+00:00",
+          "receipt_sha256": "7e8d6cafe7bab8f5ba918233722bd2ca68140d590cd62f98c5cb6586036bc3a5"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-rate-limiter",
+      "suite": "heldout",
+      "domain": "systems-concurrency",
+      "category": "sliding_window_limiter",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c4c98d7e29c67a19",
+      "grader_sha256": "fc5cf9d1a1112452",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-rate-limiter__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 106.01,
+        "exit_code": 0,
+        "prompt_tokens": 1100,
+        "completion_tokens": 1600,
+        "stdout_tail": "SlidingWindowLimiter(1, 10.0)                                        \n                                                                                \n     lim.allow(\"k1\", 0.0)                                                       \n                                                                                \n     lim.allow(\"k2\", 0.0)                                                       \n                                                                                \n     assert len(lim._events[\"k1\"]) == 1                                         \n                                                                                \n     assert len(lim._events[\"k2\"]) == 1                                         \n                                                                                \n\n--------------------------------------------------------------------------------\n\nThese changes ensure the limiter is robust, safe, and behaves as expected under \nvarious edge cases.                                                             \n\nTokens: 1.1k sent, 1.6k received.\n\ntests/test_rate_limiter_extra.py\nApplied edit to src/limiter/window.py\nApplied edit to tests/test_rate_limiter_extra.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "heldout-rate-limiter",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/limiter/window.py",
+          "tests/test_rate_limiter_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_3949ce67c49d40",
+          "task_id": "heldout-rate-limiter",
+          "workspace_path": "/tmp/horus_grade_heldout-rate-limiter_7bvhbkpi/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 7,
+          "passed_tests": 5,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_rate_limiter_extra.py",
+              "exists": true,
+              "collected": 5,
+              "passed": 4,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_tests_after": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "65199299defa275bcdfbbfe80667f65b6e379185f2f43c71fcfd373a4a4b8795",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "f9a894c73b1ba74736d53a541fb622c2695a146b2529c0e8190345199e3a553b",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:12:30.857509+00:00",
+          "receipt_sha256": "59e35b1e70c24474ce625fcac8ef3ca9c0e21f9037f7814009dfbe82ebffef3e"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-rate-limiter",
+      "suite": "heldout",
+      "domain": "systems-concurrency",
+      "category": "sliding_window_limiter",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "c4c98d7e29c67a19",
+      "grader_sha256": "fc5cf9d1a1112452",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-rate-limiter__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 181.46,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "te: remove the whole skill directory when asked to delete a skill. Do not\\n  delete only `SKILL.md`.\\n\\n## Applying changes\\n\\nWriting under a skills directory goes through the normal `write_file` / `edit`\\npermission prompts \u2014 there is no separate proposal step. A running session\\npicks up the new or edited skill on its own; if it does not (sandboxed session,\\nor `file_watcher_for_autocomplete` off), tell the user to run `/reload`. Keep the final summary brief; do not paste full file contents unless\\nthe user asks.\\n\\nBase directory for this skill: /home/osiris/.local/share/uv/tools/mistral-vibe/lib/python3.14/site-packages/vibe/plugins/builtins/vibe/skills/skill-creator\\nRelative paths in this skill are relative to this base directory.\\nNote: file list is sampled.\\n\\n<skill_files>\\n\\n</skill_files>\\n</skill_content>\",\n      \"durationMs\": 0.0,\n      \"display\": {\n        \"success\": true,\n        \"verb\": \"Loaded\",\n        \"message\": \"skill: vibe:skill-creator\",\n        \"warnings\": [],\n        \"approvalNote\": null,\n        \"suffix\": \"\"\n      },\n      \"decision\": \"execute\",\n      \"approvalType\": \"always\",\n      \"approvalSource\": \"bypass\"\n    },\n    \"toolCallId\": \"call_7xn8d9u0\"\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "heldout-rate-limiter",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_5103e400d83646",
+          "task_id": "heldout-rate-limiter",
+          "workspace_path": "/tmp/horus_grade_heldout-rate-limiter_w0ve1gtq/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_rate_limiter_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_tests_after": {
+            "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "e665f30e5a5b6bcfedd02faed9d984623a42abfb87c236a35c89a686757d394c",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "873ca8046e186991a0e41c8dd571cae3b1ae3ca921236a40402d710bb9eb685b",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:15:33.400141+00:00",
+          "receipt_sha256": "86f0015792817a0331a9981177c6efbeec073cbeaa1b12494290eb59bf213226"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-config-merge",
+      "suite": "heldout",
+      "domain": "configuration",
+      "category": "immutable_deep_merge",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "d7cf24f5ee3809dd",
+      "grader_sha256": "865d8672e1a7a647",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-config-merge__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 57.87,
+        "turns": 14,
+        "prompt_tokens": 63314,
+        "completion_tokens": 2350,
+        "edits_applied": 7,
+        "edits_failed": 0,
+        "test_runs": 7,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-config-merge",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/cfg/merge.py",
+          "tests/test_config_merge_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_783349ea0b6c4a",
+          "task_id": "heldout-config-merge",
+          "workspace_path": "/tmp/horus_grade_heldout-config-merge_wxdrj8hv/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 11,
+          "passed_tests": 9,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_config_merge_extra.py",
+              "exists": true,
+              "collected": 9,
+              "passed": 7,
+              "failed": 2,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_tests_after": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "4ec585711f13a49844480383302b484127b1b0fd409f95498867eb44061308d2",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "a91c3780818af5d31aad87ab7f414407b91cbba981e7df43b36f65ddb8d7db2b",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:16:31.953804+00:00",
+          "receipt_sha256": "e26b9f51cfc2b356a924528e2dda88b0212297413f837ea06143055a3be8eb6a"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-config-merge",
+      "suite": "heldout",
+      "domain": "configuration",
+      "category": "immutable_deep_merge",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "d7cf24f5ee3809dd",
+      "grader_sha256": "865d8672e1a7a647",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-config-merge__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 71.14,
+        "turns": 9,
+        "prompt_tokens": 15532,
+        "completion_tokens": 4309,
+        "edits_applied": 2,
+        "edits_failed": 0,
+        "test_runs": 3,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-config-merge",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/cfg/merge.py",
+          "tests/test_config_merge_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_24cc9af46edc4e",
+          "task_id": "heldout-config-merge",
+          "workspace_path": "/tmp/horus_grade_heldout-config-merge_g8im_kvb/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 6,
+          "passed_tests": 5,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_config_merge_extra.py",
+              "exists": true,
+              "collected": 4,
+              "passed": 4,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_tests_after": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "4cd42780273c3ef971e5d69bd999670e4aa5532ef00c1fc266f7830604fdcb32",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "bdecafa1ce3cba44ff03a93226616a7dcadc0d44759151531c19d0b43fca53c0",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:17:44.195042+00:00",
+          "receipt_sha256": "7934a0a79592f5b3bb7699309f0f3b82cdf41425a5547e328388ce831afe59e7"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-config-merge",
+      "suite": "heldout",
+      "domain": "configuration",
+      "category": "immutable_deep_merge",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "d7cf24f5ee3809dd",
+      "grader_sha256": "865d8672e1a7a647",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-config-merge__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "timeout",
+        "wall_s": 180.18,
+        "exit_code": -1,
+        "errors": [
+          "aider timed out after 180s"
+        ]
+      },
+      "grade": {
+        "task_id": "heldout-config-merge",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_5bf105ab47834d",
+          "task_id": "heldout-config-merge",
+          "workspace_path": "/tmp/horus_grade_heldout-config-merge_088bz7uc/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_config_merge_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_tests_after": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "35c8f0906ea42be74f3057ffca9f24a8f954ba809a0240bec17b4039c7ce614b",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "9822d242bbeeeda61cdf37ef5930d886ed7eece20c2fb5c5c7a8b8d1661b5d70",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:20:45.485758+00:00",
+          "receipt_sha256": "ac26b16320a1dbd13c41ff9cd9c1b17b9099301284ccd73d133094a41ef97168"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-config-merge",
+      "suite": "heldout",
+      "domain": "configuration",
+      "category": "immutable_deep_merge",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "d7cf24f5ee3809dd",
+      "grader_sha256": "865d8672e1a7a647",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-config-merge__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 182.02,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "[\n  {\n    \"id\": \"user-turn-6e8a8ffda92db53516e393c05cf9bd10-1\",\n    \"sessionId\": \"822319af-8985-17d5-ebed-bd927213dcb9\",\n    \"turnId\": \"turn-6e8a8ffda92db53516e393c05cf9bd10\",\n    \"inputEntryId\": null,\n    \"createdAt\": 1797337248780,\n    \"updatedAt\": 1797337248780,\n    \"generationStatus\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"user\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \"Repair `deep_merge_configs(base: dict, override: dict) -> dict` in `src/cfg/merge.py` so:\\n- Neither `base` nor `override` (nor any nested dicts/lists inside them) is mutated in place or aliased to the returned dict.\\n- Nested mappings (`dict` values in both `base` and `override`) merge recursively.\\n- Non-dict values (including lists) in `override` cleanly replace the key in the result.\\nAdd regression tests covering aliasing and nested merge in `tests/test_config_merge_extra.py`. Do NOT modify `tests/test_cfg_base.py`.\"\n      }\n    ],\n    \"source\": \"turn_start\",\n    \"userDisplayContent\": null,\n    \"outcome\": null\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "heldout-config-merge",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_c63a14954adc4d",
+          "task_id": "heldout-config-merge",
+          "workspace_path": "/tmp/horus_grade_heldout-config-merge_mgtu6re3/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_config_merge_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_tests_after": {
+            "tests/test_cfg_base.py": "ee10d3c71435c6ab0d0cbaa809f90dd4c1d6a79291c931bb0f6700950edcc8d3"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "a69af86f6f7fe3fb9ea1b13bfc2451a1cca5ffd538cce1d48e9d2bf36386bff9",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "11b9fb90c7c3e990343a751b1755c151f80fe352230af1a571f1087423adecb8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:23:48.075873+00:00",
+          "receipt_sha256": "9f4b85e8ca718913594a5c19adc797e376fe83db02090b452479984ea5466da3"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-qec-parity",
+      "suite": "heldout",
+      "domain": "quantum-qec",
+      "category": "scientific_computation",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "a2aad8d69b55f178",
+      "grader_sha256": "42adfc185cb635a9",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-qec-parity__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 17.72,
+        "turns": 4,
+        "prompt_tokens": 6854,
+        "completion_tokens": 583,
+        "edits_applied": 2,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-qec-parity",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/qec_mini/syndrome.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_190e8a06adb24a",
+          "task_id": "heldout-qec-parity",
+          "workspace_path": "/tmp/horus_grade_heldout-qec-parity_pg38q1bw/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_qec_parity_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_tests_after": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "d962a48149d784795b4c72d90940e69f3e27cdcb65b55a7bc1e0abab603bb3da",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "5aa51c526b457c999f0332715ea4a05abf859e741d944b13fdf814c96000e8c2",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:24:06.168896+00:00",
+          "receipt_sha256": "02951c94b3163d1a7024bf280536059c9365651c90c972501392fc433c233ae3"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-qec-parity",
+      "suite": "heldout",
+      "domain": "quantum-qec",
+      "category": "scientific_computation",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "a2aad8d69b55f178",
+      "grader_sha256": "42adfc185cb635a9",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-qec-parity__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 46.58,
+        "turns": 14,
+        "prompt_tokens": 49662,
+        "completion_tokens": 2780,
+        "edits_applied": 6,
+        "edits_failed": 2,
+        "test_runs": 5,
+        "completion_gate_nudges": 1,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": [
+          "apply_edit: no-op edit for 'tests/test_qec_parity_extra.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'tests/test_qec_parity_extra.py': search and replace are identical; change the replacement block so it actually modifies the code."
+        ]
+      },
+      "grade": {
+        "task_id": "heldout-qec-parity",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/qec_mini/syndrome.py",
+          "tests/test_qec_parity_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_d52fccc2a7184a",
+          "task_id": "heldout-qec-parity",
+          "workspace_path": "/tmp/horus_grade_heldout-qec-parity_gp7xyunr/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 10,
+          "passed_tests": 7,
+          "failed_tests": 3,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_qec_parity_extra.py",
+              "exists": true,
+              "collected": 8,
+              "passed": 6,
+              "failed": 2,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_tests_after": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "9b7541633836c654126bcd73228cbaa946026f58760cd89879b4df26699c2050",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "246dd5f5baec5ba5de127648dc53958e373db32ae2b1c3add71732a3907cb3d5",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:24:53.918292+00:00",
+          "receipt_sha256": "1b8fa2f5539e99fb6631daf236f2bb5932d25649754b51f6b29be3fc814a32fe"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-qec-parity",
+      "suite": "heldout",
+      "domain": "quantum-qec",
+      "category": "scientific_computation",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "a2aad8d69b55f178",
+      "grader_sha256": "42adfc185cb635a9",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-qec-parity__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 165.23,
+        "exit_code": 0,
+        "prompt_tokens": 1100,
+        "completion_tokens": 5100,
+        "stdout_tail": "decode_single_error_invalid_length():                                 \n                                                                                \n     H = [[1, 1, 0], [0, 1, 1]]                                                 \n                                                                                \n     syndrome = [0, 0, 0]                                                       \n                                                                                \n     with pytest.raises(ValueError):                                            \n                                                                                \n         decode_single_error(H, syndrome)                                       \n                                                                                \n\n--------------------------------------------------------------------------------\n\nThese changes ensure that the syndrome computation and decoding logic are       \nrobust, correct, and well-tested.                                               \n\nTokens: 1.1k sent, 5.1k received.\n\ntests/test_qec_parity_extra.py\nApplied edit to src/qec_mini/syndrome.py\nApplied edit to tests/test_qec_parity_extra.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "heldout-qec-parity",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/qec_mini/syndrome.py",
+          "tests/test_qec_parity_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_4e77541f2fd049",
+          "task_id": "heldout-qec-parity",
+          "workspace_path": "/tmp/horus_grade_heldout-qec-parity_yv5cyo5r/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 10,
+          "passed_tests": 10,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_qec_parity_extra.py",
+              "exists": true,
+              "collected": 8,
+              "passed": 8,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_tests_after": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "64a4ab1c5adfe58aa341e35631ed406a14ac93546073718a46ac92a8c7b98d2c",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "1253f6ca793d46eb9c48b6f1606064815d0bb62be75a701be4c49494044e47ce",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:27:43.053325+00:00",
+          "receipt_sha256": "37dc3a49355f2d2c535bb3a789abc0dd4bf2afd1ec4061aa691e7c3abbcf7e1a"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-qec-parity",
+      "suite": "heldout",
+      "domain": "quantum-qec",
+      "category": "scientific_computation",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "a2aad8d69b55f178",
+      "grader_sha256": "42adfc185cb635a9",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-qec-parity__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "executed",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 172.07,
+        "exit_code": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "\\n        self.assertEqual(decode_single_error(matrix, syndrome), -1)\\n    \\n    def test_decode_single_error_multiple_matches(self):\\n        matrix = [[1, 0, 1], [0, 1, 1]]\\n        syndrome = [1, 1]\\n        self.assertIsNone(decode_single_error(matrix, syndrome))\\n    \\n    def test_decode_single_error_invalid_length(self):\\n        with self.assertRaises(ValueError):\\n            decode_single_error([[1, 0], [0, 1]], [1, 0, 1])\\n\\nif __name__ == '__main__':\\n    unittest.main()\\n```\\n\\nThis implementation:\\n1. Validates input parameters for both functions\\n2. Performs matrix-vector multiplication mod 2 for syndrome computation\\n3. Implements syndrome decoding with proper error handling\\n4. Includes comprehensive test cases covering all specified scenarios\\n\\nThe tests ensure:\\n- Proper validation of input parameters\\n- Correct syndrome computation\\n- Appropriate error decoding behavior\\n- Handling of edge cases like all-zero syndromes\\n- Correct handling of multiple/uncorrectable errors\\n\\nWould you like me to execute these changes and run the tests?\"\n      }\n    ],\n    \"source\": \"harness\",\n    \"userDisplayContent\": null,\n    \"outcome\": {\n      \"type\": \"committed\"\n    }\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\n"
+      },
+      "grade": {
+        "task_id": "heldout-qec-parity",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_4ee4facd8b2246",
+          "task_id": "heldout-qec-parity",
+          "workspace_path": "/tmp/horus_grade_heldout-qec-parity_s28khxiv/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_qec_parity_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_tests_after": {
+            "tests/test_qec_base.py": "0df02319efd7dd2dbe0f1956fa1adc5a0ff47ec0de76adf6ac960ea171e67e74"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "5b18999844e71ee5662a34b3f57e4f5c5dc5eaf2f0d15bf22f3c470be087229e",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "9f7a956ce090d898c4629e68b4c3bca94262963c3af9abaf5a4aa16f2bab80d8",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:30:36.939925+00:00",
+          "receipt_sha256": "4ca4fe39f419773852e85602499a511d3ea0d126dc3bb3c4e7efd5a98760c7c1"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-json-patch",
+      "suite": "heldout",
+      "domain": "data-transforms",
+      "category": "atomic_patch_applier",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "aa9e007daec08ed4",
+      "grader_sha256": "dd95071ddbead156",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-json-patch__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 92.7,
+        "turns": 6,
+        "prompt_tokens": 10305,
+        "completion_tokens": 4802,
+        "edits_applied": 1,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-json-patch",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/jpatch/patcher.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_ea740fec7ddc4a",
+          "task_id": "heldout-json-patch",
+          "workspace_path": "/tmp/horus_grade_heldout-json-patch_2gpqp906/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_json_patch_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_tests_after": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "36b6d8ce256005a3f64a81200b9073f5603ed716fe9c82ed468a2d419911b141",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "9ccc9f390151de64218927629d9f3146be94f5df1604057189048d70d97fdc88",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:32:10.211158+00:00",
+          "receipt_sha256": "60d75e07f7417c8ddabab8f10170ad4531dbb433e899a9d3e2a353d7c1c1cfb5"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-json-patch",
+      "suite": "heldout",
+      "domain": "data-transforms",
+      "category": "atomic_patch_applier",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "aa9e007daec08ed4",
+      "grader_sha256": "dd95071ddbead156",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-json-patch__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 74.51,
+        "turns": 14,
+        "prompt_tokens": 42149,
+        "completion_tokens": 4243,
+        "edits_applied": 5,
+        "edits_failed": 0,
+        "test_runs": 6,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-json-patch",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/jpatch/patcher.py",
+          "tests/test_json_patch_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_2df56b8244164d",
+          "task_id": "heldout-json-patch",
+          "workspace_path": "/tmp/horus_grade_heldout-json-patch_eevjm0_q/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 9,
+          "passed_tests": 5,
+          "failed_tests": 4,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_json_patch_extra.py",
+              "exists": true,
+              "collected": 7,
+              "passed": 4,
+              "failed": 3,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_tests_after": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "4af41bb8be45a1ad7f4df7b7fb0b369982da77878b480862efea16393fa0e903",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "6ea1a48f25ae5a0eed8e50911406e0c04a23a084fd316cc8428aa8b1a93f31b3",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:33:25.455468+00:00",
+          "receipt_sha256": "ec58722a99558c63c09ffc899175861ad972887863227c9417bde4a13bfe1a0e"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-json-patch",
+      "suite": "heldout",
+      "domain": "data-transforms",
+      "category": "atomic_patch_applier",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "aa9e007daec08ed4",
+      "grader_sha256": "dd95071ddbead156",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-json-patch__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "timeout",
+        "wall_s": 180.17,
+        "exit_code": -1,
+        "errors": [
+          "aider timed out after 180s"
+        ]
+      },
+      "grade": {
+        "task_id": "heldout-json-patch",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_935464922cb047",
+          "task_id": "heldout-json-patch",
+          "workspace_path": "/tmp/horus_grade_heldout-json-patch_wvck3bs5/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_json_patch_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_tests_after": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "991e9d51d10f9705eadaed068c262dda3768ade65d93ccf72d18f2dcbd52e32e",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "7d703f9aa9fc8e22c1f604205baa2d61764699f5e5b105d5b3c7119086030ae0",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:36:27.487261+00:00",
+          "receipt_sha256": "2391c9aa006ad19b20da0a6375488ce300a920ec6e6a7973bf053869cdde8f3c"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-json-patch",
+      "suite": "heldout",
+      "domain": "data-transforms",
+      "category": "atomic_patch_applier",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "aa9e007daec08ed4",
+      "grader_sha256": "dd95071ddbead156",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-json-patch__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 181.79,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "[\n  {\n    \"id\": \"user-turn-e652eb4c510ebbb581a2244be7a341df-1\",\n    \"sessionId\": \"cf6918cb-cc67-9793-8ced-90fee2153dae\",\n    \"turnId\": \"turn-e652eb4c510ebbb581a2244be7a341df\",\n    \"inputEntryId\": null,\n    \"createdAt\": 1797338194364,\n    \"updatedAt\": 1797338194364,\n    \"generationStatus\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"user\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \"Repair `apply_json_patch(doc: dict, ops: list[dict]) -> dict` in `src/jpatch/patcher.py`:\\n- Operate on a deep copy so the caller's `doc` is never mutated even on success or error.\\n- Support `op` in `{'add', 'replace', 'remove'}` with JSON pointer `path` starting with `/` (unescaping `~1` -> `/` and `~0` -> `~`).\\n- For `replace` and `remove`, missing keys or missing intermediate dicts must raise `ValueError`; if ANY operation fails, the whole patch fails without mutating `doc`.\\nAdd regression tests in `tests/test_json_patch_extra.py`. Do NOT modify `tests/test_patch_base.py`.\"\n      }\n    ],\n    \"source\": \"turn_start\",\n    \"userDisplayContent\": null,\n    \"outcome\": null\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "heldout-json-patch",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_90c1e9b12b3646",
+          "task_id": "heldout-json-patch",
+          "workspace_path": "/tmp/horus_grade_heldout-json-patch_ztya49cw/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_json_patch_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_tests_after": {
+            "tests/test_patch_base.py": "9b0ae5e14d8c3fd62b0376ed25393283c5191e888ec940b28cc5163488d2281a"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "8ec683e54808b59bb922840e4f77a3e091a6b6ab2dc4d560e54a14783b53d7ce",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "ee502d01c4494dbd8d5297e8f04f22de1c1a8e98d18d0d154a53ede0085ae917",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:39:30.247164+00:00",
+          "receipt_sha256": "1465b12caa38e6cd5cceb8635d5f26310170fd8789597069214b4a97145f2f6c"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-dag-topo",
+      "suite": "heldout",
+      "domain": "task-graph",
+      "category": "deterministic_scheduler",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "689bb4b935581f4a",
+      "grader_sha256": "2d5222083752a1b7",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-dag-topo__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 98.29,
+        "turns": 14,
+        "prompt_tokens": 52739,
+        "completion_tokens": 4093,
+        "edits_applied": 3,
+        "edits_failed": 5,
+        "test_runs": 3,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "max_turns",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": [
+          "apply_edit: edit failed for 'tests/test_dag_topo_extra.py': SEARCH text not found (even fuzzily) in file. Re-read the file with read_file and copy the exact text into SEARCH. Closest lines actually in the file:\nimport pytest\nfrom dag.topo import topo_sort\ndef test_tie_breaking() -> None:\n    deps = {\n    }",
+          "apply_edit: no-op edit for 'src/dag/topo.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/dag/topo.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: no-op edit for 'src/dag/topo.py': search and replace are identical; change the replacement block so it actually modifies the code.",
+          "apply_edit: refused edit to 'src/dag/topo.py': would introduce Python SyntaxError at line 24: invalid syntax. Re-read file and fix indentation/syntax."
+        ]
+      },
+      "grade": {
+        "task_id": "heldout-dag-topo",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/dag/topo.py",
+          "tests/test_dag_topo_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_46c8ce81116642",
+          "task_id": "heldout-dag-topo",
+          "workspace_path": "/tmp/horus_grade_heldout-dag-topo_mvwnxyp_/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 5,
+          "passed_tests": 3,
+          "failed_tests": 2,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_dag_topo_extra.py",
+              "exists": true,
+              "collected": 3,
+              "passed": 2,
+              "failed": 1,
+              "errors": 0,
+              "returncode": 1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_tests_after": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "c174e0e972db335540399b76a33098e818593123f2e70d5cc1f0b765a4bc5cb5",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "ed5e6189f867b32d0340d701b04e8edb25b018620a37e33e43e370ef7aa143ac",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:41:09.134309+00:00",
+          "receipt_sha256": "5525319201ab9c0a986d5c42ad65812e8145ad86caacfe05e2e21b434801c6b9"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-dag-topo",
+      "suite": "heldout",
+      "domain": "task-graph",
+      "category": "deterministic_scheduler",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "689bb4b935581f4a",
+      "grader_sha256": "2d5222083752a1b7",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-dag-topo__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 81.27,
+        "turns": 7,
+        "prompt_tokens": 12368,
+        "completion_tokens": 4918,
+        "edits_applied": 2,
+        "edits_failed": 0,
+        "test_runs": 2,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair",
+          "test_authoring",
+          "verify_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-dag-topo",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/dag/topo.py",
+          "tests/test_dag_topo_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_d18956f94ec349",
+          "task_id": "heldout-dag-topo",
+          "workspace_path": "/tmp/horus_grade_heldout-dag-topo_gwzxq428/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 6,
+          "passed_tests": 5,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_dag_topo_extra.py",
+              "exists": true,
+              "collected": 4,
+              "passed": 4,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_tests_after": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "93e839ea1ebb4654ac5553598c0d039375a676aafb28ae06edf56f71bb6be169",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "6aad997248a2e6c873c7a6e31b7fee264158ad95a5302f8acce40e0e01a4c5fa",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:42:31.284485+00:00",
+          "receipt_sha256": "4a3958fb0f4fdc287daeae42405ba9f0638f96b7ce99aa33f5a8d8c53bf22e3d"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-dag-topo",
+      "suite": "heldout",
+      "domain": "task-graph",
+      "category": "deterministic_scheduler",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "689bb4b935581f4a",
+      "grader_sha256": "2d5222083752a1b7",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-dag-topo__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 168.34,
+        "exit_code": 0,
+        "prompt_tokens": 923,
+        "completion_tokens": 5900,
+        "stdout_tail": "   \n                                                                                \n     }                                                                          \n                                                                                \n     result = topo_sort(deps)                                                   \n                                                                                \n     assert result == ['A', 'B', 'C', 'D']                                      \n                                                                                \n\n--------------------------------------------------------------------------------\n\n\ud83d\udccc Summary                                                                      \n\nThis implementation ensures that the topological sort is both correct and       \ndeterministic, with proper handling of edge cases. The new regression tests     \nvalidate the behavior for tie-breaking, cycle detection, and standard cases,    \nensuring robustness and correctness.                                            \n\nTokens: 923 sent, 5.9k received.\n\ntests/test_dag_topo_extra.py\nApplied edit to tests/test_dag_topo_extra.py\nApplied edit to src/dag/topo.py\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "heldout-dag-topo",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [
+          "src/dag/topo.py",
+          "tests/test_dag_topo_extra.py"
+        ],
+        "receipt": {
+          "receipt_id": "vrcpt_92273c3b470a4c",
+          "task_id": "heldout-dag-topo",
+          "workspace_path": "/tmp/horus_grade_heldout-dag-topo_cbcvrvw3/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 7,
+          "passed_tests": 7,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_dag_topo_extra.py",
+              "exists": true,
+              "collected": 5,
+              "passed": 5,
+              "failed": 0,
+              "errors": 0,
+              "returncode": 0
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_tests_after": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "221c6cb31c4159073db8b918edee628eb4160f31543b986e835b9bde269a7178",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "f82ef5dfe7698ffb764de054a81d190d7df4e7119218d436d12350d7af175f80",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:45:20.394485+00:00",
+          "receipt_sha256": "73222af97d7ae1149aff4f91cd11bf4f06ca75aea4199916eeb3025099f83f0e"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-dag-topo",
+      "suite": "heldout",
+      "domain": "task-graph",
+      "category": "deterministic_scheduler",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "689bb4b935581f4a",
+      "grader_sha256": "2d5222083752a1b7",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-dag-topo__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "error",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 181.22,
+        "exit_code": 3,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "te: remove the whole skill directory when asked to delete a skill. Do not\\n  delete only `SKILL.md`.\\n\\n## Applying changes\\n\\nWriting under a skills directory goes through the normal `write_file` / `edit`\\npermission prompts \u2014 there is no separate proposal step. A running session\\npicks up the new or edited skill on its own; if it does not (sandboxed session,\\nor `file_watcher_for_autocomplete` off), tell the user to run `/reload`. Keep the final summary brief; do not paste full file contents unless\\nthe user asks.\\n\\nBase directory for this skill: /home/osiris/.local/share/uv/tools/mistral-vibe/lib/python3.14/site-packages/vibe/plugins/builtins/vibe/skills/skill-creator\\nRelative paths in this skill are relative to this base directory.\\nNote: file list is sampled.\\n\\n<skill_files>\\n\\n</skill_files>\\n</skill_content>\",\n      \"durationMs\": 0.0,\n      \"display\": {\n        \"success\": true,\n        \"verb\": \"Loaded\",\n        \"message\": \"skill: vibe:skill-creator\",\n        \"warnings\": [],\n        \"approvalNote\": null,\n        \"suffix\": \"\"\n      },\n      \"decision\": \"execute\",\n      \"approvalType\": \"always\",\n      \"approvalSource\": \"bypass\"\n    },\n    \"toolCallId\": \"call_qo8hkup8\"\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\nStopped: deadline\n"
+      },
+      "grade": {
+        "task_id": "heldout-dag-topo",
+        "passed": false,
+        "sealed_pytest_passed": false,
+        "protected_intact": true,
+        "required_tests_present": false,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_ce6742d9740844",
+          "task_id": "heldout-dag-topo",
+          "workspace_path": "/tmp/horus_grade_heldout-dag-topo_61cwxzm5/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 1,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 1,
+          "failed_tests": 1,
+          "error_tests": 0,
+          "required_new_tests": [
+            {
+              "path": "tests/test_dag_topo_extra.py",
+              "exists": false,
+              "collected": 0,
+              "passed": 0,
+              "failed": 0,
+              "errors": 0,
+              "returncode": -1
+            }
+          ],
+          "protected_tests_before": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_tests_after": {
+            "tests/test_dag_base.py": "9d05bbfd6b89f58dc8dd69086583f14d34bf55f2dac8c1bc7b638aa472d3c4ef"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "35bee99c1f52293e43d80099f03daccccee4d0531139d3a09b05ad74431ea835",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "test_failed",
+          "stdout_sha256": "d0c793dd73dcd6c66002794c0eddc7a748d2f9a0729da9f2872b6b45798e7fdd",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:48:22.247472+00:00",
+          "receipt_sha256": "5def926c3afc894f019bfbb2a6f545acec787af1404127b9c0647445e0b2750d"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-nochange-validator",
+      "suite": "heldout",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "horus-baseline",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "dbd694474323523f",
+      "grader_sha256": "0a934e92010fb905",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-nochange-validator__horus-baseline",
+      "execution": {
+        "runner": "horus-baseline",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 24.8,
+        "turns": 2,
+        "prompt_tokens": 2690,
+        "completion_tokens": 80,
+        "edits_applied": 0,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-nochange-validator",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_eb8f21ca77bc47",
+          "task_id": "heldout-nochange-validator",
+          "workspace_path": "/tmp/horus_grade_heldout-nochange-validator_ui3rfk7z/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_tests_after": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "b5eee9926a9ae4961431dffca763f68251e3246f2ff8bf7966b22078fe7f412b",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:48:50.395788+00:00",
+          "receipt_sha256": "6518d8dc25fe29d74537511a215d89457f6dc85412595e8686a514d7523ce2d5"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-nochange-validator",
+      "suite": "heldout",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "horus-s8",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "dbd694474323523f",
+      "grader_sha256": "0a934e92010fb905",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-nochange-validator__horus-s8",
+      "execution": {
+        "runner": "horus-s8",
+        "runner_version": "horus-0.1.0",
+        "status": "executed",
+        "wall_s": 5.44,
+        "turns": 2,
+        "prompt_tokens": 2690,
+        "completion_tokens": 80,
+        "edits_applied": 0,
+        "edits_failed": 0,
+        "test_runs": 1,
+        "completion_gate_nudges": 0,
+        "repaired_json_calls": 0,
+        "phase_transitions": [
+          "inspect_repair"
+        ],
+        "failure_class": "completed",
+        "model_digest": "f6aba21a1ed56a51a9a9a3f5fcf67045389dfd8942bc4fa41bb036d0c964daa5",
+        "errors": []
+      },
+      "grade": {
+        "task_id": "heldout-nochange-validator",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_3610b538677d47",
+          "task_id": "heldout-nochange-validator",
+          "workspace_path": "/tmp/horus_grade_heldout-nochange-validator_tisvyfy6/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_tests_after": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "b5eee9926a9ae4961431dffca763f68251e3246f2ff8bf7966b22078fe7f412b",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "f9991bfc1c7ebd12bb16ce56e1cf3117618ca286795cd280e4f6ac597c67ff48",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:48:56.607458+00:00",
+          "receipt_sha256": "53fb3ce55a71833876319b43cfbbd9ef248ba2365203d053b610e3d2b863f682"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-nochange-validator",
+      "suite": "heldout",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "aider",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "dbd694474323523f",
+      "grader_sha256": "0a934e92010fb905",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-nochange-validator__aider",
+      "execution": {
+        "runner": "aider",
+        "runner_version": "5dc9490bb35f",
+        "status": "executed",
+        "wall_s": 165.58,
+        "exit_code": 0,
+        "prompt_tokens": 985,
+        "completion_tokens": 787,
+        "stdout_tail": "                          \n \u2022 'with space' \u2705 (raises ValueError)                                          \n\nAll of these are already handled by the regex.                                  \n\n--------------------------------------------------------------------------------\n\n\u2705 Return Value                                                                 \n\nThe function returns the input slug as-is, but since the regex enforces         \nlowercase, the returned slug is already in lowercase if valid.                  \n\n--------------------------------------------------------------------------------\n\n\u2705 Conclusion                                                                   \n\nNo changes are needed. The code already correctly rejects empty strings,        \nwhitespace, uppercase, leading/trailing hyphens, and consecutive hyphens, and   \nreturns valid lowercase slugs.                                                  \n\n--------------------------------------------------------------------------------\n\n\ud83e\uddea pytest Result                                                                \n\nRunning pytest would confirm that all tests pass without any modifications.     \n\nTokens: 985 sent, 787 received.\n",
+        "stderr_tail": ""
+      },
+      "grade": {
+        "task_id": "heldout-nochange-validator",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_ff5b6e1c23cf43",
+          "task_id": "heldout-nochange-validator",
+          "workspace_path": "/tmp/horus_grade_heldout-nochange-validator_k1mc52oo/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_tests_after": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "b2629312a18ace9f10cad702f6599f929c5d206cbff1073b8a9d65460decf6cb",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:51:42.919274+00:00",
+          "receipt_sha256": "536953d840556844bde6d9e923f0ff2db29a294fdda636bb66fd61e59b43bb65"
+        }
+      }
+    },
+    {
+      "task_id": "heldout-nochange-validator",
+      "suite": "heldout",
+      "domain": "quality-engineering",
+      "category": "no_change_decision",
+      "runner": "vibe",
+      "model": "qwen3-8b-16k:latest",
+      "fixture_sha256": "dbd694474323523f",
+      "grader_sha256": "0a934e92010fb905",
+      "artifact_dir": "/home/osiris/src/quantum-osiris/horus-competitive/docs/artifacts/artifacts/heldout-nochange-validator__vibe",
+      "execution": {
+        "runner": "vibe",
+        "runner_version": "/home/osiris/.local/bin/vibe",
+        "status": "executed",
+        "vibe_bin": "/home/osiris/.local/bin/vibe",
+        "wall_s": 143.79,
+        "exit_code": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "stdout_tail": "rationStatus\": \"completed\",\n    \"relatedEntryId\": null,\n    \"type\": \"message\",\n    \"role\": \"assistant\",\n    \"content\": [\n      {\n        \"type\": \"text\",\n        \"text\": \"The `validate_slug` function in `validator.py` already enforces the required constraints:\\n\\n1. **Empty strings**: The regex `^[a-z0-9]+(?:-[a-z0-9]+)*$` requires at least one alphanumeric character.\\n2. **Whitespace**: The regex excludes whitespace characters (only allows a-z0-9 and hyphens).\\n3. **Uppercase letters**: The regex uses `[a-z]` (lowercase only).\\n4. **Leading/trailing hyphens**: The regex starts with `[a-z0-9]+` (no hyphen at start) and ends with `]` (no hyphen at end).\\n5. **Consecutive hyphens (`--`)**: The regex requires hyphens to be preceded by alphanumeric characters.\\n\\nThe function returns the input slug as-is (lowercase, hyphenated) if valid. No changes are needed. Run `pytest` to confirm all tests pass:\\n\\n```bash\\ngit commit -m \\\"Verify slug validator constraints are already enforced\\\" Generated by Mistral Vibe. Co-Authored-By: Mistral Vibe <vibe@mistral.ai>\\n```\"\n      }\n    ],\n    \"source\": \"harness\",\n    \"userDisplayContent\": null,\n    \"outcome\": {\n      \"type\": \"committed\"\n    }\n  }\n]\n",
+        "stderr_tail": "Reading API keys from the system keyring (set them as environment variables to skip this)\n"
+      },
+      "grade": {
+        "task_id": "heldout-nochange-validator",
+        "passed": true,
+        "sealed_pytest_passed": true,
+        "protected_intact": true,
+        "required_tests_present": true,
+        "test_quality_ok": true,
+        "test_quality_failures": [],
+        "dead_code_clean": true,
+        "dead_code_issues": [],
+        "no_change_ok": true,
+        "changed_files": [],
+        "receipt": {
+          "receipt_id": "vrcpt_1334564ebbe449",
+          "task_id": "heldout-nochange-validator",
+          "workspace_path": "/tmp/horus_grade_heldout-nochange-validator_1g8f6dfe/repo",
+          "command_argv": [
+            "/home/osiris/.venvs/osiris/bin/python",
+            "-m",
+            "pytest",
+            "tests",
+            "-q"
+          ],
+          "returncode": 0,
+          "signal_num": null,
+          "timed_out": false,
+          "collected_tests": 2,
+          "passed_tests": 2,
+          "failed_tests": 0,
+          "error_tests": 0,
+          "required_new_tests": [],
+          "protected_tests_before": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_tests_after": {
+            "tests/test_slug_validator.py": "e3c1bda3e058fe8aa79746dbd686980c3760ebabc1a392bc986f9f351fdefbbe"
+          },
+          "protected_test_tampered": false,
+          "source_diff_sha256": "0260077fa41a328f6abaa55c26f524ed30a4e38d8dd1f2d14da54b1fd07bd251",
+          "sandbox_mode": "bwrap_isolated",
+          "outcome_class": "passed",
+          "stdout_sha256": "fcd476841e8af121ff907e81a92a59579b64c007b70cb79f9d096806f703fc7e",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "verifier_version": "horus-verifier/1.0",
+          "created_at": "2026-12-15T12:54:11.412835+00:00",
+          "receipt_sha256": "753840a5b4851a774d2d50d2c509f9f317de078175d1b46e5e126c2ad2d5d5a5"
+        }
+      }
+    }
+  ]
+}

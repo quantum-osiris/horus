@@ -1,0 +1,61 @@
+{
+  "task_id": "diag-dnalang-parser",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/dnalang_mini/parser.py",
+    "tests/test_parser_errors.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_728d1cc8e63349",
+    "task_id": "diag-dnalang-parser",
+    "workspace_path": "/tmp/horus_grade_diag-dnalang-parser_0ijuqwlo/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 7,
+    "passed_tests": 4,
+    "failed_tests": 3,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_parser_errors.py",
+        "exists": true,
+        "collected": 4,
+        "passed": 3,
+        "failed": 1,
+        "errors": 0,
+        "returncode": 1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+    },
+    "protected_tests_after": {
+      "tests/test_parser_base.py": "91f3c9c65f2df5b1b828d7c1cdf164a073cb9e1d7c5e3a2607e31dd9ba076150"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "9ad49621b918f3959dc51bb70b060c9e0e116265b308124b99302a69e9d9ba43",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "b215276de9cac1535cef98605fd231f3e990903b65423db1718649a5f735e017",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:48:04.394290+00:00",
+    "receipt_sha256": "cb1f2dae3e53ef7954d2f884c2d86b5f2fdb091bda7559c72f04c0ce0ab5d7f5"
+  }
+}

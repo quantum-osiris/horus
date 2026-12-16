@@ -1,0 +1,35 @@
+diff --git a/src/dag/topo.py b/src/dag/topo.py
+index ac30dcd..0ced15c 100644
+--- a/src/dag/topo.py
++++ b/src/dag/topo.py
+@@ -1,2 +1,29 @@
++import heapq
++
+ def topo_sort(deps: dict[str, list[str]]) -> list[str]:
+-    return sorted(deps.keys())
++    # Build in-degree map and adjacency list
++    in_degree = {node: 0 for node in deps}
++    adj = {node: [] for node in deps}
++    for node in deps:
++        for prereq in deps[node]:
++            adj[prereq].append(node)
++            in_degree[node] += 1
++
++    # Initialize heap with nodes of in-degree 0
++    heap = [node for node in in_degree if in_degree[node] == 0]
++    heapq.heapify(heap)
++
++    result = []
++    while heap:
++        node = heapq.heappop(heap)
++        result.append(node)
++
++        for neighbor in adj[node]:
++            in_degree[neighbor] -= 1
++            if in_degree[neighbor] == 0:
++                heapq.heappush(heap, neighbor)
++
++    if len(result) != len(deps):
++        raise ValueError("Cycle detected in the graph")
++
++    return result

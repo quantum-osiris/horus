@@ -1,0 +1,61 @@
+{
+  "task_id": "diag-inventory-transfer",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/inv/transfer.py",
+    "tests/test_inv_transfer.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_2a2b81dda3694e",
+    "task_id": "diag-inventory-transfer",
+    "workspace_path": "/tmp/horus_grade_diag-inventory-transfer__c72vz4o/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 2,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 2,
+    "passed_tests": 0,
+    "failed_tests": 0,
+    "error_tests": 2,
+    "required_new_tests": [
+      {
+        "path": "tests/test_inv_transfer.py",
+        "exists": true,
+        "collected": 0,
+        "passed": 0,
+        "failed": 0,
+        "errors": 3,
+        "returncode": 2
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+    },
+    "protected_tests_after": {
+      "tests/test_inv_base.py": "e53034b59dee488bd3481a3860683f9642c0769b824451a63913cbf60c2ad276"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "2dfedc6047b5daa41a341a837762e26188b5321394c2a979096fc1869b8c1ff0",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "collection_error",
+    "stdout_sha256": "c1bbcd2fe125e33542e0b351c82cdd81b30e1b2e8ff0352f2ae7521821c68210",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T11:39:57.914626+00:00",
+    "receipt_sha256": "524310365d0cff09193a899727beae8c43f4debdb384833b4de8dd97d6575f73"
+  }
+}

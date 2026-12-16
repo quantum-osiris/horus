@@ -1,0 +1,23 @@
+[
+  {
+    "id": "user-turn-0b0f47c9f8f79979e9eb7bcb17fc29ce-1",
+    "sessionId": "84ed056d-9b9b-bc1c-8b9d-ab7645301f51",
+    "turnId": "turn-0b0f47c9f8f79979e9eb7bcb17fc29ce",
+    "inputEntryId": null,
+    "createdAt": 1797335286999,
+    "updatedAt": 1797335286999,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "message",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Repair `parse_organism(text: str) -> dict` in `src/dnalang_mini/parser.py`.\nFormat is:\n  organism <Name> {\n      # optional comment lines starting with #\n      gene <key> = <value>\n  }\nRequirements:\n- Skip blank lines and lines starting with `#` after stripping whitespace.\n- Return `{'name': <Name>, 'genes': {<key>: <parsed_value>, ...}}` where integer strings parse to `int`, float strings parse to `float`, and quoted/other values strip surrounding double/single quotes to `str`.\n- Raise `ValueError` on missing header `organism <Name> {`, missing closing `}`, malformed gene lines without `=`, or duplicate gene keys.\nAdd regression tests in `tests/test_parser_errors.py`. Do NOT modify `tests/test_parser_base.py`."
+      }
+    ],
+    "source": "turn_start",
+    "userDisplayContent": null,
+    "outcome": null
+  }
+]

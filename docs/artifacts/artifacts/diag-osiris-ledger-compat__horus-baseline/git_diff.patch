@@ -1,0 +1,18 @@
+diff --git a/src/compat/schema.py b/src/compat/schema.py
+index fa01bb8..65b179f 100644
+--- a/src/compat/schema.py
++++ b/src/compat/schema.py
+@@ -1,8 +1,12 @@
+ def normalize_receipt(receipt: dict) -> dict:
+-    if receipt.get('schema_version') != '1.0':
++    if receipt.get('schema_version') not in ('1.0', 1):
+         raise ValueError('unsupported schema')
++    if 'task_id' not in receipt or 'passed' not in receipt:
++        raise ValueError('missing required keys')
++    metadata = dict(receipt.get('metadata') or {})
+     return {
+         'schema_version': '1.0',
+         'task_id': str(receipt['task_id']),
+         'passed': bool(receipt['passed']),
++        'metadata': metadata,
+     }

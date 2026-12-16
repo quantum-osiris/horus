@@ -1,0 +1,61 @@
+{
+  "task_id": "heldout-rate-limiter",
+  "passed": false,
+  "sealed_pytest_passed": false,
+  "protected_intact": true,
+  "required_tests_present": true,
+  "test_quality_ok": true,
+  "test_quality_failures": [],
+  "dead_code_clean": true,
+  "dead_code_issues": [],
+  "no_change_ok": true,
+  "changed_files": [
+    "src/limiter/window.py",
+    "tests/test_rate_limiter_extra.py"
+  ],
+  "receipt": {
+    "receipt_id": "vrcpt_128c12ab5c6249",
+    "task_id": "heldout-rate-limiter",
+    "workspace_path": "/tmp/horus_grade_heldout-rate-limiter_nluutg8s/repo",
+    "command_argv": [
+      "/home/osiris/.venvs/osiris/bin/python",
+      "-m",
+      "pytest",
+      "tests",
+      "-q"
+    ],
+    "returncode": 1,
+    "signal_num": null,
+    "timed_out": false,
+    "collected_tests": 5,
+    "passed_tests": 4,
+    "failed_tests": 1,
+    "error_tests": 0,
+    "required_new_tests": [
+      {
+        "path": "tests/test_rate_limiter_extra.py",
+        "exists": true,
+        "collected": 3,
+        "passed": 2,
+        "failed": 1,
+        "errors": 0,
+        "returncode": 1
+      }
+    ],
+    "protected_tests_before": {
+      "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+    },
+    "protected_tests_after": {
+      "tests/test_limiter_base.py": "fd4a54c15fd8f4f18ef76b303d79ed96adae3b53a14f597aa748680a31868f0d"
+    },
+    "protected_test_tampered": false,
+    "source_diff_sha256": "ee9968427f0dd972ab259883f37627ac2c5c93a88352ebbe5d16ac83ab901c73",
+    "sandbox_mode": "bwrap_isolated",
+    "outcome_class": "test_failed",
+    "stdout_sha256": "a9981f3c17f2c8db3e244878ec52bff57bb18b835bb4aaa806d6d75fa88f35ee",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verifier_version": "horus-verifier/1.0",
+    "created_at": "2026-12-15T12:10:43.335573+00:00",
+    "receipt_sha256": "7e8d6cafe7bab8f5ba918233722bd2ca68140d590cd62f98c5cb6586036bc3a5"
+  }
+}

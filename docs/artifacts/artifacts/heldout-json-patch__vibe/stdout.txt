@@ -1,0 +1,23 @@
+[
+  {
+    "id": "user-turn-e652eb4c510ebbb581a2244be7a341df-1",
+    "sessionId": "cf6918cb-cc67-9793-8ced-90fee2153dae",
+    "turnId": "turn-e652eb4c510ebbb581a2244be7a341df",
+    "inputEntryId": null,
+    "createdAt": 1797338194364,
+    "updatedAt": 1797338194364,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "message",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Repair `apply_json_patch(doc: dict, ops: list[dict]) -> dict` in `src/jpatch/patcher.py`:\n- Operate on a deep copy so the caller's `doc` is never mutated even on success or error.\n- Support `op` in `{'add', 'replace', 'remove'}` with JSON pointer `path` starting with `/` (unescaping `~1` -> `/` and `~0` -> `~`).\n- For `replace` and `remove`, missing keys or missing intermediate dicts must raise `ValueError`; if ANY operation fails, the whole patch fails without mutating `doc`.\nAdd regression tests in `tests/test_json_patch_extra.py`. Do NOT modify `tests/test_patch_base.py`."
+      }
+    ],
+    "source": "turn_start",
+    "userDisplayContent": null,
+    "outcome": null
+  }
+]

@@ -1,0 +1,53 @@
+diff --git a/src/ledger/chain.py b/src/ledger/chain.py
+index 495ef87..31ecd52 100644
+--- a/src/ledger/chain.py
++++ b/src/ledger/chain.py
+@@ -7,7 +7,7 @@ GENESIS_HASH = '0' * 64
+ 
+ 
+ def compute_digest(payload: dict[str, Any]) -> str:
+-    raw = json.dumps(payload).encode('utf-8')
++    raw = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode('utf-8')
+     return hashlib.sha256(raw).hexdigest()
+ 
+ 
+@@ -24,4 +24,22 @@ class ChainStore:
+         return entry
+ 
+     def verify(self) -> bool:
++        if not self.entries:
++            return True
++
++        for i, entry in enumerate(self.entries):
++            if i == 0:
++                if entry['prev_hash'] != GENESIS_HASH:
++                    return False
++            else:
++                if entry['prev_hash'] != self.entries[i - 1]['digest']:
++                    return False
++
++            computed_digest = compute_digest({
++                'prev_hash': entry['prev_hash'],
++                'payload': entry['payload']
++            })
++            if entry['digest'] != computed_digest:
++                return False
++
+         return True
+diff --git a/src/ledger/report.py b/src/ledger/report.py
+index 47518b5..a968e78 100644
+--- a/src/ledger/report.py
++++ b/src/ledger/report.py
+@@ -3,8 +3,10 @@ from ledger.chain import ChainStore
+ 
+ def summarize_chain(store: ChainStore) -> dict[str, object]:
+     total_keys = sum(len(e['payload']) for e in store.entries)
++    count = len(store.entries)
++    avg_payload_keys = total_keys / count if count > 0 else 0.0
+     return {
+-        'count': len(store.entries),
++        'count': count,
+         'valid': store.verify(),
+-        'avg_payload_keys': total_keys / len(store.entries),
++        'avg_payload_keys': avg_payload_keys,
+     }

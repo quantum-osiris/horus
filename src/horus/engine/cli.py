@@ -72,6 +72,8 @@ def _add_engine_subcommands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     run.add_argument("--host", default=None, help="Optional Ollama loopback base URL override")
     run.add_argument("--json-out", default=None)
     run.add_argument("--experience-dir", default=None)
+    run.add_argument("--completion-gate", action=argparse.BooleanOptionalAction, default=True)
+    run.add_argument("--dynamic-tools", action="store_true", default=False)
     _add_shared_capability_flags(run)
     run.set_defaults(func=_cmd_engine_dispatch, engine_cmd="run")
 
@@ -109,9 +111,10 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
 
     p_chat = subparsers.add_parser(
         "chat",
-        help="Unified natural-language HORUS session (code + GitHub + self + browser + desktop)",
+        help="Unified natural-language HORUS session (interactive REPL if --task omitted)",
     )
-    p_chat.add_argument("--task", "--prompt", dest="task", required=True, help="Natural-language request")
+    p_chat.add_argument("--task", "--prompt", dest="task", default=None, help="Natural-language request (omit to start interactive REPL)")
+    p_chat.add_argument("--continue", dest="continue_last", action="store_true", help="Resume latest interactive REPL session")
     p_chat.add_argument("--repo", default=".", help="Workspace repository root (default: .)")
     p_chat.add_argument("--model", default="qwen3-8b-16k:latest", help="Ollama model name")
     p_chat.add_argument("--session", default=None)
@@ -129,8 +132,28 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p_chat.add_argument("--host", default=None)
     p_chat.add_argument("--json-out", default=None)
     p_chat.add_argument("--experience-dir", default=None)
+    p_chat.add_argument("--completion-gate", action=argparse.BooleanOptionalAction, default=True)
+    p_chat.add_argument("--dynamic-tools", action="store_true", default=False)
     _add_shared_capability_flags(p_chat)
-    p_chat.set_defaults(func=_cmd_engine_dispatch, engine_cmd="run")
+    p_chat.set_defaults(func=_cmd_engine_dispatch, engine_cmd="chat")
+
+    p_repl = subparsers.add_parser(
+        "repl",
+        help="Interactive terminal REPL with streaming, @file refs, slash commands, and /undo",
+    )
+    p_repl.add_argument("--repo", default=".", help="Workspace repository root (default: .)")
+    p_repl.add_argument("--model", default="qwen3-8b-16k:latest", help="Ollama model name")
+    p_repl.add_argument("--session", default=None)
+    p_repl.add_argument("--continue", dest="continue_last", action="store_true")
+    p_repl.add_argument("--max-turns", type=int, default=20)
+    p_repl.add_argument("--num-ctx", type=int, default=16384)
+    p_repl.add_argument("--temperature", type=float, default=0.1)
+    p_repl.add_argument("--num-predict", type=int, default=4096)
+    p_repl.add_argument("--think", action="store_true")
+    p_repl.add_argument("--allow-new-tests", action=argparse.BooleanOptionalAction, default=True)
+    p_repl.add_argument("--host", default=None)
+    _add_shared_capability_flags(p_repl)
+    p_repl.set_defaults(func=_cmd_engine_dispatch, engine_cmd="repl")
 
 
 def _format_verified_memory(conn: Any, query: str) -> tuple[str, list[str]]:
@@ -193,8 +216,42 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
+    if cmd == "repl" or (cmd == "chat" and not getattr(args, "task", None)):
+        from .repl import run_interactive_repl
+
+        use_all = bool(getattr(args, "with_all_tools", False))
+        regs: list[Any] = []
+        repo_path = Path(args.repo).resolve()
+        if use_all or getattr(args, "with_github", False):
+            from horus.github_ops.service import register_github_tools
+
+            regs.append(lambda box, r=repo_path: register_github_tools(box, repo_root=r))
+        if use_all or getattr(args, "with_self_tools", False):
+            from horus.gaps.analyzer import register_self_assessment_tools
+
+            regs.append(lambda box, r=repo_path: register_self_assessment_tools(box, repo_root=r))
+        if use_all or getattr(args, "with_platform_tools", False):
+            from horus.quality.service import register_platform_tools
+
+            regs.append(lambda box, r=repo_path: register_platform_tools(box, repo_root=r))
+        run_interactive_repl(
+            repo=repo_path,
+            model=args.model,
+            session_path=getattr(args, "session", None),
+            continue_last=bool(getattr(args, "continue_last", False)),
+            host=host,
+            max_turns=args.max_turns,
+            num_ctx=args.num_ctx,
+            temperature=args.temperature,
+            num_predict=getattr(args, "num_predict", 4096),
+            think=bool(getattr(args, "think", False)),
+            allow_new_tests=bool(getattr(args, "allow_new_tests", True)),
+            tool_registrars=regs or None,
+        )
+        return 0
+
     repo = Path(args.repo).resolve()
-    if cmd == "run":
+    if cmd in ("run", "chat"):
         session_path = (
             Path(args.session)
             if args.session
@@ -307,6 +364,8 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
             allow_new_tests=bool(getattr(args, "allow_new_tests", False)),
             memory_context=memory_context,
             think=eff_think,
+            dynamic_tool_exposure=bool(getattr(args, "dynamic_tools", False)),
+            completion_gate=bool(getattr(args, "completion_gate", True)),
             tool_registrars=registrars or None,
             completion_gate=True,
         )

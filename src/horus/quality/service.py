@@ -19,7 +19,8 @@ from typing import Any, Callable, Sequence
 from horus.db import record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
-from horus.memory.service import add_memory
+from horus.engine.structured_tools import recover_incomplete_transactions
+from horus.memory.service import add_memory, record_engineering_episode
 from horus.projects.service import _clone_candidate_workspace, _resolve_project, register_project
 from horus.quality.context import build_project_context, format_prompt_context
 from horus.quality.verifier import discover_verification_tools, run_deterministic_quality_checks
@@ -377,6 +378,30 @@ def run_independent_qc_review(
                 "acceptance_criteria": "Author and pass all requested regression tests",
             }
         )
+    if deterministic_report.get("test_quality_issues"):
+        for tqi in deterministic_report["test_quality_issues"]:
+            findings.append(
+                {
+                    "category": "confirmed_defect",
+                    "severity": "P1",
+                    "path": tqi["path"],
+                    "observed": f"Regression test quality audit failed: {'; '.join(tqi['issues'])}",
+                    "expected": "Non-empty tests with real assertions and no swallowed exceptions",
+                    "acceptance_criteria": "Write meaningful test assertions without stubs/tautologies",
+                }
+            )
+    if deterministic_report.get("dead_code_warnings"):
+        for dc in deterministic_report["dead_code_warnings"]:
+            findings.append(
+                {
+                    "category": "improvement",
+                    "severity": "P2",
+                    "path": dc["path"],
+                    "observed": f"Line {dc['line']}: {dc['detail']}",
+                    "expected": "No unreachable statements after return/raise/break/continue",
+                    "acceptance_criteria": "Remove unreachable trailing statements",
+                }
+            )
     if receipt.get("outcome_class") != "passed" or int(receipt.get("failed_tests", 0)) > 0 or int(receipt.get("collected_tests", 0)) < 1:
         findings.append(
             {
@@ -394,11 +419,17 @@ def run_independent_qc_review(
     qca_completion_tokens = 0
     if chat_fn is not None or (client is not None and model):
         req_lines = "\n".join(f"- {r.get('id') or r.get('req_key')}: {r.get('behavior')} (mandatory={r.get('mandatory', True)})" for r in requirements)
+        from horus.quality.verifier import _detect_workspace_changed_files
+
+        changed_rels = set(_detect_workspace_changed_files(ws))
+        all_py = [p for p in sorted(ws.rglob("*.py")) if "__pycache__" not in p.parts]
+        ordered_py = sorted(
+            all_py,
+            key=lambda p: (0 if p.relative_to(ws).as_posix() in changed_rels else 1, p.relative_to(ws).as_posix()),
+        )
         source_snippets = []
-        for p in sorted(ws.rglob("*.py"))[:8]:
+        for p in ordered_py[:8]:
             rel = p.relative_to(ws).as_posix()
-            if "__pycache__" in p.parts:
-                continue
             source_snippets.append(f"### {rel}\n```python\n{p.read_text(encoding='utf-8', errors='ignore')[:2500]}\n```")
         qca_messages = [
             {
@@ -566,7 +597,10 @@ def run_eqd_pipeline(
     use_os_sandbox: bool = True,
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
+    verification_targets: Sequence[str] | None = None,
     candidate_base_dir: str | Path | None = None,
+    completion_gate: bool | None = None,
+    dynamic_tool_exposure: bool = False,
 ) -> dict[str, Any]:
     """Run closed-loop EQD pipeline: Intent -> Context -> PQE -> Deterministic Checks -> QCA -> Corrective Redispatch."""
     proj = _resolve_project(conn, project_ref)
@@ -613,6 +647,7 @@ def run_eqd_pipeline(
     total_prompt_tokens = 0
     total_completion_tokens = 0
     total_edits = 0
+    tool_trajectory: list[str] = []
 
     for it in range(1, max(1, int(max_iterations)) + 1):
         cur_reqs = get_task_requirements(conn, task_id)
@@ -641,6 +676,7 @@ def run_eqd_pipeline(
             step_turns = int(step.get("max_turns") or max_turns_per_step)
             step_permitted = step.get("permitted_files", permitted_files)
             sess_path = cand_root / ".horus_eqd_session.jsonl"
+            eff_gate = bool(completion_gate) if completion_gate is not None else (pqe_chat_fn is None)
             _, stats = run_loop(
                 repo=cand_root,
                 objective=step_obj,
@@ -649,18 +685,25 @@ def run_eqd_pipeline(
                 session=Session(sess_path, task=f"{task_id}:it{it}:{idx}", model=step_model),
                 max_turns=step_turns,
                 protect_tests=True,
-                allow_new_tests=allow_new,
+                allow_new_tests=list(required_new_tests) if required_new_tests else allow_new,
+                required_new_tests=list(required_new_tests) if required_new_tests else None,
                 memory_context=ctx_text,
                 chat_fn=pqe_chat_fn,
                 use_os_sandbox=use_os_sandbox,
                 require_os_sandbox=require_os_sandbox,
                 permitted_files=step_permitted,
+                dynamic_tool_exposure=dynamic_tool_exposure,
+                completion_gate=eff_gate,
             )
+            recover_incomplete_transactions(cand_root)
             if sess_path.exists():
                 sess_path.unlink()
             total_prompt_tokens += stats.prompt_tokens
             total_completion_tokens += stats.completion_tokens
             total_edits += stats.edits_applied
+            tool_trajectory.append(
+                f"{step.get('id') or f'STEP-{idx}'}:turns={stats.turns},edits={stats.edits_applied},fc={stats.failure_class}"
+            )
             step_stats.append(
                 {
                     "step_id": str(step.get("id") or f"STEP-{idx}"),
@@ -681,6 +724,7 @@ def run_eqd_pipeline(
             use_os_sandbox=use_os_sandbox,
             require_os_sandbox=require_os_sandbox,
             permitted_files=permitted_files,
+            verification_targets=verification_targets,
         )
         receipt_obj = det.pop("receipt_obj")
         record_verification_receipt(conn, receipt_obj)
@@ -770,7 +814,8 @@ def run_eqd_pipeline(
         )
         eval_id = ev.eval_id
 
-    if accepted:
+    should_promote_episode = bool(accepted and pqe_chat_fn is None)
+    if accepted and not should_promote_episode:
         add_memory(
             conn,
             category="successful_solutions",
@@ -782,6 +827,20 @@ def run_eqd_pipeline(
             actor_id="eqd-dispatcher",
             role="system",
         )
+    record_engineering_episode(
+        conn,
+        agent_id=pqe_hire_id or "horus-pqe",
+        task_type="eqd-engineering",
+        context_summary=title[:200],
+        failure_mechanism="" if accepted else str(final_rev.get("verdict") or "rejected"),
+        tool_sequence=tool_trajectory or [f"edits={total_edits}", f"iterations={len(iterations_log)}"],
+        corrective_intervention=corrective_note[:240],
+        verified_outcome="passed" if accepted else "failed",
+        score=1.0 if accepted else 0.0,
+        receipt_sha256=str(final_det["receipt"].get("receipt_sha256") or ""),
+        source_hash=final_diff,
+        promote_to_memory=should_promote_episode,
+    )
 
     summary = {
         "task_id": task_id,

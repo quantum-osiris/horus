@@ -1,0 +1,94 @@
+[
+  {
+    "id": "user-turn-1a227209b5f49e38e4c7f7a2eeeef8a9-1",
+    "sessionId": "a27c7ad9-3647-1f32-d05e-5adce88861ad",
+    "turnId": "turn-1a227209b5f49e38e4c7f7a2eeeef8a9",
+    "inputEntryId": null,
+    "createdAt": 1797334462470,
+    "updatedAt": 1797334462470,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "message",
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "Fix two cooperating modules:\n1) In `src/ledger/chain.py`, make `compute_digest(payload: dict) -> str` compute SHA-256 over canonical sorted-key JSON (`json.dumps(payload, sort_keys=True, separators=(',', ':'))`) so key insertion order does not change the digest, and make `ChainStore.verify() -> bool` validate both stored entry `digest` AND continuous `prev_hash` linkage across all entries (genesis prev_hash == '0' * 64).\n2) In `src/ledger/report.py`, fix `summarize_chain(store)` so an empty store returns `{'count': 0, 'valid': True, 'avg_payload_keys': 0.0}` without raising ZeroDivisionError.\nAdd regression tests for key-order invariance, tamper detection, and empty chain summarization in `tests/test_ledger_multi.py`. Do NOT modify `tests/test_chain_base.py`."
+      }
+    ],
+    "source": "turn_start",
+    "userDisplayContent": null,
+    "outcome": null
+  },
+  {
+    "id": "effect-7fc5aab9-9d70-5949-9c69-022f17d1eb49",
+    "sessionId": "a27c7ad9-3647-1f32-d05e-5adce88861ad",
+    "turnId": "turn-1a227209b5f49e38e4c7f7a2eeeef8a9",
+    "inputEntryId": "user-turn-1a227209b5f49e38e4c7f7a2eeeef8a9-1",
+    "createdAt": 1797334496564,
+    "updatedAt": 1797334496681,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "effect",
+    "title": "skill.read",
+    "detail": {
+      "toolName": "skill",
+      "display": {
+        "summary": "Loading skill: vibe:worktree",
+        "content": null,
+        "suffix": "",
+        "verb": "Loading",
+        "message": "skill: vibe:worktree",
+        "settledVerb": "Loaded",
+        "settledMessage": "skill: vibe:worktree",
+        "statusText": "Loading skill"
+      },
+      "kind": "skill",
+      "input": {
+        "name": "vibe:worktree"
+      },
+      "pluginName": "vibe"
+    },
+    "state": {
+      "status": "completed",
+      "output": null,
+      "outputText": "<skill_content name=\"vibe:worktree\">\n# Skill: vibe:worktree\n\n# Worktree Management\n\nGit worktrees live under `$VIBE_HOME/worktrees/` (default `~/.vibe/worktrees/`),\neach in a per-repository bucket named `<repo_root.name>-<sha256(common_git_dir)[:12]>`\nso worktrees from different repos never collide.\n\n```\n$VIBE_HOME/worktrees/\n  .claims/<bucket>/<name>/          # claim records and holder markers\n    record.json                     # metadata: branch, base_commit, branch_created, claimed_at\n    recovery.json                   # snapshot metadata for a retained chat\n    holders/                        # one empty file per live session\n  <bucket>/<name>/                  # the actual git worktree checkout\n```\n\n## Creating a worktree\n\n1. Compute the bucket from the repo root and common git dir.\n2. Validate the name (single portable path segment; no `<>:\"/\\|?*`, no\n   trailing space or dot, no Windows reserved names like `CON`/`PRN`/`NUL`/\n   `COM1`-`COM9`/`LPT1`-`LPT9`, not `.` or `..`).\n3. Reserve the directory with `mkdir` (atomic claim — fails if taken).\n4. For a new branch, start from the remote's default branch (fetch first,\n   best-effort). For an existing branch, check it out into the worktree.\n5. `git worktree add -b <name> <path> <start_point>` (or without `-b` for reuse).\n6. Record the worktree's own HEAD as `base_commit` — this is the baseline for\n   cleanup, not the invoking checkout's HEAD.\n7. Write `record.json` under `.claims/<bucket>/<name>/`.\n\nWhen no name is given, derive one by slugifying the prompt: NFKD-normalize,\nlowercase, replace non-`[a-z0-9]+` with `-`, take the first 6 words, trim to\n40 chars, drop trailing stop words. Branch gets a `vibe/` prefix. Append\n`-2`, `-3`, etc. on collision (up to 100). Fall back to a random slug if empty.\n\nReuse an existing worktree only after validating: no symlinks in the path,\n`.git` is a file (not a directory), same common git dir, matching branch.\n\n## Holding\n\nA session using a worktree must register as a holder to prevent the\nbackground cleanup from removing it. Holder files are locked for the lifetime\nof the session; an unlocked marker left by a crashed process is stale and may\nbe removed. A temporary holder protects a worktree while a session attaches.\n\n## Cleaning up\n\nBefore removal, inspect the worktree state:\n- Uncommitted changes or untracked files: `git -c core.fsmonitor= status --porcelain --untracked-files=all`\n- New commits since start: `git rev-list --count <base_commit>..HEAD`\n\nThe worktree is clean only if all three are absent. If dirty, confirm with\nthe user before proceeding — removal discards uncommitted work, untracked\nfiles, and new commits.\n\nIf the branch pre-existed (not created by this session), confirm separately\nbefore deleting it. Re-check holders — if another session still holds the\nworktree, keep it. `cd` out of the worktree before removing (Windows refuses\nto delete a process's cwd).\n\nRemove: `git worktree remove --force <path>`, then `git branch -D <name>` if\nthe branch was created this session or the user confirmed. Delete the claim\nrecord and `rmdir` empty directories (never `rmtree` — a surviving holder\nmust not be lost).\n\n## Snapshotting\n\nBefore retention removes an inactive worktree, save its state to a ref: stage\nall files (including untracked, excluding ignored) and commit to\n`refs/vibe/reaped/<name>-<sha>`, where `<sha>` is the first 12 hex digits of\nthat commit: a later worktree with the same name never overwrites the ref.\nKeep the ref you wrote in `recovery.json`, never rebuild it from the name.\nUse a separate index file so the worktree's own\nindex is untouched. Keep `recovery.json` after removing the active claim so\nreopening a chat can recreate the checkout automatically.\n\n## Retention\n\nKeep the newest configured number of managed worktrees across repositories.\nSkip active worktrees. Snapshot each inactive excess worktree before removal;\nif snapshotting fails, keep it. Reservations without a `base_commit` are\ndiscarded only if empty and no creation process still holds their marker.\n\nCreation, attachment, and retention transitions use a cross-process lock so a\nworktree cannot be removed while another process is claiming or attaching it.\n\n## Gotchas\n\n- Disable `core.fsmonitor` when reading someone else's working tree:\n  `git -c core.fsmonitor= status`.\n- New branches start from the remote default branch, not the current\n  checkout's HEAD.\n- Symlink paths are rejected — not a stable worktree path.\n- `git worktree add` cannot distinguish a taken path from an invalid ref\n  (both exit 128), so `mkdir` reserves the path first.\n- Worktrees are implicitly trusted for the session only, not persisted.\n\nBase directory for this skill: /home/osiris/.local/share/uv/tools/mistral-vibe/lib/python3.14/site-packages/vibe/plugins/builtins/vibe/skills/worktree\nRelative paths in this skill are relative to this base directory.\nNote: file list is sampled.\n\n<skill_files>\n\n</skill_files>\n</skill_content>",
+      "durationMs": 0.0,
+      "display": {
+        "success": true,
+        "verb": "Loaded",
+        "message": "skill: vibe:worktree",
+        "warnings": [],
+        "approvalNote": null,
+        "suffix": ""
+      },
+      "decision": "execute",
+      "approvalType": "always",
+      "approvalSource": "bypass"
+    },
+    "toolCallId": "call_dp1f27y1"
+  },
+  {
+    "id": "assistant-2c5ee8d2-7469-566c-9764-80ecbff02e1b",
+    "sessionId": "a27c7ad9-3647-1f32-d05e-5adce88861ad",
+    "turnId": "turn-1a227209b5f49e38e4c7f7a2eeeef8a9",
+    "inputEntryId": "user-turn-1a227209b5f49e38e4c7f7a2eeeef8a9-1",
+    "createdAt": 1797334514899,
+    "updatedAt": 1797334514899,
+    "generationStatus": "completed",
+    "relatedEntryId": null,
+    "type": "message",
+    "role": "assistant",
+    "content": [
+      {
+        "type": "text",
+        "text": " "
+      }
+    ],
+    "source": "harness",
+    "userDisplayContent": null,
+    "outcome": {
+      "type": "committed"
+    }
+  }
+]

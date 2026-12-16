@@ -50,6 +50,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.quality.cli",
     "horus.browser.cli",
     "horus.desktop.cli",
+    "horus.benchmarks.cli",
 )
 
 
@@ -230,6 +231,41 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_physics_verify(args: argparse.Namespace) -> int:
+    from horus.assimilated.physics_bounds import (
+        check_chsh,
+        check_not_refuted_constant,
+        verify_wen_plaquette_code,
+    )
+
+    wen = verify_wen_plaquette_code(check_distance=not getattr(args, "fast", False))
+    chsh = asdict(check_chsh(2.0 * (2.0 ** 0.5)))
+    refuted_guard = asdict(check_not_refuted_constant(51.843, label="theta_lock"))
+    ok = bool(
+        wen.get("all_pairs_commute")
+        and wen.get("logical_representatives_valid")
+        and wen.get("stabilizer_rank") == 14
+        and chsh.get("verdict") == "CONSISTENT"
+        and refuted_guard.get("verdict") == "RULED_OUT"
+    )
+    payload = {
+        "ok": ok,
+        "capability_class": "deterministic_verification",
+        "execution_mode": "CLASSICAL_SIMULATION",
+        "wen_plaquette": wen,
+        "tsirelson_bound_check": chsh,
+        "refuted_constant_guard": refuted_guard,
+    }
+    if getattr(args, "json", False):
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        print(
+            f"HORUS Physics Verification ({payload['execution_mode']}): ok={ok} "
+            f"[[{wen['n_data_qubits']},{wen['n_logical_qubits_k']},{wen['distance']}]]"
+        )
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the root `horus` argument parser with core and optional subparsers."""
     parser = argparse.ArgumentParser(
@@ -279,14 +315,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_serve.set_defaults(func=_cmd_serve)
 
+    p_phys = subparsers.add_parser("physics", help="Classical GF(2) QEC & CODATA physical bound verification")
+    phys_sub = p_phys.add_subparsers(dest="physics_cmd", required=True)
+    p_phys_v = phys_sub.add_parser("verify", help="Verify [[16,2,4]] Wen-plaquette code and CODATA bounds")
+    p_phys_v.add_argument("--fast", action="store_true", help="Skip distance-4 exhaustive weight<=3 scan")
+    p_phys_v.add_argument("--json", action="store_true", help="Emit JSON report")
+    p_phys_v.set_defaults(func=_cmd_physics_verify)
+
     _load_optional_subsystems(subparsers)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint."""
+    import sys
+
+    raw_argv = list(argv) if argv is not None else list(sys.argv[1:])
+    if not raw_argv and sys.stdin.isatty() and sys.stdout.isatty():
+        raw_argv = ["repl"]
     parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
+    args = parser.parse_args(raw_argv)
     func = getattr(args, "func", None)
     if not callable(func):
         parser.print_help()
