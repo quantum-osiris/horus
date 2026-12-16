@@ -20,6 +20,8 @@ Modifications for HORUS:
 - Fixed ``cleanup_pure_whitespace_lines`` slice indexing bug, unclosed fence
   handling in ``process_fenced_block``, consecutive-hunk ``last_path`` propagation
   in ``find_diffs``, and ``strip_all_reasoning_blocks`` pre-filtering.
+- A hunk whose lines occur in several places is refused and the places are named. Upstream drops
+  context or re-indents until something matches, which can select a neighbouring block.
 """
 
 from __future__ import annotations
@@ -167,8 +169,12 @@ def directly_apply_hunk(content: str, hunk: list[str]) -> str | None:
     before_lines, _ = hunk_to_before_after(hunk, lines=True)
     if len("".join(ln.strip() for ln in before_lines)) < 8 and content.count(before) > 1:
         return None
+    from horus.engine.edits import AmbiguousEditError
+
     try:
         return _apply_edit_to_content(content, before, after)
+    except AmbiguousEditError:
+        return None  # a looser comparison can only match more places
     except ValueError:
         return _apply_with_relative_indent(content, before, after)
 
@@ -320,5 +326,10 @@ def apply_unified_diff_to_content(content: str | None, hunk: list[str]) -> str:
         return content + after_text
     res = apply_hunk(content, hunk)
     if res is None:
-        raise ValueError("UnifiedDiff hunk failed to apply cleanly")
+        detail = ""
+        try:
+            _apply_edit_to_content(content, before_text, after_text)
+        except ValueError as exc:
+            detail = f": {exc}"
+        raise ValueError(f"UnifiedDiff hunk failed to apply cleanly{detail}")
     return res

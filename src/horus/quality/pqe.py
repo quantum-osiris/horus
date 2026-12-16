@@ -38,6 +38,7 @@ from horus.assimilated.aider_udiff import apply_unified_diff_to_content, find_di
 from horus.assimilated.gemini_guards import detect_omission_placeholders
 from horus.assimilated.vibe_io import atomic_replace, read_safe
 from horus.engine.edits import apply_edit_to_content, parse_search_replace_blocks
+from horus.engine.transaction import EditTransaction, TransactionError
 from horus.engine.ollama_chat import OllamaChat
 from horus.engine.profiles import get_profile
 from horus.engine.session import Session
@@ -354,7 +355,11 @@ def apply_pqe_mutations(
     allowed_write_paths: Sequence[str] | None,
     default_single_target: str | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Apply FILE blocks / SEARCH-REPLACE / udiff mutations restricted to `allowed_write_paths`."""
+    """Apply FILE blocks / SEARCH-REPLACE / udiff mutations restricted to `allowed_write_paths`.
+
+    Files outside the stage's scope are refused and skipped. The remaining edits are written together,
+    or not at all when one of them cannot be applied.
+    """
     guard = SafePathGuard(repo)
     prot_set = {_normalize_rel_posix(p) for p in protected_tests if str(p).strip()}
     allow_set = (
@@ -364,6 +369,8 @@ def apply_pqe_mutations(
     )
     applied: list[str] = []
     errors: list[str] = []
+    rejected: list[str] = []  # edits that were allowed but could not be applied
+    tx = EditTransaction(repo)
 
     def _can_write(rel: str) -> tuple[bool, Path | None, str]:
         norm = _normalize_rel_posix(rel)
@@ -377,7 +384,7 @@ def apply_pqe_mutations(
             errors.append(f"path outside active procedure stage write scope ({sorted(allow_set)}): {norm}")
             return False, None, norm
         try:
-            return True, guard.resolve_safe(norm, allow_nonexistent=True), norm
+            return True, guard.resolve_safe(norm, allow_nonexistent=True).resolve(), norm
         except SafePathError as exc:
             errors.append(str(exc))
             return False, None, norm
@@ -385,28 +392,33 @@ def apply_pqe_mutations(
     def _write_validated(target: Path, norm: str, body: str) -> bool:
         placeholders = detect_omission_placeholders(body)
         if placeholders and target.is_file():
-            errors.append(f"omission placeholder rejected in `{norm}`: {placeholders[0]!r}")
+            rejected.append(f"omission placeholder rejected in `{norm}`: {placeholders[0]!r}")
             return False
         if target.suffix == ".py":
             try:
                 ast.parse(body, filename=norm)
             except SyntaxError as exc:
-                errors.append(f"SyntaxError in `{norm}` line {exc.lineno}: {exc.msg}")
+                rejected.append(f"SyntaxError in `{norm}` line {exc.lineno}: {exc.msg}")
                 return False
             dups = find_duplicate_top_level_imports(body)
             if dups:
-                errors.append(f"duplicate top-level imports in `{norm}`: {dups}")
+                rejected.append(f"duplicate top-level imports in `{norm}`: {dups}")
                 return False
-        enc, nl = ("utf-8", "\n")
-        if target.is_file():
-            try:
-                dec = read_safe(target)
-                enc, nl = dec.encoding, dec.newline
-            except OSError:
-                pass
-        atomic_replace(target, body, encoding=enc, newline=nl)
-        applied.append(norm)
+        tx.write(target, body)
+        if norm not in applied:
+            applied.append(norm)
         return True
+
+    def _finish() -> tuple[list[str], list[str]]:
+        if not rejected:
+            try:
+                tx.commit()
+                return applied, errors
+            except TransactionError as exc:
+                rejected.append(str(exc))
+        elif applied:
+            rejected.append("no file was changed, because the edits in a reply are applied together")
+        return [], errors + rejected
 
     writes, _ = _extract_file_blocks(raw_content, default_single_target=default_single_target)
     if writes:
@@ -414,7 +426,7 @@ def apply_pqe_mutations(
             ok, target, norm = _can_write(rel)
             if ok and target is not None:
                 _write_validated(target, norm, body)
-        return applied, errors
+        return _finish()
 
     cleaned = strip_all_reasoning_blocks(raw_content or "")
     sr_blocks = parse_search_replace_blocks(cleaned)
@@ -426,14 +438,14 @@ def apply_pqe_mutations(
             ok, target, norm = _can_write(eff_rel)
             if not ok or target is None:
                 continue
-            cur = read_safe(target).text if target.is_file() else ""
+            cur = tx.read(target) or ""
             try:
                 nxt = apply_edit_to_content(cur, search, replace)
             except ValueError as exc:
-                errors.append(f"SEARCH/REPLACE mismatch in `{norm}`: {exc}")
+                rejected.append(f"SEARCH/REPLACE mismatch in `{norm}`: {exc}")
                 continue
             _write_validated(target, norm, nxt)
-        return applied, errors
+        return _finish()
 
     for rel, hunk in find_diffs(cleaned):
         eff_rel = rel or default_single_target or ""
@@ -442,14 +454,14 @@ def apply_pqe_mutations(
         ok, target, norm = _can_write(eff_rel)
         if not ok or target is None:
             continue
-        cur = read_safe(target).text if target.is_file() else None
+        cur = tx.read(target)
         try:
             nxt = apply_unified_diff_to_content(cur, hunk)
         except Exception as exc:
-            errors.append(f"udiff error in `{norm}`: {exc}")
+            rejected.append(f"udiff error in `{norm}`: {exc}")
             continue
         _write_validated(target, norm, nxt)
-    return applied, errors
+    return _finish()
 
 
 def _run_pytest_targets(

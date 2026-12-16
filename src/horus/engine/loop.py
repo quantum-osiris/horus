@@ -11,7 +11,6 @@ models with weak tool calling, JSONL session recording, failure classification.
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import os
@@ -24,22 +23,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from horus.assimilated.aider_patch import ActionType, apply_update_action, parse_patch_blocks
-from horus.assimilated.aider_udiff import apply_unified_diff_to_content, find_diffs
+from horus.assimilated.aider_patch import parse_patch_blocks
+from horus.assimilated.aider_udiff import find_diffs
 from horus.assimilated.gemini_guards import LoopDetector
 from horus.assimilated.pi_resilience import is_context_overflow_error, is_truncated_turn
 from horus.assimilated.vibe_compaction import (
     drop_oldest_intermediate_round,
     reorder_for_tool_adjacency,
 )
-from horus.assimilated.vibe_io import atomic_replace, read_safe
 from horus.verifier import run_independent_verification
 
 from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
-from .tools import Toolbox, safe_json, tool_result_message, _split_shell_segments, _is_test_runner_invocation
+from .tools import ToolError_, Toolbox, safe_json, tool_result_message, _split_shell_segments, _is_test_runner_invocation
+from .transaction import EditTransaction, TransactionError
 from .verification import (
     CHECK_TIMEOUT_S,
     CHECK_TOOL_SCHEMA,
@@ -493,8 +492,6 @@ def run_loop(
     stats = LoopStats()
     started = time.monotonic()
     seen_call_keys: dict[tuple[str, str], int] = {}
-    udiffs: list = []
-    patch_actions: list = []
     turn_ran_test = False
     consecutive_failures = 0
     stall_nudges = 0
@@ -529,6 +526,77 @@ def run_loop(
                 else set()
             )
         return rel
+
+    def _edits_in_reply(content: str) -> list[tuple[str, str, Any]]:
+        """Edits written as text instead of tool calls: (format, path, payload) in order."""
+        blocks = [(path, (search, replace)) for path, search, replace in parse_search_replace_blocks(content) if path]
+        if blocks:
+            return [("edit", path, payload) for path, payload in blocks]
+        hunks = [("udiff", path, hunk) for path, hunk in find_diffs(content) if path]
+        if hunks:
+            return hunks
+        return [("patch", "", content)] if "*** Begin Patch" in content else []
+
+    def _apply_reply_edits(proposed: list[tuple[str, str, Any]]) -> int:
+        """Validate every edit in one reply, then write them together; returns how many were applied."""
+        nonlocal unverified_edits, tests_run_after_last_edit
+        results: list[tuple[bool, str]] = []
+        touched: list[str] = []
+        tx = EditTransaction(box.root)
+        for kind, path, payload in proposed:
+            try:
+                if kind == "patch":
+                    actions = parse_patch_blocks(
+                        payload, lambda rp: tx.read(box._resolve(rp, allow_nonexistent=False)) or ""
+                    )
+                    if not actions:
+                        raise ToolError_("patch failed: no file actions found in the patch")
+                    for action in actions:
+                        touched += [_note_edit_target(rp) for rp in (action.path, action.move_path) if rp]
+                        results.append((True, box.stage_patch(tx, action)))
+                    continue
+                touched.append(_note_edit_target(path))
+                stage = box.stage_udiff if kind == "udiff" else box.stage_edit
+                args = (payload,) if kind == "udiff" else payload
+                results.append((True, stage(tx, path, *args)))
+            except Exception as exc:
+                results.append((False, str(exc)))
+        written: list[str] = []
+        failure = ""
+        if all(ok for ok, _ in results):
+            try:
+                written = tx.commit()
+                if not written:
+                    failure = "no change: the files already have exactly this content"
+            except TransactionError as exc:
+                failure = str(exc)
+        else:
+            failure = ("not written, because another edit in the same reply failed. No file was changed: "
+                       "fix the failed edit and send all of them again")
+        for ok, message in results:
+            cid = f"text-{uuid.uuid4().hex[:8]}"
+            if ok and failure:
+                ok, message = False, failure
+            if ok:
+                stats.edits_applied += 1
+            else:
+                stats.edits_failed += 1
+            session.event("tool_result", name="apply_edit", call_id=cid, ok=ok, content=message)
+            messages.append(tool_result_message("apply_edit", cid, ok, message))
+        if not written:
+            return 0
+        edited_files.update(rel for rel in touched if rel)
+        unverified_edits = True
+        tests_run_after_last_edit = False
+        stats.verification_state = UNVERIFIED
+        for kind, path, payload in proposed:
+            if kind == "edit":
+                # Same key as the apply_edit tool, so a resumed session does not repeat the edit.
+                call = {"path": path, "search": payload[0], "replace": payload[1]}
+                session.record_applied_action(_compute_action_key("apply_edit", call), "apply_edit", path)
+            else:
+                session.record_applied_action(_compute_action_key(kind, {"path": path, "body": payload}), "apply_edit", path)
+        return len(results)
 
     def _file_text(rel: str) -> str | None:
         target = box._resolve(rel, allow_nonexistent=True)
@@ -652,9 +720,9 @@ def run_loop(
 
         if not tool_calls:
             content = resp.get("content", "")
-            edits = parse_search_replace_blocks(content)
+            proposed = _edits_in_reply(content)
             refused = bool(REFUSAL_RE.search(content))
-            if not edits and not refused:
+            if not proposed and not refused:
                 # Deterministic state decides whether the work is finished; the wording of the
                 # summary ("I will conclude ...") does not.
                 gap = _completion_gap()
@@ -669,7 +737,7 @@ def run_loop(
                     break  # verified and complete
                 if edited_files and content.strip():
                     break  # gate budget spent; verification_state records that it is unverified
-            stalled = not content.strip() or (not edits and (PROMISSORY_RE.search(content) or refused))
+            stalled = not content.strip() or (not proposed and (PROMISSORY_RE.search(content) or refused))
             if stalled and stall_nudges < 3:
                 # reasoning models can burn the budget thinking and emit nothing; models also
                 # stop on promissory text ("I'll now ...") without acting — nudge, don't accept
@@ -685,96 +753,8 @@ def run_loop(
                 session.event("user_message", content=nudge)
                 messages.append({"role": "user", "content": nudge})
                 continue
-            # fallback: apply SEARCH/REPLACE blocks from text
-            applied = 0
-            for path, search, replace in edits:
-                if path is None:
-                    continue
-                cid = f"text-{uuid.uuid4().hex[:8]}"
-                try:
-                    rel_path = _note_edit_target(path)
-                    out = box.apply_edit(path, search, replace)
-                    edited_files.add(rel_path)
-                    unverified_edits = True
-                    stats.verification_state = UNVERIFIED
-                    stats.edits_applied += 1
-                    applied += 1
-                    tests_run_after_last_edit = False
-                    akey = _compute_action_key("apply_edit", {"path": path, "search": search, "replace": replace})
-                    session.record_applied_action(akey, "apply_edit", path)
-                    session.event("tool_result", name="apply_edit", call_id=cid, ok=True, content=out)
-                    messages.append(tool_result_message("apply_edit", cid, True, out))
-                except Exception as exc:
-                    stats.edits_failed += 1
-                    session.event("tool_result", name="apply_edit", call_id=cid, ok=False, content=str(exc))
-                    messages.append(tool_result_message("apply_edit", cid, False, str(exc)))
-            for path, hunk in udiffs:
-                if not path:
-                    continue
-                cid = f"udiff-{uuid.uuid4().hex[:8]}"
-                try:
-                    box._protected(path, allow_create_new=True)
-                    box._check_permitted(path)
-                    target = box._resolve(path, allow_nonexistent=True)
-                    rel_disp = target.relative_to(box.root).as_posix()
-                    if target.is_file():
-                        decoded = read_safe(target)
-                        cur_txt, enc, nl = decoded.text, decoded.encoding, decoded.newline
-                    else:
-                        cur_txt, enc, nl = None, "utf-8", "\n"
-                    new_txt = apply_unified_diff_to_content(cur_txt, hunk)
-                    if target.suffix == ".py":
-                        ast.parse(new_txt, filename=rel_disp)
-                    atomic_replace(target, new_txt, encoding=enc, newline=nl)
-                    out = f"applied udiff hunk to {rel_disp} ({len(new_txt)} chars)"
-                    stats.edits_applied += 1
-                    applied += 1
-                    tests_run_after_last_edit = False
-                    akey = _compute_action_key("udiff", {"path": rel_disp, "hunk": hunk})
-                    session.record_applied_action(akey, "apply_edit", rel_disp)
-                    session.event("tool_result", name="apply_edit", call_id=cid, ok=True, content=out)
-                    messages.append(tool_result_message("apply_edit", cid, True, out))
-                except Exception as exc:
-                    stats.edits_failed += 1
-                    session.event("tool_result", name="apply_edit", call_id=cid, ok=False, content=str(exc))
-                    messages.append(tool_result_message("apply_edit", cid, False, str(exc)))
-            for pact in patch_actions:
-                cid = f"patch-{uuid.uuid4().hex[:8]}"
-                try:
-                    is_add = pact.type is ActionType.ADD
-                    box._protected(pact.path, allow_create_new=is_add)
-                    box._check_permitted(pact.path)
-                    target = box._resolve(pact.path, allow_nonexistent=is_add)
-                    rel_disp = target.relative_to(box.root).as_posix()
-                    if pact.type is ActionType.DELETE:
-                        if target.is_file():
-                            target.unlink()
-                        out = f"deleted {rel_disp} via patch"
-                    elif pact.type is ActionType.ADD:
-                        new_txt = pact.new_content or ""
-                        if target.suffix == ".py" and new_txt.strip():
-                            ast.parse(new_txt, filename=rel_disp)
-                        atomic_replace(target, new_txt, encoding="utf-8", newline="\n")
-                        out = f"added {rel_disp} via patch ({len(new_txt)} chars)"
-                    else:
-                        decoded = read_safe(target)
-                        new_txt = apply_update_action(decoded.text, pact)
-                        if target.suffix == ".py":
-                            ast.parse(new_txt, filename=rel_disp)
-                        atomic_replace(target, new_txt, encoding=decoded.encoding, newline=decoded.newline)
-                        out = f"updated {rel_disp} via patch ({len(new_txt)} chars)"
-                    stats.edits_applied += 1
-                    applied += 1
-                    tests_run_after_last_edit = False
-                    akey = _compute_action_key("patch", {"path": rel_disp, "type": pact.type.value})
-                    session.record_applied_action(akey, "apply_edit", rel_disp)
-                    session.event("tool_result", name="apply_edit", call_id=cid, ok=True, content=out)
-                    messages.append(tool_result_message("apply_edit", cid, True, out))
-                except Exception as exc:
-                    stats.edits_failed += 1
-                    session.event("tool_result", name="apply_edit", call_id=cid, ok=False, content=str(exc))
-                    messages.append(tool_result_message("apply_edit", cid, False, str(exc)))
-            if not edits and not udiffs and not patch_actions:
+            applied = _apply_reply_edits(proposed) if proposed else 0
+            if not proposed:
                 if completion_gate and stats.completion_gate_nudges < 3 and stats.turns < max_turns:
                     missing_tests = _missing_or_weak_required_tests()
                     gate_reason = ""
@@ -846,8 +826,11 @@ def run_loop(
                         ok = True
                         recent_read_calls.clear()
                     else:
-                        rel_path = _note_edit_target(str(args.get("path", "")))
-                        before = _file_text(rel_path)
+                        items = args.get("edits") if name == "apply_multi_edit" else None
+                        named = [i.get("path") for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+                        rel_paths = [_note_edit_target(str(rp)) for rp in (named or [args.get("path", "")])]
+                        rel_path = rel_paths[0]
+                        before = None if named else _file_text(rel_path)
                         output = box.dispatch(name, args)
                         if before is not None and _file_text(rel_path) == before:
                             raise ValueError(
@@ -856,7 +839,7 @@ def run_loop(
                                 "contradicts the objective.")
                         ok = True
                         turn_edited = True
-                        edited_files.add(rel_path)
+                        edited_files.update(rel_paths)
                         unverified_edits = True
                         stats.verification_state = UNVERIFIED
                         recent_read_calls.clear()
@@ -906,7 +889,7 @@ def run_loop(
                     stats.repeated_errors += 1
                 else:
                     seen_error_keys.add(err_key)
-                if name == "apply_edit" and not output.startswith("no change"):
+                if name == "apply_edit" and not output.startswith(("no change", "no-op edit")):
                     stats.edits_failed += 1
                     recent_read_calls.clear()
                 stats.errors.append(f"{name}: {exc}")

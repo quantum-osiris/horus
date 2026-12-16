@@ -26,8 +26,10 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.assimilated.aider_linter import lint_python_compile
+from horus.assimilated.aider_patch import ActionType, PatchAction, apply_update_action
+from horus.assimilated.aider_udiff import apply_unified_diff_to_content
 from horus.assimilated.gemini_guards import detect_omission_placeholders
-from horus.assimilated.vibe_io import atomic_replace, read_lines_safe, read_safe
+from horus.assimilated.vibe_io import normalize_edit_strings, read_lines_safe, read_safe
 from horus.assimilated.vibe_python_ro import is_read_only_python
 from horus.assimilated.vibe_shell_policy import (
     analyze_shell_command_policy,
@@ -37,7 +39,8 @@ from horus.assimilated.vibe_shell_policy import (
 )
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
-from .edits import apply_edit_to_content, build_edit_miss_hint
+from .edits import AmbiguousEditError, apply_edit_to_content, build_edit_miss_hint
+from .transaction import EditTransaction, TransactionError
 from horus.sandbox_os import SandboxUnavailableError, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
@@ -70,48 +73,6 @@ def _python_syntax_note(path: Path, text: str) -> str:
             f"{res.text.strip()}\nRe-read {path.name} and fix indentation/syntax before running pytest.]"
         )
     return ""
-
-
-def _python_syntax_error(path: Path, text: str) -> SyntaxError | None:
-    if path.suffix != ".py" or not text.strip():
-        return None
-    try:
-        ast.parse(text, filename=str(path))
-    except SyntaxError as exc:
-        return exc
-    return None
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    """Replace `path` in one step, so an interrupted write never leaves a partial file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if path.exists():
-            shutil.copymode(path, tmp)
-        else:
-            umask = os.umask(0)
-            os.umask(umask)
-            tmp.chmod(0o666 & ~umask)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
-    if len(new) < 0.5 * len(old):
-        raise ToolError_(
-            f"refusing to overwrite {path!r}: new content ({len(new)} chars) is much "
-            f"shorter than the existing file ({len(old)} chars) — likely truncated. "
-            "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
-            "if you really intend whole-file replacement."
-        )
 
 
 def _split_shell_segments(command: str) -> list[str]:
@@ -187,7 +148,16 @@ def _is_test_path(rel_posix: str) -> bool:
     return name.startswith("test_") and name.endswith(".py") or name.endswith("_test.py")
 
 
+def _without_env_assignments(tokens: list[str]) -> list[str]:
+    """Drop the leading `NAME=value` words of a shell command."""
+    start = 0
+    while start < len(tokens) and re.match(r"[A-Za-z_]\w*=", tokens[start]):
+        start += 1
+    return tokens[start:]
+
+
 def _is_test_runner_invocation(tokens: list[str]) -> bool:
+    tokens = _without_env_assignments(tokens)
     if not tokens:
         return False
     cmd = tokens[0].rsplit("/", 1)[-1].lower()
@@ -468,69 +438,153 @@ class Toolbox:
                         return "\n".join(hits) + "\n...(truncated)"
         return "\n".join(hits) or "(no matches)"
 
-    def apply_edit(self, path: str, search: str, replace: str) -> str:
-        self._protected(path, allow_create_new=not bool(search.strip()))
+    def _checked_python(self, path: str, p: Path, old: str, new: str) -> None:
+        """Refuse a change that breaks a Python file which parsed before."""
+        if p.suffix != ".py" or _python_syntax_error(p, old) is not None:
+            return
+        exc = _python_syntax_error(p, new)
+        if exc is not None:
+            raise ToolError_(
+                f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
+                f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
+            ) from exc
+
+    @staticmethod
+    def _refuse_placeholders(path: str, text: str) -> None:
+        """Refuse shorthand such as `# ... rest of the code` that would replace real code."""
+        placeholders = detect_omission_placeholders(text)
+        if placeholders:
+            raise ToolError_(
+                f"refused edit to {path!r}: omission placeholder detected ({placeholders[0]!r}); "
+                "provide complete code instead of shorthand stubs."
+            )
+
+    @staticmethod
+    def _refuse_noop(path: str) -> None:
+        raise ToolError_(
+            f"no-op edit for {path!r}: search and replace produced identical file contents; "
+            "change the replacement block so it actually modifies the code."
+        )
+
+    def _edit_target(self, path: str, *, create: bool) -> Path:
+        self._protected(path, allow_create_new=create)
         self._check_permitted(path)
-        p = self._resolve(path, allow_nonexistent=True)
-        content = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+        return self._resolve(path, allow_nonexistent=True)
+
+    def stage_edit(self, tx: EditTransaction, path: str, search: str, replace: str) -> str:
+        """Validate one SEARCH/REPLACE and stage it in `tx`; nothing is written until `tx` commits."""
+        p = self._edit_target(path, create=not search.strip())
+        old = tx.read(p)
+        content = old or ""
+        if old is not None:
+            self._refuse_placeholders(path, replace)
         if content.strip() and not search.strip():
             # A missing SEARCH on an existing file is a whole-file overwrite; hold it to the same rule.
             _refuse_truncating_overwrite(path, content, replace)
+        search, replace = normalize_edit_strings(search, replace)
         try:
             new_content = apply_edit_to_content(content, search, replace)
+        except AmbiguousEditError as exc:
+            raise ToolError_(f"edit failed for {path!r}: {exc}") from exc
         except ValueError as exc:
             hint = build_edit_miss_hint(content, search, replace)
             raise ToolError_(
                 f"edit failed for {path!r}: {exc}. Re-read the file with read_file and copy the "
                 f"exact text into SEARCH.{hint}"
-            )
-        realigned_applied = False
-        if p.suffix == ".py":
-            prev_valid = True
-            if content.strip():
-                try:
-                    ast.parse(content, filename=str(p))
-                except SyntaxError:
-                    prev_valid = False
-            if prev_valid:
-                try:
-                    ast.parse(new_content, filename=str(p))
-                except SyntaxError as exc:
-                    realigned: str | None = None
-                    s_lines = [ln for ln in search.splitlines() if ln.strip()]
-                    if s_lines and replace.strip():
-                        base_indent = min(len(ln) - len(ln.lstrip()) for ln in s_lines)
-                        s_prefix = " " * base_indent
-                        dedented = textwrap.dedent(replace)
-                        aligned_replace = "\n".join(
-                            (s_prefix + ln if ln.strip() else ln)
-                            for ln in dedented.splitlines()
-                        )
-                        if replace.endswith("\n"):
-                            aligned_replace += "\n"
-                        try:
-                            candidate = apply_edit_to_content(content, search, aligned_replace)
-                            ast.parse(candidate, filename=str(p))
-                            realigned = candidate
-                        except (ValueError, SyntaxError):
-                            realigned = None
-                    if realigned is not None:
-                        new_content = realigned
-                        realigned_applied = True
-                    else:
-                        raise ToolError_(
-                            f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
-                            f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
-                        ) from exc
-        _atomic_write(p, new_content)
+            ) from exc
+        if old is not None and new_content == content:
+            self._refuse_noop(path)
+        try:
+            self._checked_python(path, p, content, new_content)
+        except ToolError_:
+            realigned = self._realigned_edit(p, content, search, replace)
+            if realigned is None:
+                raise
+            new_content = realigned
+        tx.write(p, new_content)
         note = _python_syntax_note(p, new_content)
         return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars){note}"
+
+    @staticmethod
+    def _realigned_edit(p: Path, content: str, search: str, replace: str) -> str | None:
+        """Retry with REPLACE shifted to SEARCH's indent; None when that does not parse either."""
+        margins = [len(line) - len(line.lstrip()) for line in search.splitlines() if line.strip()]
+        if not margins or not replace.strip():
+            return None
+        aligned = textwrap.indent(textwrap.dedent(replace), " " * min(margins))
+        try:
+            candidate = apply_edit_to_content(content, search, aligned)
+        except ValueError:
+            return None
+        return candidate if _python_syntax_error(p, candidate) is None else None
+
+    def stage_udiff(self, tx: EditTransaction, path: str, hunk: list[str]) -> str:
+        """Validate one unified-diff hunk and stage it in `tx`."""
+        p = self._edit_target(path, create=True)
+        old = tx.read(p)
+        try:
+            new = apply_unified_diff_to_content(old, hunk)
+        except ValueError as exc:
+            raise ToolError_(f"diff failed for {path!r}: {exc}") from exc
+        self._checked_python(path, p, old or "", new)
+        if old is not None:
+            self._refuse_placeholders(path, "".join(line[1:] for line in hunk if line.startswith("+")))
+            if new == old:
+                self._refuse_noop(path)
+        tx.write(p, new)
+        return f"applied diff to {path} ({len(old or '')} -> {len(new)} chars)"
+
+    def stage_patch(self, tx: EditTransaction, action: PatchAction) -> str:
+        """Validate one `*** Begin Patch` file action and stage it in `tx`."""
+        path = action.path
+        p = self._edit_target(path, create=action.type is ActionType.ADD)
+        old = tx.read(p)
+        if action.type is ActionType.ADD:
+            if old is not None:
+                raise ToolError_(f"patch failed for {path!r}: the file to add already exists")
+            new = action.new_content or ""
+            self._checked_python(path, p, "", new)
+            tx.write(p, new)
+            return f"added {path} ({len(new)} chars)"
+        if old is None:
+            raise ToolError_(f"patch failed for {path!r}: file not found")
+        if action.type is ActionType.DELETE:
+            tx.delete(p)
+            return f"deleted {path}"
+        try:
+            new = apply_update_action(old, action)
+        except ValueError as exc:
+            raise ToolError_(f"patch failed for {path!r}: {exc}") from exc
+        self._checked_python(path, p, old, new)
+        self._refuse_placeholders(path, "\n".join(line for chunk in action.chunks for line in chunk.ins_lines))
+        if not action.move_path:
+            if new == old:
+                self._refuse_noop(path)
+            tx.write(p, new)
+            return f"patched {path} ({len(old)} -> {len(new)} chars)"
+        dest = self._edit_target(action.move_path, create=True)
+        if tx.read(dest) is not None:
+            raise ToolError_(f"patch failed for {path!r}: {action.move_path!r} already exists")
+        tx.write(dest, new)
+        tx.delete(p)
+        return f"patched and moved {path} to {action.move_path} ({len(old)} -> {len(new)} chars)"
+
+    def apply_edit(self, path: str, search: str, replace: str) -> str:
+        try:
+            tx = EditTransaction(self.root)
+            message = self.stage_edit(tx, path, search, replace)
+            tx.commit()
+        except TransactionError as exc:
+            raise ToolError_(f"edit failed for {path!r}: {exc}") from exc
+        return message
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path, allow_create_new=not overwrite)
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
         old = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+        if old is not None:
+            self._refuse_placeholders(path, content)
         if old is not None and not overwrite:
             _refuse_truncating_overwrite(path, old, content)
         error = _python_syntax_error(p, content)
@@ -614,9 +668,10 @@ class Toolbox:
                 raise ToolError_(f"command rejected by Vibe option policy (side-effecting flag): {seg_str!r}")
             if git_repository_requires_approval(tokens, cwd=self.root):
                 raise ToolError_(f"command rejected by Vibe git config policy: {seg_str!r}")
-            cmd_name = tokens[0].rsplit("/", 1)[-1].lower()
-            if cmd_name in ("python", "python3") and len(tokens) >= 3 and tokens[1] == "-c":
-                inline_src = tokens[2]
+            argv = _without_env_assignments(tokens)
+            cmd_name = argv[0].rsplit("/", 1)[-1].lower() if argv else ""
+            if cmd_name in ("python", "python3") and len(argv) >= 3 and argv[1] == "-c":
+                inline_src = argv[2]
                 if not is_read_only_python(inline_src) and (
                     re.search(r"\btests/|test_[A-Za-z0-9_]+\.py\b", inline_src) is not None
                     or re.search(r"(?<![A-Za-z0-9_])\.env(?![A-Za-z0-9_])", inline_src) is not None
