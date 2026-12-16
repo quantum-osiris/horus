@@ -11,13 +11,19 @@ import json
 import os
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from horus.assimilated.vibe_io import ensure_private_dir
 from horus.db import utc_now_iso
+
+try:
+    import fcntl
+except ImportError:  # native Windows; HORUS runs under WSL there
+    fcntl = None  # type: ignore[assignment]
 
 PROTOCOL_SCHEMA_VERSION = "horus.protocol.v1"
 
@@ -57,6 +63,7 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "session.resumed",
         "session.reconcile_required",
         "session.closed",
+        "message.submitted",
         "stream.delta",
         "stream.completed",
         "tool.proposed",
@@ -286,6 +293,7 @@ class SessionEventJournal:
         self.stream = stream or BoundedEventStream()
         self._lock = threading.Lock()
         self._subscribers: list[Callable[[ProtocolEvent], None]] = []
+        self._read_to = self.path.stat().st_size if self.path.is_file() else 0
         existing = self.load_durable_events()
         if existing:
             self.session_id = existing[0].session_id
@@ -315,7 +323,10 @@ class SessionEventJournal:
         if event_type not in VALID_EVENT_TYPES:
             raise ValueError(f"Unsupported event_type {event_type!r}")
         is_durable = (event_type not in TRANSIENT_EVENT_TYPES) if durable is None else bool(durable)
-        with self._lock:
+        # Several processes write one session's journal: the console and the server's workers. The file
+        # lock makes each take the next number in turn.
+        others: list[ProtocolEvent] = []
+        with self._lock, self._locked_file(is_durable, others) as fd:
             self._seq += 1
             ev = ProtocolEvent(
                 schema_version=PROTOCOL_SCHEMA_VERSION,
@@ -334,18 +345,54 @@ class SessionEventJournal:
                 authorization_id=authorization_id,
                 evidence_id=evidence_id,
             )
-            if is_durable:
-                line = (ev.to_jsonl() + "\n").encode("utf-8")
-                fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-                try:
-                    os.write(fd, line)
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-        self.stream.publish(ev)
-        for sub in list(self._subscribers):
-            sub(ev)
+            if fd is not None:
+                os.write(fd, (ev.to_jsonl() + "\n").encode("utf-8"))
+                os.fsync(fd)
+                self._read_to = os.fstat(fd).st_size
+        self._deliver([*others, ev])
         return ev
+
+    def _deliver(self, events: list[ProtocolEvent]) -> None:
+        for ev in events:
+            self.stream.publish(ev)
+            for sub in list(self._subscribers):
+                sub(ev)
+
+    def poll(self) -> list[ProtocolEvent]:
+        """Deliver and return the events that other processes wrote since the last look."""
+        if not self.path.is_file() or self.path.stat().st_size == self._read_to:
+            return []
+        others: list[ProtocolEvent] = []
+        with self._lock, self._locked_file(True, others):
+            pass
+        self._deliver(others)
+        return others
+
+    @contextmanager
+    def _locked_file(self, durable: bool, others: list[ProtocolEvent]) -> Iterator[int | None]:
+        """Hold the journal, and add to `others` what other processes wrote since the last look."""
+        if not durable:
+            yield None
+            return
+        fd = os.open(str(self.path), os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            size = os.fstat(fd).st_size
+            if size > self._read_to:
+                new = os.pread(fd, size - self._read_to, self._read_to)
+                if not new.endswith(b"\n"):
+                    os.write(fd, b"\n")  # a killed writer left half a line; keep it apart from ours
+                for line in new.splitlines():
+                    try:
+                        others.append(ProtocolEvent.from_dict(json.loads(line)))
+                    except (KeyError, ValueError):
+                        continue
+                self._seq = max([self._seq, *(ev.seq for ev in others)])
+                self._read_to = os.fstat(fd).st_size
+            yield fd
+        finally:
+            os.close(fd)
 
     def load_durable_events(self, *, after_seq: int = 0) -> list[ProtocolEvent]:
         """Replay crash-safe durable events from disk, tolerating a truncated trailing crash line."""
@@ -361,8 +408,9 @@ class SessionEventJournal:
             try:
                 obj = json.loads(stripped)
                 ev = ProtocolEvent.from_dict(obj)
-            except (json.JSONDecodeError, KeyError, ValueError):
-                # Tolerate partial trailing write on abrupt SIGKILL/power loss
+            except json.JSONDecodeError:
+                continue  # half a line from a killed writer, wherever later events left it
+            except (KeyError, ValueError):
                 if idx == len(raw_lines) - 1:
                     continue
                 raise
