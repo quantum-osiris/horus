@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +111,28 @@ def test_wrong_code_that_fools_every_internal_check_is_not_verified(repo: Path) 
     assert res["outcome"] == "INDEPENDENT_VERIFICATION_PENDING"
     assert res["accepted"] is False and res["acceptance_receipt"] is None
     assert "no acceptance tests were named" in res["verification_note"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return min(v, hi)",  # half the fix
+        "return 5 if v == 9 else v",  # the test's answer, hard-coded
+        "return hi if v > hi else abs(v)",  # right for the first value anyone tries below lo
+        "return max(lo, min(v, hi)) if v else v",  # fails only for zero
+    ],
+)
+def test_wrong_code_with_plausible_tests_is_rejected(repo: Path, tmp_path: Path, body: str) -> None:
+    graders = tmp_path / "graders"
+    graders.mkdir()
+    grader = graders / "test_accept_clamp.py"
+    grader.write_text(ACCEPTANCE + "\n\ndef test_hidden_zero():\n    assert clamp(0, 1, 5) == 1\n", encoding="utf-8")
+    code = f"def clamp(v, lo, hi):\n    {body}\n"
+    fooled = _run(repo, code, [])
+    assert fooled["worker_history"][-1]["det_all_passed"] is True and fooled["accepted"] is False
+    subprocess.run(["git", "checkout", "-q", "--", "."], cwd=repo, check=True)
+    res = _run(repo, code, [], acceptance_tests=[grader])
+    assert res["outcome"] == "VERIFICATION_FAILURE" and res["accepted"] is False
 
 
 def test_failing_acceptance_tests_reject_the_work_without_a_second_guess(repo: Path, acceptance_file: Path) -> None:
@@ -235,24 +258,33 @@ def test_loop_stops_when_the_model_repeats_itself(repo: Path, tmp_path: Path) ->
     assert stats.turns == 1
 
 
-@pytest.mark.parametrize("runner", ["procedure", "baseline", "engine"])
+@pytest.mark.parametrize("sandbox", [False, True])
+@pytest.mark.parametrize("runner", ["procedure", "baseline", "engine", "reviewer", "verifier"])
 def test_tests_judge_the_code_on_disk_not_a_cached_copy(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, runner: str
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runner: str, sandbox: bool
 ) -> None:
     from horus.engine.s9_native import _run_pytest
     from horus.quality.pqe import _run_pytest_targets
     from horus.quality.procedures import run_baseline_reproduction
+    from horus.quality.test_engineer import _run_pytest_isolated
+    from horus.verifier import run_independent_verification
 
     run = {
-        "procedure": lambda: _run_pytest_targets(repo, use_os_sandbox=False)[0],
-        "baseline": lambda: run_baseline_reproduction(repo, use_os_sandbox=False)["passed"],
-        "engine": lambda: _run_pytest(repo, use_os_sandbox=False)[0],
+        "procedure": lambda: _run_pytest_targets(repo, use_os_sandbox=sandbox)[0],
+        "baseline": lambda: run_baseline_reproduction(repo, use_os_sandbox=sandbox)["passed"],
+        "engine": lambda: _run_pytest(repo, use_os_sandbox=sandbox)[0],
+        "reviewer": lambda: _run_pytest_isolated(repo, ["tests/test_calc.py"], use_os_sandbox=sandbox)[0] == 0,
+        "verifier": lambda: run_independent_verification(repo, task_id="t", use_os_sandbox=sandbox).outcome_class == "passed",
     }[runner]
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
     monkeypatch.setenv("PYTHONPATH", str(repo / "src"))
     source = repo / "src" / "calc.py"
     source.write_text("def clamp(v, lo, hi):\n    return 5\n", encoding="utf-8")
     os.utime(source, (1_700_000_000, 1_700_000_000))
+    # The operator ran this code before HORUS started, so a compiled copy is already there.
+    subprocess.run([sys.executable, "-c", "import calc"], check=True)
+    assert list((repo / "src" / "__pycache__").glob("calc*.pyc"))
     assert run() is True
     source.write_text("def clamp(v, lo, hi):\n    return 6\n", encoding="utf-8")  # same size, same second
     os.utime(source, (1_700_000_000, 1_700_000_000))

@@ -41,7 +41,7 @@ from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_nam
 
 from .edits import AmbiguousEditError, apply_edit_to_content, build_edit_miss_hint
 from .transaction import EditTransaction, TransactionError
-from horus.sandbox_os import SandboxUnavailableError, run_in_os_sandbox
+from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -376,7 +376,7 @@ class Toolbox:
         isolated_home.mkdir(parents=True, exist_ok=True)
         env["HOME"] = str(isolated_home)
         env["TMPDIR"] = str(isolated_home)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env.update(SOURCE_ONLY_PYTHON_ENV)
         env["PYTHONNOUSERSITE"] = "1"
         env["http_proxy"] = "http://127.0.0.1:9"
         env["https_proxy"] = "http://127.0.0.1:9"
