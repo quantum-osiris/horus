@@ -15,7 +15,8 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "cryptography>=42"]
+sign = ["cryptography>=42"]  # Ed25519 mission signing
 yaml = ["PyYAML>=6.0"]
 rich = ["rich>=13.0"]
 engines = []  # Runtime-discovered native/external engines (aider, opencode, vibe, pi, codex, goose, antigravity) under ~/.local/share/horus-engines/

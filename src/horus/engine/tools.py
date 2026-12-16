@@ -399,6 +399,8 @@ class Toolbox:
             )
 
     def _check_permitted(self, rel: str) -> None:
+        """Every tool that writes a file calls this first."""
+        self._enforce_mission("edit", detail={"path": rel})
         if not self.permitted_files:
             return
         p = self._resolve(rel, allow_nonexistent=True)
@@ -484,9 +486,36 @@ class Toolbox:
                         return "\n".join(hits) + "\n...(truncated)"
         return "\n".join(hits) or "(no matches)"
 
-    def apply_edit(self, path: str, search: str, replace: str) -> str:
-        self._enforce_mission("edit", detail={"path": path})
-        self._protected(path, allow_create_new=not bool(search.strip()))
+    def _checked_python(self, path: str, p: Path, old: str, new: str) -> None:
+        """Refuse a change that breaks a Python file which parsed before."""
+        if p.suffix != ".py" or _python_syntax_error(p, old) is not None:
+            return
+        exc = _python_syntax_error(p, new)
+        if exc is not None:
+            raise ToolError_(
+                f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
+                f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
+            ) from exc
+
+    @staticmethod
+    def _refuse_placeholders(path: str, text: str) -> None:
+        """Refuse shorthand such as `# ... rest of the code` that would replace real code."""
+        placeholders = detect_omission_placeholders(text)
+        if placeholders:
+            raise ToolError_(
+                f"refused edit to {path!r}: omission placeholder detected ({placeholders[0]!r}); "
+                "provide complete code instead of shorthand stubs."
+            )
+
+    @staticmethod
+    def _refuse_noop(path: str) -> None:
+        raise ToolError_(
+            f"no-op edit for {path!r}: search and replace produced identical file contents; "
+            "change the replacement block so it actually modifies the code."
+        )
+
+    def _edit_target(self, path: str, *, create: bool) -> Path:
+        self._protected(path, allow_create_new=create)
         self._check_permitted(path)
         return self._resolve(path, allow_nonexistent=True)
 
@@ -598,7 +627,6 @@ class Toolbox:
         return message
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
-        self._enforce_mission("edit", detail={"path": path})
         self._protected(path, allow_create_new=not overwrite)
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
@@ -666,8 +694,11 @@ class Toolbox:
         return proc.returncode, ((stdout or "") + (stderr or "")).strip()
 
     def run_command(self, command: str) -> str:
-        op = "test" if _is_test_runner_invocation(shlex.split(command)) else "build"
-        self._enforce_mission(op, detail={"command": command[:200]})
+        try:
+            is_test = _is_test_runner_invocation(shlex.split(command))
+        except ValueError:  # unbalanced quote; the shell will report it
+            is_test = False
+        self._enforce_mission("test" if is_test else "build", detail={"command": command[:200]})
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")

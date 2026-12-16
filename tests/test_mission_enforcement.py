@@ -177,3 +177,24 @@ def test_toolbox_run_command_test_op_allowed(tmp_path, mission_env):
     tb = Toolbox(tmp_path)
     out = tb.run_command(f"{tb._python_exe} -m pytest test_a.py -q")
     assert "1 passed" in out
+
+
+def test_every_edit_tool_is_checked_and_one_file_can_be_edited_twice(tmp_path, mission_env):
+    from horus.missions.authorization import revoke_mission
+
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = Toolbox(tmp_path)
+    tb.apply_edit("a.py", "x = 1", "x = 2")
+    tb.apply_edit("a.py", "x = 2", "x = 3")
+    assert (tmp_path / "a.py").read_text() == "x = 3\n"
+    store = MissionStore(mission_env)
+    revoke_mission(store, MISSION_ID)
+    store.close()
+    for call in (
+        lambda: tb.apply_edit("a.py", "x = 3", "x = 4"),
+        lambda: tb.write_file("b.py", "y = 1\n"),
+        lambda: tb.run_command("echo 'unbalanced"),
+    ):
+        with pytest.raises(ToolError_, match="REVOKED"):
+            call()
+    assert (tmp_path / "a.py").read_text() == "x = 3\n" and not (tmp_path / "b.py").exists()
