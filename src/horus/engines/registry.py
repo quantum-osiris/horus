@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from horus.engines.aider_adapter import AiderEngine
+from horus.engines.antigravity_adapter import AntigravityEngine
 from horus.engines.base import EngineCapabilities, EngineProvider
 from horus.engines.codex_adapter import CodexEngine
 from horus.engines.goose_adapter import GooseEngine
@@ -20,6 +21,7 @@ from horus.engines.vibe_adapter import MistralVibeEngine
 
 _ENGINE_FACTORIES: dict[str, type[EngineProvider]] = {
     "native_horus": NativeHorusEngine,
+    "antigravity": AntigravityEngine,
     "aider": AiderEngine,
     "opencode": OpenCodeEngine,
     "vibe": MistralVibeEngine,
