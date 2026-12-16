@@ -140,14 +140,46 @@ def test_hmac_sign_verify_roundtrip_tamper_and_wrong_signer():
 def test_ed25519_roundtrip_and_wrong_key():
     cryptography = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
     priv = cryptography.Ed25519PrivateKey.generate()
+    pub_hex = priv.public_key().public_bytes_raw().hex()
     m = sign_manifest_ed25519(_manifest(), priv, "horus:operator:devin")
     assert m["signature"]["alg"] == "Ed25519"
-    assert verify_signature(m, b"unused-for-ed25519") == canonical_manifest_digest(m)
-    other = cryptography.Ed25519PrivateKey.generate()
-    bad = sign_manifest_ed25519(_manifest(), other, "horus:operator:devin")
-    bad["signature"]["pub"] = m["signature"]["pub"]  # swap pubkey, keep sig
+    # unpinned signer must be rejected even though the signature is valid
     with pytest.raises(AuthorizationError):
-        verify_signature(bad, b"x")
+        verify_signature(m, b"unused-for-ed25519")
+    with pytest.raises(AuthorizationError):
+        verify_signature(m, b"unused-for-ed25519", trusted_ed25519_pubs={})
+    # pinned trust anchor verifies
+    assert verify_signature(m, b"unused-for-ed25519",
+                            trusted_ed25519_pubs={"horus:operator:devin": pub_hex}) == canonical_manifest_digest(m)
+    # wrong pinned key rejects
+    other = cryptography.Ed25519PrivateKey.generate()
+    with pytest.raises(AuthorizationError):
+        verify_signature(m, b"x", trusted_ed25519_pubs={"horus:operator:devin": other.public_key().public_bytes_raw().hex()})
+    # header pub mismatch vs pin rejects
+    bad = sign_manifest_ed25519(_manifest(), other, "horus:operator:devin")
+    bad["signature"]["pub"] = m["signature"]["pub"]
+    with pytest.raises(AuthorizationError):
+        verify_signature(bad, b"x", trusted_ed25519_pubs={"horus:operator:devin": pub_hex})
+
+
+def test_ed25519_activation_requires_pinned_signer(store: MissionStore):
+    cryptography = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+    attacker = cryptography.Ed25519PrivateKey.generate()
+    m = sign_manifest_ed25519(_manifest(), attacker, "horus:operator:devin")
+    # self-signed manifest with attacker-embedded pubkey must NOT activate
+    with pytest.raises(AuthorizationError):
+        store.activate(m["mission_id"], m, KEY)
+    # operator pins the real key -> activation succeeds
+    real = cryptography.Ed25519PrivateKey.generate()
+    store.pin_trusted_signer("horus:operator:devin", real.public_key().public_bytes_raw().hex())
+    m2 = sign_manifest_ed25519(_manifest(), real, "horus:operator:devin")
+    digest = store.activate(m2["mission_id"], m2, KEY)
+    assert digest == canonical_manifest_digest(m2)
+    # unpinning re-closes the door
+    store.unpin_trusted_signer("horus:operator:devin")
+    m3 = sign_manifest_ed25519(_manifest(), real, "horus:operator:devin")
+    with pytest.raises(AuthorizationError):
+        store.activate(m3["mission_id"], m3, KEY)
 
 
 # --- activation / replay ---
@@ -250,6 +282,25 @@ def test_cancel_blocks_forward_but_allows_authorized_rollback(store: MissionStor
     assert not denied.allowed and denied.code == CAPABILITY_DENIED
 
 
+def test_recovery_action_target_scope_and_revoke_enforced(store: MissionStore):
+    mid = _activate(store)["manifest"]["mission_id"]
+    store.set_state(mid, MissionState.EXECUTING)
+    store.cancel(mid)
+    # rollback op against an out-of-scope repo must be denied
+    out = authorize_recovery_action(store, _req(mid, "revert_commit", repo="other/repo", branch="main"))
+    assert not out.allowed and out.code == "RECOVERY_TARGET_OUT_OF_SCOPE"
+    # out-of-scope branch
+    out_b = authorize_recovery_action(store, _req(mid, "revert_commit", repo="demo/repo", branch="hotfix/x"))
+    assert not out_b.allowed and out_b.code == "RECOVERY_TARGET_OUT_OF_SCOPE"
+    # out-of-scope device
+    out_d = authorize_recovery_action(store, _req(mid, "revert_commit", device="node-alpha"))
+    assert not out_d.allowed and out_d.code == "RECOVERY_TARGET_OUT_OF_SCOPE"
+    # hard revoke kills recovery too
+    store.revoke(mid)
+    rev = authorize_recovery_action(store, _req(mid, "revert_commit", repo="demo/repo", branch="main"))
+    assert not rev.allowed and rev.code == "REVOKED"
+
+
 def test_restart_recovery_from_durable_store(store: MissionStore, tmp_path: Path):
     mid = _activate(store)["manifest"]["mission_id"]
     store.set_state(mid, MissionState.EXECUTING)
@@ -298,6 +349,13 @@ def test_export_events_jsonl_roundtrip(store: MissionStore, tmp_path: Path):
                                      "payload": rec["payload_json"], "prev_hash": prev})
         assert expect == rec["event_hash"]
         prev = rec["event_hash"]
+    # repeated export is idempotent: no duplicated seqs
+    store.set_state(mid, MissionState.EXECUTING)
+    n2 = store.export_events_jsonl(out)
+    lines2 = out.read_bytes().splitlines()
+    assert n2 == len(lines2) - len(lines)  # only the new STATE event appended
+    seqs = [json.loads(l)["seq"] for l in lines2]
+    assert seqs == sorted(set(seqs))
 
 
 # --- CLI smoke ---

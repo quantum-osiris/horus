@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     sig TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trusted_signers (
+    key_id TEXT PRIMARY KEY,
+    alg TEXT NOT NULL DEFAULT 'Ed25519',
+    pub_hex TEXT NOT NULL,
+    pinned_at TEXT NOT NULL,
+    revoked_at TEXT
+);
 """
 
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
@@ -105,8 +112,19 @@ def sign_manifest(manifest: dict[str, Any], key: bytes) -> dict[str, Any]:
     return out
 
 
-def verify_signature(manifest: dict[str, Any], key: bytes) -> str:
-    """Verify the signature block; returns the canonical digest or raises."""
+def verify_signature(
+    manifest: dict[str, Any],
+    key: bytes,
+    *,
+    trusted_ed25519_pubs: dict[str, str] | None = None,
+) -> str:
+    """Verify the signature block; returns the canonical digest or raises.
+
+    Ed25519 public keys are NEVER taken from the untrusted manifest: the
+    signer id must be pinned in `trusted_ed25519_pubs` (server-side trust
+    anchor) and the manifest's `pub` header must match the pinned key. An
+    unpinned signer is rejected outright (fail closed).
+    """
     sig_block = manifest.get("signature")
     if not isinstance(sig_block, dict):
         raise AuthorizationError("missing signature block")
@@ -120,7 +138,7 @@ def verify_signature(manifest: dict[str, Any], key: bytes) -> str:
             raise AuthorizationError("wrong signer: HMAC mismatch")
         return digest
     if alg == "Ed25519":
-        return _verify_ed25519(sig_block, digest)
+        return _verify_ed25519(sig_block, digest, trusted_ed25519_pubs)
     raise AuthorizationError(f"unsupported alg: {alg!r}")
 
 
@@ -147,13 +165,28 @@ def sign_manifest_ed25519(manifest: dict[str, Any], private_key: Any, key_id: st
     return out
 
 
-def _verify_ed25519(sig_block: dict[str, Any], digest: str) -> str:
+def _verify_ed25519(
+    sig_block: dict[str, Any],
+    digest: str,
+    trusted_ed25519_pubs: dict[str, str] | None,
+) -> str:
+    """Verify Ed25519 against the pinned trust anchor, never the payload header."""
+    signer = str(sig_block.get("signer", ""))
+    if not trusted_ed25519_pubs or signer not in trusted_ed25519_pubs:
+        raise AuthorizationError(
+            f"Ed25519 signer {signer!r} is not pinned in the trusted signer registry; "
+            "operator must pin the public key (horus mission trust-key) before activation"
+        )
+    pinned_hex = trusted_ed25519_pubs[signer]
+    claimed_hex = str(sig_block.get("pub", ""))
+    if not hmac.compare_digest(pinned_hex, claimed_hex):
+        raise AuthorizationError("Ed25519 manifest pub header does not match the pinned trust anchor")
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ModuleNotFoundError as exc:
         raise AuthorizationError("Ed25519 verification requires the `mission` extra") from exc
     try:
-        pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(str(sig_block.get("pub", ""))))
+        pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pinned_hex))
         pub.verify(bytes.fromhex(str(sig_block.get("sig", ""))), digest.encode())
     except Exception as exc:
         raise AuthorizationError(f"wrong signer: Ed25519 mismatch ({exc})") from exc
@@ -260,20 +293,41 @@ class MissionStore:
     def export_events_jsonl(self, path: str | Path) -> int:
         """Export the authoritative event chain as append-only JSONL (one JCS line per event).
 
-        Uses an exclusive flock so concurrent writers serialize; returns line count.
+        Idempotent: under an exclusive lock, resumes after the last exported
+        seq so repeated exports never duplicate rows. Returns lines written
+        in this call.
         """
-        import fcntl
+        try:
+            import fcntl
+        except ImportError:  # non-POSIX: proceed without an advisory file lock
+            fcntl = None  # type: ignore[assignment]
 
         from horus.engine.bridge_receipts import jcs_dumps
 
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         count = 0
-        with target.open("ab") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        with target.open("a+b") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:
+                last_seq = 0
+                fh.seek(0)
+                for raw_line in fh:
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    try:
+                        last_seq = max(last_seq, int(json.loads(line)["seq"]))
+                    except (ValueError, KeyError, json.JSONDecodeError):
+                        raise AuthorizationError(
+                            f"export target {target} contains a malformed line; refusing to append"
+                        )
+                fh.seek(0, os.SEEK_END)
                 for row in self._db.execute(
-                    "SELECT seq, mission_id, kind, payload_json, prev_hash, event_hash FROM events ORDER BY seq"
+                    "SELECT seq, mission_id, kind, payload_json, prev_hash, event_hash FROM events"
+                    " WHERE seq > ? ORDER BY seq",
+                    (last_seq,),
                 ):
                     line = jcs_dumps({
                         "seq": row["seq"], "mission_id": row["mission_id"], "kind": row["kind"],
@@ -283,13 +337,45 @@ class MissionStore:
                     fh.write(line + b"\n")
                     count += 1
             finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
         return count
 
     def list_missions(self) -> list[dict[str, Any]]:
         return [dict(r) for r in self._db.execute(
             "SELECT mission_id, status, signer, activated_at, expires_at, revoked FROM missions ORDER BY rowid"
         ).fetchall()]
+
+    # --- trusted signer registry (Ed25519 pinning; HMAC uses the operator key file) ---
+
+    def pin_trusted_signer(self, key_id: str, pub_hex: str, alg: str = "Ed25519") -> None:
+        clean_id = str(key_id).strip()
+        clean_pub = str(pub_hex).strip().lower()
+        if not clean_id:
+            raise AuthorizationError("key_id required")
+        if alg != "Ed25519" or len(clean_pub) != 64 or any(c not in "0123456789abcdef" for c in clean_pub):
+            raise AuthorizationError("pub_hex must be a 64-char hex Ed25519 public key")
+        with self._db:
+            self._db.execute(
+                "INSERT INTO trusted_signers(key_id, alg, pub_hex, pinned_at) VALUES (?,?,?,?)"
+                " ON CONFLICT(key_id) DO UPDATE SET alg=excluded.alg, pub_hex=excluded.pub_hex,"
+                " pinned_at=excluded.pinned_at, revoked_at=NULL",
+                (clean_id, alg, clean_pub, _now()),
+            )
+
+    def unpin_trusted_signer(self, key_id: str) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE trusted_signers SET revoked_at=? WHERE key_id=?", (_now(), key_id)
+            )
+
+    def trusted_ed25519_pubs(self) -> dict[str, str]:
+        return {
+            str(r["key_id"]): str(r["pub_hex"])
+            for r in self._db.execute(
+                "SELECT key_id, pub_hex FROM trusted_signers WHERE alg='Ed25519' AND revoked_at IS NULL"
+            ).fetchall()
+        }
 
     # --- missions ---
 
@@ -311,7 +397,7 @@ class MissionStore:
         of the same nonce serialize; the UNIQUE constraint on missions.nonce is
         the authoritative single-use consume.
         """
-        digest = verify_signature(manifest, key)  # raises on tamper/wrong signer
+        digest = verify_signature(manifest, key, trusted_ed25519_pubs=self.trusted_ed25519_pubs())
         m = validate_manifest(manifest)
         if m.mission_id != mission_id:
             raise AuthorizationError("mission_id mismatch between path and manifest")

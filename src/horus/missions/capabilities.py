@@ -165,6 +165,10 @@ def authorize_recovery_action(store: MissionStore, req: ActionRequest,
     if row is None:
         return _deny("no such mission", "NO_MISSION", "mission must exist", "none",
                      "operator: horus mission authorize --manifest ...")
+    if row["revoked"]:
+        return _deny("mission revoked by operator", "REVOKED",
+                     "revocation is the emergency kill switch; no recovery ops either",
+                     f"mission {req.mission_id} revoked", "operator: new mission or explicit recovery grant")
     state = MissionState(row["status"])
     if state not in _RECOVERY_STATES:
         return _deny(f"mission state {state.value} is not a recovery state", "NOT_RECOVERY",
@@ -187,7 +191,32 @@ def authorize_recovery_action(store: MissionStore, req: ActionRequest,
     if req.op not in allowed:
         return _deny(f"op {req.op!r} not in rollback_policy.allowed_actions", "RECOVERY_NOT_AUTHORIZED",
                      _RECOVERY_RULE, _RECOVERY_COVERED.format(mid=req.mission_id), _RECOVERY_REMEDIATION)
+    in_scope, why = _target_in_scope(manifest.raw, req)
+    if not in_scope:
+        return _deny(why, "RECOVERY_TARGET_OUT_OF_SCOPE",
+                     "recovery targets must stay inside manifest scope.repositories/devices",
+                     f"mission {req.mission_id} scope does not cover repo={req.repo} branch={req.branch} device={req.device}",
+                     "operator: widen mission scope and re-authorize, or escalate via the TUI approval broker")
     return ActionResult(True, "recovery action authorized by manifest rollback_policy", "ALLOW_RECOVERY")
+
+
+def _target_in_scope(manifest: dict[str, Any], req: ActionRequest) -> tuple[bool, str]:
+    """Recovery targets must name a repo/branch or device inside the mission scope."""
+    scope = manifest["scope"]
+    if req.repo is not None:
+        for r in scope.get("repositories", []):
+            if r["repo"] != req.repo:
+                continue
+            if req.branch and not any(fnmatch.fnmatchcase(req.branch, b) for b in r["branches"]):
+                return False, f"branch {req.branch!r} not in scope for {req.repo}"
+            return True, ""
+        return False, f"repo {req.repo!r} not in mission scope"
+    if req.device is not None:
+        for d in scope.get("devices", []):
+            if d["node"] == req.device:
+                return True, ""
+        return False, f"device {req.device!r} not in mission scope"
+    return False, "request names neither repo nor device"
 
 
 def _load_manifest_json(s: str) -> dict[str, Any]:

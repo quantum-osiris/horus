@@ -258,6 +258,22 @@ def _cmd_history(args: argparse.Namespace) -> int:
     return _with_mission(args, go)
 
 
+def _cmd_trust_key(args: argparse.Namespace) -> int:
+    def go(store: MissionStore) -> int:
+        store.pin_trusted_signer(args.key_id, args.pub_hex)
+        _print(args, {"status": "PINNED", "key_id": args.key_id, "alg": "Ed25519"})
+        return 0
+    return _with_mission(args, go)
+
+
+def _cmd_untrust_key(args: argparse.Namespace) -> int:
+    def go(store: MissionStore) -> int:
+        store.unpin_trusted_signer(args.key_id)
+        _print(args, {"status": "UNPINNED", "key_id": args.key_id})
+        return 0
+    return _with_mission(args, go)
+
+
 def register_cli(subparsers: Any) -> None:
     p = subparsers.add_parser("mission", help="Native HORUS mission authorization lifecycle")
     sub = p.add_subparsers(dest="mission_cmd", required=True)
@@ -330,3 +346,14 @@ def register_cli(subparsers: Any) -> None:
     h = sub.add_parser("history", help="List missions")
     base(h)
     h.set_defaults(func=_cmd_history)
+
+    tk = sub.add_parser("trust-key", help="Pin an operator Ed25519 public key as a trust anchor")
+    tk.add_argument("--key-id", required=True)
+    tk.add_argument("--pub-hex", required=True, help="64-char hex Ed25519 public key")
+    base(tk)
+    tk.set_defaults(func=_cmd_trust_key)
+
+    ut = sub.add_parser("untrust-key", help="Revoke a pinned signer key")
+    ut.add_argument("--key-id", required=True)
+    base(ut)
+    ut.set_defaults(func=_cmd_untrust_key)
