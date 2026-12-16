@@ -150,7 +150,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     k = sub.add_parser("keygen", help="Generate operator Ed25519 keypair (chmod 600)")
     k.add_argument("--key", default=None)
     add_db(k)
-    k.set_defaults(fn=_cmd_keygen)
+    k.set_defaults(func=_cmd_keygen)
 
     c = sub.add_parser("create", help="Create a DRAFT mission manifest")
     c.add_argument("--objective", required=True)
@@ -163,28 +163,28 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     c.add_argument("--max-spend", type=float, default=0.0)
     c.add_argument("--max-runtime", type=int, default=14400)
     add_db(c)
-    c.set_defaults(fn=_cmd_create)
+    c.set_defaults(func=_cmd_create)
 
     a = sub.add_parser("authorize", help="Sign + activate a mission manifest (Ed25519)")
     a.add_argument("manifest")
     a.add_argument("--key", default=None)
     add_db(a)
-    a.set_defaults(fn=_cmd_authorize)
+    a.set_defaults(func=_cmd_authorize)
 
     s = sub.add_parser("status", help="Show mission state + ledger tip")
     s.add_argument("mission_id")
     add_db(s)
-    s.set_defaults(fn=_cmd_status)
+    s.set_defaults(func=_cmd_status)
 
     x = sub.add_parser("cancel", help="Cancel a mission (stops forward execution)")
     x.add_argument("mission_id")
     add_db(x)
-    x.set_defaults(fn=_cmd_cancel)
+    x.set_defaults(func=_cmd_cancel)
 
     v = sub.add_parser("verify", help="Verify ledger hash chain integrity")
     add_db(v)
-    v.set_defaults(fn=_cmd_verify)
+    v.set_defaults(func=_cmd_verify)
 
     h = sub.add_parser("history", help="List ledger events")
     add_db(h)
-    h.set_defaults(fn=_cmd_history)
+    h.set_defaults(func=_cmd_history)

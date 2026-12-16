@@ -52,6 +52,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.desktop.cli",
     "horus.benchmarks.cli",
     "horus.engines.cli",
+    "horus.missions.cli",
 )
 
 
