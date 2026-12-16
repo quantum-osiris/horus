@@ -481,6 +481,12 @@ _TUI_ROOT_FLAGS: frozenset[str] = frozenset(
 )
 
 
+def _console_defaults() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="horus")
+    _add_tui_launch_flags(parser)
+    return parser.parse_args([])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint (`horus`, `horus --dashboard`, `horus --compact`, subcommands, or bare `horus repl`)."""
     import sys
@@ -493,7 +499,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         fast_args = fast_p.parse_args(tui_argv)
         return _cmd_tui(fast_args)
     if not raw_argv and sys.stdin.isatty() and sys.stdout.isatty():
-        raw_argv = ["repl"]
+        return _cmd_tui(_console_defaults())  # bare `horus` opens the console
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     func = getattr(args, "func", None)
