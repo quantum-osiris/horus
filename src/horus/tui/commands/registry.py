@@ -1,7 +1,7 @@
 # Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
 # SPDX-License-Identifier: Apache-2.0
 
-"""Typed 34-Command Registry backed exclusively by real HORUS backend capabilities."""
+"""Typed Command Registry backed exclusively by real HORUS backend capabilities."""
 
 from __future__ import annotations
 
