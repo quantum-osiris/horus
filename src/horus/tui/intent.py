@@ -1,0 +1,42 @@
+# Copyright 2026 Agile Defense Systems LLC / Devin Phillip Davis
+# SPDX-License-Identifier: Apache-2.0
+
+"""Deterministic split between "change my code" and "talk to me" for console chat.
+
+A change request runs through the engineering procedure (edit, check, repair). Anything
+unclear stays ordinary chat, which keeps the conversation history. A leading ``?`` forces chat.
+"""
+
+from __future__ import annotations
+
+import re
+
+_VERBS = (
+    "add|apply|build|bump|change|clean up|convert|correct|create|debug|delete|drop|extract|fix|"
+    "handle|implement|improve|make|migrate|move|optimi[sz]e|patch|port|refactor|remove|rename|"
+    "repair|replace|rewrite|simplify|split|support|update|upgrade|wire|write"
+)
+_LEAD = r"(?:(?:ok(?:ay)?|now|also|then|and|so)[,\s]+)*(?:(?:please|pls|can you|could you|would you|will you|go ahead and|let's|lets|i need you to|i want you to)[,\s]+)*"
+_IMPERATIVE = re.compile(rf"^{_LEAD}(?:{_VERBS})\b", re.I)
+_QUESTION = re.compile(r"^(?:what|why|how|when|where|who|which|is|are|was|were|does|do|did|should|explain|show|list|tell|describe|summari[sz]e)\b", re.I)
+_POLITE = re.compile(rf"^(?:can|could|would|will) you[,\s]+(?:please\s+)?(?:{_VERBS})\b", re.I)
+# "load_config should ...", "`parse()` should ...", "cli.py must ..."
+_SPEC = re.compile(r"(?:\b\w+_\w+|\w+\(\)|`[^`]+`|\b[\w/]+\.\w{1,4})\s+(?:should|must|needs to)\b")
+# Talking about prose, not the repository.
+_NOT_CODE = re.compile(r"^\W*(?:\w+\s+){0,3}?(?:make|write)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:summary|list|plan|joke|poem|story|email|explanation|recommendation)\b", re.I)
+
+
+def is_coding_request(text: str) -> bool:
+    body = str(text or "").strip()
+    if not body or body.startswith("?"):
+        return False
+    if _POLITE.match(body):
+        return True
+    if _QUESTION.match(body) or _NOT_CODE.match(body):
+        return False
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?:;])\s+|\n+", body) if s.strip()]
+    if len(body.split()) < 3:
+        return False  # "fix it" needs the conversation, which only chat has
+    if any(_IMPERATIVE.match(s) and not s.endswith("?") for s in sentences):
+        return True
+    return bool(_SPEC.search(body)) and not body.endswith("?")
