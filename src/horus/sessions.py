@@ -145,6 +145,10 @@ class SessionService:
         options = {
             key: str(body[name]) for name, key in (("model", "model"), ("engine", "engine_id")) if body.get(name)
         }
+        # A session started here gets the same worker and model as one started in the console.
+        from horus.cli import _console_worker
+
+        options["engine_id"], options["model"] = _console_worker(options.get("engine_id"), options.get("model"))
         controller = HorusRuntimeController(repo=repo, db_path=self.db_path, mode="service", **options)
         session_id = controller.state.session_id
         controller.close()
