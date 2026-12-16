@@ -242,6 +242,7 @@ class OllamaChat:
             "tool_calls": tool_calls,
             "role": message.get("role", "assistant"),
             "done": resp.get("done", True),
+            "done_reason": resp.get("done_reason"),
             "latency_ms": latency_ms,
             "prompt_eval_count": resp.get("prompt_eval_count"),
             "eval_count": resp.get("eval_count"),

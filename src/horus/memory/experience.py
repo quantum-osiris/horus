@@ -194,6 +194,21 @@ def _constraints_compatible(lesson_constraints: Sequence[str], current_constrain
     return True
 
 
+_TERM_STOPWORDS = frozenset(
+    "with from that this must each into when then than have only every never always return returns "
+    "implement function value values input given task python python3 module code file".split()
+)
+
+
+def _content_terms(text: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z][a-z0-9]{3,}", text.lower()) if t not in _TERM_STOPWORDS}
+
+
+def _shared_terms(task_requirements: str, lesson: dict[str, Any]) -> set[str]:
+    """Content words the task and the lesson's principle have in common."""
+    return _content_terms(task_requirements) & _content_terms(lesson["corrected_engineering_principle"])
+
+
 def retrieve_qualified_experience(
     conn: sqlite3.Connection,
     *,
@@ -206,8 +221,14 @@ def retrieve_qualified_experience(
     limit: int = 5,
     min_confidence: float = 0.5,
     allowed_capability_classes: Sequence[str] = QUALIFIED_CAPABILITY_CLASSES,
+    min_shared_terms: int = 0,
 ) -> list[dict[str, Any]]:
     """Retrieve qualified, applicable engineering experience relevant to the current task.
+
+    Ranked search always returns its best hits, however poor. When injecting lessons into a
+    prompt, pass the actual task text and `min_shared_terms=2`: a lesson is then kept only if it
+    shares that many content words with the task or matches a requested failure signature, and
+    returning nothing is a normal outcome.
 
     Rejects unverified, fixture, stale, or constraint-incompatible entries. This is context
     retrieval over verified records — it is NOT model training and changes no weights.
@@ -250,6 +271,9 @@ def retrieve_qualified_experience(
         if not _constraints_compatible(lesson["applicable_constraints"], constraints):
             continue  # incompatible experience is rejected
         matched = [s for s in wanted_sigs if s == lesson["failure_signature"]]
+        shared = _shared_terms(task_requirements, lesson)
+        if not matched and len(shared) < min_shared_terms:
+            continue  # irrelevant experience is rejected
         out.append(
             {
                 "entry_id": hit.id,
@@ -265,6 +289,7 @@ def retrieve_qualified_experience(
                 "capability_class": hit.capability_class,
                 "confidence": hit.confidence,
                 "relevance_score": hit.score,
+                "shared_terms": sorted(shared),
             }
         )
         if len(out) >= limit:
@@ -294,15 +319,25 @@ def _entry_from_hit(hit: Any) -> MemoryEntry:
     )
 
 
-def render_experience_for_prompt(hits: Sequence[dict[str, Any]], *, max_chars: int = 4000) -> str:
-    """Render retrieved lessons as prompt context.
+def render_experience_for_prompt(
+    hits: Sequence[dict[str, Any]], *, max_chars: int = 4000, principles_only: bool = False
+) -> str:
+    """Render retrieved lessons as prompt context; "" when there are none and `principles_only`.
+
+    `principles_only` omits signatures, digests and provenance. Those are for auditing the
+    retrieval (they stay on the hits) and only cost context in a small model's prompt.
 
     Only principles, constraints, provenance refs, and validation pointers are rendered.
     Held-out examination material is never present in lessons by construction, and this
     renderer additionally refuses to emit any field named like held-out content.
     """
+    if principles_only and not hits:
+        return ""
     lines = ["# Verified engineering experience (retrieved, read-only context — not training)"]
     for h in hits:
+        if principles_only:
+            lines.append(f"- {h['corrected_engineering_principle']}")
+            continue
         lines.append(f"- [{h['lesson_id']} | family={h['task_family']} | sig={h['failure_signature'][:12]}…]")
         lines.append(f"  Principle: {h['corrected_engineering_principle']}")
         if h["applicable_constraints"]:
