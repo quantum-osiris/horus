@@ -1,26 +1,38 @@
 package org.horus.app
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.Proxy
-import java.net.URL
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.util.UUID
 
-/** The session API of `horus serve --repo`. Blocking calls; run them off the main thread. */
-class HorusClient(private val port: Int, private val token: String) {
+/** The session API of HORUS, on this phone or on the paired PC. Blocking calls; run them off the main thread. */
+class HorusClient(private val context: Context, @Volatile private var endpoint: Endpoint) {
 
     class Refused(val code: String, message: String) : IOException(message)
 
-    private fun call(path: String, body: JSONObject? = null): JSONObject {
-        // Loopback only, and never through a proxy: the token must not leave the device.
-        val http = URL("http://127.0.0.1:$port/api/sessions$path").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+    private fun call(path: String, body: JSONObject? = null): JSONObject = try {
+        send(path, body)
+    } catch (e: ConnectException) {
+        retry(path, body, e)
+    } catch (e: SocketTimeoutException) {
+        retry(path, body, e)
+    }
+
+    /** The PC's address changes with the network; find it again by its certificate. */
+    private fun retry(path: String, body: JSONObject?, cause: IOException): JSONObject {
+        // A POST that timed out may have arrived. Sending it again could start the work twice.
+        if (!endpoint.paired || (body != null && cause !is ConnectException)) throw cause
+        endpoint = rediscover(endpoint)?.also { it.save(context) } ?: throw IOException("Cannot find your PC on this network")
+        return send(path, body)
+    }
+
+    private fun send(path: String, body: JSONObject?): JSONObject {
+        val http = endpoint.open("/api/sessions$path")
         try {
-            http.instanceFollowRedirects = false
-            http.connectTimeout = 5_000
             http.readTimeout = 40_000
-            http.setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
                 http.requestMethod = "POST"
                 http.doOutput = true

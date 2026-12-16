@@ -123,18 +123,20 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
         return True
 
-    def _session_reply(
-        self, method: str, parts: list[str], query: dict[str, list[str]], body: dict[str, Any]
-    ) -> dict[str, Any]:
-        service = self._horus_server.sessions
-        if service is None:
-            raise SessionError(404, "SESSIONS_OFF", "Start the server with --repo to allow engineering sessions.")
+    def _check_caller(self, service: SessionService) -> None:
         # A web page that points its own hostname at this port still sends that hostname.
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
         if host not in LOOPBACK_HOSTS:
             raise SessionError(403, "BAD_HOST", "Use a loopback address.")
         if not service.authorized(self.headers.get("Authorization")):
             raise SessionError(401, "UNAUTHORIZED", "Send the token from HORUS_HOME/serve.token as a bearer token.")
+    def _session_reply(
+        self, method: str, parts: list[str], query: dict[str, list[str]], body: dict[str, Any]
+    ) -> dict[str, Any]:
+        service = self._horus_server.sessions
+        if service is None:
+            raise SessionError(404, "SESSIONS_OFF", "Start the server with --repo to allow engineering sessions.")
+        self._check_caller(service)
         match (method, *parts):
             case ("GET",):
                 return service.list_sessions()

@@ -2,14 +2,10 @@ package org.horus.app
 
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import org.json.JSONObject
 import java.net.ConnectException
-import java.net.HttpURLConnection
-import java.net.Proxy
-import java.net.URL
 
 /**
  * Lets the HORUS keyboard, which has no network access, ask the local server.
@@ -23,18 +19,13 @@ class AskProvider : ContentProvider() {
             "fix" -> "Correct spelling, grammar and punctuation. Keep the meaning, tone, code and commands. Reply with the corrected text only."
             else -> return reply(error = "Unknown request")
         }
-        val prefs = requireNotNull(context).getSharedPreferences("horus", Context.MODE_PRIVATE)
-        val token = prefs.getString("token", "").orEmpty()
-        if (token.isEmpty()) return reply(error = "Open the HORUS app and connect first")
+        val endpoint = Endpoint.load(requireNotNull(context))
+            ?: return reply(error = "Open the HORUS app and connect first")
         return try {
-            val http = URL("http://127.0.0.1:${prefs.getInt("port", 8775)}/api/infer")
-                .openConnection(Proxy.NO_PROXY) as HttpURLConnection
-            http.instanceFollowRedirects = false
-            http.connectTimeout = 5_000
+            val http = endpoint.open("/api/infer")
             http.readTimeout = 120_000
             http.requestMethod = "POST"
             http.doOutput = true
-            http.setRequestProperty("Authorization", "Bearer $token")
             http.setRequestProperty("Content-Type", "application/json")
             val body = JSONObject().put("prompt", text).put("system_prompt", system).put("max_tokens", 400)
             http.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -50,7 +41,7 @@ class AskProvider : ContentProvider() {
                 else -> reply(text = json.getString("text").trim())
             }
         } catch (e: ConnectException) {
-            reply(error = "HORUS is not running on this phone")
+            reply(error = if (endpoint.paired) "Cannot reach your PC. Open the HORUS app once." else "HORUS is not running on this phone")
         } catch (e: Exception) {
             reply(error = e.message ?: e.javaClass.simpleName)
         }

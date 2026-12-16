@@ -79,6 +79,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/resume", "Runtime", "<session_id>", "Switch to a persisted session with baseline check", "tui.runtime.resume"),
     CommandSpec("/settings", "Runtime", "[key=value]", "Inspect or update runtime settings (details, temperature, tab)", "tui.runtime.settings"),
     CommandSpec("/help", "Runtime", "[group_or_cmd]", "List all registered HORUS commands and keyboard shortcuts", "tui.commands.help"),
+    CommandSpec("/pair", "Runtime", "[list|remove <id>|off]", "Connect your phone to this console's sessions", "link.pair"),
     CommandSpec("/exit", "Runtime", "", "Save session state, restore terminal, and exit cleanly", "tui.runtime.exit"),
 )
 
@@ -128,6 +129,29 @@ def _untracked_diff(repo: Path, only: str) -> str:
     return "".join(parts)
 
 
+def _pair_command(arg: str, controller: HorusRuntimeController, provenance: str) -> CommandResult:
+    from horus import link
+
+    def done(text: str, ok: bool = True) -> CommandResult:
+        return CommandResult(command="/pair", ok=ok, code="OK" if ok else "INVALID_ARGS", text=text)
+
+    if provenance != "typed":
+        return done("`/pair` only works when typed, never from pasted text.", ok=False)
+    words = arg.split()
+    if words == ["list"]:
+        rows = [f"  {i}  {d['name']}  paired {d['paired_at']}" for i, d in link.devices().items()]
+        return done("\n".join(rows) or "No paired devices.")
+    if len(words) == 2 and words[0] == "remove":
+        return done("Removed." if link.unpair(words[1]) else "No such device.")
+    if words == ["off"]:
+        controller.stop_link()
+        return done("The phone link is off.")
+    if words:
+        return done("Use /pair, /pair list, /pair remove <id> or /pair off.", ok=False)
+    note = controller.start_link()
+    return done(link.pairing_text() + ("\n" + note if note else ""))
+
+
 def execute_slash_command(
     raw_line: str,
     controller: HorusRuntimeController,
@@ -163,6 +187,9 @@ def execute_slash_command(
             code="DENIED",
             text="DENIED: `/approve` requires direct interactive operator typing and cannot be triggered from pasted content.",
         )
+
+    if cmd == "/pair":
+        return _pair_command(arg, controller, transport_provenance)
 
     if cmd == "/exit":
         return CommandResult(command=cmd, ok=True, should_exit=True, text="Session persisted. Exiting HORUS console.")

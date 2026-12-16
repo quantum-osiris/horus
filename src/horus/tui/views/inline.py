@@ -262,6 +262,12 @@ def run_interactive_session(
                 recap = render_session_recap(controller, profile)
                 if recap:
                     emit(recap)
+                if scripted_inputs is None and output_fn is None:
+                    from horus.link import devices
+
+                    if devices():  # a paired phone can join whenever HORUS is open
+                        note = controller.start_link()
+                        emit(profile.style("slate_blue", f"[{note or 'Phone link on · /pair off stops it'}]"))
 
             script_iter = iter(scripted_inputs) if scripted_inputs is not None else None
             turns_executed = 0

@@ -2,8 +2,11 @@ package org.horus.app
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -59,20 +62,18 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App(shared: MutableState<String>) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("horus", Context.MODE_PRIVATE) }
-    var token by remember { mutableStateOf(prefs.getString("token", "").orEmpty()) }
-    var port by remember { mutableIntStateOf(prefs.getInt("port", 8775)) }
-    var connected by rememberSaveable { mutableStateOf(token.isNotEmpty()) }
-    if (!connected) {
-        Connect(token, port) { newToken, newPort ->
-            token = newToken
-            port = newPort
-            prefs.edit().putString("token", newToken).putInt("port", newPort).apply()
+    var endpoint by remember { mutableStateOf(Endpoint.load(context)) }
+    var connected by rememberSaveable { mutableStateOf(endpoint != null) }
+    val current = endpoint
+    if (!connected || current == null) {
+        Connect(current) {
+            it.save(context)
+            endpoint = it
             connected = true
         }
         return
     }
-    val client = remember(token, port) { HorusClient(port, token) }
+    val client = remember(current) { HorusClient(context.applicationContext, current) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(selected != null) { selected = null }
     // Unfolded: list and conversation side by side. Cover screen: one at a time.
@@ -94,21 +95,52 @@ private fun App(shared: MutableState<String>) {
 }
 
 @Composable
-private fun Connect(oldToken: String, oldPort: Int, done: (String, Int) -> Unit) {
+private fun Connect(old: Endpoint?, done: (Endpoint) -> Unit) {
     val context = LocalContext.current
-    var token by rememberSaveable { mutableStateOf(oldToken) }
-    var port by rememberSaveable { mutableStateOf(oldPort.toString()) }
+    val scope = rememberCoroutineScope()
+    var code by rememberSaveable { mutableStateOf("") }
+    var address by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var token by rememberSaveable { mutableStateOf(old?.takeUnless { it.paired }?.token.orEmpty()) }
     var repo by rememberSaveable { mutableStateOf("horus") }
     var problem by remember { mutableStateOf<String?>(null) }
+
+    fun startPairing() {
+        busy = true
+        problem = null
+        scope.launch {
+            try {
+                done(withContext(Dispatchers.IO) { pair(code, address) })
+            } catch (e: Exception) {
+                problem = e.message
+            }
+            busy = false
+        }
+    }
+    // Android 17 asks before an app may reach devices on the local network.
+    val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startPairing() else problem = "HORUS needs local network access to reach your PC."
+    }
+
     Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(12.dp)) {
-        Text("Connect to HORUS", style = MaterialTheme.typography.headlineSmall)
+        Text("Connect to your PC", style = MaterialTheme.typography.headlineSmall)
+        Text("In HORUS on the PC, type  /pair  and enter the code it shows.")
+        OutlinedTextField(code, { code = it.uppercase() }, label = { Text("Pairing code") }, singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 22.sp))
+        OutlinedTextField(address, { address = it.trim() }, label = { Text("PC address (leave empty to search)") }, singleLine = true)
+        Button({
+            if (Build.VERSION.SDK_INT >= 37) allow.launch("android.permission.ACCESS_LOCAL_NETWORK") else startPairing()
+        }, enabled = !busy && code.count { it.isLetterOrDigit() } == 12) { Text(if (busy) "Looking…" else "Pair with my PC") }
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (old != null) TextButton({ done(old) }) { Text("Keep the current connection") }
+
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        Text("Or run HORUS on this phone", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(repo, { repo = it }, label = { Text("Project folder in Termux") }, singleLine = true)
         Button({ problem = startServerInTermux(context, repo) }) { Text("Start HORUS in Termux") }
         Text("The token is in Termux:  cat ~/.horus/serve.token")
         OutlinedTextField(token, { token = it.trim() }, label = { Text("Token") }, singleLine = true)
-        OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true)
-        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button({ done(token, port.toIntOrNull() ?: 8775) }, enabled = token.length >= 32) { Text("Connect") }
+        Button({ done(Endpoint("127.0.0.1", 8775, token, null)) }, enabled = token.length >= 32) { Text("Connect to this phone") }
     }
 }
 

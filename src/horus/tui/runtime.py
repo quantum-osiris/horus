@@ -194,6 +194,7 @@ class HorusRuntimeController:
         self._nodes_cache: tuple[float, dict[str, Any]] | None = None
         self.compact_max_chars = 28000
         self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
+        self._link: Any = None
         self._open_session(session_id, resume_last=resume_last)
 
     def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
@@ -324,6 +325,22 @@ class HorusRuntimeController:
         if self.listener is not None:
             self.listener(ev)
 
+    def start_link(self) -> str:
+        """Serve paired phones from this console. Returns a note when something else already does."""
+        from horus.link import LinkServer
+
+        if self._link is None:
+            try:
+                self._link = LinkServer([self.repo], db_path=self.db_target).start()
+            except OSError:
+                return "Another HORUS is already serving the phone link; it will accept this code."
+        return ""
+
+    def stop_link(self) -> None:
+        link, self._link = self._link, None
+        if link is not None:
+            link.stop()
+
     def switch_session(self, session_id: str) -> None:
         """Leave this session as it is and continue another one of the same repository."""
         self._sync_session_row()
@@ -375,6 +392,7 @@ class HorusRuntimeController:
         self.conn.commit()
 
     def close(self) -> None:
+        self.stop_link()
         try:
             self._sync_session_row()
             self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
