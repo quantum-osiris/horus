@@ -114,6 +114,90 @@ def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
         )
 
 
+def _split_shell_segments(command: str) -> list[str]:
+    """Split shell command on &&, ||, ;, |, and newlines while respecting quotes."""
+    segments: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    escaped = False
+    i = 0
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            i += 1
+            continue
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            buf.append(ch)
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quote = None
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\":
+            escaped = True
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in (";", "|", "\n"):
+            if ch == "|" and i + 1 < n and command[i + 1] == "|":
+                i += 1
+            seg = "".join(buf).strip()
+            if seg:
+                segments.append(seg)
+            buf.clear()
+            i += 1
+            continue
+        if ch == "&" and i + 1 < n and command[i + 1] == "&":
+            seg = "".join(buf).strip()
+            if seg:
+                segments.append(seg)
+            buf.clear()
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
+def _is_test_path(rel_posix: str) -> bool:
+    parts = Path(rel_posix).parts
+    if not parts:
+        return False
+    if "tests" in parts or "test" in parts:
+        return True
+    name = parts[-1]
+    return name.startswith("test_") and name.endswith(".py") or name.endswith("_test.py")
+
+
+def _is_test_runner_invocation(tokens: list[str]) -> bool:
+    if not tokens:
+        return False
+    cmd = tokens[0].rsplit("/", 1)[-1].lower()
+    if cmd in ("pytest", "py.test"):
+        return True
+    if cmd in ("python", "python3") and len(tokens) >= 3 and tokens[1] == "-m":
+        return tokens[2] in ("pytest", "unittest")
+    return False
+
+
 def _normalize_rel_posix(raw_path: str) -> str:
     norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
     return "" if norm == "." else norm
