@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from horus.sandbox_os import run_in_os_sandbox
+from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, run_in_os_sandbox
 
 VERIFIER_VERSION = "horus-verifier/1.0"
 
@@ -139,7 +139,7 @@ def _git_protected_modified(workspace: Path, protected_tests: list[str]) -> bool
 def _isolated_verifier_env(workspace: Path, python_exe: str) -> dict[str, str]:
     env: dict[str, str] = {
         "PATH": f"{Path(python_exe).resolve().parent}:/usr/local/bin:/usr/bin:/bin",
-        "PYTHONDONTWRITEBYTECODE": "1",
+        **SOURCE_ONLY_PYTHON_ENV,
         "PYTHONNOUSERSITE": "1",
         "LANG": "C.UTF-8",
     }
