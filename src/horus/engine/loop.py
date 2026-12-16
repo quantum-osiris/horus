@@ -28,8 +28,10 @@ from .repomap import build_repo_map, read_relevant_files
 from .session import Session
 from .tools import Toolbox, safe_json, tool_result_message
 from .verification import (
+    CHECK_TIMEOUT_S,
     CHECK_TOOL_SCHEMA,
     FAILING_STATES,
+    MISSING_REJECTION_CASE,
     NO_TESTS,
     OTHER,
     PASSING_STATES,
@@ -44,6 +46,8 @@ from .verification import (
     incomplete_work,
     plan_verification,
     python_stubs,
+    read_check_report,
+    requires_rejection,
     self_check_instruction,
     unchecked_errors,
 )
@@ -264,11 +268,18 @@ def run_loop(
     for registrar in tool_registrars or ():
         registrar(box)
     plan = plan_verification(repo)
+    checked_errors: set[str] = set()  # error classes some check has exercised
     if not plan.has_tests:
         def _check_behavior(call_args: dict[str, Any]) -> str:
             rel = box.canonicalize_path(str(call_args.get("path", "")))
             source = box._resolve(rel, allow_nonexistent=False).read_text(encoding="utf-8", errors="replace")
-            return box.run_command(build_check_command(rel, call_args.get("cases"), source))
+            cases = call_args.get("cases")
+            rc, raw = box.run_check(build_check_command(rel, cases, source), CHECK_TIMEOUT_S)
+            text, report = read_check_report(rc, raw, len(cases))
+            session.event("check_report", path=rel, cases=report, sandbox_mode=box.last_sandbox_mode)
+            if not checked_errors and not any(c.get("raises") for c in cases) and requires_rejection(objective):
+                text += f"\n[engine] Incomplete check: {MISSING_REJECTION_CASE}."
+            return text
 
         box.register_tool(CHECK_TOOL_SCHEMA, _check_behavior)
     tools = box.schemas()
@@ -305,7 +316,6 @@ def run_loop(
     edited_files: set[str] = set()
     baseline_stubs: dict[str, set[str]] = {}
     unverified_edits = False
-    checked_errors: set[str] = set()
     last_failed_check = ""
     same_check_failures = 0
     edits_failed_at_nudge = 0
@@ -337,11 +347,10 @@ def run_loop(
             return ("Not finished: " + "; ".join(problems) + ". Write the real implementation now with "
                     "apply_edit or write_file.")
         if not unverified_edits:
-            missing = (
-                unchecked_errors(objective, checked_errors)
-                if edited_files and stats.verification_state == SELF_CHECK_PASSED
-                else []
-            )
+            self_checked = bool(edited_files) and stats.verification_state == SELF_CHECK_PASSED
+            missing = unchecked_errors(objective, checked_errors) if self_checked else []
+            if self_checked and not missing and not checked_errors and requires_rejection(objective):
+                return f"Not finished: {MISSING_REJECTION_CASE}, using check_behavior."
             if missing:
                 return (f"Not finished: the objective requires {', '.join(missing)} for some input, and you have not "
                         "checked that. Call check_behavior with a `raises` case for each kind of input it must reject.")

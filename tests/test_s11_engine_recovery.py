@@ -16,6 +16,7 @@ import pytest
 from horus.engine.loop import SYSTEM_PROMPT, build_system_prompt, run_loop
 from horus.engine.session import Session
 from horus.engine.tools import Toolbox
+from horus.sandbox_os import probe_bwrap_sandbox
 from horus.engine.verification import (
     NO_TESTS,
     OTHER,
@@ -28,7 +29,12 @@ from horus.engine.verification import (
     classify_run,
     incomplete_work,
     plan_verification,
+    read_check_report,
+    requires_rejection,
 )
+
+# check_behavior refuses to run without the OS sandbox, so these tests need one.
+needs_bwrap = pytest.mark.skipif(not probe_bwrap_sandbox().get("available"), reason="bwrap sandbox unavailable")
 
 OBJECTIVE = "Implement `double(n)` in solution.py: return n * 2. Raise ValueError if n is not an int."
 STUB = 'def double(n):\n    """Double n."""\n    pass\n'
@@ -167,10 +173,32 @@ def test_already_broken_file_can_still_be_rewritten(repo: Path) -> None:
 
 
 def test_missing_search_cannot_truncate_a_file(repo: Path) -> None:
-    (repo / "solution.py").write_text(RIGHT * 4)
+    (repo / "solution.py").write_text(RIGHT * 5)
     with pytest.raises(Exception, match="likely truncated"):
         Toolbox(repo).apply_edit("solution.py", "", "x = 1\n")
-    assert (repo / "solution.py").read_text() == RIGHT * 4
+    assert (repo / "solution.py").read_text() == RIGHT * 5
+
+
+def test_overwrite_guard_allows_concise_code_and_stops_lost_definitions(repo: Path) -> None:
+    box, target = Toolbox(repo), repo / "solution.py"
+    verbose = 'def double(n):\n    """' + "Explain at length. " * 22 + '"""\n    pass\n'
+    concise = "def double(n):\n    return n * 2\n"
+    assert 400 < len(verbose) < 500
+    target.write_text(verbose)
+    box.write_file("solution.py", concise)  # under 500 characters: never blocked
+    assert target.read_text() == concise
+
+    two = "def keep(n):\n" + "    n += 1\n" * 30 + "    return n\n\n\ndef lost(n):\n" + "    n -= 1\n" * 30 + "    return n\n"
+    target.write_text(two)
+    with pytest.raises(Exception, match="drops top-level lost — likely truncated"):
+        box.write_file("solution.py", two.split("\n\n\n")[0] + "\n" + "# pad\n" * 60)  # long, but a function is gone
+    shorter = "def keep(n):\n" + "    n += 1\n" * 22 + "    return n\n\n\ndef lost(n):\n    return n - 30\n"
+    assert 0.35 < len(shorter) / len(two) < 0.5
+    box.write_file("solution.py", shorter)  # blocked by the old 50% rule, allowed now
+    target.write_text(two)
+    with pytest.raises(Exception, match="much shorter"):
+        box.write_file("solution.py", "def keep(n): ...\ndef lost(n): ...\n")
+    assert target.read_text() == two
 
 
 def test_writes_keep_the_file_mode(repo: Path) -> None:
@@ -211,6 +239,7 @@ CASES = [
 ]
 
 
+@needs_bwrap
 def test_check_behavior_names_the_failing_case(repo: Path) -> None:
     """S11 dev run, luhn-validate: 15 asserts on one `python -c` line hid which one failed."""
     messages, stats = _run(repo, [
@@ -227,6 +256,7 @@ def test_check_behavior_names_the_failing_case(repo: Path) -> None:
     assert stats.verification_state == SELF_CHECK_PASSED and stats.failure_class == "completed"
 
 
+@needs_bwrap
 def test_check_behavior_supports_typescript(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()
@@ -246,6 +276,91 @@ def test_check_behavior_supports_typescript(tmp_path: Path) -> None:
 def test_check_behavior_rejects_malformed_cases(cases: Any) -> None:
     with pytest.raises(ValueError):
         build_check_command("solution.py", cases, "")
+
+
+@needs_bwrap
+def test_check_behavior_runs_in_the_sandbox_and_reports_structured_cases(repo: Path) -> None:
+    """Cases are data in the engine process: they are only evaluated inside bwrap, without network."""
+    outside = repo.parent / "escaped"
+    probe = (
+        f"[open({str(outside)!r}, 'w').close(), __import__('socket').create_connection(('127.0.0.1', 11434), 1)]"
+    )
+    _, stats = _run(repo, [
+        _call("write_file", path="solution.py", content=RIGHT),
+        _call("check_behavior", path="solution.py", cases=[{"expression": probe, "expected": "0"}, *CASES]),
+    ], max_turns=2)
+    events = [json.loads(line) for line in (repo.parent / "session.jsonl").read_text().splitlines()]
+    report = next(e for e in events if e["event"] == "check_report")
+    assert report["sandbox_mode"] == "bwrap_isolated" and not outside.exists()
+    assert [c["passed"] for c in report["cases"]] == [False, True, True]
+    assert set(report["cases"][0]) == {"case", "passed", "expression", "observed", "expected"}
+    assert stats.verification_state == SELF_CHECK_FAILED
+
+
+def test_check_behavior_never_falls_back_to_the_host(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("horus.sandbox_os.probe_bwrap_sandbox", lambda: {"available": False, "reason": "absent"})
+    command = build_check_command("solution.py", CASES, "")
+    with pytest.raises(Exception, match="OS sandbox required but unavailable"):
+        Toolbox(repo, use_os_sandbox=False).run_check(command, 30)
+
+
+@needs_bwrap
+@pytest.mark.parametrize(("name", "source", "expression"), [
+    ("m.py", "import os\ndef f(n):\n    os._exit(0)\n", "f(1)"),
+    ("m.py", "import sys\nsys.exit(0)\n", "f(1)"),
+    ("m.ts", "export function f(n: number) { process.exit(0); }\n", "f(1)"),
+])
+def test_ending_the_process_early_is_not_a_pass(tmp_path: Path, name: str, source: str, expression: str) -> None:
+    (tmp_path / name).write_text(source)
+    command = build_check_command(name, [{"expression": expression, "expected": "1"}], source)
+    text, cases = read_check_report(*Toolbox(tmp_path).run_check(command, 30), 1)
+    assert text.startswith("exit=1") and "ended the process" in text and cases == []
+
+
+@needs_bwrap
+def test_sys_exit_in_a_case_is_reported_and_the_rest_still_run(tmp_path: Path) -> None:
+    (tmp_path / "m.py").write_text("import sys\ndef f(n):\n    print('noise')\n    return sys.exit(0) if n else 7\n")
+    command = build_check_command("m.py", [{"expression": "f(1)", "expected": "1"}, {"expression": "f(0)", "expected": "7"}], "")
+    text, cases = read_check_report(*Toolbox(tmp_path).run_check(command, 30), 2)
+    assert "FAIL 1. f(1) raised SystemExit" in text and "PASS 2. f(0) returned 7" in text
+    assert "[printed by the code under test]" in text and len(cases) == 2
+
+
+@needs_bwrap
+def test_check_timeout_is_per_check(tmp_path: Path) -> None:
+    (tmp_path / "m.py").write_text("def f(n):\n    while True:\n        pass\n")
+    with pytest.raises(Exception, match="check timed out after 1s"):
+        Toolbox(tmp_path).run_check(build_check_command("m.py", [{"expression": "f(1)", "expected": "1"}], ""), 1)
+
+
+@pytest.mark.parametrize(("objective", "expected"), [
+    ("Reject negative sizes.", True),
+    ("Return the sum. Malformed lines must be rejected.", True),
+    ("Raise an error when the list is empty.", True),
+    ("Throws a RangeError for n < 0.", True),
+    ("Raise x to the power n.", False),
+    ("Reject the null hypothesis when p < alpha.", False),
+    ("It must not raise an error for empty input.", False),
+    ("Skip invalid rows and don't raise any exception.", False),
+    ("Sort the values.", False),
+])
+def test_requires_rejection(objective: str, expected: bool) -> None:
+    assert requires_rejection(objective) is expected
+
+
+@needs_bwrap
+def test_rejection_without_a_named_error_still_needs_a_raises_case(repo: Path) -> None:
+    messages, stats = _run(repo, [
+        _call("write_file", path="solution.py", content=RIGHT),
+        _call("check_behavior", path="solution.py", cases=CASES[:1]),
+        _say("Done."),
+        _call("check_behavior", path="solution.py", cases=CASES),
+        _say("Done."),
+    ], objective="Implement `double(n)` in solution.py: return n * 2. Invalid input must be rejected.")
+    first, second = [m["content"] for m in messages if m.get("name") == "check_behavior"]
+    assert "Incomplete check" in first and "Incomplete check" not in second
+    assert "`raises` case" in _nudges(messages)[0]
+    assert stats.completion_gate_nudges == 1 and stats.failure_class == "completed"
 
 
 def test_check_tool_is_only_offered_without_a_test_suite(repo: Path) -> None:
@@ -280,6 +395,7 @@ def test_no_change_edit_is_not_blamed_on_search_text(repo: Path) -> None:
     assert not any("SEARCH text did not match" in n for n in _nudges(messages))
 
 
+@needs_bwrap
 def test_truncated_turn_is_explained_and_bounded(repo: Path) -> None:
     """S11 dev run: an endless `cases` array hit num_predict and looked like an empty reply."""
     cut = {"content": "", "tool_calls": [], "done_reason": "length", "eval_count": 4096}
@@ -295,6 +411,7 @@ def test_endless_truncation_stops(repo: Path) -> None:
     assert stats.failure_class == "output_truncated" and stats.turns == 3
 
 
+@needs_bwrap
 def test_same_failing_check_three_times_stops(repo: Path) -> None:
     bad = [{"expression": "double(2)", "expected": "5"}]
     script = [_call("write_file", path="solution.py", content=RIGHT)]
@@ -306,16 +423,18 @@ def test_same_failing_check_three_times_stops(repo: Path) -> None:
     assert stats.turns == 6
 
 
+@needs_bwrap
 def test_unquoted_expected_text_is_compared_not_crashed(tmp_path: Path) -> None:
     """S11 dev run, rle-codec: `expected: a3b2c1` raised NameError inside the checker itself."""
     (tmp_path / "m.py").write_text("def up(s):\n    return s.upper()\n")
     command = build_check_command("m.py", [
         {"expression": "up('a3b')", "expected": "A3B"}, {"expression": "up('hello you')", "expected": "HELLO YOU"},
         {"expression": "up('12')", "expected": "12"}, {"expression": "up('x')", "expected": "nope"}], "")
-    output = Toolbox(tmp_path).run_command(command)
+    output, _ = read_check_report(*Toolbox(tmp_path).run_check(command, 30), 4)
     assert output.count("PASS") == 3 and "FAIL 4. up('x') returned 'X', expected 'nope'" in output
 
 
+@needs_bwrap
 def test_required_error_must_be_exercised(repo: Path) -> None:
     """S11 dev run, merge-intervals: a passing check never tried the input the objective rejects."""
     messages, stats = _run(repo, [
@@ -330,6 +449,32 @@ def test_required_error_must_be_exercised(repo: Path) -> None:
     assert "requires ValueError" in _nudges(messages)[0]
     assert (repo / "solution.py").read_text() == RIGHT
     assert stats.verification_state == SELF_CHECK_PASSED and stats.completion_gate_nudges == 1
+
+
+def test_reference_context_is_not_a_requirement(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lessons that mention KeyError or rejection must not add work the objective never asked for."""
+    from horus.engine import cli
+
+    lesson = "Lesson: malformed records must be rejected; raise KeyError for a missing field."
+    objective = "Implement `double(n)` in solution.py: return n * 2."
+    (repo.parent / "context.md").write_text(lesson)
+    captured: dict[str, Any] = {}
+
+    def fake_loop(**kw: Any) -> Any:
+        captured.update(kw)
+        return _run(repo, [
+            _call("write_file", path="solution.py", content=WRONG),
+            _call("check_behavior", path="solution.py", cases=CASES[:1]),
+            _say("Done."),
+        ], objective=kw["objective"], memory_context=kw["memory_context"])
+
+    monkeypatch.setattr(cli, "run_loop", fake_loop)
+    cli.main(["run", "--repo", str(repo), "--task", objective, "--model", "fixture",
+              "--session", str(repo.parent / "cli.jsonl"), "--context-file", str(repo.parent / "context.md")])
+    assert captured["objective"] == objective and captured["memory_context"] == lesson
+    events = [json.loads(line) for line in (repo.parent / "session.jsonl").read_text().splitlines()]
+    users = [e["content"] for e in events if e["event"] == "user_message"]
+    assert len(users) == 1 and lesson in users[0]  # shown to the model, and no gate nudge followed
 
 
 def test_different_long_calls_are_not_a_repeat(repo: Path) -> None:
