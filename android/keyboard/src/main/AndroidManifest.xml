@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="org.horus.permission.ASK" />
+    <queries><provider android:authorities="org.horus.app.ask" /></queries>
+    <application>
+        <activity
+            android:name="org.osiris.android.keyboard.ime.KeyboardSettingsBridgeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:label="HORUS Keyboard Settings" />
+        <service
+            android:name="org.osiris.android.keyboard.ime.OsirisSmartKeyboardService"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode|colorMode"
+            android:directBootAware="true"
+            android:exported="true"
+            android:label="HORUS Keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
+    </application>
+</manifest>
