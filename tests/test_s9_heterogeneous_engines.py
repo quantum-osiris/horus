@@ -347,7 +347,31 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) 
         max_revisions=2,
         use_os_sandbox=False,
         engine_factory=_factory,
-        reviewer_chat_fn=lambda **kw: {"content": '{"verdict": "accepted", "findings": []}', "prompt_eval_count": 5, "eval_count": 5},
+        reviewer_chat_fn=lambda **kw: {
+            "content": json.dumps(
+                {
+                    "requirement_audit": [
+                        {
+                            "requirement_id": "R1",
+                            "met": True,
+                            "path": "src/app.py",
+                            "observed": "sub(a, b) returns a - b cleanly",
+                            "expected": "",
+                        },
+                        {
+                            "requirement_id": "R2",
+                            "met": True,
+                            "path": "tests/test_app_s9.py",
+                            "observed": "test_neg asserts sub(2, 5) == -3",
+                            "expected": "",
+                        },
+                    ],
+                    "verdict": "accepted",
+                }
+            ),
+            "prompt_eval_count": 5,
+            "eval_count": 5,
+        },
     )
     assert res["outcome"] == EngineOutcome.VERIFIED_SUCCESS.value
     assert len(res["worker_history"]) == 2

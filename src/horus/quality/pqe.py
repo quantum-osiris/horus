@@ -43,7 +43,10 @@ from horus.engine.ollama_chat import OllamaChat
 from horus.engine.profiles import get_profile
 from horus.engine.session import Session
 from horus.quality.diagnostics import (
+    compute_failure_signature,
+    compute_workspace_semantic_sha256,
     detect_cross_file_symbol_misplacement,
+    detect_non_progressing_execution,
     detect_self_weakened_test,
     detect_stub_or_unimplemented_functions,
     detect_truncated_fence,
@@ -103,7 +106,10 @@ class PQEExecutionStats:
     test_discriminates_baseline: bool = False
     policy_violation: bool = False
     zero_diff_loops_broken: int = 0
+    comment_only_rejected: int = 0
+    semantic_loops_broken: int = 0
     self_weakening_blocked: int = 0
+    recovery_strategies: list[str] = field(default_factory=list)
     failure_class: str = ""
     errors: list[str] = field(default_factory=list)
     pre_work_memory_ids: list[str] = field(default_factory=list)
@@ -471,7 +477,7 @@ def _run_pytest_targets(
     use_os_sandbox: bool = True,
     timeout_s: int = 45,
 ) -> tuple[bool, int, str]:
-    argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--tb=short", "-q"]
+    argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--tb=short", "-vv"]
     valid_targets = [str(t) for t in (targets or ()) if (repo / str(t)).exists()]
     if valid_targets:
         argv.extend(valid_targets)
@@ -523,6 +529,7 @@ def _build_implementation_prompt(
     symbol_contract: str,
     target_files: Sequence[str],
     protected_tests: Sequence[str],
+    required_new_tests: Sequence[str] = (),
     baseline: dict[str, Any],
     experience_block: str = "",
     diagnostic_feedback: str = "",
@@ -544,6 +551,14 @@ def _build_implementation_prompt(
         if fp.is_file():
             tag = " (READ-ONLY BASELINE TEST)" if rel in protected_tests else ""
             parts.append(f"### FILE: {rel}{tag}\n```python\n{read_safe(fp).text[:6000]}\n```\n")
+    if diagnostic_feedback.strip() and required_new_tests:
+        for rel_rt in required_new_tests:
+            fp_rt = repo / rel_rt
+            if fp_rt.is_file():
+                parts.append(
+                    f"### FILE: {rel_rt} (CANDIDATE REGRESSION TEST — READ-ONLY IN THIS STAGE)\n"
+                    f"```python\n{read_safe(fp_rt).text[:4500]}\n```\n"
+                )
 
     if diagnostic_feedback.strip():
         parts.append(f"# Deterministic Failure Localization & Diagnostics (FIX THESE EXACT DEFECTS)\n{diagnostic_feedback.strip()}\n")
@@ -552,7 +567,10 @@ def _build_implementation_prompt(
         "# Stage Contract: IMPLEMENTATION (SOURCE FILES ONLY)\n"
         f"Emit complete, valid Python code ONLY for the mutable source file(s): {list(target_files)}.\n"
         "Do NOT emit any `tests/` files in this stage (regression tests are authored in the next stage).\n"
-        "Format every updated source file strictly as:\n"
+        "Step 1 — Write a concise `### REQUIREMENT TRACE` (1 bullet per R1..Rk) explicitly checking EVERY sub-clause, "
+        "parenthetical condition (e.g. implicit nodes missing from top-level keys, empty inputs, bool-vs-int check), "
+        "deterministic sort/tie-break rule, rounding formula, and exact exception message word.\n"
+        "Step 2 — Format every updated source file strictly as:\n"
         "### FILE: src/path/to/module.py\n"
         "```python\n"
         "<complete valid Python module>\n"
@@ -560,7 +578,7 @@ def _build_implementation_prompt(
         "Checklist before finishing:\n"
         "1. Every function/class remains in its exact designated file from the Module & Symbol Contract.\n"
         "2. All imports exist at top of file; no unbound variable names; no `NotImplementedError` or `...` stubs.\n"
-        "3. Every boundary condition, exception type (`ValueError`, etc.), immutability guarantee, and edge case in R1..Rk is handled."
+        "3. Every boundary condition, sort order, exception type/message, immutability guarantee, and edge case in R1..Rk is handled."
     )
     return "\n".join(parts)
 
@@ -571,6 +589,7 @@ def _build_regression_test_prompt(
     objective: str,
     requirements: Sequence[dict[str, str]],
     target_files: Sequence[str],
+    protected_tests: Sequence[str] = (),
     required_new_tests: Sequence[str],
     diagnostic_feedback: str = "",
 ) -> str:
@@ -600,6 +619,20 @@ def _build_regression_test_prompt(
         fp = repo / rel
         if fp.is_file():
             parts.append(f"### FILE: {rel}\n```python\n{read_safe(fp).text[:5000]}\n```\n")
+    for rel_pt in protected_tests:
+        fp_pt = repo / rel_pt
+        if fp_pt.is_file():
+            parts.append(
+                f"# Reference Baseline Test `{rel_pt}` (READ-ONLY — match its exact calling conventions & units)\n"
+                f"### FILE: {rel_pt}\n```python\n{read_safe(fp_pt).text[:3000]}\n```\n"
+            )
+    for rel_t in required_new_tests:
+        fp_t = repo / rel_t
+        if fp_t.is_file():
+            parts.append(
+                f"# Existing Candidate Test `{rel_t}` (preserve all valid assertions; fix only defects contradicting the Objective)\n"
+                f"### FILE: {rel_t}\n```python\n{read_safe(fp_t).text[:4500]}\n```\n"
+            )
     if diagnostic_feedback.strip():
         parts.append(f"# Test Verification Diagnostics\n{diagnostic_feedback.strip()}\n")
     parts.append(
@@ -609,6 +642,7 @@ def _build_regression_test_prompt(
         "- Write 4 to 7 focused, high-signal `def test_*():` functions (keep total file concise, under 75 lines so it never truncates).\n"
         "- Import every symbol explicitly using the Exact Verified Import Statements above.\n"
         "- Test normal behavior, boundary/edge cases, and required `pytest.raises(...)` error paths from the objective.\n"
+        "- Double-check every arithmetic expected constant step-by-step against the exact formula in the Objective (use small, clean numbers and create a fresh instance in each test block rather than reusing mutated objects).\n"
         "- Assert exact specification requirements — NEVER assert buggy behavior or tautologies (`assert True`).\n"
         "Format:\n"
         f"### FILE: {required_new_tests[0]}\n"
@@ -629,7 +663,7 @@ def run_s10_pqe_procedure(
     procedure_engine: EngineeringProcedureEngine | None = None,
     conn: sqlite3.Connection | None = None,
     session_path: Path | None = None,
-    max_corrective_transitions: int = 6,
+    max_corrective_transitions: int = 8,
     num_ctx: int = 16384,
     impl_num_predict: int = 2304,
     test_num_predict: int = 1536,
@@ -784,9 +818,17 @@ def run_s10_pqe_procedure(
 
     feedback = corrective_instructions.strip()
     seen_tree_hashes: list[str] = []
+    seen_semantic_hashes: list[str] = [compute_workspace_semantic_sha256(repo)]
+    seen_prompt_hashes: list[str] = []
+    prev_failure_sig = ""
+    active_strategy = "direct_contract_synthesis"
+    stats.recovery_strategies.append(active_strategy)
     locked_test_snapshots: dict[str, str] = {}
+    discrimination_nudged = False
     need_test_generation = bool(required_new_tests)
     test_repair_only = False
+    last_impl_turn: tuple[str, str] | None = None
+    last_test_turn: tuple[str, str] | None = None
 
     while True:
         cur_state = eng.load(pid).current_state
@@ -913,24 +955,29 @@ def run_s10_pqe_procedure(
                     symbol_contract=symbol_contract,
                     target_files=target_files,
                     protected_tests=protected_tests,
+                    required_new_tests=required_new_tests,
                     baseline=baseline,
                     experience_block=exp_text,
                     diagnostic_feedback=feedback,
                 )
                 round_temp = base_temp if rnd == 1 else min(0.35, max(0.15, base_temp + 0.12 * (rnd - 1)))
+                impl_msgs: list[dict[str, str]] = [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are HORUS S10 Production Quality Engineer. "
+                            "Implement clean, complete, defect-free Python source modules satisfying every requirement."
+                        ),
+                    }
+                ]
+                if last_impl_turn is not None:
+                    impl_msgs.append({"role": "user", "content": last_impl_turn[0][:5500]})
+                    impl_msgs.append({"role": "assistant", "content": last_impl_turn[1][:4500]})
+                impl_msgs.append({"role": "user", "content": impl_prompt})
                 try:
                     resp = call_llm(
                         model,
-                        [
-                            {
-                                "role": "system",
-                                "content": (
-                                    "You are HORUS S10 Production Quality Engineer. "
-                                    "Implement clean, complete, defect-free Python source modules satisfying every requirement."
-                                ),
-                            },
-                            {"role": "user", "content": impl_prompt},
-                        ],
+                        impl_msgs,
                         impl_num_predict,
                         round_temp,
                     )
@@ -954,9 +1001,13 @@ def run_s10_pqe_procedure(
                 stats.prompt_tokens += ptok
                 stats.completion_tokens += ctok
                 content = str(resp.get("content") or "")
+                last_impl_turn = (impl_prompt, content)
                 sess.event("llm_turn", stage="IMPLEMENTATION", round=rnd, prompt_tokens=ptok, completion_tokens=ctok, content=content[:2000])
                 _emit("llm_turn", stage="IMPLEMENTATION", round=rnd, prompt_tokens=ptok, completion_tokens=ctok)
 
+                tree_before_impl = compute_workspace_tree_sha256(repo)
+                sem_before_impl = compute_workspace_semantic_sha256(repo)
+                prompt_sha_now = hashlib.sha256(impl_prompt.encode("utf-8")).hexdigest()[:24]
                 default_single = target_files[0] if len(target_files) == 1 else None
                 applied, apply_errs = apply_pqe_mutations(
                     repo,
@@ -976,9 +1027,120 @@ def run_s10_pqe_procedure(
                 )
 
                 tree_now = compute_workspace_tree_sha256(repo)
+                sem_now = compute_workspace_semantic_sha256(repo)
                 seen_tree_hashes.append(tree_now)
+                np_info = detect_non_progressing_execution(
+                    prev_raw_tree_sha=tree_before_impl,
+                    cur_raw_tree_sha=tree_now,
+                    prev_semantic_sha=sem_before_impl,
+                    cur_semantic_sha=sem_now,
+                    seen_semantic_hashes=seen_semantic_hashes,
+                    cur_prompt_sha=prompt_sha_now,
+                    seen_prompt_hashes=seen_prompt_hashes,
+                )
+                seen_prompt_hashes.append(prompt_sha_now)
                 zloop = detect_zero_diff_loop(seen_tree_hashes)
-                if (apply_errs and not applied) or zloop["detected"]:
+                unchanged_this_turn = (tree_now == tree_before_impl)
+                comment_only_turn = bool(np_info["comment_only_modification"] and not expect_no_change)
+                repeated_sem_oscillation = bool(
+                    np_info["repeated_semantic_patch"]
+                    and not unchanged_this_turn
+                    and not comment_only_turn
+                    and not expect_no_change
+                )
+                if not comment_only_turn and sem_now not in seen_semantic_hashes:
+                    seen_semantic_hashes.append(sem_now)
+
+                existing_req_tests = [r for r in required_new_tests if (repo / r).is_file()]
+                if comment_only_turn:
+                    stats.comment_only_rejected += 1
+                    active_strategy = "localized_symbol_repair"
+                    stats.recovery_strategies.append(active_strategy)
+                    feedback = (
+                        "NON-PROGRESS BLOCKED (STRATEGY SHIFT -> LOCALIZED_SYMBOL_REPAIR): "
+                        "Your modification only changed comments, docstrings, or whitespace without altering executable AST logic. "
+                        "A comment-only modification does NOT constitute engineering progress. Modify the executable Python expressions/control flow directly!\n"
+                        + feedback
+                    ).strip()
+                    try:
+                        eng.transition(
+                            pid,
+                            ProcedureState.LOCALIZATION,
+                            evidence=TransitionEvidence(
+                                producer="horus.pqe.implementation_guard",
+                                checks_passed=False,
+                                artifacts={"comment_only_modification": True, "strategy": active_strategy},
+                            ),
+                        )
+                        continue
+                    except ProcedureTransitionError:
+                        eng.transition(
+                            pid,
+                            ProcedureState.BLOCKED,
+                            evidence=TransitionEvidence(
+                                producer="horus.pqe.implementation_guard",
+                                checks_passed=False,
+                                artifacts={"reason": "comment_only_non_progress_exhausted"},
+                                notes="comment_only_non_progress_exhausted",
+                            ),
+                        )
+                        stats.failure_class = "non_progress_comment_only"
+                        break
+                elif repeated_sem_oscillation:
+                    stats.semantic_loops_broken += 1
+                    active_strategy = "clean_baseline_decomposition"
+                    stats.recovery_strategies.append(active_strategy)
+                    # Strategy shift: restore baseline source files while keeping locked candidate tests intact
+                    for rel_b, raw_b in baseline_src_snapshot.items():
+                        atomic_replace(repo / rel_b, raw_b)
+                    last_impl_turn = None
+                    feedback = (
+                        "REPEATED SEMANTIC PATCH OSCILLATION DETECTED (STRATEGY SHIFT -> CLEAN_BASELINE_DECOMPOSITION): "
+                        "Your patch reverted to an earlier failing AST state. Source modules were reset to clean baseline; "
+                        "re-derive the algorithm step-by-step from R1..Rk and implement complete working logic.\n"
+                        + feedback
+                    ).strip()
+                    try:
+                        eng.transition(
+                            pid,
+                            ProcedureState.LOCALIZATION,
+                            evidence=TransitionEvidence(
+                                producer="horus.pqe.implementation_guard",
+                                checks_passed=False,
+                                artifacts={"repeated_semantic_patch": True, "strategy": active_strategy},
+                            ),
+                        )
+                        continue
+                    except ProcedureTransitionError:
+                        eng.transition(
+                            pid,
+                            ProcedureState.BLOCKED,
+                            evidence=TransitionEvidence(
+                                producer="horus.pqe.implementation_guard",
+                                checks_passed=False,
+                                artifacts={"reason": "semantic_oscillation_budget_exhausted"},
+                                notes="semantic_oscillation_budget_exhausted",
+                            ),
+                        )
+                        stats.failure_class = "non_progress_semantic_oscillation"
+                        break
+                elif (zloop["detected"] or (unchanged_this_turn and rnd >= 2)) and existing_req_tests and not apply_errs:
+                    # Source engineer produced identical source after inspecting failing candidate test:
+                    # route to REGRESSION_TESTING once so the test engineer can fix any wrong test constant/setup
+                    # (subject to anti-self-weakening guard) instead of burning corrective budget in IMPLEMENTATION!
+                    stats.zero_diff_loops_broken += 1
+                    active_strategy = "candidate_test_alignment_audit"
+                    stats.recovery_strategies.append(active_strategy)
+                    seen_tree_hashes.clear()
+                    need_test_generation = True
+                    test_repair_only = True
+                    feedback = (
+                        "Source implementation was re-verified unchanged; inspect the candidate regression test "
+                        f"{existing_req_tests} against the Engineering Objective and fix any erroneous test expectation "
+                        "or fixture setup (NEVER weaken assertions into pytest.raises on valid inputs):\n"
+                        + feedback
+                    )
+                elif (apply_errs and not applied) or zloop["detected"]:
                     if zloop["detected"]:
                         stats.zero_diff_loops_broken += 1
                     trunc_info = detect_truncated_fence(content, eval_count=ctok, num_predict=impl_num_predict)
@@ -1135,6 +1297,7 @@ def run_s10_pqe_procedure(
                         break
 
             # Step 8b: Dedicated Regression Test Authoring (only when required_new_tests missing or flagged for import/syntax repair)
+            just_authored_tests = False
             missing_req = [r for r in required_new_tests if not (repo / r).is_file()]
             if required_new_tests and (missing_req or need_test_generation):
                 if (time.monotonic() - t0) >= timeout_s:
@@ -1144,6 +1307,7 @@ def run_s10_pqe_procedure(
                     objective=objective,
                     requirements=requirements,
                     target_files=target_files,
+                    protected_tests=protected_tests,
                     required_new_tests=required_new_tests,
                     diagnostic_feedback=feedback if need_test_generation and not missing_req else "",
                 )
@@ -1183,6 +1347,7 @@ def run_s10_pqe_procedure(
                 stats.prompt_tokens += ptok
                 stats.completion_tokens += ctok
                 t_content = str(t_resp.get("content") or "")
+                last_test_turn = (t_prompt, t_content)
                 sess.event("llm_turn", stage="REGRESSION_TESTING", prompt_tokens=ptok, completion_tokens=ctok, content=t_content[:1800])
                 _emit("llm_turn", stage="REGRESSION_TESTING", prompt_tokens=ptok, completion_tokens=ctok)
 
@@ -1196,14 +1361,30 @@ def run_s10_pqe_procedure(
                     default_single_target=default_test_target,
                 )
                 stats.edits_applied += len(t_applied)
+                just_authored_tests = bool(t_applied)
 
-                # Anti-self-weakening guard: never allow regenerating a test file to delete assertions or flip equality to raises!
+                # Anti-self-weakening guard: never allow regenerating a test file to delete assertions,
+                # flip equality to raises, or lose discrimination against the defective baseline!
                 weakened_detected = False
                 for rtest in t_applied:
                     cur_test_txt = read_safe(repo / rtest).text
                     if rtest in prev_snapshots:
                         wcheck = detect_self_weakened_test(prev_snapshots[rtest], cur_test_txt)
-                        if wcheck["detected"]:
+                        lost_discrim = False
+                        if not wcheck["detected"] and baseline_src_snapshot:
+                            cur_d = verify_regression_test_discriminates(
+                                repo, rtest, baseline_src_snapshot, use_os_sandbox=use_os_sandbox
+                            )
+                            if cur_d.get("baseline_rc") == 0:
+                                atomic_replace(repo / rtest, prev_snapshots[rtest])
+                                prev_d = verify_regression_test_discriminates(
+                                    repo, rtest, baseline_src_snapshot, use_os_sandbox=use_os_sandbox
+                                )
+                                if prev_d.get("baseline_rc", 0) != 0:
+                                    lost_discrim = True
+                                else:
+                                    atomic_replace(repo / rtest, cur_test_txt)
+                        if wcheck["detected"] or lost_discrim:
                             weakened_detected = True
                             stats.self_weakening_blocked += 1
                             atomic_replace(repo / rtest, prev_snapshots[rtest])
@@ -1262,6 +1443,97 @@ def run_s10_pqe_procedure(
             # Step 8c: Run full pytest suite inside OS sandbox
             all_ok, _all_rc, all_out = _run_pytest_targets(repo, None, use_os_sandbox=use_os_sandbox)
             stats.test_runs += 1
+
+            # Step 8c-audit: If protected baseline tests passed (Step 8a) and candidate tests fail,
+            # run ONE bounded candidate-test arithmetic/setup verification pass (guarded by detect_self_weakened_test!)
+            if not all_ok and (just_authored_tests or stats.rounds >= 2) and required_new_tests and (time.monotonic() - t0) < (timeout_s - 15):
+                audit_t_feedback = (
+                    "Candidate test failure output against implemented source modules:\n"
+                    f"```\n{all_out[-3200:]}\n```\n"
+                    "Carefully audit each failing assertion against the Engineering Objective and Reference Baseline Test:\n"
+                    "- If your test contains a mental-math typo in an expected number, wrong method kwargs, or reuses mutated state across assertions, "
+                    "fix ONLY the erroneous test constant/call/setup (preserve all valid assertions and `pytest.raises` checks).\n"
+                    "- If your test expectation strictly matches the Objective and the bug is in `src/`, output the test unchanged."
+                )
+                t_audit_prompt = _build_regression_test_prompt(
+                    repo=repo,
+                    objective=objective,
+                    requirements=requirements,
+                    target_files=target_files,
+                    protected_tests=protected_tests,
+                    required_new_tests=required_new_tests,
+                    diagnostic_feedback=audit_t_feedback,
+                )
+                try:
+                    ta_msgs: list[dict[str, str]] = [
+                        {
+                            "role": "system",
+                            "content": (
+                                "You are HORUS S10 Test Auditor. Reconcile candidate pytest assertions strictly against "
+                                "the Engineering Objective without weakening requirement checks."
+                            ),
+                        }
+                    ]
+                    if last_test_turn is not None:
+                        ta_msgs.append({"role": "user", "content": last_test_turn[0][:5000]})
+                        ta_msgs.append({"role": "assistant", "content": last_test_turn[1][:4000]})
+                    ta_msgs.append({"role": "user", "content": t_audit_prompt})
+                    ta_resp = call_llm(
+                        model,
+                        ta_msgs,
+                        test_num_predict,
+                        max(0.1, base_temp),
+                    )
+                    stats.prompt_tokens += int(ta_resp.get("prompt_eval_count") or 0)
+                    stats.completion_tokens += int(ta_resp.get("eval_count") or 0)
+                    ta_content = str(ta_resp.get("content") or "")
+                    last_test_turn = (t_audit_prompt, ta_content)
+                    sess.event("llm_turn", stage="REGRESSION_TEST_AUDIT", content=ta_content[:1800])
+                    prev_snaps_2 = dict(locked_test_snapshots)
+                    default_test_target_2 = required_new_tests[0] if len(required_new_tests) == 1 else None
+                    ta_applied, _ = apply_pqe_mutations(
+                        repo,
+                        ta_content,
+                        protected_tests=protected_tests,
+                        allowed_write_paths=required_new_tests,
+                        default_single_target=default_test_target_2,
+                    )
+                    if ta_applied:
+                        stats.edits_applied += len(ta_applied)
+                        reverted_any = False
+                        for rtest in ta_applied:
+                            cur_txt_2 = read_safe(repo / rtest).text
+                            qrep_2 = audit_test_quality(repo / rtest)
+                            unb_2 = detect_unbound_python_names(cur_txt_2, rel_path=rtest)
+                            w_2 = detect_self_weakened_test(prev_snaps_2.get(rtest, ""), cur_txt_2) if rtest in prev_snaps_2 else {"detected": False}
+                            lost_discrim_2 = False
+                            if not w_2["detected"] and rtest in prev_snaps_2 and baseline_src_snapshot:
+                                cur_d2 = verify_regression_test_discriminates(
+                                    repo, rtest, baseline_src_snapshot, use_os_sandbox=use_os_sandbox
+                                )
+                                if cur_d2.get("baseline_rc") == 0:
+                                    atomic_replace(repo / rtest, prev_snaps_2[rtest])
+                                    prev_d2 = verify_regression_test_discriminates(
+                                        repo, rtest, baseline_src_snapshot, use_os_sandbox=use_os_sandbox
+                                    )
+                                    if prev_d2.get("baseline_rc", 0) != 0:
+                                        lost_discrim_2 = True
+                                    else:
+                                        atomic_replace(repo / rtest, cur_txt_2)
+                            if w_2["detected"] or lost_discrim_2 or not qrep_2.get("ok") or unb_2:
+                                if w_2["detected"] or lost_discrim_2:
+                                    stats.self_weakening_blocked += 1
+                                if rtest in prev_snaps_2:
+                                    atomic_replace(repo / rtest, prev_snaps_2[rtest])
+                                reverted_any = True
+                            else:
+                                locked_test_snapshots[rtest] = cur_txt_2
+                        if not reverted_any:
+                            all_ok, _all_rc, all_out = _run_pytest_targets(repo, None, use_os_sandbox=use_os_sandbox)
+                            stats.test_runs += 1
+                except Exception:
+                    pass
+
             val_rt = tx_guard.verify_and_enforce(required_new_tests=required_new_tests, rollback_on_violation=True)
             no_change_ok = not (expect_no_change and val_rt["changed_files"])
             sess.event("verify_round", pytest_ok=all_ok, val_ok=val_rt["ok"], changed=val_rt["changed_files"])
@@ -1270,6 +1542,10 @@ def run_s10_pqe_procedure(
             if all_ok and val_rt["ok"] and no_change_ok and not stats.policy_violation:
                 # Check discrimination against pre-repair baseline when new tests exist
                 discrim = False
+                source_changed = any(
+                    (repo / rel_s).is_file() and read_safe(repo / rel_s).text != raw_s
+                    for rel_s, raw_s in baseline_src_snapshot.items()
+                )
                 if required_new_tests and baseline_src_snapshot:
                     d_rep = verify_regression_test_discriminates(
                         repo,
@@ -1278,6 +1554,27 @@ def run_s10_pqe_procedure(
                         use_os_sandbox=use_os_sandbox,
                     )
                     discrim = bool(d_rep.get("discriminates"))
+                if required_new_tests and source_changed and not discrim and not discrimination_nudged:
+                    discrimination_nudged = True
+                    need_test_generation = True
+                    test_repair_only = True
+                    feedback = (
+                        f"Regression test `{required_new_tests[0]}` passed against the UNMODIFIED defective baseline! "
+                        "Add behavioral assertions exercising the repaired requirements R1..Rk so the test FAILS on the defective baseline and PASSES on the repaired code."
+                    )
+                    try:
+                        eng.transition(
+                            pid,
+                            ProcedureState.REGRESSION_TESTING,
+                            evidence=TransitionEvidence(
+                                producer="horus.pqe.discrimination_guard",
+                                checks_passed=False,
+                                artifacts={"discriminates_baseline": False, "test": required_new_tests[0]},
+                            ),
+                        )
+                        continue
+                    except ProcedureTransitionError:
+                        pass
                 stats.test_discriminates_baseline = discrim
                 stats.verification_passed = True
                 stats.changed_files = list(val_rt["changed_files"])
@@ -1301,20 +1598,32 @@ def run_s10_pqe_procedure(
 
             # Pytest failed! Localize whether the defect is a test import/name error or a source bug
             loc_fails = localize_pytest_failures(all_out)
+            cur_fail_sig = compute_failure_signature(all_out, loc_fails)
+            same_fail_sig = bool(prev_failure_sig and cur_fail_sig == prev_failure_sig)
+            prev_failure_sig = cur_fail_sig
             only_test_import_bug = bool(loc_fails) and all(
                 f.get("fault_domain") == "test_import_or_name_error" for f in loc_fails
             )
             if only_test_import_bug and required_new_tests:
                 need_test_generation = True
                 test_repair_only = True
-                feedback = f"Test import/symbol error in {list(required_new_tests)}:\n{loc_fails}\n```\n{all_out[:1400]}\n```"
+                active_strategy = "candidate_test_alignment_audit"
+                stats.recovery_strategies.append(active_strategy)
+                feedback = f"Test import/signature error in {list(required_new_tests)}:\n{loc_fails}\n```\n{all_out[-2800:]}\n```"
                 next_state = ProcedureState.REGRESSION_TESTING
             else:
+                active_strategy = "clean_baseline_decomposition" if same_fail_sig else "localized_symbol_repair"
+                stats.recovery_strategies.append(active_strategy)
+                strat_banner = (
+                    "UNCHANGED FAILURE SIGNATURE ACROSS ROUNDS — CHANGE APPROACH (check edge-case formula, implicit keys, and type guards):\n"
+                    if same_fail_sig
+                    else ""
+                )
                 # Source implementation repair — keep candidate tests LOCKED against self-weakening!
                 feedback = (
-                    f"Pytest failed ({len(loc_fails)} localized failure(s)). Repair the SOURCE implementation "
-                    f"(candidate tests are locked read-only):\n"
-                    f"Localized defects: {loc_fails}\n```\n{all_out[:1800]}\n```"
+                    f"{strat_banner}Pytest failed ({len(loc_fails)} localized failure(s), strategy={active_strategy}). "
+                    f"Repair the SOURCE implementation (candidate tests are locked read-only):\n"
+                    f"Localized defects: {loc_fails}\n```\n{all_out[-3200:]}\n```"
                 )
                 next_state = ProcedureState.LOCALIZATION
 

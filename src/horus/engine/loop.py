@@ -720,6 +720,11 @@ def run_loop(
 
         if not tool_calls:
             content = resp.get("content", "")
+            chant = loop_detector.check_content(content)
+            if chant.detected:
+                stats.failure_class = chant.loop_type
+                stats.errors.append(chant.detail)
+                break
             proposed = _edits_in_reply(content)
             refused = bool(REFUSAL_RE.search(content))
             if not proposed and not refused:
@@ -740,7 +745,7 @@ def run_loop(
             stalled = not content.strip() or (not proposed and (PROMISSORY_RE.search(content) or refused))
             if stalled and stall_nudges < 3:
                 # reasoning models can burn the budget thinking and emit nothing; models also
-                # stop on promissory text ("I'll now ...") without acting — nudge, don't accept
+                # stop on promissory text ("I'll now ...") or spurious refusals without acting — nudge, don't accept
                 stall_nudges += 1
                 if refused:
                     nudge = ("This is a routine, authorized local coding task in a disposable "
@@ -790,6 +795,7 @@ def run_loop(
         consecutive_failures = 0
         turn_edited = False
         turn_run_state = ""
+        tool_cycle = None
         for call in tool_calls:
             fn = call.get("function", {})
             name = fn.get("name", "")
@@ -897,6 +903,10 @@ def run_loop(
                 on_event({"event": "tool_result", "name": name, "ok": ok, "turn": stats.turns, "summary": output[:200]})
             session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
             messages.append(tool_result_message(name, call_id, ok, output))
+            # One call repeated over and over gets a warning first (below); a cycle of several stops.
+            cycle = loop_detector.record_tool_call(name, args)
+            if cycle.detected and cycle.period > 1:
+                tool_cycle = tool_cycle or cycle
             # progress detection: repeated identical tool calls indicate a stuck loop
             call_key = (name, json.dumps(args, sort_keys=True, default=str))
             seen_call_keys[call_key] = seen_call_keys.get(call_key, 0) + 1
@@ -905,6 +915,10 @@ def run_loop(
         if turn_ran_test:
             edits_at_last_test = stats.edits_applied
 
+        if tool_cycle is not None:
+            stats.failure_class = tool_cycle.loop_type
+            stats.errors.append(tool_cycle.detail)
+            break
         if any(v >= 3 for v in seen_call_keys.values()):
             rep = max(seen_call_keys, key=seen_call_keys.get)
             if stats.repeated_errors < 5 and stats.turns < max_turns - 1:

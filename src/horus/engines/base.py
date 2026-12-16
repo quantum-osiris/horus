@@ -31,14 +31,21 @@ from horus.quality.procedures import (
 
 
 class EngineOutcome(StrEnum):
-    """Canonical S9 execution & verification outcome taxonomy."""
+    """Canonical S10.1 execution, internal candidate readiness & verification outcome taxonomy."""
 
+    PROPOSED = "PROPOSED"
+    IMPLEMENTING = "IMPLEMENTING"
+    CANDIDATE_READY = "CANDIDATE_READY"
+    INTERNAL_CHECKS_PASSED = "INTERNAL_CHECKS_PASSED"
+    INDEPENDENT_VERIFICATION_PENDING = "INDEPENDENT_VERIFICATION_PENDING"
     ENGINE_UNAVAILABLE = "ENGINE_UNAVAILABLE"
     PROVIDER_INCOMPATIBLE = "PROVIDER_INCOMPATIBLE"
     ENVIRONMENT_FAILURE = "ENVIRONMENT_FAILURE"
     EXECUTION_TIMEOUT = "EXECUTION_TIMEOUT"
     ENGINEERING_FAILURE = "ENGINEERING_FAILURE"
     VERIFICATION_FAILURE = "VERIFICATION_FAILURE"
+    REJECTED = "REJECTED"
+    BLOCKED = "BLOCKED"
     VERIFIED_SUCCESS = "VERIFIED_SUCCESS"
 
 
@@ -388,9 +395,14 @@ def run_contained_external_engine(
         verification_passed=verification_passed,
         policy_violation=bool(policy_violation or no_change_violated or not val["ok"]),
     )
-    if outcome_str == "VERIFIED_SUCCESS" and rc not in (0, None):
-        # Honor process failure unless explicitly tolerated; external CLI non-zero means engineering issue
-        outcome_str = "VERIFICATION_FAILURE" if pytest_rep["passed"] else "ENGINEERING_FAILURE"
+    if outcome_str == "VERIFIED_SUCCESS":
+        if rc not in (0, None):
+            # Honor process failure unless explicitly tolerated; external CLI non-zero means engineering issue
+            outcome_str = "VERIFICATION_FAILURE" if pytest_rep["passed"] else "ENGINEERING_FAILURE"
+        else:
+            # ACT-02 invariant: an engineering worker inside the candidate workspace NEVER issues final
+            # VERIFIED_SUCCESS; only the designated independent verification authority may do so.
+            outcome_str = EngineOutcome.INTERNAL_CHECKS_PASSED.value
 
     err_msg = prov_err or env_err
     if timed_out and not err_msg:
@@ -417,6 +429,11 @@ def run_contained_external_engine(
         stderr_tail=stderr_full[-1200:],
         error=err_msg,
         metadata={
+            "lifecycle_state": (
+                "INDEPENDENT_VERIFICATION_PENDING"
+                if outcome_str == EngineOutcome.INTERNAL_CHECKS_PASSED.value
+                else outcome_str
+            ),
             "pytest_passed": pytest_rep["passed"],
             "pytest_sandbox": pytest_rep["sandbox_mode"],
             "validation_ok": val["ok"],

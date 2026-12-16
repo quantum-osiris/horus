@@ -417,7 +417,10 @@ def run_independent_qc_review(
     model_qca_raw: dict[str, Any] | None = None
     qca_prompt_tokens = 0
     qca_completion_tokens = 0
-    if chat_fn is not None or (client is not None and model):
+    model_audit_requested = bool(chat_fn is not None or (client is not None and model))
+    model_audit_indeterminate_reasons: list[str] = []
+    model_explicit_reject = False
+    if model_audit_requested:
         req_lines = "\n".join(f"- {r.get('id') or r.get('req_key')}: {r.get('behavior')} (mandatory={r.get('mandatory', True)})" for r in requirements)
         from horus.quality.verifier import _detect_workspace_changed_files
 
@@ -460,52 +463,108 @@ def run_independent_qc_review(
                 ),
             },
         ]
-        if chat_fn is not None:
-            resp = chat_fn(messages=qca_messages, tools=None, temperature=0.0, num_ctx=16384, num_predict=1024)
-        else:
-            resp = client.chat(model, qca_messages, tools=None, temperature=0.0, num_ctx=16384, num_predict=1024)
-        qca_prompt_tokens = int(resp.get("prompt_eval_count") or 0)
-        qca_completion_tokens = int(resp.get("eval_count") or 0)
-        model_qca_raw = _extract_json_object(str(resp.get("content") or ""))
-        if isinstance(model_qca_raw, dict):
-            for mf in model_qca_raw.get("findings") or []:
-                if isinstance(mf, dict):
-                    findings.append(
-                        {
-                            "category": str(mf.get("category") or "suspected_defect"),
-                            "severity": str(mf.get("severity") or "P2"),
-                            "path": str(mf.get("path") or "workspace"),
-                            "observed": str(mf.get("observed") or ""),
-                            "expected": str(mf.get("expected") or ""),
-                            "acceptance_criteria": str(mf.get("acceptance_criteria") or ""),
-                        }
-                    )
+        try:
+            if chat_fn is not None:
+                resp = chat_fn(messages=qca_messages, tools=None, temperature=0.0, num_ctx=16384, num_predict=1024)
+            else:
+                resp = client.chat(model, qca_messages, tools=None, temperature=0.0, num_ctx=16384, num_predict=1024)
+            qca_prompt_tokens = int(resp.get("prompt_eval_count") or 0)
+            qca_completion_tokens = int(resp.get("eval_count") or 0)
+            if str(resp.get("done_reason") or "").strip().lower() == "length":
+                model_audit_indeterminate_reasons.append("truncated_json")
+            model_qca_raw = _extract_json_object(str(resp.get("content") or ""))
+            if not isinstance(model_qca_raw, dict):
+                model_audit_indeterminate_reasons.append("truncated_or_invalid_json")
+            else:
+                raw_v = model_qca_raw.get("verdict")
+                if not isinstance(raw_v, str) or raw_v.strip().lower() not in {"accepted", "rejected"}:
+                    model_audit_indeterminate_reasons.append("invalid_verdict_type")
+                elif raw_v.strip().lower() == "rejected":
+                    model_explicit_reject = True
+                raw_f_list = model_qca_raw.get("findings")
+                if raw_f_list is not None and not isinstance(raw_f_list, list):
+                    model_audit_indeterminate_reasons.append("invalid_findings_type")
+                else:
+                    for mf in raw_f_list or []:
+                        if not isinstance(mf, dict):
+                            model_audit_indeterminate_reasons.append("invalid_finding_entry")
+                            continue
+                        findings.append(
+                            {
+                                "category": str(mf.get("category") or "suspected_defect"),
+                                "severity": str(mf.get("severity") or "P2"),
+                                "path": str(mf.get("path") or "workspace"),
+                                "observed": str(mf.get("observed") or ""),
+                                "expected": str(mf.get("expected") or ""),
+                                "acceptance_criteria": str(mf.get("acceptance_criteria") or ""),
+                            }
+                        )
+        except Exception as exc:
+            model_audit_indeterminate_reasons.append(f"audit_timeout_or_error:{exc}")
 
     digest_after = _workspace_tree_digest(ws)
     if digest_after != digest_before:
         raise RuntimeError("EQD QCA read-only violation: workspace mutated during independent review")
 
+    known_req_keys = {str(r.get("id") or r.get("req_key")).strip() for r in requirements if str(r.get("id") or r.get("req_key") or "").strip()}
     model_req_map: dict[str, str] = {}
-    if isinstance(model_qca_raw, dict) and isinstance(model_qca_raw.get("requirement_statuses"), dict):
-        for rk_raw, rv_raw in model_qca_raw["requirement_statuses"].items():
-            clean_rv = str(rv_raw or "").strip().lower()
-            if clean_rv in ("verified", "failed"):
-                model_req_map[str(rk_raw).strip()] = clean_rv
+    if isinstance(model_qca_raw, dict) and "requirement_statuses" in model_qca_raw:
+        rs_obj = model_qca_raw["requirement_statuses"]
+        if not isinstance(rs_obj, dict):
+            model_audit_indeterminate_reasons.append("invalid_requirement_statuses_type")
+        else:
+            for rk_raw, rv_raw in rs_obj.items():
+                rk_s = str(rk_raw).strip()
+                if known_req_keys and rk_s not in known_req_keys:
+                    model_audit_indeterminate_reasons.append(f"unknown_requirement_id:{rk_s}")
+                    continue
+                if not isinstance(rv_raw, str) or rv_raw.strip().lower() not in ("verified", "failed"):
+                    model_audit_indeterminate_reasons.append(f"invalid_requirement_status:{rk_s}")
+                    continue
+                model_req_map[rk_s] = rv_raw.strip().lower()
+
+    if model_audit_indeterminate_reasons:
+        findings.append(
+            {
+                "category": "missing_evidence",
+                "severity": "P1",
+                "path": "workspace",
+                "observed": f"QCA structured audit invalid/indeterminate: {model_audit_indeterminate_reasons}",
+                "expected": "Valid structured QCA JSON response",
+                "acceptance_criteria": "Complete structured QCA review without truncation or schema violations",
+            }
+        )
+    elif model_explicit_reject and not findings:
+        findings.append(
+            {
+                "category": "missing_evidence",
+                "severity": "P1",
+                "path": "workspace",
+                "observed": "Explicit QCA rejection without detailed findings",
+                "expected": "Explicit requirement verification with findings",
+                "acceptance_criteria": "Resolve rejected candidate defects and re-verify",
+            }
+        )
 
     mandatory_keys = {str(r.get("id") or r.get("req_key")) for r in requirements if r.get("mandatory", True)}
-    has_non_stylistic_finding = any(str(f.get("category") or "").lower() != "stylistic" for f in findings)
-    mandatory_req_failed = any(model_req_map.get(rk) == "failed" for rk in mandatory_keys) and has_non_stylistic_finding
+    mandatory_req_failed = any(model_req_map.get(rk) == "failed" for rk in mandatory_keys)
 
     confirmed_blockers = [
         f for f in findings
-        if f.get("category") == "confirmed_defect" and str(f.get("severity", "P1")).upper() in ("P0", "P1")
+        if f.get("category") in {"confirmed_defect", "missing_evidence"} and str(f.get("severity", "P1")).upper() in ("P0", "P1")
     ]
     blocking_findings = list(confirmed_blockers)
     if mandatory_req_failed and not blocking_findings:
         blocking_findings = [f for f in findings if str(f.get("category") or "").lower() != "stylistic"]
 
-    if not deterministic_report.get("all_passed") or confirmed_blockers or mandatory_req_failed:
-        verdict = "rejected"
+    if (
+        not deterministic_report.get("all_passed")
+        or bool(model_audit_indeterminate_reasons)
+        or model_explicit_reject
+        or confirmed_blockers
+        or mandatory_req_failed
+    ):
+        verdict = "needs_evidence" if (deterministic_report.get("all_passed") and bool(model_audit_indeterminate_reasons)) else "rejected"
     else:
         verdict = "accepted"
 
@@ -569,6 +628,8 @@ def run_independent_qc_review(
     return {
         "review_id": rev_id,
         "verdict": verdict,
+        "indeterminate": bool(model_audit_indeterminate_reasons),
+        "indeterminate_reasons": model_audit_indeterminate_reasons,
         "findings": findings,
         "upserted_gap_ids": upserted_gap_ids,
         "read_only_verified": True,

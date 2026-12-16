@@ -382,9 +382,18 @@ class OllamaChat:
         resolved_model = resolve_model_tag(model, tags_map) if tags_map else model
         version_str, ver_hdrs = self.probe_version()
 
+        eff_messages = messages
+        if not think and "qwen3" in resolved_model.lower() and messages:
+            eff_messages = [dict(m) for m in messages]
+            for idx_m in range(len(eff_messages) - 1, -1, -1):
+                if eff_messages[idx_m].get("role") == "user" and isinstance(eff_messages[idx_m].get("content"), str):
+                    if "/no_think" not in eff_messages[idx_m]["content"]:
+                        eff_messages[idx_m]["content"] = eff_messages[idx_m]["content"] + "\n/no_think"
+                    break
+
         payload: dict[str, Any] = {
             "model": resolved_model,
-            "messages": messages,
+            "messages": eff_messages,
             "stream": bool(on_token is not None),
             "think": think,
             "keep_alive": "20m",

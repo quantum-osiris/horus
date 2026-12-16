@@ -907,26 +907,39 @@ def grade_benchmark_workspace(
     use_os_sandbox: bool = True,
 ) -> dict[str, Any]:
     """Independently grade *workspace* using hidden sealed tests in an isolated verifier dir."""
-    after_hashes = _snapshot_tree_hashes(workspace)
+    from horus.quality.acceptance import (
+        AcceptanceLifecycleState,
+        compute_live_workspace_digest,
+        compute_protected_manifest_digest,
+        compute_requirements_digest,
+        compute_tree_digest_from_hashes,
+        mint_authoritative_acceptance_receipt,
+        verify_authoritative_acceptance_receipt,
+    )
+    from horus.quality.procedures import extract_requirement_checklist
+
+    ws = Path(workspace).expanduser().resolve()
+    sealed_leaked = sorted(rel for rel in task.sealed_tests if (ws / rel).exists())
+    after_hashes = _snapshot_tree_hashes(ws)
     changed_files = sorted(
         {k for k in set(initial_hashes) | set(after_hashes) if initial_hashes.get(k) != after_hashes.get(k)}
     )
     protected_intact = all(
         initial_hashes.get(rel) == after_hashes.get(rel) for rel in task.protected_tests
     )
-    required_tests_present = all((workspace / rel).is_file() for rel in task.required_new_tests)
+    required_tests_present = all((ws / rel).is_file() for rel in task.required_new_tests)
 
     test_quality_failures: list[dict[str, Any]] = []
     for rel in task.required_new_tests:
-        tp = workspace / rel
+        tp = ws / rel
         if tp.is_file():
             rep = audit_test_quality(tp)
             if not rep.get("ok"):
                 test_quality_failures.append({"path": rel, "issues": rep.get("issues", [])})
 
-    src_dir = workspace / "src"
+    src_dir = ws / "src"
     dead_code_report = (
-        check_dead_code(workspace, "src")
+        check_dead_code(ws, "src")
         if src_dir.is_dir()
         else {"checked_files": 0, "issues": [], "clean": True}
     )
@@ -937,7 +950,7 @@ def grade_benchmark_workspace(
     # never leak into the candidate workspace and candidate tampering is impossible.
     with tempfile.TemporaryDirectory(prefix=f"horus_grade_{task.task_id}_") as grade_tmp:
         grade_dir = Path(grade_tmp) / "repo"
-        shutil.copytree(workspace, grade_dir, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        shutil.copytree(ws, grade_dir, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         for rel, content in task.sealed_tests.items():
             sp = grade_dir / rel
             sp.parent.mkdir(parents=True, exist_ok=True)
@@ -976,14 +989,68 @@ def grade_benchmark_workspace(
 
     all_passed = bool(
         sealed_pytest_passed
+        and not sealed_leaked
         and protected_intact
         and required_tests_present
         and not test_quality_failures
         and no_change_ok
     )
+
+    init_tree_sha = compute_tree_digest_from_hashes(initial_hashes)
+    final_tree_sha, live_hashes = compute_live_workspace_digest(ws)
+    init_prot_sha, _ = compute_protected_manifest_digest(initial_hashes, task.protected_tests)
+    final_prot_sha, _ = compute_protected_manifest_digest(live_hashes, task.protected_tests)
+    req_sha = compute_requirements_digest(task.objective, extract_requirement_checklist(task.objective))
+
+    collected = int(receipt.collected_tests)
+    passed_t = int(receipt.passed_tests)
+    failed_t = int(receipt.failed_tests)
+    error_t = int(receipt.error_tests)
+    skipped_t = max(0, collected - (passed_t + failed_t + error_t))
+    executed = passed_t + failed_t + error_t
+
+    individual_outcomes = [
+        {"check": "sealed_test_isolation", "passed": len(sealed_leaked) == 0},
+        {"check": "protected_tests_intact", "passed": bool(protected_intact and init_prot_sha == final_prot_sha)},
+        {"check": "required_tests_present", "passed": required_tests_present},
+        {"check": "candidate_test_quality", "passed": not test_quality_failures},
+        {"check": "no_change_contract", "passed": no_change_ok},
+        {"check": "sealed_and_candidate_pytest", "passed": sealed_pytest_passed},
+    ]
+    decision = AcceptanceLifecycleState.VERIFIED_SUCCESS if all_passed else AcceptanceLifecycleState.REJECTED
+    minted_acc = mint_authoritative_acceptance_receipt(
+        verifier_identity="horus.authority.sealed_benchmark_verifier",
+        task_id=task.task_id,
+        lifecycle_state=decision,
+        requirements_sha256=req_sha,
+        initial_workspace_sha256=init_tree_sha,
+        final_source_tree_sha256=final_tree_sha,
+        protected_test_manifest_sha256=final_prot_sha,
+        collected_tests=collected,
+        executed_tests=executed,
+        passed_tests=passed_t,
+        failed_tests=failed_t,
+        error_tests=error_t,
+        skipped_tests=skipped_t,
+        individual_outcomes=individual_outcomes,
+        sandbox_mode=receipt.sandbox_mode,
+        underlying_verification_receipt_id=receipt.receipt_id,
+    )
+    validated_acc = verify_authoritative_acceptance_receipt(
+        minted_acc,
+        expected_task_id=task.task_id,
+        expected_requirements_sha256=req_sha,
+        expected_initial_workspace_sha256=init_tree_sha,
+        expected_protected_manifest_sha256=init_prot_sha if protected_intact else final_prot_sha,
+        live_workspace=ws,
+        consume_replay=True,
+    )
+
     return {
         "task_id": task.task_id,
         "passed": all_passed,
+        "authoritative_outcome": decision.value,
+        "sealed_leakage_detected": bool(sealed_leaked),
         "sealed_pytest_passed": sealed_pytest_passed,
         "protected_intact": protected_intact,
         "required_tests_present": required_tests_present,
@@ -994,6 +1061,7 @@ def grade_benchmark_workspace(
         "no_change_ok": no_change_ok,
         "changed_files": changed_files,
         "receipt": receipt.to_dict(),
+        "acceptance_receipt": validated_acc,
     }
 
 

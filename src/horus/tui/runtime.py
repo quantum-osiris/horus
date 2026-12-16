@@ -709,7 +709,7 @@ class HorusRuntimeController:
             "blocked_references": blocked,
         }
 
-    def dispatch_procedure_work(self, objective: str) -> dict[str, Any]:
+    def dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str] = ()) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
         tid = f"task_{uuid.uuid4().hex[:8]}"
         self.journal.emit(
@@ -736,6 +736,7 @@ class HorusRuntimeController:
             timeout_s=180,
             use_os_sandbox=self.use_os_sandbox,
             conn=self.conn,
+            acceptance_tests=acceptance_tests,
         )
         accepted = bool(res.get("accepted")) and res.get("outcome") == "VERIFIED_SUCCESS"
         rcpt_id = str(res.get("acceptance_receipt_id") or "")
@@ -749,6 +750,7 @@ class HorusRuntimeController:
                 "deterministic_all_passed": accepted,
                 "verification_receipt_id": rcpt_id,
                 "outcome": res.get("outcome"),
+                "verification_note": res.get("verification_note"),
                 "work_order": (res.get("work_orders") or [None])[-1],
             },
             execution_node=self.node_id,
@@ -806,6 +808,8 @@ class HorusRuntimeController:
                 "qca_verdict": wo.verdict,
                 "deterministic_all_passed": bool(det.get("all_passed") and qca_ok),
                 "verification_receipt_id": rcpt_id,
+                # The repository's own tests passing is a check, not proof that a task was solved.
+                "outcome": "INTERNAL_CHECKS_PASSED" if det.get("all_passed") and qca_ok else "VERIFICATION_FAILURE",
                 "work_order": wo.__dict__,
             },
             execution_node=self.node_id,

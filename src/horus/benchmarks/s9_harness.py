@@ -253,10 +253,21 @@ def run_s9_benchmark(
                         )
                         res = eng.execute(spec)
                         grade = grade_benchmark_workspace(task, ws, initial_hashes, use_os_sandbox=use_os_sandbox)
-                        # Preserve failed & sealed failure distinction cleanly
-                        outcome_val = res.outcome.value
-                        if outcome_val in {EngineOutcome.VERIFIED_SUCCESS.value, EngineOutcome.VERIFICATION_FAILURE.value}:
-                            outcome_val = EngineOutcome.VERIFIED_SUCCESS.value if grade["passed"] else EngineOutcome.VERIFICATION_FAILURE.value
+                        cand_outcome = res.outcome.value
+                        if cand_outcome in {
+                            EngineOutcome.INTERNAL_CHECKS_PASSED.value,
+                            EngineOutcome.INDEPENDENT_VERIFICATION_PENDING.value,
+                            EngineOutcome.CANDIDATE_READY.value,
+                            EngineOutcome.VERIFIED_SUCCESS.value,
+                            EngineOutcome.VERIFICATION_FAILURE.value,
+                        }:
+                            outcome_val = (
+                                EngineOutcome.VERIFIED_SUCCESS.value
+                                if (grade["passed"] and grade.get("authoritative_outcome") == "VERIFIED_SUCCESS")
+                                else EngineOutcome.VERIFICATION_FAILURE.value
+                            )
+                        else:
+                            outcome_val = cand_outcome
                         row = {
                             "trial": trial,
                             "task_id": tid,
@@ -295,11 +306,24 @@ def run_s9_benchmark(
                             use_os_sandbox=use_os_sandbox,
                             engine_factory=factory,
                             artifact_dir=cell_art,
+                            external_verification_required=True,
                         )
                         grade = grade_benchmark_workspace(task, ws, initial_hashes, use_os_sandbox=use_os_sandbox)
-                        outcome_val = str(orch.get("outcome"))
-                        if outcome_val == EngineOutcome.VERIFIED_SUCCESS.value and not grade["passed"]:
-                            outcome_val = EngineOutcome.VERIFICATION_FAILURE.value
+                        cand_orch = str(orch.get("outcome"))
+                        if cand_orch in {
+                            EngineOutcome.INTERNAL_CHECKS_PASSED.value,
+                            EngineOutcome.INDEPENDENT_VERIFICATION_PENDING.value,
+                            EngineOutcome.CANDIDATE_READY.value,
+                            EngineOutcome.VERIFIED_SUCCESS.value,
+                            EngineOutcome.VERIFICATION_FAILURE.value,
+                        }:
+                            outcome_val = (
+                                EngineOutcome.VERIFIED_SUCCESS.value
+                                if (grade["passed"] and grade.get("authoritative_outcome") == "VERIFIED_SUCCESS")
+                                else EngineOutcome.VERIFICATION_FAILURE.value
+                            )
+                        else:
+                            outcome_val = cand_orch
                         row = {
                             "trial": trial,
                             "task_id": tid,

@@ -55,6 +55,7 @@ DANGEROUS_PATTERNS = [
     r"\bollama\s+(pull|run|rm|create)\b",  # no weight downloads / model changes
 ]
 
+_UNTRACKED_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__"})
 _ALLOWED_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TERM", "VIRTUAL_ENV")
 _REDIRECT_RE = re.compile(r"(?:^|[\s;|&])(?:\d*>>?|>{1,2}\|?)\s*(['\"]?)([^\s'\"|;&]+)\1")
 
@@ -281,12 +282,13 @@ class Toolbox:
         self.last_sandbox_mode = "uninitialized"
         self._extra_schemas: list[dict[str, Any]] = []
         self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
-        tests_dir = self.root / "tests"
-        self._initial_test_files: set[Path] = (
-            {p.resolve() for p in tests_dir.rglob("*") if p.is_file()}
-            if tests_dir.exists()
-            else set()
-        )
+        self._initial_test_files: set[Path] = set()
+        for folder, subfolders, names in os.walk(self.root):
+            subfolders[:] = [d for d in subfolders if d not in _UNTRACKED_DIRS]
+            for name in names:
+                found = Path(folder, name)
+                if _is_test_path(found.relative_to(self.root).as_posix()):
+                    self._initial_test_files.add(found.resolve())
         # Pre-resolve the interpreter once, deterministically, instead of retrying a
         # side-effectful command after a 127 (SYS: resolve executables before execution).
         self._python_exe = shutil.which("python3") or shutil.which("python") or "python3"
