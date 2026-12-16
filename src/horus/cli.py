@@ -10,7 +10,6 @@ import importlib
 import json
 import platform
 import sqlite3
-import shutil
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -363,7 +362,7 @@ def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--repo", default=".", help="Target repository workspace (default: .)")
     p.add_argument("--model", default=None, help="Local inference model tag")
     p.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"), help="Local inference provider")
-    p.add_argument("--engine", default=None, help="Engine for engineering tasks (default: opencode if installed)")
+    p.add_argument("--engine", default=None, help="Engine for engineering tasks (default: native_horus)")
     p.add_argument("--db", default=None, help="Path to HORUS SQLite database")
     p.add_argument("--session", default=None, help="Explicit TUI session ID to open or resume")
     p.add_argument("--resume", action="store_true", help="Resume latest engineering session for repository")
@@ -486,15 +485,10 @@ _TUI_ROOT_FLAGS: frozenset[str] = frozenset(
 def _console_worker(engine: str | None, model: str | None) -> tuple[str, str]:
     """Pick the console's task engine and model where the operator named none.
 
-    OpenCode solved the most tasks in the 2026-12 bake-off. It needs bubblewrap to confine its
-    writes and a model that returns real tool calls, which qwen3 does and qwen2.5-coder does not.
+    On 8 unseen tasks (2026-12-16, one local model) HORUS's own procedure solved 5; OpenCode,
+    Copilot and the plain chat loop solved 1 each. qwen3 is used because it returns real tool calls.
     """
-    if engine is None:
-        from horus.engines.registry import get_engine
-
-        ready = shutil.which("bwrap") and get_engine("opencode").probe_capabilities().available
-        engine = "opencode" if ready else "native_horus"
-    return engine, model or ("qwen3-8b-16k:latest" if engine == "opencode" else "qwen25c-7b-16k:latest")
+    return engine or "native_horus", model or "qwen3-8b-16k:latest"
 
 
 def _console_defaults() -> argparse.Namespace:
