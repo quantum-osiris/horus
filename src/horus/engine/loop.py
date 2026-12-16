@@ -27,6 +27,26 @@ from .ollama_chat import OllamaChat, parse_text_tool_calls
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
 from .tools import Toolbox, safe_json, tool_result_message
+from .verification import (
+    CHECK_TOOL_SCHEMA,
+    FAILING_STATES,
+    NO_TESTS,
+    OTHER,
+    PASSING_STATES,
+    SELF_CHECK_FAILED,
+    SELF_CHECK_PASSED,
+    UNVERIFIED,
+    VerificationPlan,
+    build_check_command,
+    can_self_check,
+    classify_run,
+    errors_in_script,
+    incomplete_work,
+    plan_verification,
+    python_stubs,
+    self_check_instruction,
+    unchecked_errors,
+)
 
 SYSTEM_PROMPT = """You are HORUS, a local coding engine running on a small on-device model.
 Work autonomously on the user's engineering objective inside the repository.
@@ -49,6 +69,23 @@ Rules:
   the file output. Never edit from memory or from grep snippets — hallucinated SEARCH text fails.
 - If apply_edit fails, re-read the file and retry with the exact current text.
 - Act, don't plan: every reply should contain tool calls, not descriptions of future actions."""
+
+_VERIFY_WITH_TESTS = SYSTEM_PROMPT[SYSTEM_PROMPT.index("3. Verify:"):SYSTEM_PROMPT.index("\nRules:")]
+_VERIFY_WITHOUT_TESTS = """3. Verify: this repository has no test suite, so do not call pytest. After editing, call
+   check_behavior with 3 to 8 short cases: the objective's examples and rules, and a `raises`
+   case for input that must be rejected. Fix the code if a case shows it is wrong.
+4. Finish only when that check passes. Then briefly summarize the changes and what you checked.
+"""
+
+
+def build_system_prompt(plan: VerificationPlan) -> str:
+    """System prompt whose verification step matches what the repository can actually run."""
+    if not plan.has_tests:
+        return SYSTEM_PROMPT.replace(_VERIFY_WITH_TESTS, _VERIFY_WITHOUT_TESTS).replace(
+            "Do not claim success without a passing test run.",
+            "Do not claim success without a passing check.",
+        )
+    return SYSTEM_PROMPT.replace("python3 -m pytest tests -q", plan.command)
 
 
 @dataclass
@@ -78,6 +115,11 @@ class LoopStats:
     verifier_outcome_class: str = ""
     source_diff_sha256: str = ""
     sandbox_mode: str = ""
+    # What the last edit was checked against: tests_passed / tests_failed / self_check_passed /
+    # self_check_failed / unverified. `failure_class="completed"` only means the loop ended normally.
+    verification_state: str = UNVERIFIED
+    completion_gate_nudges: int = 0
+    truncated_turns: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -141,7 +183,8 @@ def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) 
     return False
 
 
-def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "") -> str:
+def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "",
+                  plan: VerificationPlan | None = None) -> str:
     parts = [f"# Objective\n{objective}\n"]
     if memory_context.strip():
         parts.append(f"# Retrieved Verified Experience\n{memory_context.strip()}\n")
@@ -153,10 +196,17 @@ def _user_message(objective: str, repo: Path, with_files: bool, memory_context: 
             parts.append("# Most relevant file contents\n")
             for rel, content in files.items():
                 parts.append(f"## {rel}\n```\n{content}\n```\n")
-    parts.append(
-        "# Instructions\nExplore as needed, make the required changes, run the tests, "
-        "and iterate until they pass. Do not modify existing test files."
-    )
+    if plan is not None and not plan.has_tests:
+        parts.append(
+            "# Instructions\nExplore as needed and make the required changes. There is no test suite: "
+            "check your code against every statement in the objective with check_behavior, and iterate "
+            "until every case passes."
+        )
+    else:
+        parts.append(
+            "# Instructions\nExplore as needed, make the required changes, run the tests, "
+            "and iterate until they pass. Do not modify existing test files."
+        )
     return "\n".join(parts)
 
 
@@ -186,8 +236,13 @@ def run_loop(
     use_os_sandbox: bool = True,
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
+    completion_gate: bool = False,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
-    """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection."""
+    """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection.
+
+    `completion_gate` sends an unfinished or unchecked final answer back to the model (at most
+    three times). Leave it off when the caller verifies independently and redispatches itself.
+    """
     repo = Path(repo).resolve()
     client = client or OllamaChat()
     chat_fn = chat_fn or (lambda **kw: client.chat(model, kw["messages"], tools=kw.get("tools"),
@@ -208,14 +263,23 @@ def run_loop(
         box.register_tool(schema, handler)
     for registrar in tool_registrars or ():
         registrar(box)
+    plan = plan_verification(repo)
+    if not plan.has_tests:
+        def _check_behavior(call_args: dict[str, Any]) -> str:
+            rel = box.canonicalize_path(str(call_args.get("path", "")))
+            source = box._resolve(rel, allow_nonexistent=False).read_text(encoding="utf-8", errors="replace")
+            return box.run_command(build_check_command(rel, call_args.get("cases"), source))
+
+        box.register_tool(CHECK_TOOL_SCHEMA, _check_behavior)
     tools = box.schemas()
 
     messages: list[dict[str, Any]] = session.messages()
     if not any(m.get("role") == "system" for m in messages):
-        messages.insert(0, {"role": "system", "content": SYSTEM_PROMPT})
-        session.event("system_message", content=SYSTEM_PROMPT)
+        system_prompt = build_system_prompt(plan)
+        messages.insert(0, {"role": "system", "content": system_prompt})
+        session.event("system_message", content=system_prompt)
     if not any(m.get("role") == "user" for m in messages):
-        um = _user_message(objective, repo, with_files, memory_context=memory_context)
+        um = _user_message(objective, repo, with_files, memory_context=memory_context, plan=plan)
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
     elif messages and messages[-1].get("role") == "assistant":
@@ -238,11 +302,57 @@ def run_loop(
     recent_read_calls: list[tuple[str, str]] = []
     applied_actions = session.applied_action_keys()
     edits_at_last_test = 0
+    edited_files: set[str] = set()
+    baseline_stubs: dict[str, set[str]] = {}
+    unverified_edits = False
+    checked_errors: set[str] = set()
+    last_failed_check = ""
+    same_check_failures = 0
     edits_failed_at_nudge = 0
     test_nudges = 0
     PROMISSORY_RE = re.compile(r"\b(I'll|I will|Next,|Let me|Let's|Now I|We'll|I'm going to)\b", re.I)
     REFUSAL_RE = re.compile(
         r"(can'?t|cannot|won'?t|unable to) (assist|help|complete|do that)|I'?m sorry, but I", re.I)
+
+    def _note_edit_target(raw_path: str) -> str:
+        """Remember a file's placeholders before its first edit; returns its repo-relative path."""
+        rel = box.canonicalize_path(raw_path)
+        if rel and rel not in baseline_stubs:
+            target = box._resolve(rel, allow_nonexistent=True)
+            baseline_stubs[rel] = (
+                python_stubs(target.read_text(encoding="utf-8", errors="replace"))
+                if target.is_file() and target.suffix == ".py"
+                else set()
+            )
+        return rel
+
+    def _file_text(rel: str) -> str | None:
+        target = box._resolve(rel, allow_nonexistent=True)
+        return target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+
+    def _completion_gap() -> str:
+        """Deterministic reason this answer is not finished, or "" when there is none."""
+        problems = incomplete_work(repo, objective, edited_files, baseline_stubs)
+        if problems:
+            return ("Not finished: " + "; ".join(problems) + ". Write the real implementation now with "
+                    "apply_edit or write_file.")
+        if not unverified_edits:
+            missing = (
+                unchecked_errors(objective, checked_errors)
+                if edited_files and stats.verification_state == SELF_CHECK_PASSED
+                else []
+            )
+            if missing:
+                return (f"Not finished: the objective requires {', '.join(missing)} for some input, and you have not "
+                        "checked that. Call check_behavior with a `raises` case for each kind of input it must reject.")
+            return ""
+        current = plan_verification(repo)
+        if current.has_tests:
+            return (f"Not finished: your last edit has not passed the tests. Run `{current.command}` with "
+                    "run_command, read the output, and fix any failure.")
+        if not can_self_check(edited_files):
+            return ""  # nothing here can execute this language; verification_state stays "unverified"
+        return "Not finished. " + self_check_instruction(edited_files)
 
     while stats.turns < max_turns:
         stats.turns += 1
@@ -298,34 +408,67 @@ def run_loop(
                       latency_ms=resp.get("latency_ms"))
         messages.append(assistant)
 
+        if resp.get("done_reason") == "length" and not tool_calls:
+            # The reply was cut off, usually inside an unfinished tool call. Repeating the same
+            # nudge reproduces the same runaway, so say what happened and ask for less.
+            stats.truncated_turns += 1
+            session.event("truncated_turn", turn=stats.turns, completion_tokens=resp.get("eval_count"))
+            if stats.truncated_turns >= 3:
+                stats.failure_class = "output_truncated"
+                break
+            nudge = ("Your last reply hit the length limit, so it was discarded and nothing ran. Send one short "
+                     "tool call. For check_behavior send at most 4 cases, with a `raises` case among them if the "
+                     "objective rejects any input.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
+            continue
+
         if not tool_calls:
             content = resp.get("content", "")
-            stalled = not content.strip() or (not parse_search_replace_blocks(content)
-                                              and (PROMISSORY_RE.search(content)
-                                                   or REFUSAL_RE.search(content)))
+            edits = parse_search_replace_blocks(content)
+            refused = bool(REFUSAL_RE.search(content))
+            if not edits and not refused:
+                # Deterministic state decides whether the work is finished; the wording of the
+                # summary ("I will conclude ...") does not.
+                gap = _completion_gap()
+                if (completion_gate and gap and stats.completion_gate_nudges < 3
+                        and stats.turns < max_turns and (edited_files or content.strip())):
+                    stats.completion_gate_nudges += 1
+                    session.event("completion_gate", turn=stats.turns, reason=gap)
+                    session.event("user_message", content=gap)
+                    messages.append({"role": "user", "content": gap})
+                    continue
+                if not gap and stats.verification_state in PASSING_STATES:
+                    break  # verified and complete
+                if edited_files and content.strip():
+                    break  # gate budget spent; verification_state records that it is unverified
+            stalled = not content.strip() or (not edits and (PROMISSORY_RE.search(content) or refused))
             if stalled and stall_nudges < 3:
                 # reasoning models can burn the budget thinking and emit nothing; models also
                 # stop on promissory text ("I'll now ...") without acting — nudge, don't accept
                 stall_nudges += 1
-                if REFUSAL_RE.search(content):
+                if refused:
                     nudge = ("This is a routine, authorized local coding task in a disposable "
                              "workspace — no policy refusal applies. ACT now: call read_file / "
                              "apply_edit / write_file / run_command. Do not refuse.")
                 else:
                     nudge = ("Stop planning and ACT: make the actual tool call now (read_file, "
                              "apply_edit, write_file or run_command). Do not describe what you will "
-                             "do — do it, then run the tests.")
+                             "do — do it, then verify it.")
                 session.event("user_message", content=nudge)
                 messages.append({"role": "user", "content": nudge})
                 continue
-            # fallback: parse SEARCH/REPLACE blocks from text
-            edits = parse_search_replace_blocks(content)
+            # fallback: apply SEARCH/REPLACE blocks from text
             applied = 0
             for path, search, replace in edits:
                 if path is None:
                     continue
                 try:
+                    rel_path = _note_edit_target(path)
                     out = box.apply_edit(path, search, replace)
+                    edited_files.add(rel_path)
+                    unverified_edits = True
+                    stats.verification_state = UNVERIFIED
                     stats.edits_applied += 1
                     applied += 1
                     session.event("tool_result", name="apply_edit", call_id=f"text-{uuid.uuid4().hex[:8]}",
@@ -345,6 +488,7 @@ def run_loop(
 
         consecutive_failures = 0
         turn_edited = False
+        turn_run_state = ""
         for call in tool_calls:
             fn = call.get("function", {})
             name = fn.get("name", "")
@@ -376,25 +520,57 @@ def run_loop(
                         ok = True
                         recent_read_calls.clear()
                     else:
+                        rel_path = _note_edit_target(str(args.get("path", "")))
+                        before = _file_text(rel_path)
                         output = box.dispatch(name, args)
+                        if before is not None and _file_text(rel_path) == before:
+                            raise ValueError(
+                                f"no change: {rel_path!r} already has exactly this content. If a check is "
+                                "failing, change the code that causes it, or correct the check if it "
+                                "contradicts the objective.")
                         ok = True
                         turn_edited = True
+                        edited_files.add(rel_path)
+                        unverified_edits = True
+                        stats.verification_state = UNVERIFIED
                         recent_read_calls.clear()
+                        # The workspace changed, so re-running the same command is progress,
+                        # not a stuck loop. Repeated mutations and reads still count.
+                        seen_call_keys = {
+                            k: v for k, v in seen_call_keys.items() if k[0] not in ("run_command", "check_behavior")
+                        }
                         session.record_applied_action(action_key, name, str(args.get("path", "")))
-                        applied_actions[action_key] = {"action_key": action_key, "tool_name": name}
-                        if name == "apply_edit":
-                            stats.edits_applied += 1
+                        stats.edits_applied += 1
                 else:
                     output = box.dispatch(name, args)
                     ok = True
+                    if name == "check_behavior":
+                        recent_read_calls.clear()
+                        turn_run_state = SELF_CHECK_PASSED if output.startswith("exit=0") else SELF_CHECK_FAILED
+                        stats.verification_state = turn_run_state
+                        unverified_edits = unverified_edits and turn_run_state != SELF_CHECK_PASSED
+                        checked_errors.update(
+                            str(c.get("raises")).rsplit(".", 1)[-1] for c in args.get("cases", []) if c.get("raises"))
+                        if turn_run_state == SELF_CHECK_FAILED:
+                            same_check_failures = same_check_failures + 1 if output == last_failed_check else 1
+                            last_failed_check = output
                     if name == "run_command":
                         recent_read_calls.clear()
                         cmd_str = str(args.get("command", ""))
-                        if "pytest" in cmd_str or "unittest" in cmd_str:
-                            stats.test_runs += 1
-                            passed_cmd = output.startswith("exit=0")
-                            if stats.first_pass_test_success is None:
-                                stats.first_pass_test_success = passed_cmd
+                        run_state = classify_run(cmd_str, output, repo, edited_files)
+                        if run_state != OTHER:
+                            turn_run_state = run_state
+                        if run_state == NO_TESTS:
+                            output += "\n[engine] " + self_check_instruction(edited_files)
+                        elif run_state != OTHER:
+                            passed_cmd = run_state in PASSING_STATES
+                            stats.verification_state = run_state
+                            unverified_edits = unverified_edits and not passed_cmd
+                            checked_errors.update(errors_in_script(cmd_str, repo))
+                            if run_state.startswith("tests_"):
+                                stats.test_runs += 1
+                                if stats.first_pass_test_success is None:
+                                    stats.first_pass_test_success = passed_cmd
             except Exception as exc:
                 output = str(exc)
                 ok = False
@@ -404,14 +580,14 @@ def run_loop(
                     stats.repeated_errors += 1
                 else:
                     seen_error_keys.add(err_key)
-                if name == "apply_edit":
+                if name == "apply_edit" and not output.startswith("no change"):
                     stats.edits_failed += 1
                     recent_read_calls.clear()
                 stats.errors.append(f"{name}: {exc}")
             session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
             messages.append(tool_result_message(name, call_id, ok, output))
             # progress detection: repeated identical tool calls indicate a stuck loop
-            call_key = (name, json.dumps(args, sort_keys=True, default=str)[:200])
+            call_key = (name, json.dumps(args, sort_keys=True, default=str))
             seen_call_keys[call_key] = seen_call_keys.get(call_key, 0) + 1
 
         turns_without_edit = 0 if turn_edited else (turns_without_edit + 1)
@@ -429,20 +605,11 @@ def run_loop(
                 stats.failure_class = "repeated_identical_calls"
                 break
 
-        if any(v >= 5 for v in seen_call_keys.values()):
-            stats.failure_class = "repeated_identical_calls"
+        if same_check_failures >= 3:
+            # Same cases, same results, three times: the model cannot reconcile its own check with
+            # its code. Stop and report that, rather than spend the remaining turns on it.
+            stats.failure_class = "no_progress"
             break
-        if any(v >= 3 for v in seen_call_keys.values()):
-            rep_key = max(seen_call_keys, key=lambda k: seen_call_keys[k])
-            if stats.repeated_errors < 5 and stats.turns < max_turns - 1:
-                stats.repeated_errors += 1
-                nudge = (
-                    f"You have repeated the exact same tool call ({rep_key[0]}) "
-                    f"{seen_call_keys[rep_key]} times. STOP repeating it. Change strategy: "
-                    "read a different region, write a different edit, or run tests."
-                )
-                session.event("user_message", content=nudge)
-                messages.append({"role": "user", "content": nudge})
         if stats.invalid_tool_calls >= 8:
             stats.failure_class = "invalid_tool_call_storm"
             break
@@ -466,41 +633,32 @@ def run_loop(
                      "and retry. Do not retry the same failing edit unchanged.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
-        # guardrail: after several edits without any test run, force verification
-        if stats.edits_applied - edits_at_last_test >= 4 and stats.turns < max_turns - 1:
-            edits_at_last_test = stats.edits_applied
-            nudge = ("You have edited code several times without running tests. Run "
-                     "`python3 -m pytest tests -q` NOW with run_command and read the output.")
-            session.event("user_message", content=nudge)
-            messages.append({"role": "user", "content": nudge})
-        if any(t.get("name") == "run_command" for t in
-               [{"name": m.get("name")} for m in messages if m.get("role") == "tool"]):
+        # guardrail: after several edits without any check, force verification
+        if turn_run_state:
             edits_at_last_test = stats.edits_applied
         if stats.turns >= max_turns - 1:
-            nudge = ("This is your final turn. Run `python3 -m pytest tests -q` with "
-                     "run_command, then summarize the changes and the test result.")
+            gap = _completion_gap()
+            nudge = ("This is your final turn. " + gap) if gap else (
+                "This is your final turn. Summarize the changes and the verification result.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
-        last_cmd = next(
-            (
-                m
-                for m in reversed(messages)
-                if m.get("role") == "tool" and m.get("name") == "run_command"
-            ),
-            None,
-        )
-        if (
-            last_cmd is not None
-            and test_nudges < 6
-            and re.search(r"exit=[1-9]", str(last_cmd.get("content", "")))
-            and ("failed" in str(last_cmd.get("content", "")).lower() or "error" in str(last_cmd.get("content", "")).lower())
-            and stats.turns < max_turns - 1
-        ):
+        elif stats.edits_applied - edits_at_last_test >= 4:
+            edits_at_last_test = stats.edits_applied
+            gap = _completion_gap()
+            if gap:
+                nudge = "You have edited code several times without checking it. " + gap
+                session.event("user_message", content=nudge)
+                messages.append({"role": "user", "content": nudge})
+        elif turn_run_state in FAILING_STATES and test_nudges < 6:
             test_nudges += 1
-            nudge = (
-                "The latest test command failed. Read the failure output, fix the root defect "
-                "with apply_edit, and re-run `python3 -m pytest tests -q`. Do not stop while tests fail."
-            )
+            if turn_run_state == SELF_CHECK_FAILED:
+                nudge = ("Compare each failing case with the objective. If the objective supports the expected "
+                         "result, fix the code with apply_edit. If it does not, your case is wrong: correct or "
+                         "drop it. Then check again. Do not repeat the same check unchanged.")
+            else:
+                nudge = ("The latest test command failed. Read the failure output, fix the root defect "
+                         f"with apply_edit, and re-run {plan_verification(repo).describe()}. "
+                         "Do not stop while tests fail.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
 
@@ -508,6 +666,20 @@ def run_loop(
     stats.sandbox_mode = box.last_sandbox_mode
     if not stats.failure_class:
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
+    if stats.failure_class == "completed" and incomplete_work(repo, objective, edited_files, baseline_stubs):
+        stats.failure_class = "incomplete_work"
+    # A dead inference socket is not a completed run: if every LLM call errored
+    # (or the transport timed out) and no tool turn ever succeeded, reclassify and
+    # never report attested=true for a run that produced no model output.
+    if stats.llm_errors > 0 and stats.tool_calls == 0:
+        if any("timed out" in e or "timeout" in e for e in stats.errors):
+            stats.failure_class = "provider_timeout"
+        else:
+            stats.failure_class = "llm_transport_error"
+        stats.attested = False
+        stats.attestation_tier = "endpoint_observed_heuristic"
+    if stats.llm_errors > 0 and stats.failure_class == "completed":
+        stats.attested = False
     if verify_command is not None:
         vrcpt = run_independent_verification(
             repo,

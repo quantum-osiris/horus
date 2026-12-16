@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 from dataclasses import asdict
 from functools import partial
 from http import HTTPStatus
@@ -162,6 +164,148 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     {"agents": [dict(row) for row in rows]},
                 )
+                return
+
+            # --- Read-only runtime records for the Quantum IDE HORUS review surface ---
+            # All endpoints below are GET-only, serve real rows from the actual db, and
+            # never fabricate operational data. Nothing here grants admission or execution.
+
+            if path == "/api/thoth/examinations":
+                exams = conn.execute(
+                    """
+                    SELECT e.slug, e.title, e.pass_threshold, c.slug AS course_slug
+                    FROM thoth_examinations e JOIN thoth_courses c ON c.id = e.course_id
+                    ORDER BY e.slug ASC
+                    """
+                ).fetchall()
+                attempts = conn.execute(
+                    """
+                    SELECT a.id, e.slug AS exam_slug, a.subject_id, a.score, a.passed,
+                           a.capability_class, a.is_fixture, a.receipt_id, a.created_at
+                    FROM thoth_exam_attempts a JOIN thoth_examinations e ON e.id = a.exam_id
+                    ORDER BY a.created_at DESC
+                    """
+                ).fetchall()
+                self._send_json(HTTPStatus.OK, {
+                    "examinations": [dict(r) for r in exams],
+                    "attempts": [dict(r) for r in attempts],
+                })
+                return
+
+            if path == "/api/thoth/qualifications":
+                rows = conn.execute(
+                    """
+                    SELECT id, subject_id, skill_id, exam_attempt_id, credential_tier,
+                           capability_class, is_fixture, score, awarded_at
+                    FROM thoth_qualifications ORDER BY awarded_at DESC
+                    """
+                ).fetchall()
+                self._send_json(HTTPStatus.OK, {"qualifications": [dict(r) for r in rows]})
+                return
+
+            if path == "/api/workforce/competencies":
+                rows = conn.execute(
+                    """
+                    SELECT id, agent_id, skill_slug, proficiency, qualification_id,
+                           credential_tier, capability_class, is_fixture, established_at
+                    FROM workforce_competencies ORDER BY established_at DESC
+                    """
+                ).fetchall()
+                self._send_json(HTTPStatus.OK, {"competencies": [dict(r) for r in rows]})
+                return
+
+            if path == "/api/workforce/assignments":
+                rows = conn.execute(
+                    """
+                    SELECT assignment_id, hire_id, agent_id, project_slug, task_description,
+                           task_id, status, assigned_at, completed_at
+                    FROM workforce_assignments ORDER BY assigned_at DESC
+                    """
+                ).fetchall()
+                self._send_json(HTTPStatus.OK, {"assignments": [dict(r) for r in rows]})
+                return
+
+            if path == "/api/memory/experience":
+                # Verified engineering lessons only: active, non-fixture, qualified
+                # capability classes. Mirrors horus.memory.experience retrieval gating.
+                rows = conn.execute(
+                    """
+                    SELECT id, category, title, content, source_ref, tags_json, confidence,
+                           capability_class, created_at
+                    FROM memory_entries
+                    WHERE status = 'active' AND is_fixture = 0
+                      AND capability_class IN ('deterministic_verification','live_inference')
+                      AND instr(tags_json, 'engineering-lesson') > 0
+                    ORDER BY created_at DESC
+                    """
+                ).fetchall()
+                lessons = []
+                for r in rows:
+                    try:
+                        lesson = json.loads(str(r["content"]))
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    if lesson.get("schema") != "horus.engineering-lesson.v1":
+                        continue
+                    lessons.append({
+                        "entry_id": r["id"],
+                        "lesson_id": lesson.get("lesson_id"),
+                        "task_family": lesson.get("task_family"),
+                        "failure_signature": lesson.get("failure_signature"),
+                        "corrected_engineering_principle": lesson.get("corrected_engineering_principle"),
+                        "applicable_constraints": lesson.get("applicable_constraints"),
+                        "reproducible_validation": lesson.get("reproducible_validation"),
+                        "source_provenance": lesson.get("source_provenance"),
+                        "evidence_digest": lesson.get("evidence_digest"),
+                        "capability_class": r["capability_class"],
+                        "confidence": r["confidence"],
+                    })
+                self._send_json(HTTPStatus.OK, {"lessons": lessons, "count": len(lessons)})
+                return
+
+            if path == "/api/benchmarks/reviews":
+                # Component admission evidence: real review-export files (horus.component-review.v1)
+                # with their canonical SHA-256. Read-only; the IDE performs the review client-side.
+                reviews_dir = getattr(srv, "reviews_dir", None) or os.environ.get("HORUS_REVIEW_DIR")
+                exports = []
+                if reviews_dir:
+                    rdir = Path(reviews_dir)
+                    if rdir.is_dir():
+                        for f in sorted(rdir.glob("*.json")):
+                            raw = f.read_bytes()
+                            try:
+                                doc = json.loads(raw.decode("utf-8"))
+                            except (json.JSONDecodeError, UnicodeDecodeError):
+                                continue
+                            exports.append({
+                                "file": f.name,
+                                "sha256": hashlib.sha256(raw).hexdigest(),
+                                "schema": doc.get("schema"),
+                                "component": doc.get("component"),
+                                "primary": doc.get("primary"),
+                                "pairs": len(doc.get("pairs", [])),
+                                "suite_sha256": doc.get("suite_sha256"),
+                            })
+                self._send_json(HTTPStatus.OK, {
+                    "reviews": exports,
+                    "admission": "none",  # this surface never admits; admission is an operator/HORUS act
+                    "count": len(exports),
+                })
+                return
+
+            if path == "/api/evidence/receipts":
+                receipts = conn.execute(
+                    """
+                    SELECT receipt_id, provider, model, capability_class, is_fixture,
+                           response_sha256, prompt_sha256, created_at
+                    FROM inference_receipts ORDER BY created_at DESC LIMIT 500
+                    """
+                ).fetchall()
+                vcount = conn.execute("SELECT COUNT(*) FROM verification_receipts").fetchone()[0]
+                self._send_json(HTTPStatus.OK, {
+                    "inference_receipts": [dict(r) for r in receipts],
+                    "verification_receipts_count": vcount,
+                })
                 return
 
             self._send_json(

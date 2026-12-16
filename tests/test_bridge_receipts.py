@@ -110,3 +110,20 @@ def test_nonce_must_be_string():
     r = _good_receipt(monotonic_nonce=42)
     with pytest.raises(ReceiptVerificationError, match="monotonic_nonce"):
         verify_horus_bridge_receipt(r, PREV)
+
+
+def test_jcs_negative_zero_and_exponent_parity():
+    from horus.engine.bridge_receipts import jcs_dumps
+
+    assert jcs_dumps(-0.0) == b"0"
+    assert jcs_dumps(0.0) == b"0"
+    # ECMA-262 style exponent normalization: no leading zeros, explicit sign
+    assert jcs_dumps(1e-07) == b"1e-7"
+    assert jcs_dumps(1.5e21) == b"1.5e+21"
+
+
+def test_jcs_rejects_unsafe_int():
+    from horus.engine.bridge_receipts import jcs_dumps
+
+    with pytest.raises(Exception):
+        jcs_dumps(2**53)

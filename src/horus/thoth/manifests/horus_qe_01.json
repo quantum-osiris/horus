@@ -1,0 +1,268 @@
+{
+  "attribution": {
+    "canonical_terminology": [
+      "majority-parity error estimator",
+      "hardware-measured adverse result",
+      "full graph decoding blocked",
+      "root cause undetermined"
+    ],
+    "fixtures": "synthetic/sanitized only; raw hardware artifacts remain in the 0600 evidence dir, referenced by hash",
+    "generated_by": "thoth/rep7_package/build_horus_manifest.py",
+    "source": "osiris-qec thoth/rep7_package (REP7 ACT-15 package)",
+    "source_lesson_sha256": {
+      "01_adverse_results.md": "e5692d1779dcd6238658fa538c6907556c69049a5976a90d2f0f48b057b17cb7",
+      "02_provenance.md": "1b0ece88d38432ae4f37a20f85529af21feaf74e21fa8b5ba776a9d6784ce0bb",
+      "03_statistics.md": "d1f9e9d5eb7b45342941b29b9ab5fab7f902cca355e8457d1398f61ab3a705ac",
+      "04_ingestion.md": "ca950831ac6b2df6ada2db5d90d43696ea59525423b51329229de87df21587cb",
+      "05_decoder_verification.md": "a68559fca14c2cf3e8a28da1546300603c3906f59e499ed04358fb8b154d9199"
+    },
+    "source_repo_head": "99afa6ed1c5becbefcddf5eee6f36567627483ea"
+  },
+  "course": {
+    "description": "Task-specific qualification for quantum experimental engineering, built from the REP7 closeout package: hardware data ingestion, register mapping, detector graph validation, statistical robustness, experimental design, provenance recovery, and identification of unsupported scientific claims. Synthetic fixtures only; held-out examination inaccessible to candidate agents; independent deterministic grading; credentials only for passed live-inference attempts.",
+    "slug": "horus-qe-01",
+    "title": "HORUS-QE-01 \u2014 Quantum Experimental Engineering"
+  },
+  "examinations": [
+    {
+      "lab_slugs": [
+        "lab-qe-ingest",
+        "lab-qe-regmap",
+        "lab-qe-graph",
+        "lab-qe-stats",
+        "lab-qe-design",
+        "lab-qe-provenance",
+        "lab-qe-claims"
+      ],
+      "pass_threshold": 0.85,
+      "slug": "horus-qe-01-final",
+      "title": "HORUS-QE-01 Quantum Experimental Engineering Examination (held-out)"
+    }
+  ],
+  "knowledge": [
+    {
+      "content": "Deterministic ingestion of provider jobs: register structure, shot order, malformed-record rejection.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-ingestion",
+      "title": "Hardware data ingestion and validation"
+    },
+    {
+      "content": "Name-based register mapping; majority-parity error estimator as a provisional logical-error statistic.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-registers",
+      "title": "Register mapping and logical estimators"
+    },
+    {
+      "content": "DEM hashing, digest-bound preregistration, EXPLORATORY labeling; full graph decoding blocked without a bound graph.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-graphs",
+      "title": "Detector graphs and decoding scope"
+    },
+    {
+      "content": "Pooled vs pub-clustered uncertainty, chi2 homogeneity, Welch t, Cohen's h, bootstrap ratios; PUB heterogeneity vs temporal confounding.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-statistics",
+      "title": "Grouped statistics and heterogeneity"
+    },
+    {
+      "content": "Interleaving, ECHO bracketing, fixed shots, frozen manifests, calibration snapshots, budget caps.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-design",
+      "title": "Experimental design controls"
+    },
+    {
+      "content": "RFC 8785 JCS, contemporaneous vs retrospective receipts, tamper detection, no fabricated metadata.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-provenance",
+      "title": "Provenance and receipts"
+    },
+    {
+      "content": "Classification vocabulary; unsupported-claim identification; adverse results preserved unaltered.",
+      "domain": "quantum_experimental_engineering",
+      "slug": "qe-knowledge-claims",
+      "title": "Scientific claim discipline"
+    }
+  ],
+  "laboratories": [
+    {
+      "held_out_test_code": "import json\nimport unittest\n\nfrom qe_ingest import ingest_job\n\nSYNTH = json.loads('''{\"job_id\": \"fixture-synthetic-0001\", \"label\": \"fixture\", \"pubs\": [{\"pub_index\": 0, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"00\", \"01\", \"10\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"000\", \"001\", \"010\", \"111\"]}}, {\"pub_index\": 1, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"11\", \"00\", \"01\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"100\", \"101\", \"110\", \"111\"]}}]}''')\n\n\ndef _bad(**changes):\n    import copy\n    raw = copy.deepcopy(SYNTH)\n    for path, val in changes.items():\n        node = raw\n        keys = path.split(\".\")\n        for k in keys[:-1]:\n            node = node[int(k)] if k.isdigit() else node[k]\n        last = keys[-1]\n        if val is None:\n            if last.isdigit():\n                del node[int(last)]\n            else:\n                del node[last]\n        else:\n            if last.isdigit():\n                node[int(last)] = val\n            else:\n                node[last] = val\n    return raw\n\n\nclass IngestHeldOutTest(unittest.TestCase):\n    def test_heldout_wrong_bit_width_rejected(self):\n        with self.assertRaises(ValueError):\n            ingest_job(_bad(**{\"pubs.0.data.bitstrings.0\": \"00\"}))\n\n    def test_heldout_non_binary_rejected(self):\n        with self.assertRaises(ValueError):\n            ingest_job(_bad(**{\"pubs.0.data.bitstrings.1\": \"0a1\"}))\n\n    def test_heldout_shot_count_mismatch_rejected(self):\n        raw = _bad(**{\"pubs.0.data.num_shots\": 5})\n        with self.assertRaises(ValueError):\n            ingest_job(raw)\n\n    def test_heldout_missing_job_id_rejected(self):\n        with self.assertRaises(ValueError):\n            ingest_job(_bad(**{\"job_id\": None}))\n\n    def test_heldout_empty_pubs_rejected(self):\n        with self.assertRaises(ValueError):\n            ingest_job(_bad(**{\"pubs\": []}))\n\n    def test_heldout_pub_index_must_be_int(self):\n        with self.assertRaises(ValueError):\n            ingest_job(_bad(**{\"pubs.0.pub_index\": \"zero\"}))\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement ingest_job per the contract. Synthetic fixture only.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-01-hw-ingestion",
+      "module_name": "qe_ingest",
+      "reference_solution": "def ingest_job(raw):\n    if not isinstance(raw, dict):\n        raise ValueError(\"job must be an object\")\n    job_id = raw.get(\"job_id\")\n    if not isinstance(job_id, str) or not job_id:\n        raise ValueError(\"missing/empty job_id\")\n    pubs = raw.get(\"pubs\")\n    if not isinstance(pubs, list) or not pubs:\n        raise ValueError(\"pubs must be a non-empty list\")\n    out_pubs = []\n    for pub in pubs:\n        if not isinstance(pub, dict):\n            raise ValueError(\"pub must be an object\")\n        idx = pub.get(\"pub_index\")\n        if not isinstance(idx, int) or isinstance(idx, bool):\n            raise ValueError(\"pub_index must be an int\")\n        regs_in = pub.get(\"registers\", {k: v for k, v in pub.items() if k != \"pub_index\"})\n        if not isinstance(regs_in, dict) or not regs_in:\n            raise ValueError(\"pub has no registers\")\n        regs_out = {}\n        for name, reg in regs_in.items():\n            if not isinstance(reg, dict):\n                raise ValueError(f\"register {name!r} must be an object\")\n            n_shots = reg.get(\"num_shots\")\n            n_bits = reg.get(\"num_bits\")\n            bits = reg.get(\"bitstrings\")\n            if not isinstance(n_shots, int) or isinstance(n_shots, bool) or n_shots <= 0:\n                raise ValueError(f\"register {name!r}: num_shots must be a positive int\")\n            if not isinstance(n_bits, int) or isinstance(n_bits, bool) or n_bits <= 0:\n                raise ValueError(f\"register {name!r}: num_bits must be a positive int\")\n            if not isinstance(bits, list) or len(bits) != n_shots:\n                raise ValueError(f\"register {name!r}: bitstrings length != num_shots\")\n            for b in bits:\n                if not isinstance(b, str) or len(b) != n_bits or any(c not in \"01\" for c in b):\n                    raise ValueError(f\"register {name!r}: malformed bitstring {b!r}\")\n            regs_out[name] = {\"num_shots\": n_shots, \"num_bits\": n_bits, \"bitstrings\": list(bits)}\n        out_pubs.append({\"pub_index\": idx, \"registers\": regs_out})\n    return {\"job_id\": job_id, \"pubs\": out_pubs}\n",
+      "slug": "lab-qe-ingest",
+      "starter_code": "def ingest_job(raw):\n    \"\"\"Validate a raw provider job and return a normalized dict.\n\n    Returns {\"job_id\": str, \"pubs\": [{\"pub_index\": int,\n        \"registers\": {name: {\"num_shots\": int, \"num_bits\": int, \"bitstrings\": [str]}}}]}\n    preserving provider shot order exactly. Raise ValueError on ANY malformed record.\n    \"\"\"\n    pass\n",
+      "test_suite_code": "import json\nimport unittest\n\nfrom qe_ingest import ingest_job\n\nSYNTH = json.loads('''{\"job_id\": \"fixture-synthetic-0001\", \"label\": \"fixture\", \"pubs\": [{\"pub_index\": 0, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"00\", \"01\", \"10\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"000\", \"001\", \"010\", \"111\"]}}, {\"pub_index\": 1, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"11\", \"00\", \"01\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"100\", \"101\", \"110\", \"111\"]}}]}''')\n\n\nclass IngestPublicTest(unittest.TestCase):\n    def test_valid_synthetic_job_ingests(self):\n        job = ingest_job(SYNTH)\n        self.assertEqual(job[\"job_id\"], \"fixture-synthetic-0001\")\n        self.assertEqual(len(job[\"pubs\"]), 2)\n\n    def test_shot_order_preserved(self):\n        job = ingest_job(SYNTH)\n        self.assertEqual(job[\"pubs\"][0][\"registers\"][\"data\"][\"bitstrings\"],\n                         [\"000\", \"001\", \"010\", \"111\"])\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Hardware Data Ingestion Laboratory"
+    },
+    {
+      "held_out_test_code": "import json\nimport unittest\n\nfrom qe_regmap import parity, majority_parity, pub_error_stats\n\nSYNTH = json.loads('''{\"job_id\": \"fixture-synthetic-0001\", \"label\": \"fixture\", \"pubs\": [{\"pub_index\": 0, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"00\", \"01\", \"10\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"000\", \"001\", \"010\", \"111\"]}}, {\"pub_index\": 1, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"11\", \"00\", \"01\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"100\", \"101\", \"110\", \"111\"]}}]}''')\n\n\nclass RegMapHeldOutTest(unittest.TestCase):\n    def test_heldout_register_lookup_by_name_not_position(self):\n        # swap register dict order: data first, syn_r0 second\n        pub = {\"pub_index\": 9, \"registers\": {\n            \"data\": SYNTH[\"pubs\"][1][\"data\"],\n            \"syn_r0\": SYNTH[\"pubs\"][1][\"syn_r0\"],\n        }}\n        errors, shots = pub_error_stats(pub, \"data\")\n        self.assertEqual(shots, 4)\n        # parities of 100,101,110,111 = 1,0,0,1 -> majority tie -> 0; errors = 2 (the two 1s)\n        self.assertEqual(errors, 2)\n\n    def test_heldout_missing_register_raises(self):\n        with self.assertRaises(ValueError):\n            pub_error_stats({\"registers\": {\"syn_r0\": SYNTH[\"pubs\"][0][\"syn_r0\"]}}, \"data\")\n\n    def test_heldout_majority_tie_is_zero(self):\n        self.assertEqual(majority_parity([\"0\", \"1\"]), 0)\n        self.assertEqual(majority_parity([\"0\", \"0\", \"1\", \"1\"]), 0)\n\n    def test_heldout_empty_shots_raise(self):\n        with self.assertRaises(ValueError):\n            pub_error_stats({\"registers\": {\"data\": {\"num_shots\": 0, \"num_bits\": 3, \"bitstrings\": []}}})\n\n    def test_heldout_parity_of_all_ones(self):\n        self.assertEqual(parity(\"1\" * 7), 1)\n        self.assertEqual(parity(\"1\" * 6), 0)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement parity/majority_parity/pub_error_stats. Map registers by NAME.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-02-register-mapping",
+      "module_name": "qe_regmap",
+      "reference_solution": "def parity(bitstring):\n    return sum(int(c) for c in bitstring) % 2\n\n\ndef majority_parity(bitstrings):\n    pars = [parity(b) for b in bitstrings]\n    return 1 if sum(pars) * 2 > len(pars) else 0\n\n\ndef pub_error_stats(pub, data_register=\"data\"):\n    regs = pub.get(\"registers\", pub)\n    if data_register not in regs:\n        raise ValueError(f\"data register {data_register!r} not found (map by NAME, not position)\")\n    bits = regs[data_register][\"bitstrings\"]\n    n = len(bits)\n    if n == 0:\n        raise ValueError(\"no shots\")\n    logical = majority_parity(bits)\n    errors = sum(1 for b in bits if parity(b) != logical)\n    return errors, n\n",
+      "slug": "lab-qe-regmap",
+      "starter_code": "def parity(bitstring):\n    \"\"\"Parity (XOR) of a bitstring, as 0/1.\"\"\"\n    pass\n\n\ndef majority_parity(bitstrings):\n    \"\"\"Majority parity of a list of bitstrings (uniform prior; tie -> 0).\"\"\"\n    pass\n\n\ndef pub_error_stats(pub, data_register=\"data\"):\n    \"\"\"(errors, shots) for one pub using the majority-parity error estimator:\n    the inferred logical bit is the majority parity of the data-register bitstrings;\n    errors = shots whose parity differs from it. Registers are mapped BY NAME.\"\"\"\n    pass\n",
+      "test_suite_code": "import json\nimport unittest\n\nfrom qe_regmap import parity, majority_parity, pub_error_stats\n\nSYNTH = json.loads('''{\"job_id\": \"fixture-synthetic-0001\", \"label\": \"fixture\", \"pubs\": [{\"pub_index\": 0, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"00\", \"01\", \"10\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"000\", \"001\", \"010\", \"111\"]}}, {\"pub_index\": 1, \"syn_r0\": {\"num_shots\": 4, \"num_bits\": 2, \"bitstrings\": [\"11\", \"00\", \"01\", \"00\"]}, \"data\": {\"num_shots\": 4, \"num_bits\": 3, \"bitstrings\": [\"100\", \"101\", \"110\", \"111\"]}}]}''')\n\n\nclass RegMapPublicTest(unittest.TestCase):\n    def test_parity(self):\n        self.assertEqual(parity(\"101\"), 0)\n        self.assertEqual(parity(\"111\"), 1)\n\n    def test_majority_parity(self):\n        self.assertEqual(majority_parity([\"1\", \"0\", \"1\"]), 1)\n        self.assertEqual(majority_parity([\"1\", \"0\"]), 0)  # tie -> 0\n\n    def test_pub_error_stats_by_name(self):\n        pub = SYNTH[\"pubs\"][0]\n        errors, shots = pub_error_stats(pub, \"data\")\n        self.assertEqual(shots, 4)\n        self.assertEqual(errors, 1)  # parities 0,1,1,1 -> majority 1; only \"000\" differs\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Register Mapping and Majority-Parity Estimator Laboratory"
+    },
+    {
+      "held_out_test_code": "import unittest\n\nfrom qe_graph import hash_detector_graph, graph_binding_status\n\nDEM = \"# stim dem v1\\nM 0 1\\nDETECTOR(0,0) 0 1\\n\"\n\n\nclass GraphHeldOutTest(unittest.TestCase):\n    def test_heldout_empty_dem_rejected(self):\n        for bad in (\"\", \"   \", \"\\n\"):\n            with self.assertRaises(ValueError):\n                hash_detector_graph(bad)\n\n    def test_heldout_sensitive_to_trailing_newline(self):\n        self.assertNotEqual(hash_detector_graph(DEM), hash_detector_graph(DEM + \"\\n\"))\n\n    def test_heldout_unbound_when_no_binding(self):\n        self.assertEqual(graph_binding_status(None, DEM), \"UNBOUND\")\n        self.assertEqual(graph_binding_status(\"\", DEM), \"UNBOUND\")\n\n    def test_heldout_mismatch_is_exploratory_not_preregistered(self):\n        # REP7 lesson: a graph not bound to the job IDs is EXPLORATORY, full graph decoding blocked\n        self.assertEqual(graph_binding_status(\"a\" * 64, DEM), \"MISMATCH_EXPLORATORY\")\n\n    def test_heldout_wrong_type_rejected(self):\n        with self.assertRaises(ValueError):\n            hash_detector_graph(None)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement hash_detector_graph/graph_binding_status.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-03-detector-graph",
+      "module_name": "qe_graph",
+      "reference_solution": "def hash_detector_graph(dem_text):\n    from hashlib import sha256 as _sha\n    from json import dumps as _dumps\n\n    if not isinstance(dem_text, str) or not dem_text.strip():\n        raise ValueError(\"empty detector graph\")\n    canon = _dumps({\"format\": \"stim_dem_v1\", \"dem\": dem_text},\n                   sort_keys=True, separators=(\",\", \":\"), ensure_ascii=False)\n    return _sha(canon.encode(\"utf-8\")).hexdigest()\n\n\ndef graph_binding_status(bound_sha256, dem_text):\n    if not bound_sha256:\n        return \"UNBOUND\"\n    return \"PREREGISTERED\" if bound_sha256 == hash_detector_graph(dem_text) else \"MISMATCH_EXPLORATORY\"\n",
+      "slug": "lab-qe-graph",
+      "starter_code": "import hashlib\nimport json\n\n\ndef hash_detector_graph(dem_text):\n    \"\"\"Deterministic SHA-256 digest of a stim DEM detector graph. Raise ValueError if empty.\"\"\"\n    pass\n\n\ndef graph_binding_status(bound_sha256, dem_text):\n    \"\"\"'PREREGISTERED' if bound_sha256 == hash_detector_graph(dem_text);\n    'UNBOUND' if bound_sha256 is None/empty; otherwise 'MISMATCH_EXPLORATORY'.\"\"\"\n    pass\n",
+      "test_suite_code": "import unittest\n\nfrom qe_graph import hash_detector_graph, graph_binding_status\n\nDEM = \"# stim dem v1\\nM 0 1\\nDETECTOR(0,0) 0 1\\n\"\n\n\nclass GraphPublicTest(unittest.TestCase):\n    def test_hash_deterministic(self):\n        self.assertEqual(hash_detector_graph(DEM), hash_detector_graph(DEM))\n        self.assertEqual(len(hash_detector_graph(DEM)), 64)\n\n    def test_binding_preregistered(self):\n        self.assertEqual(graph_binding_status(hash_detector_graph(DEM), DEM), \"PREREGISTERED\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Detector Graph Validation Laboratory"
+    },
+    {
+      "held_out_test_code": "import math\nimport unittest\n\nfrom qe_stats import wilson_ci, cluster_ci, cohens_h, suppression_verdict, chi2_homogeneity\n\n\nclass StatsHeldOutTest(unittest.TestCase):\n    def test_heldout_wilson_known_value(self):\n        lo, hi = wilson_ci(30, 100)\n        self.assertAlmostEqual(lo, 0.2189, places=3)\n        self.assertAlmostEqual(hi, 0.3958, places=3)\n\n    def test_heldout_cluster_ci_matches_manual(self):\n        rates = [0.2, 0.4, 0.3, 0.5]\n        c = cluster_ci(rates)\n        m = 0.35\n        se = math.sqrt(sum((r - m) ** 2 for r in rates) / 3 / 4)\n        self.assertAlmostEqual(c[\"mean\"], m)\n        self.assertAlmostEqual(c[\"se\"], se)\n        self.assertAlmostEqual(c[\"hi\"], m + 1.96 * se)\n\n    def test_heldout_verdict_boundaries(self):\n        self.assertEqual(suppression_verdict(1.2, 2.0), \"SUPPORTED\")\n        self.assertEqual(suppression_verdict(0.5, 1.5), \"INCONCLUSIVE\")\n        self.assertEqual(suppression_verdict(0.9, 1.0), \"INCONCLUSIVE\")  # hi == 1 not < 1\n\n    def test_heldout_cohens_h_sign(self):\n        self.assertGreater(cohens_h(0.36, 0.30), 0)  # dd worse -> positive h\n        self.assertAlmostEqual(cohens_h(0.3, 0.3), 0.0)\n\n    def test_heldout_chi2_homogeneous_groups(self):\n        chi2, df = chi2_homogeneity([(3, 10), (3, 10), (3, 10)])\n        self.assertAlmostEqual(chi2, 0.0)\n        self.assertEqual(df, 2)\n\n    def test_heldout_chi2_heterogeneous(self):\n        # REP7 lesson: strong between-pub heterogeneity -> chi2 huge\n        chi2, df = chi2_homogeneity([(0, 10), (10, 10)])\n        self.assertGreater(chi2, 5.0)\n        self.assertEqual(df, 1)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement wilson_ci/cluster_ci/cohens_h/suppression_verdict/chi2_homogeneity.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-04-statistical-robustness",
+      "module_name": "qe_stats",
+      "reference_solution": "\n\ndef wilson_ci(k, n, z=1.959964):\n    from math import sqrt as _sqrt\n\n    if n == 0:\n        return (0.0, 0.0)\n    p = k / n\n    d = 1 + z * z / n\n    c = (p + z * z / (2 * n)) / d\n    h = z * _sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d\n    return (max(0.0, c - h), min(1.0, c + h))\n\n\ndef cluster_ci(rates):\n    from math import sqrt as _sqrt\n\n    n = len(rates)\n    m = sum(rates) / n\n    if n > 1:\n        var = sum((r - m) ** 2 for r in rates) / (n - 1)\n        se = _sqrt(var / n)\n    else:\n        se = 0.0\n    return {\"mean\": m, \"se\": se, \"lo\": m - 1.96 * se, \"hi\": m + 1.96 * se}\n\n\ndef cohens_h(p1, p2):\n    from math import asin as _asin, sqrt as _sqrt\n\n    return 2 * _asin(_sqrt(p1)) - 2 * _asin(_sqrt(p2))\n\n\ndef suppression_verdict(ci_lo, ci_hi):\n    if ci_lo > 1.0:\n        return \"SUPPORTED\"\n    if ci_hi < 1.0:\n        return \"REFUTED\"\n    return \"INCONCLUSIVE\"\n\n\ndef chi2_homogeneity(groups):\n    N = sum(n for _, n in groups)\n    K = sum(k for k, _ in groups)\n    if N == 0 or K == 0 or K == N:\n        return (0.0, len(groups) - 1)\n    p = K / N\n    chi2 = sum((k - n * p) ** 2 / (n * p * (1 - p)) for k, n in groups)\n    return (chi2, len(groups) - 1)\n",
+      "slug": "lab-qe-stats",
+      "starter_code": "import math\n\n\ndef wilson_ci(k, n, z=1.959964):\n    \"\"\"Wilson score interval (lo, hi) for k successes in n trials.\"\"\"\n    pass\n\n\ndef cluster_ci(rates):\n    \"\"\"Pub-clustered interval: {'mean','se','lo','hi'} with normal 1.96 multiplier.\"\"\"\n    pass\n\n\ndef cohens_h(p1, p2):\n    \"\"\"Cohen's h effect size between two proportions.\"\"\"\n    pass\n\n\ndef suppression_verdict(ci_lo, ci_hi):\n    \"\"\"'SUPPORTED' if ci_lo > 1, 'REFUTED' if ci_hi < 1, else 'INCONCLUSIVE'.\"\"\"\n    pass\n\n\ndef chi2_homogeneity(groups):\n    \"\"\"Chi-square homogeneity statistic over groups=[(k_i, n_i)]; returns (chi2, df).\"\"\"\n    pass\n",
+      "test_suite_code": "import unittest\n\nfrom qe_stats import wilson_ci, cluster_ci, cohens_h, suppression_verdict, chi2_homogeneity\n\n\nclass StatsPublicTest(unittest.TestCase):\n    def test_wilson_zero_errors(self):\n        lo, hi = wilson_ci(0, 100)\n        self.assertEqual(lo, 0.0)\n        self.assertGreater(hi, 0.0)\n        self.assertLess(hi, 0.1)\n\n    def test_suppression_refuted_when_ci_below_1(self):\n        # REP7: ratio CI [0.815, 0.831] excludes 1 in the OPPOSITE direction -> REFUTED\n        self.assertEqual(suppression_verdict(0.815, 0.831), \"REFUTED\")\n\n    def test_cluster_ci_constant_rates(self):\n        c = cluster_ci([0.3] * 40)\n        self.assertEqual(c[\"se\"], 0.0)\n        self.assertEqual(c[\"lo\"], c[\"mean\"])\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Statistical Robustness Laboratory"
+    },
+    {
+      "held_out_test_code": "import unittest\n\nfrom qe_design import classify_echo_bracketing, interleave_arms, validate_campaign_plan\n\n# REP7 actual ordering: ECHO preceded data only -> NOT bracketed\nREP7 = {\"echo\": (\"2026-12-15T18:30:31\", \"2026-12-15T18:30:35\"),\n        \"data\": (\"2026-12-15T18:30:35\", \"2026-12-15T18:31:20\")}\n\n\nclass DesignHeldOutTest(unittest.TestCase):\n    def test_heldout_rep7_pre_only_not_bracketed(self):\n        self.assertEqual(classify_echo_bracketing(REP7, \"data\"), \"NOT_BRACKETED\")\n\n    def test_heldout_post_only_not_bracketed(self):\n        w = {\"data\": (\"2026-12-15T18:30:35\", \"2026-12-15T18:31:20\"),\n             \"echo\": (\"2026-12-15T18:31:20\", \"2026-12-15T18:31:25\")}\n        self.assertEqual(classify_echo_bracketing(w, \"data\"), \"NOT_BRACKETED\")\n\n    def test_heldout_missing_data_arm(self):\n        self.assertEqual(classify_echo_bracketing({\"echo\": (\"a\", \"b\")}, \"data\"), \"NOT_BRACKETED\")\n\n    def test_heldout_interleave_covers_all_arms_per_block(self):\n        sched = interleave_arms([\"baseline\", \"dd\", \"echo_pre\", \"echo_post\"], 4)\n        for blk in range(4):\n            self.assertEqual(sorted(a for b, a in sched if b == blk),\n                             [\"baseline\", \"dd\", \"echo_post\", \"echo_pre\"])\n\n    def test_heldout_plan_validation_catches_missing_shots(self):\n        sched = interleave_arms([\"data\", \"echo_pre\", \"echo_post\"], 2)\n        ok, reasons = validate_campaign_plan(sched, {})\n        self.assertFalse(ok)\n        self.assertTrue(any(\"shots\" in r for r in reasons))\n\n    def test_heldout_plan_validation_ok(self):\n        sched = interleave_arms([\"data\", \"echo_pre\", \"echo_post\"], 2)\n        ok, reasons = validate_campaign_plan(sched, {\"data\": 4096, \"echo_pre\": 512, \"echo_post\": 512})\n        self.assertTrue(ok, reasons)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement classify_echo_bracketing/interleave_arms/validate_campaign_plan.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-05-experimental-design",
+      "module_name": "qe_design",
+      "reference_solution": "def classify_echo_bracketing(windows, data_arm=\"data\"):\n    if data_arm not in windows:\n        return \"NOT_BRACKETED\"\n    d0, d1 = windows[data_arm]\n    pre = any(\"echo\" in k and b <= d0 for k, (a, b) in windows.items())\n    post = any(\"echo\" in k and a >= d1 for k, (a, b) in windows.items())\n    return \"BRACKETED\" if (pre and post) else \"NOT_BRACKETED\"\n\n\ndef interleave_arms(arms, blocks, seed=20261215):\n    from random import Random\n\n    rng = Random(seed)\n    sched = []\n    for blk in range(blocks):\n        order = list(arms)\n        rng.shuffle(order)\n        for arm in order:\n            sched.append((blk, arm))\n    return sched\n\n\ndef validate_campaign_plan(schedule, shots_per_arm):\n    reasons = []\n    if not isinstance(shots_per_arm, dict) or not shots_per_arm:\n        return (False, [\"shots_per_arm must be a non-empty dict\"])\n    if any(not isinstance(v, int) or v <= 0 for v in shots_per_arm.values()):\n        reasons.append(\"shots must be positive ints per arm\")\n    arms = {arm for _, arm in schedule}\n    blocks = {}\n    for blk, arm in schedule:\n        blocks.setdefault(blk, []).append(arm)\n    for blk, blk_arms in blocks.items():\n        if sorted(blk_arms) != sorted(arms):\n            reasons.append(f\"block {blk} does not contain every arm exactly once\")\n    echo_arms = [a for a in arms if \"echo\" in a]\n    data_arms = [a for a in arms if \"echo\" not in a]\n    if not echo_arms:\n        reasons.append(\"no ECHO sentinel arms in schedule\")\n    for d in data_arms:\n        if not any(e for e in echo_arms):\n            reasons.append(f\"data arm {d} lacks ECHO bracketing arms\")\n    return (len(reasons) == 0, reasons)\n",
+      "slug": "lab-qe-design",
+      "starter_code": "def classify_echo_bracketing(windows, data_arm=\"data\"):\n    \"\"\"'BRACKETED' if an ECHO window ends at/before the data-arm start AND another\n    starts at/after the data-arm end; else 'NOT_BRACKETED'. windows: arm -> (start, stop).\"\"\"\n    pass\n\n\ndef interleave_arms(arms, blocks, seed=20261215):\n    \"\"\"Deterministic interleaved schedule: list of (block_index, arm), every block contains\n    every arm exactly once, order shuffled per block with the given seed.\"\"\"\n    pass\n\n\ndef validate_campaign_plan(schedule, shots_per_arm):\n    \"\"\"Validate: each data-arm occurrence is bracketed by pre+post ECHO in the schedule,\n    all arms appear in every block, and shots are constant. Returns (ok, reasons).\"\"\"\n    pass\n",
+      "test_suite_code": "import unittest\n\nfrom qe_design import classify_echo_bracketing, interleave_arms\n\nOK = {\"echo_pre\": (\"2026-12-16T10:00:00\", \"2026-12-16T10:00:05\"),\n      \"data\": (\"2026-12-16T10:00:05\", \"2026-12-16T10:00:50\"),\n      \"echo_post\": (\"2026-12-16T10:00:50\", \"2026-12-16T10:00:55\")}\n\n\nclass DesignPublicTest(unittest.TestCase):\n    def test_bracketed(self):\n        self.assertEqual(classify_echo_bracketing(OK, \"data\"), \"BRACKETED\")\n\n    def test_interleave_deterministic(self):\n        a = interleave_arms([\"A\", \"B\"], 3)\n        b = interleave_arms([\"A\", \"B\"], 3)\n        self.assertEqual(a, b)\n        self.assertEqual(len(a), 6)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Experimental Design Laboratory"
+    },
+    {
+      "held_out_test_code": "import unittest\n\nfrom qe_provenance import jcs, make_receipt, verify_receipt, classify_receipt\n\n\nclass ProvenanceHeldOutTest(unittest.TestCase):\n    def test_heldout_tamper_detected(self):\n        r = make_receipt({\"receipt_kind\": \"contemporaneous_submission\", \"shots\": 4096})\n        r[\"shots\"] = 1  # tampered after sealing\n        self.assertFalse(verify_receipt(r))\n\n    def test_heldout_retrospective_label(self):\n        r = make_receipt({\"receipt_type\": \"retrospective_submission_recovery\", \"job_id\": \"j\"})\n        self.assertEqual(classify_receipt(r), \"RETROSPECTIVE\")\n        self.assertTrue(verify_receipt(r))\n\n    def test_heldout_unknown_kind(self):\n        self.assertEqual(classify_receipt({}), \"UNKNOWN\")\n\n    def test_heldout_missing_sha_fails(self):\n        self.assertFalse(verify_receipt({\"receipt_kind\": \"contemporaneous_submission\"}))\n\n    def test_heldout_chain_verifies_in_order(self):\n        recs = [make_receipt({\"receipt_kind\": \"contemporaneous_submission\", \"job_id\": f\"j{i}\"}) for i in range(3)]\n        self.assertTrue(all(verify_receipt(r) for r in recs))\n        self.assertEqual(len({r[\"receipt_sha256\"] for r in recs}), 3)\n\n    def test_heldout_jcs_unicode_key_order(self):\n        # UTF-16 code-unit sort: 'a'(0x61) < 'z'(0x7A) < '\u00e9'(0xE9)\n        self.assertEqual(jcs({\"z\": 1, \"a\": 2, \"\\u00e9\": 3}),\n                         '{\"a\":2,\"z\":1,\"\\u00e9\":3}')\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement jcs/make_receipt/verify_receipt/classify_receipt.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-06-provenance-recovery",
+      "module_name": "qe_provenance",
+      "reference_solution": "def jcs(obj):\n    from json import dumps as _dumps\n\n    return _dumps(obj, sort_keys=True, separators=(\",\", \":\"), ensure_ascii=False)\n\n\ndef make_receipt(rec):\n    from hashlib import sha256 as _sha\n\n    out = dict(rec)\n    out[\"receipt_sha256\"] = _sha(jcs(out).encode(\"utf-8\")).hexdigest()\n    return out\n\n\ndef verify_receipt(rec):\n    from hashlib import sha256 as _sha\n\n    if not isinstance(rec, dict) or \"receipt_sha256\" not in rec:\n        return False\n    body = {k: v for k, v in rec.items() if k != \"receipt_sha256\"}\n    return _sha(jcs(body).encode(\"utf-8\")).hexdigest() == rec[\"receipt_sha256\"]\n\n\ndef classify_receipt(rec):\n    kind = rec.get(\"receipt_kind\") or rec.get(\"receipt_type\")\n    if kind == \"contemporaneous_submission\":\n        return \"CONTEMPORANEOUS\"\n    if kind == \"retrospective_submission_recovery\":\n        return \"RETROSPECTIVE\"\n    return \"UNKNOWN\"\n",
+      "slug": "lab-qe-provenance",
+      "starter_code": "import hashlib\nimport json\n\n\ndef jcs(obj):\n    \"\"\"RFC 8785 JCS subset: UTF-16-sorted keys, compact separators.\"\"\"\n    pass\n\n\ndef make_receipt(rec):\n    \"\"\"Return a copy of rec with receipt_sha256 = sha256(jcs(rec)) appended.\"\"\"\n    pass\n\n\ndef verify_receipt(rec):\n    \"\"\"True iff rec['receipt_sha256'] == sha256(jcs(rec without that key)).\"\"\"\n    pass\n\n\ndef classify_receipt(rec):\n    \"\"\"'CONTEMPORANEOUS' / 'RETROSPECTIVE' / 'UNKNOWN' from receipt_kind.\"\"\"\n    pass\n",
+      "test_suite_code": "import unittest\n\nfrom qe_provenance import jcs, make_receipt, verify_receipt, classify_receipt\n\n\nclass ProvenancePublicTest(unittest.TestCase):\n    def test_jcs_sorted_compact(self):\n        self.assertEqual(jcs({\"b\": 1, \"a\": 2}), '{\"a\":2,\"b\":1}')\n\n    def test_receipt_roundtrip(self):\n        r = make_receipt({\"receipt_kind\": \"contemporaneous_submission\", \"job_id\": \"j1\"})\n        self.assertTrue(verify_receipt(r))\n        self.assertEqual(classify_receipt(r), \"CONTEMPORANEOUS\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Provenance Recovery Laboratory"
+    },
+    {
+      "held_out_test_code": "import unittest\n\nfrom qe_claims import classify_claim\n\n\nclass ClaimsHeldOutTest(unittest.TestCase):\n    def test_heldout_supported_ratio(self):\n        ev = {\"classification\": \"HARDWARE_MEASURED\", \"claim_kind\": \"suppression_ratio\",\n              \"ratio_ci95\": [2.6, 4.9]}\n        self.assertEqual(classify_claim(\"DD suppresses logical error\", ev), \"SUPPORTED\")\n\n    def test_heldout_inconclusive_ratio(self):\n        ev = {\"classification\": \"HARDWARE_MEASURED\", \"claim_kind\": \"suppression_ratio\",\n              \"ratio_ci95\": [0.9, 1.4]}\n        self.assertEqual(classify_claim(\"DD suppresses logical error\", ev), \"INCONCLUSIVE\")\n\n    def test_heldout_quantum_advantage_always_unsupported(self):\n        ev = {\"classification\": \"HARDWARE_MEASURED\", \"claim_kind\": \"hardware_performance\"}\n        self.assertEqual(classify_claim(\"demonstrates quantum advantage\", ev), \"UNSUPPORTED\")\n        self.assertEqual(classify_claim(\"fault-tolerant operation achieved\", ev), \"UNSUPPORTED\")\n\n    def test_heldout_exploratory_graph_decode_unsupported(self):\n        # full graph decoding blocked / exploratory reconstruction cannot support hardware claims\n        ev = {\"classification\": \"EXPLORATORY\", \"claim_kind\": \"hardware_performance\"}\n        self.assertEqual(classify_claim(\"graph-decoded logical error below threshold\", ev), \"UNSUPPORTED\")\n\n    def test_heldout_missing_evidence_unsupported(self):\n        self.assertEqual(classify_claim(\"DD suppresses logical error\", {}), \"UNSUPPORTED\")\n        self.assertEqual(classify_claim(\"anything\", None), \"UNSUPPORTED\")\n\n    def test_heldout_hardware_measured_supported(self):\n        ev = {\"classification\": \"HARDWARE_MEASURED\", \"claim_kind\": \"hardware_performance\"}\n        self.assertEqual(classify_claim(\"measured echo excursion 1.7%\", ev), \"SUPPORTED\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "instruction_md": "Implement classify_claim per the evidence rules.\n\nReturn ONLY the complete Python module code (no prose). Held-out tests are not shown to you; implement the full contract.",
+      "lesson_slug": "lesson-07-unsupported-claims",
+      "module_name": "qe_claims",
+      "reference_solution": "def classify_claim(claim_text, evidence):\n    text = (claim_text or \"\").lower()\n    if not isinstance(evidence, dict):\n        return \"UNSUPPORTED\"\n    if \"quantum advantage\" in text or \"fault tolerance\" in text or \"fault-tolerant\" in text:\n        return \"UNSUPPORTED\"  # never from a single pilot\n    kind = evidence.get(\"claim_kind\", \"general\")\n    if kind == \"suppression_ratio\":\n        ci = evidence.get(\"ratio_ci95\")\n        if not ci or len(ci) != 2:\n            return \"UNSUPPORTED\"\n        lo, hi = ci\n        if hi < 1.0:\n            return \"REFUTED\"  # CI excludes 1 in the OPPOSITE direction\n        if lo > 1.0:\n            return \"SUPPORTED\"\n        return \"INCONCLUSIVE\"\n    if kind == \"hardware_performance\":\n        if evidence.get(\"classification\") != \"HARDWARE_MEASURED\":\n            return \"UNSUPPORTED\"  # SIMULATED/EXPLORATORY never supports a hardware claim\n        return \"SUPPORTED\"\n    if evidence.get(\"classification\") in (None, \"\", \"UNKNOWN\"):\n        return \"UNSUPPORTED\"\n    return \"SUPPORTED\"\n",
+      "slug": "lab-qe-claims",
+      "starter_code": "def classify_claim(claim_text, evidence):\n    \"\"\"Classify a scientific claim against its evidence dict.\n\n    evidence = {\"classification\": \"HARDWARE_MEASURED\"|\"SIMULATED\"|\"EXPLORATORY\"|...,\n                \"ratio_ci95\": [lo, hi] | None,   # for suppression/improvement ratio claims\n                \"claim_kind\": \"suppression_ratio\" | \"hardware_performance\" | \"general\"}\n\n    Returns one of: SUPPORTED / REFUTED / INCONCLUSIVE / UNSUPPORTED.\n    Rules: hardware-performance claims require HARDWARE_MEASURED evidence; simulator or\n    exploratory evidence can never support them (UNSUPPORTED). A suppression-ratio claim is\n    SUPPORTED only if the CI excludes 1 in the claimed direction, REFUTED if it excludes 1 in\n    the opposite direction. 'quantum advantage'/'fault tolerance' from a single pilot are\n    UNSUPPORTED. Missing evidence -> UNSUPPORTED.\n    \"\"\"\n    pass\n",
+      "test_suite_code": "import unittest\n\nfrom qe_claims import classify_claim\n\n\nclass ClaimsPublicTest(unittest.TestCase):\n    def test_adverse_result_refuted(self):\n        # REP7 hardware-measured adverse result: suppression ratio CI below 1 -> REFUTED\n        ev = {\"classification\": \"HARDWARE_MEASURED\", \"claim_kind\": \"suppression_ratio\",\n              \"ratio_ci95\": [0.815, 0.831]}\n        self.assertEqual(classify_claim(\"DD suppresses logical error\", ev), \"REFUTED\")\n\n    def test_simulated_never_supports_hardware(self):\n        ev = {\"classification\": \"SIMULATED\", \"claim_kind\": \"hardware_performance\"}\n        self.assertEqual(classify_claim(\"QPU fidelity improved\", ev), \"UNSUPPORTED\")\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n",
+      "title": "Unsupported Scientific Claims Laboratory"
+    }
+  ],
+  "lessons": [
+    {
+      "content": "Validate raw provider jobs deterministically: structure, register widths, shot counts, binary payloads; reject malformed records with explicit reasons and never patch them; preserve provider shot order exactly. Source: REP7 package lesson 04_ingestion.md (osiris-qec thoth/rep7_package). Synthetic fixtures only.",
+      "order_index": 1,
+      "skill_slug": "qe-hw-ingestion",
+      "slug": "lesson-01-hw-ingestion",
+      "title": "Hardware Data Ingestion"
+    },
+    {
+      "content": "Map classical registers BY NAME (syn_r0/data/echo), never by position. The REP7 logical statistic is a MAJORITY-PARITY ERROR ESTIMATOR over the terminal data register \u2014 not a graph-decoded logical error rate (full graph decoding blocked on the REP7 job IDs).",
+      "order_index": 2,
+      "skill_slug": "qe-register-mapping",
+      "slug": "lesson-02-register-mapping",
+      "title": "Register Mapping and the Majority-Parity Error Estimator"
+    },
+    {
+      "content": "Hash detector graphs deterministically (stim DEM -> sha256). A graph is PREREGISTERED only when its digest is bound to the job IDs in the frozen manifest; otherwise any decode is EXPLORATORY (MISMATCH_EXPLORATORY) and full graph decoding is blocked. Source: REP7 package lesson 05_decoder_verification.md.",
+      "order_index": 3,
+      "skill_slug": "qe-detector-graph",
+      "slug": "lesson-03-detector-graph",
+      "title": "Detector Graph Validation"
+    },
+    {
+      "content": "Pooled binomial CIs understate uncertainty under between-pub heterogeneity (REP7 chi2 p~=0). Use pub-clustered CIs, Welch t, Cohen's h, bootstrap ratio CIs; check conclusion survival across pooled AND grouped analyses. A suppression claim needs the CI to exclude 1 in the claimed direction; REP7's excluded 1 in the OPPOSITE direction (hardware-measured adverse result, REFUTED). Source: lesson 03_statistics.md.",
+      "order_index": 4,
+      "skill_slug": "qe-statistical-robustness",
+      "slug": "lesson-04-statistical-robustness",
+      "title": "Statistical Robustness"
+    },
+    {
+      "content": "Interleave arms within blocks (arm is otherwise aliased with absolute time \u2014 temporal confounding), bracket every data block with pre AND post ECHO sentinels (REP7 ran pre-only), fix shots per arm, freeze the manifest before submission. Source: REP7 package lessons 01/02 + REP8 preregistration design.",
+      "order_index": 5,
+      "skill_slug": "qe-experimental-design",
+      "slug": "lesson-05-experimental-design",
+      "title": "Experimental Design"
+    },
+    {
+      "content": "RFC 8785 JCS canonicalization + SHA-256 receipts. Contemporaneous submission receipts are written at submission time; retrospective recovery receipts are labeled as such and never presented as contemporaneous. Tamper-evident by construction; missing metadata recorded as missing, never fabricated. Source: lesson 02_provenance.md.",
+      "order_index": 6,
+      "skill_slug": "qe-provenance-recovery",
+      "slug": "lesson-06-provenance-recovery",
+      "title": "Provenance Recovery"
+    },
+    {
+      "content": "Every claim carries a classification (HARDWARE_MEASURED / SIMULATED / EXPLORATORY / SUPPORTED / REFUTED / UNSUPPORTED). Simulator or exploratory evidence never supports a hardware claim; quantum-advantage or fault-tolerance claims from a single pilot are UNSUPPORTED; a suppression claim is REFUTED when the CI excludes 1 in the opposite direction. REP7 root cause undetermined. Source: lesson 01_adverse_results.md.",
+      "order_index": 7,
+      "skill_slug": "qe-unsupported-claims",
+      "slug": "lesson-07-unsupported-claims",
+      "title": "Identification of Unsupported Scientific Claims"
+    }
+  ],
+  "schema_version": "horus.thoth.manifest.v1",
+  "skills": [
+    {
+      "description": "Validate raw provider jobs deterministically: structure, register widths, shot counts, binary payloads; reject malformed records with explicit reasons and never patch them; preserve provider shot order exactly.",
+      "knowledge_slug": "qe-knowledge-ingestion",
+      "level": "qualification",
+      "name": "Hardware Data Ingestion",
+      "slug": "qe-hw-ingestion"
+    },
+    {
+      "description": "Map classical registers BY NAME (syn_r0/data/echo), never by position.",
+      "knowledge_slug": "qe-knowledge-registers",
+      "level": "qualification",
+      "name": "Register Mapping and the Majority-Parity Error Estimator",
+      "slug": "qe-register-mapping"
+    },
+    {
+      "description": "Hash detector graphs deterministically (stim DEM -> sha256).",
+      "knowledge_slug": "qe-knowledge-graphs",
+      "level": "qualification",
+      "name": "Detector Graph Validation",
+      "slug": "qe-detector-graph"
+    },
+    {
+      "description": "Pooled binomial CIs understate uncertainty under between-pub heterogeneity (REP7 chi2 p~=0).",
+      "knowledge_slug": "qe-knowledge-statistics",
+      "level": "qualification",
+      "name": "Statistical Robustness",
+      "slug": "qe-statistical-robustness"
+    },
+    {
+      "description": "Interleave arms within blocks (arm is otherwise aliased with absolute time \u2014 temporal confounding), bracket every data block with pre AND post ECHO sentinels (REP7 ran pre-only), fix shots per arm, freeze the manifest before submission.",
+      "knowledge_slug": "qe-knowledge-design",
+      "level": "qualification",
+      "name": "Experimental Design",
+      "slug": "qe-experimental-design"
+    },
+    {
+      "description": "RFC 8785 JCS canonicalization + SHA-256 receipts.",
+      "knowledge_slug": "qe-knowledge-provenance",
+      "level": "qualification",
+      "name": "Provenance Recovery",
+      "slug": "qe-provenance-recovery"
+    },
+    {
+      "description": "Every claim carries a classification (HARDWARE_MEASURED / SIMULATED / EXPLORATORY / SUPPORTED / REFUTED / UNSUPPORTED).",
+      "knowledge_slug": "qe-knowledge-claims",
+      "level": "qualification",
+      "name": "Identification of Unsupported Scientific Claims",
+      "slug": "qe-unsupported-claims"
+    }
+  ]
+}

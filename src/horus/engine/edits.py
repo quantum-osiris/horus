@@ -21,6 +21,7 @@ SEARCH_TAG = "<<<<<<< SEARCH"
 DIVIDER_TAG = "======="
 REPLACE_TAG = ">>>>>>> REPLACE"
 FILE_RE = re.compile(r"^\s*(?:File|Path|file|path)\s*:\s*(\S.*)$")
+FENCE_RE = re.compile(r"^\s*```")
 
 
 # --- adapted from aider editblock_coder.py (Apache-2.0) ---
@@ -176,18 +177,33 @@ def parse_search_replace_blocks(text: str) -> list[tuple[str | None, str, str]]:
 
     Returns a list of (path_or_None, search, replace). A ``File: <path>`` line directly
     preceding a block binds the block to that path. Empty SEARCH means "create file".
+
+    The pending label never leaks: a ``File:``-style line is only honored outside fenced
+    code blocks, and it is cleared by any intervening fence boundary or non-blank,
+    non-block structure — so shell/command fences, later blocks after a fence closes, or
+    unlabeled blocks can never inherit a stale path.
     """
     edits: list[tuple[str | None, str, str]] = []
     lines = text.splitlines()
     i = 0
     pending_path: str | None = None
+    in_fence = False
     while i < len(lines):
         line = lines[i]
-        m = FILE_RE.match(line)
-        if m:
-            pending_path = m.group(1).strip().strip("`\"'")
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            pending_path = None  # fence boundary is structural; never leak across it
             i += 1
             continue
+        if not in_fence:
+            m = FILE_RE.match(line)
+            if m:
+                pending_path = m.group(1).strip().strip("`\"'")
+                i += 1
+                continue
+            stripped = line.strip()
+            if stripped and not stripped.startswith(SEARCH_TAG):
+                pending_path = None  # intervening non-path structure clears the label
         if line.strip().startswith(SEARCH_TAG):
             search_lines: list[str] = []
             j = i + 1

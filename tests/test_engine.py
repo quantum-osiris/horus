@@ -464,3 +464,21 @@ def test_canonicalize_rejects_escape(tmp_path: Path) -> None:
     (root / "link.txt").symlink_to(outside)
     with pytest.raises(Exception):
         box.read_file("link.txt")
+
+
+def test_loop_dead_inference_socket_is_not_completed(tmp_path: Path) -> None:
+    """All LLM calls failing (timeouts) with zero tool turns must not be 'completed'/attested."""
+    from horus.engine.loop import run_loop
+    from horus.engine.session import Session
+
+    repo = _fixture_repo(tmp_path)
+    session = Session(tmp_path / "s_dead.jsonl", task="t", model="fixture")
+
+    def dead_chat(messages, tools, temperature, num_ctx, num_predict):
+        raise RuntimeError("Ollama unreachable at http://127.0.0.1:11434/api/chat: timed out")
+
+    _, stats = run_loop(repo=repo, objective="t", model="fixture", session=session,
+                         max_turns=5, chat_fn=dead_chat)
+    assert stats.failure_class == "provider_timeout"
+    assert stats.attested is False
+    assert stats.tool_calls == 0

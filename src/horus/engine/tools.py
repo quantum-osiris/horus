@@ -59,6 +59,48 @@ def _python_syntax_note(path: Path, text: str) -> str:
     return ""
 
 
+def _python_syntax_error(path: Path, text: str) -> SyntaxError | None:
+    if path.suffix != ".py" or not text.strip():
+        return None
+    try:
+        ast.parse(text, filename=str(path))
+    except SyntaxError as exc:
+        return exc
+    return None
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Replace `path` in one step, so an interrupted write never leaves a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if path.exists():
+            shutil.copymode(path, tmp)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            tmp.chmod(0o666 & ~umask)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
+    if len(new) < 0.5 * len(old):
+        raise ToolError_(
+            f"refusing to overwrite {path!r}: new content ({len(new)} chars) is much "
+            f"shorter than the existing file ({len(old)} chars) — likely truncated. "
+            "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
+            "if you really intend whole-file replacement."
+        )
+
+
 def _normalize_rel_posix(raw_path: str) -> str:
     norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
     return "" if norm == "." else norm
@@ -245,6 +287,9 @@ class Toolbox:
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
         content = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+        if content.strip() and not search.strip():
+            # A missing SEARCH on an existing file is a whole-file overwrite; hold it to the same rule.
+            _refuse_truncating_overwrite(path, content, replace)
         try:
             new_content = apply_edit_to_content(content, search, replace)
         except ValueError as exc:
@@ -290,8 +335,7 @@ class Toolbox:
                             f"refused edit to {path!r}: would introduce Python {type(exc).__name__} "
                             f"at line {exc.lineno}: {exc.msg}. Re-read file and fix indentation/syntax."
                         ) from exc
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(new_content, encoding="utf-8")
+        _atomic_write(p, new_content)
         note = _python_syntax_note(p, new_content)
         return f"applied edit to {path} ({len(content)} -> {len(new_content)} chars){note}"
 
@@ -299,17 +343,16 @@ class Toolbox:
         self._protected(path, allow_create_new=not overwrite)
         self._check_permitted(path)
         p = self._resolve(path, allow_nonexistent=True)
-        if p.exists() and not overwrite:
-            old = p.read_text(encoding="utf-8", errors="replace")
-            if len(content) < 0.5 * len(old):
-                raise ToolError_(
-                    f"refusing to overwrite {path!r}: new content ({len(content)} chars) is much "
-                    f"shorter than the existing file ({len(old)} chars) — likely truncated. "
-                    "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
-                    "if you really intend whole-file replacement."
-                )
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
+        old = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+        if old is not None and not overwrite:
+            _refuse_truncating_overwrite(path, old, content)
+        error = _python_syntax_error(p, content)
+        if error is not None and (old is None or _python_syntax_error(p, old) is None):
+            raise ToolError_(
+                f"refused write to {path!r}: content has Python {type(error).__name__} at line "
+                f"{error.lineno}: {error.msg}. Nothing was written. Fix the syntax and send the file again."
+            )
+        _atomic_write(p, content)
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
