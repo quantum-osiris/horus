@@ -198,6 +198,48 @@ def _is_test_runner_invocation(tokens: list[str]) -> bool:
     return False
 
 
+def _python_syntax_error(path: Path, text: str) -> SyntaxError | None:
+    if path.suffix != ".py" or not text.strip():
+        return None
+    try:
+        ast.parse(text, filename=str(path))
+    except SyntaxError as exc:
+        return exc
+    return None
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Replace `path` in one step, so an interrupted write never leaves a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if path.exists():
+            shutil.copymode(path, tmp)
+        else:
+            umask = os.umask(0)
+            os.umask(umask)
+            tmp.chmod(0o666 & ~umask)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
+    if len(new) < 0.5 * len(old):
+        raise ToolError_(
+            f"refusing to overwrite {path!r}: new content ({len(new)} chars) is much "
+            f"shorter than the existing file ({len(old)} chars) — likely truncated. "
+            "Use apply_edit with exact SEARCH text instead, or pass overwrite=true only "
+            "if you really intend whole-file replacement."
+        )
+
+
 def _normalize_rel_posix(raw_path: str) -> str:
     norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
     return "" if norm == "." else norm

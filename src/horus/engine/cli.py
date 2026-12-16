@@ -367,6 +367,7 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
             dynamic_tool_exposure=bool(getattr(args, "dynamic_tools", False)),
             completion_gate=bool(getattr(args, "completion_gate", True)),
             tool_registrars=registrars or None,
+            completion_gate=True,
         )
     except OllamaChatError as exc:
         if conn is not None:
