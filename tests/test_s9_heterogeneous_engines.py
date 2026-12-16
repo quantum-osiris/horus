@@ -76,7 +76,7 @@ def _init_git_repo(root: Path, files: dict[str, str]) -> Path:
 
 def test_engine_registry_discovery_profiles_and_goose_unavailable(capsys: pytest.CaptureFixture[str]) -> None:
     ids = list_engines()
-    assert set(ids) == {"native_horus", "aider", "opencode", "vibe", "pi", "codex", "goose"}
+    assert set(ids) == {"native_horus", "antigravity", "aider", "opencode", "vibe", "pi", "codex", "goose"}
 
     discovered = {r["engine_id"]: r for r in discover_all_engines()}
     assert discovered["native_horus"]["available"] is True
@@ -94,7 +94,7 @@ def test_engine_registry_discovery_profiles_and_goose_unavailable(capsys: pytest
     rc = cli_main(["engines", "list", "--json"])
     assert rc == 0
     cli_out = json.loads(capsys.readouterr().out)
-    assert len(cli_out["engines"]) == 7
+    assert len(cli_out["engines"]) == 8
 
     res_disc = discover_resources(refresh=True, cache_ttl_s=0)
     assert "engineering_engines" in res_disc

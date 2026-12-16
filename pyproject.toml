@@ -18,7 +18,14 @@ dependencies = []
 dev = ["pytest>=8.0"]
 yaml = ["PyYAML>=6.0"]
 rich = ["rich>=13.0"]
-engines = []  # Runtime-discovered native/external engines (aider, opencode, vibe, pi, codex, goose) under ~/.local/share/horus-engines/
+engines = []  # Runtime-discovered native/external engines (aider, opencode, vibe, pi, codex, goose, antigravity) under ~/.local/share/horus-engines/
+# S11 native mission authorization: RFC 8785 canonicalization + Ed25519 signing.
+# If unavailable, missions fail closed to INSPECT; no unsigned grants.
+mission = ["rfc8785>=0.1.4", "cryptography>=41"]
+# Official Google Antigravity SDK is operator-approved and installed out-of-band
+# (no verified PyPI distribution); the adapter probes HORUS_ANTIGRAVITY_BIN / PATH at runtime.
+antigravity = []
+full = ["rfc8785>=0.1.4", "cryptography>=41", "PyYAML>=6.0", "rich>=13.0", "pytest>=8.0"]
 
 [project.scripts]
 horus = "horus.cli:main"

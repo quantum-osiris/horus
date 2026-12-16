@@ -44,6 +44,35 @@ class ActionResult:
     code: str = ""
     replayed: bool = False
     recorded_result: dict[str, Any] | None = None
+    # ACT-07 deadlock elimination: every denial names the rule, whether an
+    # existing authorization covers the op, and the authorized remediation.
+    rule: str = ""
+    covered_by: str = ""
+    remediation: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "allowed": self.allowed,
+            "reason": self.reason,
+            "code": self.code,
+            "replayed": self.replayed,
+            "recorded_result": self.recorded_result,
+            "rule": self.rule,
+            "covered_by": self.covered_by,
+            "remediation": self.remediation,
+        }
+
+
+def _deny(reason: str, code: str, rule: str, covered_by: str, remediation: str) -> ActionResult:
+    return ActionResult(False, reason, code, rule=rule, covered_by=covered_by, remediation=remediation)
+
+
+_RECOVERY_STATES = {MissionState.CANCELLED, MissionState.RECOVERING,
+                    MissionState.RECOVERY_REQUIRED, MissionState.BLOCKED}
+
+_RECOVERY_RULE = "only ops in manifest rollback_policy.allowed_actions may run after cancellation"
+_RECOVERY_COVERED = "mission {mid} cancelled/recovering; recovery ops remain authorized"
+_RECOVERY_REMEDIATION = "add the op to rollback_policy.allowed_actions and re-authorize, or escalate via the TUI approval broker"
 
 
 class EnforcementError(ValueError):
@@ -78,14 +107,26 @@ def authorize_action(store: MissionStore, req: ActionRequest,
     """The enforcement boundary. Fail-closed: any inconsistency denies."""
     row = store.get(req.mission_id)
     if row is None:
-        return ActionResult(False, "no such mission", "NO_MISSION")
+        return _deny("no such mission", "NO_MISSION",
+                     "an active mission is required for every mutating op",
+                     "none",
+                     "operator: horus mission create ... && horus mission authorize --manifest ...")
     if row["revoked"]:
-        return ActionResult(False, "mission revoked by operator", "REVOKED")
+        return _deny("mission revoked by operator", "REVOKED",
+                     "revoked missions permit no forward execution",
+                     f"mission {req.mission_id} revoked",
+                     "operator: horus mission resume only if a recovery grant re-authorizes; otherwise escalate via approval broker")
     state = MissionState(row["status"])
     if state not in ACTIVE_STATES:
-        return ActionResult(False, f"mission not active (state={state.value})", "NOT_ACTIVE")
+        return _deny(f"mission not active (state={state.value})", "NOT_ACTIVE",
+                     "only AUTHORIZED/EXECUTING/VERIFYING/DELIVERING missions execute",
+                     f"mission {req.mission_id} is {state.value}",
+                     "operator: horus mission start/resume, or horus mission cancel for recovery ops")
     if is_expired(row["expires_at"], now):
-        return ActionResult(False, "mission expired", "EXPIRED")
+        return _deny("mission expired", "EXPIRED",
+                     "expires_at has passed",
+                     f"mission {req.mission_id} expired at {row['expires_at']}",
+                     "operator: re-authorize with a fresh manifest (new nonce + expiry)")
 
     # idempotent replay: same idempotency key returns the recorded outcome
     prior = store.action_by_idempotency(req.idempotency_key)
@@ -97,14 +138,56 @@ def authorize_action(store: MissionStore, req: ActionRequest,
     manifest = validate_manifest(_load_manifest_json(row["manifest_json"]))
     ok, why = _scope_allows(manifest.raw, req)
     if not ok:
-        return ActionResult(False, why, CAPABILITY_DENIED)
+        return _deny(why, CAPABILITY_DENIED,
+                     "op must be inside scope.repositories/devices and not explicitly_denied",
+                     f"mission {req.mission_id} does not cover op={req.op} repo={req.repo} branch={req.branch} device={req.device}",
+                     "operator: create + authorize a manifest whose scope includes this op, or escalate via the TUI approval broker")
 
     limits = manifest.limits
     if req.cost_usd > 0:
         if req.cost_usd > float(limits.get("max_spend_usd", 0)):
-            return ActionResult(False, f"spend {req.cost_usd} exceeds max_spend_usd", "SPEND_LIMIT")
+            return _deny(f"spend {req.cost_usd} exceeds max_spend_usd", "SPEND_LIMIT",
+                         "max_spend_usd is a hard cap",
+                         f"mission {req.mission_id} allows max_spend_usd={limits.get('max_spend_usd', 0)}",
+                         "operator: re-authorize with a higher limit or $0 scope")
 
     return ActionResult(True, "authorized by active mission", "ALLOW")
+
+
+def authorize_recovery_action(store: MissionStore, req: ActionRequest,
+                              now: float | None = None) -> ActionResult:
+    """Post-cancellation boundary: only rollback_policy.allowed_actions may run.
+
+    Cancellation stops forward execution; it must not disable explicitly
+    authorized recovery (directive correction: rollback stays authorized).
+    """
+    row = store.get(req.mission_id)
+    if row is None:
+        return _deny("no such mission", "NO_MISSION", "mission must exist", "none",
+                     "operator: horus mission authorize --manifest ...")
+    state = MissionState(row["status"])
+    if state not in _RECOVERY_STATES:
+        return _deny(f"mission state {state.value} is not a recovery state", "NOT_RECOVERY",
+                     _RECOVERY_RULE, f"mission {req.mission_id} is {state.value}",
+                     "use authorize_action for forward execution")
+    if is_expired(row["expires_at"], now):
+        return _deny("mission expired", "EXPIRED", "expires_at has passed",
+                     f"mission {req.mission_id} expired", "operator: recovery grant with fresh expiry")
+    prior = store.action_by_idempotency(req.idempotency_key)
+    if prior is not None:
+        return ActionResult(True, "idempotent replay of recorded recovery action", "REPLAY",
+                            replayed=True, recorded_result={"status": prior["status"],
+                                                             "result": prior["result_json"]})
+    manifest = validate_manifest(_load_manifest_json(row["manifest_json"]))
+    allowed = set(manifest.raw.get("rollback_policy", {}).get("allowed_actions", []))
+    denied = manifest.explicitly_denied
+    if req.op in denied:
+        return _deny(f"op {req.op!r} is explicitly denied", CAPABILITY_DENIED,
+                     "explicitly_denied always loses", "none", "not remediable inside this mission")
+    if req.op not in allowed:
+        return _deny(f"op {req.op!r} not in rollback_policy.allowed_actions", "RECOVERY_NOT_AUTHORIZED",
+                     _RECOVERY_RULE, _RECOVERY_COVERED.format(mid=req.mission_id), _RECOVERY_REMEDIATION)
+    return ActionResult(True, "recovery action authorized by manifest rollback_policy", "ALLOW_RECOVERY")
 
 
 def _load_manifest_json(s: str) -> dict[str, Any]:

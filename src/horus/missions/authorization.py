@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS events (
     prev_hash TEXT NOT NULL,
     event_hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS checkpoints (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_hash TEXT NOT NULL,
+    alg TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    sig TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
@@ -102,14 +110,53 @@ def verify_signature(manifest: dict[str, Any], key: bytes) -> str:
     sig_block = manifest.get("signature")
     if not isinstance(sig_block, dict):
         raise AuthorizationError("missing signature block")
-    if sig_block.get("alg") != "HMAC-SHA256":
-        raise AuthorizationError(f"unsupported alg: {sig_block.get('alg')!r}")
+    alg = sig_block.get("alg")
     digest = canonical_manifest_digest(manifest)
     if not hmac.compare_digest(digest, str(sig_block.get("digest", ""))):
         raise AuthorizationError("signature digest mismatch (manifest tampered)")
-    expected = hmac.new(key, digest.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, str(sig_block.get("sig", ""))):
-        raise AuthorizationError("wrong signer: HMAC mismatch")
+    if alg == "HMAC-SHA256":
+        expected = hmac.new(key, digest.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, str(sig_block.get("sig", ""))):
+            raise AuthorizationError("wrong signer: HMAC mismatch")
+        return digest
+    if alg == "Ed25519":
+        return _verify_ed25519(sig_block, digest)
+    raise AuthorizationError(f"unsupported alg: {alg!r}")
+
+
+def sign_manifest_ed25519(manifest: dict[str, Any], private_key: Any, key_id: str) -> dict[str, Any]:
+    """Attach an Ed25519 signature block (Node Alpha BiometricPrompt path / workstation keys).
+
+    `private_key` is a cryptography Ed25519PrivateKey. Requires the optional
+    `mission` extra (cryptography). Never falls back to an unsigned grant.
+    """
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ModuleNotFoundError as exc:
+        raise AuthorizationError(
+            "Ed25519 signing requires the `mission` extra (cryptography); "
+            "use HMAC-SHA256 workstation signing or install horus[mission]"
+        ) from exc
+    if not isinstance(private_key, Ed25519PrivateKey):
+        raise AuthorizationError("private_key must be an Ed25519PrivateKey")
+    digest = canonical_manifest_digest(manifest)
+    sig = private_key.sign(digest.encode()).hex()
+    pub = private_key.public_key().public_bytes_raw().hex()
+    out = dict(manifest)
+    out["signature"] = {"alg": "Ed25519", "signer": key_id, "pub": pub, "digest": digest, "sig": sig}
+    return out
+
+
+def _verify_ed25519(sig_block: dict[str, Any], digest: str) -> str:
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ModuleNotFoundError as exc:
+        raise AuthorizationError("Ed25519 verification requires the `mission` extra") from exc
+    try:
+        pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(str(sig_block.get("pub", ""))))
+        pub.verify(bytes.fromhex(str(sig_block.get("sig", ""))), digest.encode())
+    except Exception as exc:
+        raise AuthorizationError(f"wrong signer: Ed25519 mismatch ({exc})") from exc
     return digest
 
 
@@ -118,8 +165,10 @@ class MissionStore:
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        self._db = sqlite3.connect(str(self.path))
+        self._db = sqlite3.connect(str(self.path), timeout=30.0)
         self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA foreign_keys = ON;")
+        self._db.execute("PRAGMA busy_timeout = 5000;")
         self._db.executescript(SCHEMA_SQL)
         self._db.commit()
 
@@ -158,6 +207,90 @@ class MissionStore:
             prev = row["event_hash"]
         return True
 
+    def add_checkpoint(self, key: bytes, key_id: str = "horus:evidence:checkpoint") -> dict[str, Any]:
+        """Append an authenticated checkpoint over the current ledger tip.
+
+        Checkpoint signing uses a separate evidence key, not the operator
+        mission key: routine checkpoints must not require repeated operator
+        signatures (directive: separate evidence checkpoint signing from
+        operator mission authorization).
+        """
+        tip = self.ledger_tip()
+        sig = hmac.new(key, f"evidence-checkpoint:{tip}".encode(), hashlib.sha256).hexdigest()
+        with self._db:
+            self._db.execute(
+                "INSERT INTO checkpoints(event_hash, alg, key_id, sig, created_at) VALUES (?,?,?,?,?)",
+                (tip, "HMAC-SHA256", key_id, sig, _now()),
+            )
+            seq = self._db.execute("SELECT MAX(seq) AS s FROM checkpoints").fetchone()["s"]
+        return {"seq": seq, "event_hash": tip, "alg": "HMAC-SHA256", "key_id": key_id, "sig": sig}
+
+    def verify_ledger_chain_with_checkpoint(self, key: bytes | None = None) -> dict[str, Any]:
+        """Chain verification plus truncation/replacement detection.
+
+        A hash chain alone cannot detect truncation without a trusted tail;
+        the latest signed checkpoint pins an ancestor hash. If the tip no
+        longer descends from the checkpoint, the ledger was truncated or
+        replaced.
+        """
+        chain_ok = self.verify_ledger_chain()
+        tip = self.ledger_tip()
+        row = self._db.execute(
+            "SELECT seq, event_hash, alg, key_id, sig FROM checkpoints ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return {"ok": chain_ok, "tip": tip, "checkpoint": None,
+                    "reason": "no checkpoint" if not chain_ok else ""}
+        cp_hash = row["event_hash"]
+        ancestor = self._db.execute(
+            "SELECT COUNT(*) AS c FROM events WHERE event_hash=?", (cp_hash,)
+        ).fetchone()["c"] > 0 or cp_hash == tip
+        sig_ok = True
+        if key is not None:
+            expect = hmac.new(key, f"evidence-checkpoint:{cp_hash}".encode(), hashlib.sha256).hexdigest()
+            sig_ok = hmac.compare_digest(expect, row["sig"])
+        ok = chain_ok and ancestor and sig_ok
+        reason = "" if ok else ("chain broken" if not chain_ok else
+                                "ledger truncated/replaced past checkpoint" if not ancestor
+                                else "checkpoint signature mismatch")
+        return {"ok": ok, "tip": tip, "reason": reason,
+                "checkpoint": {"seq": row["seq"], "event_hash": cp_hash,
+                               "key_id": row["key_id"], "alg": row["alg"]}}
+
+    def export_events_jsonl(self, path: str | Path) -> int:
+        """Export the authoritative event chain as append-only JSONL (one JCS line per event).
+
+        Uses an exclusive flock so concurrent writers serialize; returns line count.
+        """
+        import fcntl
+
+        from horus.engine.bridge_receipts import jcs_dumps
+
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        count = 0
+        with target.open("ab") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                for row in self._db.execute(
+                    "SELECT seq, mission_id, kind, payload_json, prev_hash, event_hash FROM events ORDER BY seq"
+                ):
+                    line = jcs_dumps({
+                        "seq": row["seq"], "mission_id": row["mission_id"], "kind": row["kind"],
+                        "payload_json": row["payload_json"], "prev_hash": row["prev_hash"],
+                        "event_hash": row["event_hash"],
+                    })
+                    fh.write(line + b"\n")
+                    count += 1
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        return count
+
+    def list_missions(self) -> list[dict[str, Any]]:
+        return [dict(r) for r in self._db.execute(
+            "SELECT mission_id, status, signer, activated_at, expires_at, revoked FROM missions ORDER BY rowid"
+        ).fetchall()]
+
     # --- missions ---
 
     def insert_pending(self, manifest: dict[str, Any], signer: str, digest: str) -> None:
@@ -172,12 +305,18 @@ class MissionStore:
         self._db.commit()
 
     def activate(self, mission_id: str, manifest: dict[str, Any], key: bytes) -> str:
-        """Consume the activation nonce exactly once; returns canonical digest."""
+        """Consume the activation nonce exactly once; returns canonical digest.
+
+        BEGIN IMMEDIATE takes the write lock up front so concurrent activations
+        of the same nonce serialize; the UNIQUE constraint on missions.nonce is
+        the authoritative single-use consume.
+        """
         digest = verify_signature(manifest, key)  # raises on tamper/wrong signer
         m = validate_manifest(manifest)
         if m.mission_id != mission_id:
             raise AuthorizationError("mission_id mismatch between path and manifest")
-        with self._db:
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
             row = self._db.execute(
                 "SELECT status, nonce, manifest_json FROM missions WHERE mission_id=?", (mission_id,)
             ).fetchone()
@@ -202,6 +341,13 @@ class MissionStore:
                     (MissionState.AUTHORIZED.value, digest, _now(), mission_id),
                 )
             self._event(mission_id, "MISSION_ACTIVATED", {"digest": digest})
+            self._db.commit()
+        except sqlite3.IntegrityError as exc:
+            self._db.rollback()
+            raise AuthorizationError(f"activation nonce already consumed (replay): {exc}") from exc
+        except Exception:
+            self._db.rollback()
+            raise
         return digest
 
     def revoke(self, mission_id: str) -> None:
@@ -288,3 +434,17 @@ def is_expired(expires_at: str, now: float | None = None) -> bool:
     exp = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
     cur = datetime.fromtimestamp(now if now is not None else time.time(), tz=timezone.utc)
     return cur > exp
+
+
+def recover_active(store: MissionStore) -> list[dict[str, Any]]:
+    """Restart recovery: return missions whose durable state is still active.
+
+    Activation and action state live in the hash-chained store, so a new
+    process reconstructs mission state from SQLite instead of re-prompting.
+    """
+    active = {s.value for s in (MissionState.AUTHORIZED, MissionState.EXECUTING,
+                                 MissionState.VERIFYING, MissionState.DELIVERING,
+                                 MissionState.RECOVERING, MissionState.BLOCKED,
+                                 MissionState.RECOVERY_REQUIRED)}
+    return [m for m in store.list_missions()
+            if m["status"] in active and not m["revoked"] and not is_expired(m["expires_at"])]
