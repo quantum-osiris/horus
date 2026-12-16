@@ -4,11 +4,18 @@
     <!-- Start the HORUS server in Termux. The user grants this in system settings. -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <queries><package android:name="com.termux" /></queries>
+    <permission android:name="org.horus.permission.ASK" android:protectionLevel="signature" />
     <application
         android:allowBackup="false"
         android:label="HORUS"
         android:networkSecurityConfig="@xml/network"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- Ask HORUS / Fix text from the HORUS keyboard. Same signing key only. -->
+        <provider
+            android:name=".AskProvider"
+            android:authorities="org.horus.app.ask"
+            android:exported="true"
+            android:permission="org.horus.permission.ASK" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

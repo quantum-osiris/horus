@@ -27,6 +27,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.osiris.android.keyboard.consumer.AccessibilityKeyDescriber
 import org.osiris.android.keyboard.consumer.KeyCenter
@@ -228,6 +229,7 @@ class NexusKeyboardSurface(
     private val onPerformContextMenuAction: (menuId: Int) -> Unit,
     private val onExplicitLearnClipboard: (rawText: String, isSensitiveExtra: Boolean) -> Unit,
     private val onOpenSettingsActivity: () -> Unit,
+    private val assist: HorusAssist,
     private val onRequestStructureRebuild: () -> Unit,
     private val onToggleVoiceMic: () -> Unit,
     private val onConfirmDispatchAsync: () -> Unit,
@@ -527,7 +529,7 @@ class NexusKeyboardSurface(
         }
 
         // 3. Optional Developer / Terminal Quick-Token Sub-Row when OperatingMode.DEVELOPER_TERMINAL is active
-        if (prefs.operatingMode == OperatingMode.DEVELOPER_TERMINAL &&
+        if (showTerminalKeys && prefs.operatingMode == OperatingMode.DEVELOPER_TERMINAL &&
             morph == RibbonMorphState.TYPING_DEFAULT &&
             session.activeDeck == DeckId.CONSUMER
         ) {
@@ -571,6 +573,9 @@ class NexusKeyboardSurface(
         refreshDynamicStateInPlace()
     }
 
+    private var showTerminalKeys = false
+    private var quickRibbon: View? = null
+
     private fun buildSingleQuickRibbon(theme: KeyboardThemeId): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -593,6 +598,13 @@ class NexusKeyboardSurface(
             }
         }
         row.addView(launcherBtn)
+
+        for ((label, method) in listOf("Ask HORUS" to "ask", "Fix text" to "fix")) {
+            row.addView(createPillChip(label, theme, chipH, bold = true, accentFill = true).apply {
+                setOnClickListener { v -> hapticTap(v); assist.request(method) }
+                visibility = if (session.currentPrivacyAssessment.isRedactedSensitiveField) View.GONE else View.VISIBLE
+            })
+        }
 
         topStatusPill = createPillChip("@β•α Auto", theme, chipH, bold = true).apply {
             contentDescription = "Cycle OSIRIS AI substrate route"
@@ -679,6 +691,21 @@ class NexusKeyboardSurface(
         }
         row.addView(advanceChip)
 
+        // One row only: the old route, Enhance and Advance controls stay out of sight.
+        for (hidden in listOf(topStatusPill, enhanceChip, advanceChip)) (hidden.parent as ViewGroup).removeView(hidden)
+
+        if (getPreferences().operatingMode == OperatingMode.DEVELOPER_TERMINAL) {
+            row.addView(createPillChip("⌘", theme, chipH, bold = true).apply {
+                contentDescription = "Show or hide terminal keys"
+                setOnClickListener { v ->
+                    hapticTap(v)
+                    showTerminalKeys = !showTerminalKeys
+                    boundGeometry?.let { geom -> boundGeometry = null; bindOrUpdate(geom) }
+                }
+            })
+        }
+
+        quickRibbon = row
         return row
     }
 
@@ -737,6 +764,12 @@ class NexusKeyboardSurface(
 
     private fun renderMorphInlineBar(theme: KeyboardThemeId) {
         morphInlineContainer.removeAllViews()
+        // An Ask/Fix result takes the ribbon's place, so the keyboard never grows a second row.
+        quickRibbon?.visibility = if (assist.state == null) View.VISIBLE else View.GONE
+        assist.state?.let {
+            morphInlineContainer.addView(buildAssistRow(theme, it))
+            return
+        }
         val morph = getMorphState()
         val preview = getMorphPreview()
 
@@ -982,6 +1015,34 @@ class NexusKeyboardSurface(
                 setOnClickListener { v -> hapticTap(v); onCommitReviewedResult(preview.previewText) }
             })
         }
+        return row
+    }
+
+    private fun buildAssistRow(theme: KeyboardThemeId, state: HorusAssist.State): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        }
+        val scroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+        scroll.addView(TextView(context).apply {
+            text = state.text ?: state.error ?: "HORUS is thinking…"
+            setTextColor(if (state.error != null) theme.secondaryTextHex else theme.primaryTextHex)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        })
+        row.addView(scroll)
+        if (state.text != null) {
+            val label = if (state.method == "fix") "Replace" else "Insert"
+            row.addView(createPillChip(label, theme, dp(34), bold = true, accentFill = true).apply {
+                setOnClickListener { v -> hapticTap(v); assist.insert() }
+            })
+        }
+        row.addView(createPillChip("✕", theme, dp(34)).apply {
+            setOnClickListener { v -> hapticTap(v); assist.dismiss() }
+        })
         return row
     }
 

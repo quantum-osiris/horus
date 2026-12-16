@@ -601,6 +601,14 @@ class OsirisSmartKeyboardService : InputMethodService() {
     private var rootImeWrapper: LinearLayout? = null
     private var bottomNavSpacerView: View? = null
     private var surface: NexusKeyboardSurface? = null
+    private val assist by lazy {
+        org.osiris.android.keyboard.ui.HorusAssist(
+            this,
+            { currentInputConnection },
+            { session.currentPrivacyAssessment.isRedactedSensitiveField },
+            { surface?.refreshDynamicStateInPlace() },
+        )
+    }
     private var speechRecognizer: SpeechRecognizer? = null
     private var currentGeometry: KeyboardGeometrySpec? = null
     private val inlineSuggestionViews = mutableListOf<View>()
@@ -745,6 +753,7 @@ class OsirisSmartKeyboardService : InputMethodService() {
             onScrubSelectionTrackpad = { steps, extend -> handleTrackpadSelectionScrub(steps, extend) },
             onPerformContextMenuAction = { menuId -> currentInputConnection?.performContextMenuAction(menuId) },
             onExplicitLearnClipboard = { raw, isSens -> handleExplicitClipboardLearn(raw, isSens) },
+            assist = assist,
             onOpenSettingsActivity = { launchSettingsActivity() },
             onRequestStructureRebuild = { rebindSurfaceStructure() },
             onToggleVoiceMic = {
@@ -885,6 +894,7 @@ class OsirisSmartKeyboardService : InputMethodService() {
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        if (!restarting) assist.dismiss()
         super.onStartInput(attribute, restarting)
         trackpadAnchor = -1
         trackpadFocus = -1
@@ -936,6 +946,7 @@ class OsirisSmartKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        assist.dismiss()
         activeAiJob?.cancel()
         inlineSuggestionViews.clear()
         contextResolver.zeroizeSession()
