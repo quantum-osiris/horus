@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import threading
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -76,7 +77,7 @@ def _init_git_repo(root: Path, files: dict[str, str]) -> Path:
 
 def test_engine_registry_discovery_profiles_and_goose_unavailable(capsys: pytest.CaptureFixture[str]) -> None:
     ids = list_engines()
-    assert set(ids) == {"native_horus", "aider", "opencode", "vibe", "pi", "codex", "goose"}
+    assert set(ids) == {"native_horus", "aider", "opencode", "vibe", "pi", "codex", "goose", "antigravity"}
 
     discovered = {r["engine_id"]: r for r in discover_all_engines()}
     assert discovered["native_horus"]["available"] is True
@@ -94,7 +95,7 @@ def test_engine_registry_discovery_profiles_and_goose_unavailable(capsys: pytest
     rc = cli_main(["engines", "list", "--json"])
     assert rc == 0
     cli_out = json.loads(capsys.readouterr().out)
-    assert len(cli_out["engines"]) == 7
+    assert len(cli_out["engines"]) == 8
 
     res_disc = discover_resources(refresh=True, cache_ttl_s=0)
     assert "engineering_engines" in res_disc
@@ -287,7 +288,9 @@ def test_native_s9_engine_repair_nochange_and_audit_revision(tmp_path: Path) -> 
     assert st_nc.changed_files == []
 
 
-def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) -> None:
+def test_capability_orchestrator_qca_work_orders_and_escalation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = _init_git_repo(
         tmp_path / "orch_repo",
         {
@@ -337,6 +340,9 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) 
     def _factory(eid: str) -> EngineProvider:
         return _FailThenFixProvider(eid, should_fix=(eid != "native_horus"))
 
+    # Escalation needs a second engine. Supply one, so the test does not depend on what is installed.
+    installed = [asdict(_factory(eid).probe_capabilities()) for eid in ("native_horus", "aider")]
+    monkeypatch.setattr("horus.quality.orchestrator.discover_all_engines", lambda *_a, **_kw: installed)
     res = orchestrate_engineering_task(
         workspace=repo,
         task_id="orch_test",
@@ -347,7 +353,31 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) 
         max_revisions=2,
         use_os_sandbox=False,
         engine_factory=_factory,
-        reviewer_chat_fn=lambda **kw: {"content": '{"verdict": "accepted", "findings": []}', "prompt_eval_count": 5, "eval_count": 5},
+        reviewer_chat_fn=lambda **kw: {
+            "content": json.dumps(
+                {
+                    "requirement_audit": [
+                        {
+                            "requirement_id": "R1",
+                            "met": True,
+                            "path": "src/app.py",
+                            "observed": "sub(a, b) returns a - b cleanly",
+                            "expected": "",
+                        },
+                        {
+                            "requirement_id": "R2",
+                            "met": True,
+                            "path": "tests/test_app_s9.py",
+                            "observed": "test_neg asserts sub(2, 5) == -3",
+                            "expected": "",
+                        },
+                    ],
+                    "verdict": "accepted",
+                }
+            ),
+            "prompt_eval_count": 5,
+            "eval_count": 5,
+        },
     )
     assert res["outcome"] == EngineOutcome.VERIFIED_SUCCESS.value
     assert len(res["worker_history"]) == 2

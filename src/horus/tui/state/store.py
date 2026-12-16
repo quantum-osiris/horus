@@ -95,6 +95,8 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
             "system",
             f"Repository baseline changed ({p.get('expected_sha', '')[:10]} -> {p.get('observed_sha', '')[:10]}). Reconciliation required before mutating source.",
         )
+    elif et == "message.submitted":
+        state.append_scrollback("operator", str(p.get("text") or ""))
     elif et == "stream.delta":
         delta = sanitize_terminal_output(str(p.get("delta") or ""), allow_sgr=False, redact=True)
         state.streaming_buffer += delta
@@ -203,7 +205,10 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         qca_verdict = str(p.get("qca_verdict") or "")
         det_ok = bool(p.get("deterministic_all_passed", False))
         receipt_id = str(ev.evidence_id or p.get("verification_receipt_id") or "")
-        if qca_verdict == "accepted" and det_ok and receipt_id:
+        outcome = str(p.get("outcome") or "")
+        if outcome in {AcceptanceState.INTERNAL_CHECKS_PASSED.value, AcceptanceState.INDEPENDENT_VERIFICATION_PENDING.value}:
+            state.acceptance_state = AcceptanceState(outcome)
+        elif outcome == "VERIFIED_SUCCESS" and qca_verdict == "accepted" and det_ok and receipt_id:
             state.acceptance_state = AcceptanceState.VERIFIED_SUCCESS
             state.evidence_receipts.append(
                 {

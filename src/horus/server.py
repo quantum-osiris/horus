@@ -9,13 +9,14 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import asdict
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from horus import __version__
 from horus.config import DEFAULT_SERVE_HOST, DEFAULT_SERVE_PORT, retrieve_pre_work_context
@@ -24,6 +25,7 @@ from horus.inference.base import InferenceRequest, ProviderUnavailableError
 from horus.inference.litert import LiteRTLMProvider
 from horus.inference.ollama import LOOPBACK_HOSTS, OllamaInferenceProvider
 from horus.inference.router import InferenceRouter
+from horus.sessions import SessionError, SessionService
 
 logger = logging.getLogger("horus.server")
 
@@ -55,7 +57,9 @@ class HorusHTTPServer(ThreadingHTTPServer):
         allow_gpu_contend: bool = False,
         ollama_provider: OllamaInferenceProvider | None = None,
         litert_provider: LiteRTLMProvider | None = None,
+        sessions: SessionService | None = None,
     ) -> None:
+        self.sessions = sessions
         self.db_path = db_path
         self.allow_gpu_contend = allow_gpu_contend
         self.ollama_provider = ollama_provider
@@ -102,7 +106,60 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
         assert isinstance(self.server, HorusHTTPServer)
         return self.server
 
+    def _handle_sessions(self, method: str) -> bool:
+        """Serve `/api/sessions...`. Returns False for any other path."""
+        url = urlsplit(self.path)
+        parts = url.path.strip("/").split("/")
+        if parts[:2] != ["api", "sessions"]:
+            return False
+        try:
+            # Read the body first: the connection is reused, so leftover bytes would corrupt the next request.
+            body = self._read_json_body() if method == "POST" else {}
+            self._send_json(HTTPStatus.OK, self._session_reply(method, parts[2:], parse_qs(url.query), body))
+        except SessionError as exc:
+            self._send_json(exc.status, {"error": str(exc), "code": exc.code})
+        except ValueError as exc:
+            self.close_connection = True
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
+        return True
+
+    def _session_reply(
+        self, method: str, parts: list[str], query: dict[str, list[str]], body: dict[str, Any]
+    ) -> dict[str, Any]:
+        service = self._horus_server.sessions
+        if service is None:
+            raise SessionError(404, "SESSIONS_OFF", "Start the server with --repo to allow engineering sessions.")
+        # A web page that points its own hostname at this port still sends that hostname.
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in LOOPBACK_HOSTS:
+            raise SessionError(403, "BAD_HOST", "Use a loopback address.")
+        if not service.authorized(self.headers.get("Authorization")):
+            raise SessionError(401, "UNAUTHORIZED", "Send the token from HORUS_HOME/serve.token as a bearer token.")
+        match (method, *parts):
+            case ("GET",):
+                return service.list_sessions()
+            case ("POST",):
+                return service.create_session(body)
+            case ("GET", sid):
+                return service.get_session(sid)
+            case ("GET", sid, "events"):
+                def number(name: str) -> float:
+                    return float(query.get(name, ["0"])[0])
+
+                return service.events(
+                    sid, after=int(number("after")), live=int(number("live")), wait_s=number("wait")
+                )
+            case ("GET", sid, "diff"):
+                return service.diff(sid)
+            case ("POST", sid, "messages"):
+                return service.submit(sid, body)
+            case ("POST", sid, "cancel"):
+                return service.cancel(sid)
+        raise SessionError(404, "UNKNOWN_ENDPOINT", "Unknown session endpoint.")
+
     def do_GET(self) -> None:  # noqa: N802
+        if self._handle_sessions("GET"):
+            return
         path = urlsplit(self.path).path
         srv = self._horus_server
         conn = connect(srv.db_path)
@@ -316,6 +373,8 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             conn.close()
 
     def do_POST(self) -> None:  # noqa: N802
+        if self._handle_sessions("POST"):
+            return
         path = urlsplit(self.path).path
         srv = self._horus_server
 
@@ -433,6 +492,8 @@ def create_server(
     allow_gpu_contend: bool = False,
     ollama_provider: OllamaInferenceProvider | None = None,
     litert_provider: LiteRTLMProvider | None = None,
+    repos: Sequence[str | Path] = (),
+    worker_env: dict[str, str] | None = None,
 ) -> HorusHTTPServer:
     """Create and initialize a loopback-bound HORUS ThreadingHTTPServer."""
     safe_host = validate_loopback_host(host)
@@ -446,6 +507,7 @@ def create_server(
         allow_gpu_contend=allow_gpu_contend,
         ollama_provider=ollama_provider,
         litert_provider=litert_provider,
+        sessions=SessionService(repos, db_path=db_path, worker_env=worker_env) if repos else None,
     )
 
 
@@ -455,6 +517,7 @@ def run_server(
     port: int = DEFAULT_SERVE_PORT,
     db_path: str | Path | None = None,
     allow_gpu_contend: bool = False,
+    repos: Sequence[str | Path] = (),
 ) -> None:
     """Start horus serve and block until interrupted."""
     server = create_server(
@@ -462,6 +525,7 @@ def run_server(
         port=port,
         db_path=db_path,
         allow_gpu_contend=allow_gpu_contend,
+        repos=repos,
     )
     bound_host, bound_port = server.server_address[:2]
     print(f"HORUS loopback server listening on http://{bound_host}:{bound_port}", flush=True)
@@ -470,4 +534,6 @@ def run_server(
     except KeyboardInterrupt:
         pass
     finally:
+        if server.sessions is not None:
+            server.sessions.close()
         server.server_close()

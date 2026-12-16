@@ -226,8 +226,9 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             port=args.port,
             db_path=args.db,
             allow_gpu_contend=args.allow_gpu_contend,
+            repos=args.repo,
         )
-    except ValueError as exc:
+    except (PermissionError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     return 0
@@ -299,6 +300,21 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
     from horus.tui.views.headless import run_headless_json
 
     objective = getattr(args, "task", None) or getattr(args, "objective", None) or ""
+    if objective == "-":
+        objective = sys.stdin.read()
+    request_id = getattr(args, "request_id", None)
+    accept_with = list(getattr(args, "accept_with", None) or [])
+    if accept_with:
+        from horus.quality.acceptance import OperatorAcceptanceTests
+
+        if not getattr(args, "procedure", False):
+            print("ERROR: --accept-with needs --procedure", file=sys.stderr)
+            return 2
+        try:
+            OperatorAcceptanceTests.read(accept_with, getattr(args, "repo", "."))
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
     ctrl = HorusRuntimeController(
         repo=getattr(args, "repo", "."),
         model=getattr(args, "model", "qwen25c-7b-16k:latest"),
@@ -312,9 +328,15 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
     )
     try:
         if getattr(args, "json", False):
-            return run_headless_json(ctrl, objective, procedure_mode=bool(getattr(args, "procedure", False)))
+            return run_headless_json(
+                ctrl,
+                objective,
+                procedure_mode=bool(getattr(args, "procedure", False)),
+                acceptance_tests=accept_with,
+                request_id=request_id,
+            )
         if getattr(args, "procedure", False):
-            res = ctrl.dispatch_procedure_work(objective)
+            res = ctrl.dispatch_procedure_work(objective, acceptance_tests=accept_with)
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
         res = ctrl.run_conversational_objective(objective)
@@ -323,6 +345,10 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
             return 0
         print(f"ERROR: {res.get('error', 'execution failed')}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        ctrl.interrupted(request_id)
+        print("Cancelled.", file=sys.stderr)
+        return 130
     finally:
         ctrl.close()
 
@@ -361,15 +387,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = subparsers.add_parser("run", help="Headless structured execution (`horus run --json --task ...`)")
     p_run.add_argument("objective", nargs="?", default="", help="Engineering objective or `/command`")
-    p_run.add_argument("--task", "--prompt", dest="task", default=None, help="Explicit engineering objective")
+    p_run.add_argument("--task", "--prompt", dest="task", default=None, help="Explicit engineering objective, or - to read it from standard input")
     p_run.add_argument("--json", action="store_true", help="Stream structured `horus.protocol.v1` JSONL events")
     p_run.add_argument("--procedure", action="store_true", help="Run full S10 EQD+PQE+QCA procedure engine")
+    p_run.add_argument(
+        "--accept-with",
+        action="append",
+        default=[],
+        metavar="TEST_FILE",
+        help="Your own pytest file, kept outside the repo and hidden from the model. With --procedure, "
+        "only these tests can make the outcome VERIFIED_SUCCESS (repeatable)",
+    )
     p_run.add_argument("--repo", default=".", help="Target repository workspace")
     p_run.add_argument("--model", default="qwen25c-7b-16k:latest", help="Local inference model tag")
     p_run.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"))
     p_run.add_argument("--engine", default="native_horus", help="Qualified engineering execution engine")
     p_run.add_argument("--db", default=None, help="Path to HORUS SQLite database")
     p_run.add_argument("--session", default=None, help="Explicit session ID")
+    p_run.add_argument("--request-id", default=None, help="Your own ID for this request, recorded in the session journal")
     p_run.add_argument("--host", default=None, help="Loopback Ollama URL override")
     p_run.add_argument("--no-os-sandbox", action="store_true")
     p_run.set_defaults(func=_cmd_headless_run)
@@ -407,6 +442,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default=DEFAULT_SERVE_HOST, help="Loopback bind host (default: 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=DEFAULT_SERVE_PORT, help="Bind port (default: 8775)")
     p_serve.add_argument("--db", default=None, help="Path to SQLite database")
+    p_serve.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        help="Let clients that hold HORUS_HOME/serve.token run engineering sessions in this repository (repeatable)",
+    )
     p_serve.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
     p_serve.set_defaults(func=_cmd_serve)
 

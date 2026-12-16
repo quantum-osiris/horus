@@ -8,6 +8,8 @@ Directly ported from ``anomalyco/opencode`` (commit ``99632c6fec34``, ``MIT``),
 Modifications for HORUS:
 - Translated TypeScript helpers ``normalizeForMatch`` and ``missHint`` into
   zero-dependency Python >=3.12 stdlib equivalents.
+- ``missHint`` shows the first of several equally close places. Here every tied place is shown with
+  the code that encloses it, because naming one would point the model at the wrong duplicate.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import re
 
 _HINT_LINES = 12
 _HINT_LINE_LENGTH = 200
+_HINT_PLACES = 3
 
 _TRANSLATION = str.maketrans({
     "‘": "'",
@@ -54,6 +57,23 @@ _ALNUM_RE = re.compile(r"[0-9A-Za-z_]")
 def normalize_for_match(value: str) -> str:
     """Normalize typographic quotes, dashes, and non-breaking spaces to ASCII."""
     return (value or "").translate(_TRANSLATION)
+
+
+def describe_location(source: str, row: int) -> str:
+    """Name a 0-based line by its number and the less-indented lines that enclose it."""
+    lines = source.split("\n")
+    indent = len(lines[row]) - len(lines[row].lstrip())
+    enclosing: list[str] = []
+    for line in reversed(lines[:row]):
+        if indent == 0:
+            break
+        width = len(line) - len(line.lstrip())
+        if line.strip() and width < indent:
+            indent = width
+            if _ALNUM_RE.search(line):
+                enclosing.append(line.strip()[:60])
+    where = " > ".join(reversed(enclosing[-3:]))
+    return f"line {row + 1}" + (f" in `{where}`" if where else "")
 
 
 def miss_hint(source: str, old_string: str, new_string: str = "") -> str | None:
@@ -96,23 +116,30 @@ def miss_hint(source: str, old_string: str, new_string: str = "") -> str | None:
 
     if not votes or wanted == 0:
         return None
-    best_start, best_count = max(votes.items(), key=lambda item: item[1])
-    if best_count == 0 or best_count * 2 < wanted:
+    best_count = max(votes.values())
+    if best_count * 2 < wanted:
         return None
 
-    matched = [
-        best_start + offset
-        for offset, line in enumerate(search)
-        if (val := _key(line))
-        and 0 <= best_start + offset < len(lines)
-        and _key(lines[best_start + offset]) == val
-    ]
-    if not matched:
-        return None
-    start_line = max(0, matched[0])
-    end_line = min(len(lines), matched[-1] + 1, start_line + _HINT_LINES)
-    snippet = [
-        f"{start_line + idx + 1}: {ln[:_HINT_LINE_LENGTH] + '…' if len(ln) > _HINT_LINE_LENGTH else ln}"
-        for idx, ln in enumerate(lines[start_line:end_line])
-    ]
-    return "\n".join(["The closest lines in the file:", *snippet])
+    def _snippet(best_start: int) -> tuple[int, list[str]]:
+        matched = [
+            best_start + offset
+            for offset, line in enumerate(search)
+            if (val := _key(line))
+            and 0 <= best_start + offset < len(lines)
+            and _key(lines[best_start + offset]) == val
+        ]
+        start_line = matched[0]
+        end_line = min(matched[-1] + 1, start_line + _HINT_LINES)
+        return start_line, [
+            f"{start_line + idx + 1}: {ln[:_HINT_LINE_LENGTH] + '…' if len(ln) > _HINT_LINE_LENGTH else ln}"
+            for idx, ln in enumerate(lines[start_line:end_line])
+        ]
+
+    tied = sorted(start for start, count in votes.items() if count == best_count)
+    if len(tied) == 1:
+        return "\n".join(["The closest lines in the file:", *_snippet(tied[0])[1]])
+    out = [f"{len(tied)} places in the file are equally close. Copy the exact lines of the one you mean:"]
+    for start in tied[:_HINT_PLACES]:
+        first_row, snippet = _snippet(start)
+        out += [f"- {describe_location(view, first_row)}:", *snippet]
+    return "\n".join(out)

@@ -64,7 +64,7 @@ def _parse_agy_tokens(stdout: str, _stderr: str = "") -> tuple[int, int]:
     nums = [int(n) for n in _TOKEN_RE.findall(stdout or "")]
     if not nums:
         return 0, 0
-    if len(nums) == 1:
+    if len(nums) == 1
         return nums[0], 0
     return nums[0], nums[-1]
 

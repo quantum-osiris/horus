@@ -21,9 +21,10 @@ from horus.engines.base import (
     EngineRunResult,
     EngineTaskSpec,
 )
+from horus.quality.acceptance import AcceptanceLifecycleState, LifecycleTracker
 from horus.quality.pqe import run_s10_pqe_procedure
 from horus.quality.procedures import classify_failure, extract_requirement_checklist, validate_source_mutations
-from horus.quality.state_machine import ProcedureState, TransitionEvidence
+from horus.quality.state_machine import ProcedureState
 from horus.quality.verifier import run_deterministic_quality_checks
 
 
@@ -107,7 +108,9 @@ class NativeHorusEngine(EngineProvider):
         audit_triggered_revision = False
         extra_ptok = 0
         extra_ctok = 0
-        acceptance_receipt_id: str | None = None
+        internal_verification_receipt_id: str | None = None
+        tracker = LifecycleTracker(task_id=spec.task_id)
+        tracker.transition(AcceptanceLifecycleState.IMPLEMENTING, actor=self.engine_id, reason="pqe_started")
 
         try:
             stats, proc_eng = run_s10_pqe_procedure(
@@ -129,13 +132,14 @@ class NativeHorusEngine(EngineProvider):
                 cancel_event=eff_cancel,
             )
 
-            # Complete Stage 9 -> 10: INDEPENDENT_VERIFICATION -> ACCEPTANCE
+            # Candidate readiness & advisory internal verification (NEVER final authoritative acceptance!)
             proc_rec = proc_eng.load(stats.procedure_id)
             if (
                 stats.verification_passed
                 and proc_rec.current_state == ProcedureState.INDEPENDENT_VERIFICATION
                 and not eff_cancel.is_set()
             ):
+                tracker.transition(AcceptanceLifecycleState.CANDIDATE_READY, actor=self.engine_id, reason="pqe_candidate_ready")
                 det = run_deterministic_quality_checks(
                     spec.workspace,
                     task_id=spec.task_id,
@@ -153,7 +157,7 @@ class NativeHorusEngine(EngineProvider):
                 )
                 reviewer_cb = None
                 if sem_model and self._chat_fn is not None:
-                    reviewer_cb = lambda messages, temperature=0.0, num_ctx=16384, num_predict=512: self._chat_fn(
+                    reviewer_cb = lambda messages, temperature=0.0, num_ctx=16384, num_predict=768: self._chat_fn(
                         sem_model, messages, num_predict, temperature
                     )
                 if sem_model:
@@ -176,8 +180,9 @@ class NativeHorusEngine(EngineProvider):
                 extra_ctok += q_ct
 
                 if not qca_ok and rem_s > 20.0:
-                    # One bounded QCA corrective cycle back through PQE
+                    # One bounded QCA corrective cycle back through PQE, followed by full re-audit
                     audit_triggered_revision = True
+                    tracker.transition(AcceptanceLifecycleState.IMPLEMENTING, actor=self.engine_id, reason="qca_corrective_revision")
                     stats2, proc_eng2 = run_s10_pqe_procedure(
                         repo=spec.workspace,
                         task_id=f"{spec.task_id}_qcarev",
@@ -203,6 +208,7 @@ class NativeHorusEngine(EngineProvider):
                     stats.edits_applied += stats2.edits_applied
                     stats.test_runs += stats2.test_runs
                     if stats2.verification_passed:
+                        tracker.transition(AcceptanceLifecycleState.CANDIDATE_READY, actor=self.engine_id, reason="pqe_revision_ready")
                         det = run_deterministic_quality_checks(
                             spec.workspace,
                             task_id=f"{spec.task_id}_qcarev",
@@ -212,31 +218,63 @@ class NativeHorusEngine(EngineProvider):
                             permitted_files=spec.permitted_files,
                         )
                         rcpt_id = str((det.get("receipt") or {}).get("receipt_id") or rcpt_id)
-                        qca_ok = bool(det.get("all_passed"))
+                        rem_after = float(spec.timeout_s) - (time.monotonic() - t0)
+                        rev_sem_model = sem_model if rem_after > 8.0 else None
+                        qca_ok2, _wo2, (q_pt2, q_ct2) = run_s10_independent_qca(
+                            spec.workspace,
+                            objective=spec.objective,
+                            requirements=reqs,
+                            deterministic_report=det,
+                            changed_files=stats2.changed_files,
+                            expect_no_change=spec.expect_no_change,
+                            iteration=2,
+                            model=rev_sem_model,
+                            reviewer_chat_fn=reviewer_cb if rev_sem_model else None,
+                        )
+                        extra_ptok += q_pt2
+                        extra_ctok += q_ct2
+                        qca_ok = bool(det.get("all_passed") and (qca_ok2 if rev_sem_model else True))
                         stats.changed_files = list(stats2.changed_files)
                         proc_eng = proc_eng2
                         stats.procedure_id = stats2.procedure_id
+                    else:
+                        qca_ok = False
 
-                if qca_ok and det.get("all_passed") and proc_eng.load(stats.procedure_id).current_state == ProcedureState.INDEPENDENT_VERIFICATION:
-                    proc_eng.transition(
-                        stats.procedure_id,
-                        ProcedureState.ACCEPTANCE,
-                        evidence=TransitionEvidence(
-                            producer="horus.qca.native_verifier",
-                            checks_passed=True,
-                            receipt_id=rcpt_id,
-                            artifacts={
-                                "qca_verdict": "accepted",
-                                "deterministic_all_passed": True,
-                                "protected_intact": not bool((det.get("receipt") or {}).get("protected_test_tampered")),
-                                "verification_receipt_id": rcpt_id,
-                            },
-                        ),
+                if (
+                    qca_ok
+                    and det.get("all_passed")
+                    and proc_eng.load(stats.procedure_id).current_state == ProcedureState.INDEPENDENT_VERIFICATION
+                ):
+                    # ACT-02 invariant: NativeHorusEngine stops at INTERNAL_CHECKS_PASSED /
+                    # INDEPENDENT_VERIFICATION_PENDING. Only the authoritative verifier may issue VERIFIED_SUCCESS.
+                    internal_verification_receipt_id = rcpt_id
+                    stats.final_state = ProcedureState.INDEPENDENT_VERIFICATION.value
+                    tracker.transition(
+                        AcceptanceLifecycleState.INTERNAL_CHECKS_PASSED,
+                        actor=self.engine_id,
+                        reason="internal_deterministic_and_qca_checks_passed",
                     )
-                    acceptance_receipt_id = rcpt_id
-                    stats.final_state = ProcedureState.ACCEPTANCE.value
+                    tracker.transition(
+                        AcceptanceLifecycleState.INDEPENDENT_VERIFICATION_PENDING,
+                        actor=self.engine_id,
+                        reason="awaiting_authoritative_verification_authority",
+                    )
                 else:
                     stats.verification_passed = False
+                    if tracker.state in {
+                        AcceptanceLifecycleState.IMPLEMENTING,
+                        AcceptanceLifecycleState.CANDIDATE_READY,
+                    }:
+                        tracker.transition(AcceptanceLifecycleState.REJECTED, actor=self.engine_id, reason="internal_checks_failed")
+            else:
+                if stats.failure_class == "timeout":
+                    tracker.transition(AcceptanceLifecycleState.EXECUTION_TIMEOUT, actor=self.engine_id, reason="timeout")
+                elif stats.failure_class in {"inference_error", "cancelled"}:
+                    tracker.transition(AcceptanceLifecycleState.ENVIRONMENT_FAILURE, actor=self.engine_id, reason=stats.failure_class)
+                elif stats.final_state == ProcedureState.BLOCKED.value:
+                    tracker.transition(AcceptanceLifecycleState.BLOCKED, actor=self.engine_id, reason=stats.failure_class)
+                else:
+                    tracker.transition(AcceptanceLifecycleState.REJECTED, actor=self.engine_id, reason=stats.failure_class or "pqe_failed")
         finally:
             self._cancel_events.pop(rid, None)
 
@@ -247,21 +285,27 @@ class NativeHorusEngine(EngineProvider):
         elif stats.failure_class == "cancelled":
             env_err = "cancelled"
 
-        accepted_ok = bool(
+        internal_ready_ok = bool(
             stats.verification_passed
-            and stats.final_state == ProcedureState.ACCEPTANCE.value
-            and acceptance_receipt_id
+            and stats.final_state == ProcedureState.INDEPENDENT_VERIFICATION.value
+            and internal_verification_receipt_id
             and not no_change_violated
+            and tracker.state == AcceptanceLifecycleState.INDEPENDENT_VERIFICATION_PENDING
         )
-        outcome_str = classify_failure(
-            available=True,
-            provider_compatible=True,
-            env_error=env_err,
-            timed_out=(stats.failure_class == "timeout"),
-            exit_code=0 if accepted_ok else 1,
-            verification_passed=accepted_ok,
-            policy_violation=bool(stats.policy_violation or no_change_violated),
-        )
+        if internal_ready_ok and not stats.policy_violation:
+            outcome_enum = EngineOutcome.INTERNAL_CHECKS_PASSED
+        else:
+            raw_fail = classify_failure(
+                available=True,
+                provider_compatible=True,
+                env_error=env_err,
+                timed_out=(stats.failure_class == "timeout"),
+                exit_code=1,
+                verification_passed=False,
+                policy_violation=bool(stats.policy_violation or no_change_violated),
+            )
+            outcome_enum = EngineOutcome(raw_fail)
+
         val = validate_source_mutations(
             spec.workspace,
             {},
@@ -272,9 +316,9 @@ class NativeHorusEngine(EngineProvider):
         return EngineRunResult(
             engine_id=self.engine_id,
             model=spec.model,
-            outcome=EngineOutcome(outcome_str),
+            outcome=outcome_enum,
             wall_s=round(time.monotonic() - t0, 2),
-            exit_code=0 if outcome_str == "VERIFIED_SUCCESS" else 1,
+            exit_code=0 if outcome_enum == EngineOutcome.INTERNAL_CHECKS_PASSED else 1,
             prompt_tokens=stats.prompt_tokens + extra_ptok,
             completion_tokens=stats.completion_tokens + extra_ctok,
             changed_files=list(stats.changed_files),
@@ -285,7 +329,10 @@ class NativeHorusEngine(EngineProvider):
             metadata={
                 "procedure_id": stats.procedure_id,
                 "procedure_state": stats.final_state,
-                "acceptance_receipt_id": acceptance_receipt_id,
+                "lifecycle_state": tracker.state.value,
+                "lifecycle_history": tracker.history,
+                "internal_verification_receipt_id": internal_verification_receipt_id,
+                "acceptance_receipt_id": None,
                 "rounds": stats.rounds,
                 "edits_applied": stats.edits_applied,
                 "test_runs": stats.test_runs,

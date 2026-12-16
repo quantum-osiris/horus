@@ -187,6 +187,8 @@ def execute_slash_command(
             f"procedure_state={res.get('procedure_state')} transitions={res.get('procedure_transitions')} "
             f"receipt={res.get('acceptance_receipt_id') or 'none'} changed={res.get('changed_files')} wall={res.get('wall_s')}s"
         )
+        if res.get("verification_note"):
+            txt += f"\n  Verification: {res['verification_note']}"
         return CommandResult(command=cmd, ok=ok, code="OK" if ok else "ERROR", text=txt, data=res)
 
     if cmd == "/tasks":
