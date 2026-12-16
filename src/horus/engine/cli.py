@@ -308,6 +308,7 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
             memory_context=memory_context,
             think=eff_think,
             tool_registrars=registrars or None,
+            completion_gate=True,
         )
     except OllamaChatError as exc:
         if conn is not None:
