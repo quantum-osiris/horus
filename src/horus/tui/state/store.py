@@ -95,6 +95,8 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
             "system",
             f"Repository baseline changed ({p.get('expected_sha', '')[:10]} -> {p.get('observed_sha', '')[:10]}). Reconciliation required before mutating source.",
         )
+    elif et == "message.submitted":
+        state.append_scrollback("operator", str(p.get("text") or ""))
     elif et == "stream.delta":
         delta = sanitize_terminal_output(str(p.get("delta") or ""), allow_sgr=False, redact=True)
         state.streaming_buffer += delta

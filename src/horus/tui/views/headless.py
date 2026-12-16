@@ -21,6 +21,7 @@ def run_headless_json(
     *,
     procedure_mode: bool = False,
     acceptance_tests: Sequence[str] = (),
+    request_id: str | None = None,
     emit_fn: Callable[[str], None] | None = None,
 ) -> int:
     """Execute a single command or engineering objective headlessly, streaming `horus.protocol.v1` JSONL."""
@@ -62,7 +63,7 @@ def run_headless_json(
         return 0 if res.ok else 1
 
     if procedure_mode:
-        work_res = controller.dispatch_procedure_work(text, acceptance_tests=acceptance_tests)
+        work_res = controller.dispatch_procedure_work(text, acceptance_tests=acceptance_tests, request_id=request_id)
         ok = work_res.get("outcome") == "VERIFIED_SUCCESS"
         summary = {
             "schema_version": PROTOCOL_SCHEMA_VERSION,
@@ -82,7 +83,8 @@ def run_headless_json(
         out(json.dumps(summary, sort_keys=True))
         return 0 if ok else 1
 
-    conv_res = controller.run_conversational_objective(text)
+    # Asking for deltas is what makes the model stream; the journal subscriber prints them.
+    conv_res = controller.run_conversational_objective(text, on_delta=lambda _d: None, request_id=request_id)
     ok = bool(conv_res.get("ok"))
     summary = {
         "schema_version": PROTOCOL_SCHEMA_VERSION,

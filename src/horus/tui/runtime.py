@@ -34,6 +34,7 @@ from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
 from horus.protocol.events import AcceptanceState, ProtocolEvent, SessionEventJournal
+from horus.protocol.worklock import repo_work_lock
 from horus.quality.orchestrator import orchestrate_engineering_task, run_s10_independent_qca
 from horus.quality.pqe import compute_workspace_tree_sha256
 from horus.quality.procedures import extract_requirement_checklist, index_repository
@@ -162,10 +163,12 @@ class HorusRuntimeController:
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
-        try:
-            recover_incomplete_transactions(self.repo)
-        except OSError:
-            pass
+        with repo_work_lock(self.repo) as free:
+            if free:  # otherwise the unfinished edits belong to a job that is still running
+                try:
+                    recover_incomplete_transactions(self.repo)
+                except OSError:
+                    pass
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
@@ -349,7 +352,7 @@ class HorusRuntimeController:
         finally:
             self.conn.close()
 
-    def cancel_active(self) -> float:
+    def cancel_active(self, request_id: str | None = None) -> float:
         """Signal immediate cancellation and terminate any active subprocess group; returns ack latency ms."""
         t0 = time.monotonic()
         self._cancel_event.set()
@@ -366,6 +369,7 @@ class HorusRuntimeController:
         self.journal.emit(
             "execution.cancelled",
             producer="horus.runtime",
+            correlation_id=request_id or "",
             payload={"reason": "operator_interrupt"},
             execution_node=self.node_id,
         )
@@ -586,11 +590,49 @@ class HorusRuntimeController:
         )
         return {"ok": rc == 0, "returncode": rc, "duration_ms": dur_ms, "output": combined}
 
+    def _submitted(self, text: str, kind: str, request_id: str | None) -> None:
+        self.journal.emit(
+            "message.submitted",
+            producer="horus.runtime",
+            correlation_id=request_id or "",
+            payload={"text": sanitize_terminal_output(text, allow_sgr=False, redact=True), "kind": kind},
+            execution_node=self.node_id,
+        )
+
+    def _busy(self, request_id: str | None) -> dict[str, Any]:
+        msg = "Another HORUS job is working in this repository. Wait for it or cancel it."
+        self.journal.emit(
+            "error.structured",
+            producer="horus.runtime",
+            correlation_id=request_id or "",
+            payload={"code": "WORKSPACE_BUSY", "message": msg},
+            execution_node=self.node_id,
+        )
+        return {"ok": False, "accepted": False, "code": "WORKSPACE_BUSY", "outcome": "WORKSPACE_BUSY", "error": msg}
+
+    def interrupted(self, request_id: str | None = None) -> None:
+        """Record that the operator stopped the work, and take the files as they are as the new baseline."""
+        self.cancel_active(request_id)
+        self._sync_session_row()
+
     def run_conversational_objective(
         self,
         raw_objective: str,
         *,
         on_delta: Callable[[str], None] | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        with repo_work_lock(self.repo) as free:
+            if not free:
+                return self._busy(request_id)
+            return self._run_conversational_objective(raw_objective, on_delta=on_delta, request_id=request_id)
+
+    def _run_conversational_objective(
+        self,
+        raw_objective: str,
+        *,
+        on_delta: Callable[[str], None] | None,
+        request_id: str | None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
         if self.state.reconcile_required:
@@ -599,7 +641,7 @@ class HorusRuntimeController:
             return {"ok": False, "error": msg}
 
         self._cancel_event.clear()
-        self.state.append_scrollback("operator", raw_objective)
+        self._submitted(raw_objective, "chat", request_id)
         ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
         self.journal.emit(
             "checkpoint.created",
@@ -709,7 +751,16 @@ class HorusRuntimeController:
             "blocked_references": blocked,
         }
 
-    def dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str] = ()) -> dict[str, Any]:
+    def dispatch_procedure_work(
+        self, objective: str, *, acceptance_tests: Sequence[str] = (), request_id: str | None = None
+    ) -> dict[str, Any]:
+        with repo_work_lock(self.repo) as free:
+            if not free:
+                return self._busy(request_id)
+            self._submitted(objective, "task", request_id)
+            return self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
+
+    def _dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str]) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
         tid = f"task_{uuid.uuid4().hex[:8]}"
         self.journal.emit(

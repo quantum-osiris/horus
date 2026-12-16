@@ -24,7 +24,7 @@ from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
 from horus.tui.input.completion import complete_at_reference, complete_slash_command, complete_task_reference
 from horus.tui.input.composer import ComposerEvent, ComposerState, parse_input_chunk
-from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width
+from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width, sanitize_terminal_output
 from horus.tui.rendering.theme import RenderProfile, detect_render_profile, render_startup_banner
 from horus.tui.runtime import HorusRuntimeController
 
@@ -50,6 +50,30 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
     return f"{profile.style('fg_muted', clip_to_width(meta, max(28, cols - 22)))}  {badge}"
 
 
+def render_remote_activity(controller: HorusRuntimeController, profile: RenderProfile) -> str:
+    """What other devices did in this session since the last look, as text for the console."""
+    lines: list[str] = []
+
+    def add(text: Any, style: str | None = None) -> None:
+        clean = sanitize_terminal_output(str(text or ""), allow_sgr=False, redact=True)
+        if clean.strip():
+            lines.append(profile.style(style, clean) if style else clean)
+
+    for ev in controller.journal.poll():
+        p = ev.payload
+        if ev.event_type == "message.submitted":
+            add(f"[other device] {p.get('text', '')}", "gold_accent")
+        elif ev.event_type == "stream.completed":
+            add(p.get("content"))
+        elif ev.event_type == "task.updated":
+            add(f"[task {p.get('task_id')}] {p.get('status')}", "fg_muted")
+        elif ev.event_type == "execution.cancelled":
+            add("[other device] cancelled the work", "state_amber")
+        elif ev.event_type == "error.structured":
+            add(f"[{p.get('code')}] {p.get('message', '')}", "state_red")
+    return "\n".join(lines)
+
+
 def _read_interactive_events(
     composer: ComposerState,
     *,
@@ -57,6 +81,7 @@ def _read_interactive_events(
     emit_fn: Callable[[str], None],
     use_raw_tty: bool,
     normal_mode: list[Any] | None = None,
+    news_fn: Callable[[], str] = lambda: "",
 ) -> list[ComposerEvent]:
     """Read keys until they produce an event.
 
@@ -82,6 +107,11 @@ def _read_interactive_events(
         while True:
             rlist, _, _ = select.select([fd], [], [], 0.25)
             if not rlist:
+                news = news_fn()
+                if news:
+                    sys.stdout.write("\r\x1b[2K" + news.replace("\n", "\r\n") + "\r\n" + prompt_str)
+                    sys.stdout.write(composer.buffer[composer.row])
+                    sys.stdout.flush()
                 continue
             raw_bytes = os.read(fd, 4096)
             if not raw_bytes:
@@ -193,6 +223,7 @@ def run_interactive_session(
                                 emit_fn=emit,
                                 use_raw_tty=use_raw,
                                 normal_mode=tguard.normal_mode,
+                                news_fn=lambda: render_remote_activity(controller, profile) if frame_hook is None else "",
                             )
                         except EOFError:
                             break
