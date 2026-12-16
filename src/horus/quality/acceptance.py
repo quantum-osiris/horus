@@ -60,6 +60,7 @@ FORBIDDEN_WORKER_ISSUERS: frozenset[str] = frozenset(
         "vibe",
         "pi",
         "codex",
+        "antigravity",
         "goose",
         "internal_candidate_runner",
     }

@@ -18,7 +18,7 @@ dependencies = []
 dev = ["pytest>=8.0"]
 yaml = ["PyYAML>=6.0"]
 rich = ["rich>=13.0"]
-engines = []  # Runtime-discovered native/external engines (aider, opencode, vibe, pi, codex, goose) under ~/.local/share/horus-engines/
+engines = []  # Runtime-discovered native/external engines (aider, opencode, vibe, pi, codex, goose, antigravity) under ~/.local/share/horus-engines/
 
 [project.scripts]
 horus = "horus.cli:main"

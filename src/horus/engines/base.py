@@ -341,6 +341,8 @@ def run_contained_external_engine(
         _terminate_process_group(proc)
         rc = proc.poll()
     finally:
+        if proc.poll() is None:  # Ctrl+C or another error broke the wait
+            _terminate_process_group(proc)
         with _ACTIVE_LOCK:
             _ACTIVE_PROCS.pop(rid, None)
         t_out.join(timeout=2.0)

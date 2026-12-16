@@ -540,7 +540,7 @@ def select_qualified_worker(
                 "audit_model": None,
                 "reason": f"requested engine {preferred_engine!r} is unavailable",
             }
-        requires_tools = preferred_engine in {"opencode", "pi", "vibe", "codex"}
+        requires_tools = preferred_engine in {"opencode", "pi", "vibe", "codex", "antigravity"}
         if preferred_model:
             chosen_model = preferred_model
         else:
@@ -596,6 +596,7 @@ def select_qualified_worker(
             "pi": 0.65,
             "vibe": 0.35,
             "codex": 0.25,
+            "antigravity": 0.25,  # not measured yet
         }
         for eid, cap in avail_by_id.items():
             if repo_lang == "python" and "python" not in cap.get("supported_languages", ()):
@@ -605,7 +606,7 @@ def select_qualified_worker(
             comp_score, _ = score_pairing_for_task_class(
                 conn,
                 engine_id=eid,
-                model=tool_model if eid in {"opencode", "pi", "vibe"} else primary_model,
+                model=tool_model if eid in {"opencode", "pi", "vibe", "antigravity"} else primary_model,
                 task_class=task_class,
             )
             eff_rate = (0.6 * comp_score + 0.4 * hist_rate) if comp_score > 0.0 else hist_rate
@@ -620,7 +621,7 @@ def select_qualified_worker(
         )
         secondary_model = (
             tool_model
-            if secondary_engine in {"opencode", "pi", "vibe"}
+            if secondary_engine in {"opencode", "pi", "vibe", "antigravity"}
             else primary_model
         )
     else:
