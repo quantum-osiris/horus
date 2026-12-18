@@ -27,6 +27,7 @@ _ENGINE_FACTORIES: dict[str, type[EngineProvider]] = {
     "vibe": MistralVibeEngine,
     "pi": PiEngine,
     "codex": CodexEngine,
+    "antigravity": AntigravityEngine,
     "goose": GooseEngine,
 }
 

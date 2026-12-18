@@ -119,9 +119,16 @@ def test_s9_failure_reconstruction_and_all_11_diagnostic_mechanisms() -> None:
         },
     )
     assert mis[0]["symbol"] == "satisfies" and mis[0]["moved_to"] == ["src/pkgres/semver.py"]
-    # 6. Incorrect source mutations (unbound Python NameError & leftover NotImplementedError stub)
+    # 6. Incorrect source mutations (unbound Python NameError & leftover NotImplementedError stub; no false positives on while/match)
     unb = detect_unbound_python_names("def f(items):\n    return [x + missing_var for x in items]\n", "src/q.py")
     assert len(unb) == 1 and unb[0]["name"] == "missing_var"
+    assert (
+        detect_unbound_python_names(
+            "def bfs(q):\n    while q:\n        wave = []\n        for dep in q:\n            wave.append(dep)\n    match q:\n        case [head, *tail]:\n            return head, tail\n    return wave\n",
+            "src/w.py",
+        )
+        == []
+    )
     stubs = detect_stub_or_unimplemented_functions("def parse_cron(e):\n    raise NotImplementedError\n", "src/p.py")
     assert len(stubs) == 1 and stubs[0]["kind"] == "not_implemented_error"
     # 7 & 11. Premature completion & Independent verification failure (self-weakened candidate test)
@@ -286,6 +293,66 @@ def test_pqe_separates_implementation_from_test_authoring_and_catches_unbound_na
     assert eng.load(stats.procedure_id).current_state == ProcedureState.INDEPENDENT_VERIFICATION
     loc = localize_pytest_failures("src/calc/ops.py:3: in clamp\nE   ValueError: bad\nFAILED tests/test_ops_s10.py::test_bounds - AssertionError")
     assert loc[0]["test_name"] == "test_bounds"
+
+
+def test_pqe_routes_zero_diff_source_recheck_to_candidate_test_repair(tmp_path: Path) -> None:
+    repo = tmp_path / "cand_repair_repo"
+    (repo / "src" / "adder").mkdir(parents=True)
+    (repo / "src" / "adder" / "math_add.py").write_text("def add_two(x: int) -> int:\n    return x + 1\n", encoding="utf-8")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_add_base.py").write_text(
+        "from adder.math_add import add_two\ndef test_smoke():\n    assert isinstance(add_two(1), int)\n",
+        encoding="utf-8",
+    )
+    (repo / "pyproject.toml").write_text('[tool.pytest.ini_options]\npythonpath = ["src"]\n', encoding="utf-8")
+
+    step = {"n": 0}
+
+    def mock_llm(_model: str, messages: list[dict[str, str]], *_args, **_kwargs) -> dict:
+        step["n"] += 1
+        user_p = messages[-1]["content"]
+        if "Stage Contract: IMPLEMENTATION" in user_p:
+            return {
+                "prompt_eval_count": 30,
+                "eval_count": 20,
+                "content": "### FILE: src/adder/math_add.py\n```python\ndef add_two(x: int) -> int:\n    return x + 2\n```\n",
+            }
+        if step["n"] in (2, 3):
+            # Step 2 (initial test authoring) & Step 3 (first immediate audit) leave typo (`== 99`) so Step 4 exercises zero-diff -> Step 5 test repair!
+            return {
+                "prompt_eval_count": 30,
+                "eval_count": 35,
+                "content": (
+                    "### FILE: tests/test_add_s10.py\n```python\n"
+                    "from adder.math_add import add_two\n\n"
+                    "def test_pos():\n    assert add_two(5) == 99\n    assert add_two(0) == 2\n\n"
+                    "def test_neg():\n    assert add_two(-2) == 0\n```\n"
+                ),
+            }
+        assert "Existing Candidate Test `tests/test_add_s10.py`" in user_p
+        return {
+            "prompt_eval_count": 35,
+            "eval_count": 35,
+            "content": (
+                "### FILE: tests/test_add_s10.py\n```python\n"
+                "from adder.math_add import add_two\n\n"
+                "def test_pos():\n    assert add_two(5) == 7\n    assert add_two(0) == 2\n\n"
+                "def test_neg():\n    assert add_two(-2) == 0\n```\n"
+            ),
+        }
+
+    stats, eng = run_s10_pqe_procedure(
+        repo=repo,
+        task_id="t_cand_repair",
+        objective="- Repair `add_two(x)` in `src/adder/math_add.py` to return `x + 2`.\n- Add tests in `tests/test_add_s10.py`.",
+        protected_tests=("tests/test_add_base.py",),
+        required_new_tests=("tests/test_add_s10.py",),
+        use_os_sandbox=False,
+        chat_fn=mock_llm,
+    )
+    assert stats.verification_passed is True
+    assert stats.zero_diff_loops_broken == 1
+    assert eng.load(stats.procedure_id).current_state == ProcedureState.INDEPENDENT_VERIFICATION
 
 
 def test_thoth_competencies_designations_and_experience_anti_leakage(tmp_path: Path) -> None:

@@ -54,6 +54,17 @@ horus infer --provider fixture --prompt "Explain deterministic grading" --json
 horus serve
 ```
 
+### Solve a Task and Prove It
+
+```bash
+# Keep your own test outside the repository. The model never sees it.
+horus run --procedure --repo ~/code/app --accept-with ~/graders/test_accept.py "Fix clamp() in src/calc.py"
+```
+
+`VERIFIED_SUCCESS` appears only when the tests named with `--accept-with` pass in a separate process.
+Without them the best outcome is `INDEPENDENT_VERIFICATION_PENDING`: the repository's own tests pass, and
+nobody independent has checked the result.
+
 ### Section 15 End-to-End Demo
 
 ```bash
