@@ -337,6 +337,30 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) 
     def _factory(eid: str) -> EngineProvider:
         return _FailThenFixProvider(eid, should_fix=(eid != "native_horus"))
 
+    def _qca_reviewer(**kw):
+        import json as _json
+        import re as _re
+
+        msgs = kw.get("messages") or [{}]
+        user_text = str(msgs[-1].get("content", ""))
+        m = _re.search(r"MUST audit all: \[(.*?)\]", user_text)
+        req_ids = _re.findall(r"'([^']+)'", m.group(1)) if m else ["R1"]
+        audit = [
+            {
+                "requirement_id": rid,
+                "met": True,
+                "path": "src/app.py",
+                "observed": "verified against the changed source and candidate tests",
+                "expected": "",
+            }
+            for rid in req_ids
+        ]
+        return {
+            "content": _json.dumps({"requirement_audit": audit, "verdict": "accepted"}),
+            "prompt_eval_count": 5,
+            "eval_count": 5,
+        }
+
     res = orchestrate_engineering_task(
         workspace=repo,
         task_id="orch_test",
@@ -347,7 +371,7 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(tmp_path: Path) 
         max_revisions=2,
         use_os_sandbox=False,
         engine_factory=_factory,
-        reviewer_chat_fn=lambda **kw: {"content": '{"verdict": "accepted", "findings": []}', "prompt_eval_count": 5, "eval_count": 5},
+        reviewer_chat_fn=_qca_reviewer,
     )
     assert res["outcome"] == EngineOutcome.VERIFIED_SUCCESS.value
     assert len(res["worker_history"]) == 2

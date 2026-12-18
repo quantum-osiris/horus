@@ -27,6 +27,7 @@ from horus.missions.authorization import (
     MissionStore,
     activate_mission,
     sign_manifest,
+    sign_manifest_ed25519,
 )
 from horus.missions.capabilities import authorize_action, ActionRequest
 
@@ -89,15 +90,21 @@ def test_keypair_refuses_overwrite(tmp_path):
 def test_ed25519_manifest_activation_and_wrong_key_rejected(tmp_path, ed25519):
     keyfile, pub = ed25519
     store = MissionStore(tmp_path / "m.db")
+    # Hardened contract: the signer id must be PINNED as a trust anchor; the
+    # manifest's pub header is never trusted on its own.
+    store.pin_trusted_signer("horus:operator:test", pub)
     priv = load_private_key(keyfile)
-    m = sign_manifest(_manifest(), priv_key=priv, pub_hex=pub)
+    m = sign_manifest_ed25519(_manifest(), priv, "horus:operator:test")
     assert m["signature"]["alg"] == ALG_ED25519
-    assert m["signature"]["mode"] == "asymmetric_operator_exclusive"
     activate_mission(store, m, key=b"")  # Ed25519 path ignores symmetric key
-    # wrong signer: sign with a different key, verify against original pub
+    # wrong signer: a different key cannot activate under the pinned anchor
     other_file, _ = generate_keypair(tmp_path / "other.pem")
-    m2 = sign_manifest(_manifest(nonce="c" * 24), priv_key=load_private_key(other_file), pub_hex=pub)
-    with pytest.raises(AuthorizationError, match="wrong signer"):
+    m2 = sign_manifest_ed25519(_manifest(nonce="c" * 24), load_private_key(other_file),
+                               "horus:operator:test")
+    # fail closed either way: the pub header no longer matches the pinned
+    # anchor, and the signature itself cannot verify against it
+    with pytest.raises(AuthorizationError,
+                       match="pinned trust anchor|wrong signer"):
         store.activate(m2["mission_id"], m2, key=b"")
     store.close()
 
@@ -106,7 +113,10 @@ def test_hmac_labeled_symmetric_not_asymmetric(tmp_path):
     store = MissionStore(tmp_path / "m.db")
     m = sign_manifest(_manifest(), key=b"k" * 32)
     assert m["signature"]["alg"] == ALG_HMAC
-    assert m["signature"]["mode"] == "symmetric_shared_key_not_operator_exclusive"
+    # the symmetric path carries no public key and no asymmetric material:
+    # it can never masquerade as an operator-exclusive Ed25519 grant
+    assert "pub" not in m["signature"]
+    assert m["signature"]["alg"] != ALG_ED25519
     activate_mission(store, m, key=b"k" * 32)
     store.close()
 
@@ -118,8 +128,9 @@ def mission_env(tmp_path, monkeypatch, ed25519):
     keyfile, pub = ed25519
     db = tmp_path / "missions.db"
     store = MissionStore(db)
+    store.pin_trusted_signer("horus:operator:test", pub)
     priv = load_private_key(keyfile)
-    m = sign_manifest(_manifest(), priv_key=priv, pub_hex=pub)
+    m = sign_manifest_ed25519(_manifest(), priv, "horus:operator:test")
     activate_mission(store, m, key=b"")
     store.close()
     monkeypatch.setenv("HORUS_MISSION_ID", MISSION_ID)
