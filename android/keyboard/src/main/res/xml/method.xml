@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="org.osiris.android.keyboard.ime.KeyboardSettingsBridgeActivity"
+    android:supportsSwitchingToNextInputMethod="true"
+    android:supportsInlineSuggestions="true">
+    <subtype
+        android:icon="@android:drawable/ic_menu_edit"
+        android:imeSubtypeLocale="en_US"
+        android:imeSubtypeMode="keyboard"
+        android:isAsciiCapable="true"
+        android:label="OSIRIS NEXUS English (US)" />
+    <subtype
+        android:icon="@android:drawable/ic_menu_edit"
+        android:imeSubtypeLocale="es_ES"
+        android:imeSubtypeMode="keyboard"
+        android:isAsciiCapable="true"
+        android:label="OSIRIS NEXUS Español" />
+    <subtype
+        android:icon="@android:drawable/ic_menu_edit"
+        android:imeSubtypeLocale="fr_FR"
+        android:imeSubtypeMode="keyboard"
+        android:isAsciiCapable="true"
+        android:label="OSIRIS NEXUS Français" />
+    <subtype
+        android:icon="@android:drawable/ic_menu_edit"
+        android:imeSubtypeLocale="de_DE"
+        android:imeSubtypeMode="keyboard"
+        android:isAsciiCapable="true"
+        android:label="OSIRIS NEXUS Deutsch" />
+</input-method>

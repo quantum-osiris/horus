@@ -43,6 +43,7 @@ from horus.quality.verifier import run_deterministic_quality_checks
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
+from horus.tui.intent import is_coding_request
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -185,6 +186,8 @@ class HorusRuntimeController:
         self.host = host
         self.client = client or OllamaChat(base_url=host, timeout_s=120.0)
         self.chat_fn = chat_fn
+        self.route_coding_chat = chat_fn is None  # an injected chat function stands in for the model
+        self._task_note = ""
         self.auth_broker = AuthorizationBroker()
         self.checkpointer = VibeWorkspaceCheckpointer(self.repo)
         self._cancel_event = threading.Event()
@@ -194,6 +197,7 @@ class HorusRuntimeController:
         self._nodes_cache: tuple[float, dict[str, Any]] | None = None
         self.compact_max_chars = 28000
         self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
+        self._link: Any = None
         self._open_session(session_id, resume_last=resume_last)
 
     def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
@@ -324,6 +328,22 @@ class HorusRuntimeController:
         if self.listener is not None:
             self.listener(ev)
 
+    def start_link(self) -> str:
+        """Serve paired phones from this console. Returns a note when something else already does."""
+        from horus.link import LinkServer
+
+        if self._link is None:
+            try:
+                self._link = LinkServer([self.repo], db_path=self.db_target).start()
+            except OSError:
+                return "Another HORUS is already serving the phone link; it will accept this code."
+        return ""
+
+    def stop_link(self) -> None:
+        link, self._link = self._link, None
+        if link is not None:
+            link.stop()
+
     def switch_session(self, session_id: str) -> None:
         """Leave this session as it is and continue another one of the same repository."""
         self._sync_session_row()
@@ -375,6 +395,7 @@ class HorusRuntimeController:
         self.conn.commit()
 
     def close(self) -> None:
+        self.stop_link()
         try:
             self._sync_session_row()
             self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
@@ -680,6 +701,8 @@ class HorusRuntimeController:
         )
 
         expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
+        if raw_objective.lstrip().startswith("?"):
+            expanded_obj = expanded_obj.lstrip().removeprefix("?").lstrip()
         corr_id = f"turn_{uuid.uuid4().hex[:10]}"
 
         def _handle_token(tok: str) -> None:
@@ -714,6 +737,12 @@ class HorusRuntimeController:
                     },
                     execution_node=self.node_id,
                 )
+
+        if self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
+            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked)
+        if self._task_note:  # what the procedure did, so a follow-up question has the facts
+            expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
+            self._task_note = ""
 
         exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
         mem_ctx = "\n".join(
@@ -783,6 +812,61 @@ class HorusRuntimeController:
             "ok": True,
             "content": final_txt,
             "stats": stats.__dict__,
+            "acceptance_state": self.state.acceptance_state.value,
+            "attached_files": attached,
+            "blocked_references": blocked,
+        }
+
+    def _run_chat_task(
+        self,
+        raw_objective: str,
+        objective: str,
+        corr_id: str,
+        on_loop_event: Callable[[dict[str, Any]], None],
+        attached: list[str],
+        blocked: list[str],
+    ) -> dict[str, Any]:
+        """A chat message that asks for a change: one worker, checked and repaired by the procedure."""
+        res = orchestrate_engineering_task(
+            workspace=self.repo,
+            task_id=f"task_{uuid.uuid4().hex[:8]}",
+            objective=objective,
+            preferred_engine="native_horus",
+            preferred_model=self.model,
+            policy="single",
+            timeout_s=300,
+            use_os_sandbox=self.use_os_sandbox,
+            conn=self.conn,
+            cancel_event=self._cancel_event,
+            on_event=lambda ev: on_loop_event(dict(ev.payload)),
+        )
+        outcome = str(res.get("outcome") or "")
+        changed = [str(p) for p in res.get("changed_files") or []]
+        if self._cancel_event.is_set():
+            head = "Stopped."
+        elif outcome == "VERIFIED_SUCCESS":
+            head = "Done and verified."
+        elif outcome == "INDEPENDENT_VERIFICATION_PENDING":
+            head = "Done. It passed HORUS's own checks; no independent test has confirmed it."
+        else:
+            head = f"Not finished ({outcome or 'no result'}). Check the changes before keeping them."
+        files = f"Changed: {', '.join(changed)}." if changed else "No files changed."
+        content = sanitize_terminal_output(f"{head} {files}", allow_sgr=False, redact=True)
+        self._task_note = f"(Earlier task: {raw_objective[:300]!r}. Result: {content})"
+        self.journal.emit(
+            "stream.completed",
+            producer="horus.inference",
+            correlation_id=corr_id,
+            payload={"content": content, "edits_applied": len(changed), "attached_files": attached,
+                     "blocked_references": blocked, "outcome": outcome, "untrusted_proposal": True},
+            execution_node=self.node_id,
+        )
+        self._sync_session_row(last_objective=raw_objective)
+        return {
+            "ok": True,
+            "content": content,
+            "stats": {"edits_applied": len(changed)},
+            "outcome": outcome,
             "acceptance_state": self.state.acceptance_state.value,
             "attached_files": attached,
             "blocked_references": blocked,

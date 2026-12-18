@@ -21,6 +21,7 @@ import json
 import re
 import sqlite3
 import subprocess
+import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -1119,6 +1120,8 @@ def orchestrate_engineering_task(
     artifact_dir: Path | None = None,
     external_verification_required: bool = False,
     acceptance_tests: Sequence[str | Path] = (),
+    cancel_event: threading.Event | None = None,
+    on_event: Callable[[Any], None] | None = None,
 ) -> dict[str, Any]:
     """HORUS S10.1 Engineering Quality Dispatcher with authoritative acceptance contract, QCA work orders & bounded redispatch.
 
@@ -1290,6 +1293,8 @@ def orchestrate_engineering_task(
     ] or ["workspace"]
 
     for attempt in range(1, max_revisions + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            break
         elapsed = time.monotonic() - t0
         rem_s = int(timeout_s - elapsed)
         min_ext_s = int(ledger.resource_budgets["min_external_escalation_s"])
@@ -1336,7 +1341,8 @@ def orchestrate_engineering_task(
         )
         lifecycle.transition(AcceptanceLifecycleState.IMPLEMENTING, actor="horus.eqd.dispatcher", reason=f"attempt_{attempt}")
         prompt_hash_now = hashlib.sha256(f"{objective}\n{corrective_note}".encode("utf-8")).hexdigest()[:24]
-        res = provider.execute(spec)
+        hooks = {k: v for k, v in (("cancel_event", cancel_event), ("on_event", on_event)) if v is not None}
+        res = provider.execute(spec, **hooks)
         final_res = res
         total_ptok += res.prompt_tokens
         total_ctok += res.completion_tokens
