@@ -204,11 +204,16 @@ def audit_test_quality_source(
             issues.append(f"Test references none of target symbol(s): {req}")
 
     for fn in test_fns:
+        for dec in fn.decorator_list:
+            d_src = ast.unparse(dec)
+            if any(tok in d_src for tok in ("mark.skip", "mark.xfail", "unittest.skip")):
+                issues.append(f"{fn.name}: forbidden skip/xfail decorator `{d_src}`")
         if _is_stub_body(fn.body):
             issues.append(f"{fn.name}: empty or stub body")
             continue
 
         assert_count = 0
+        strong_assert_count = 0
         raises_count = 0
         for sub in ast.walk(fn):
             if isinstance(sub, ast.Assert):
@@ -216,10 +221,32 @@ def audit_test_quality_source(
                 taut = _is_tautological_assert(sub)
                 if taut:
                     issues.append(f"{fn.name}: {taut}")
+                else:
+                    # Distinguish behavioral value/comparison assertions from bare isinstance/is-not-None checks
+                    t_expr = sub.test
+                    is_weak_only = (
+                        (
+                            isinstance(t_expr, ast.Compare)
+                            and len(t_expr.ops) == 1
+                            and isinstance(t_expr.ops[0], (ast.IsNot, ast.Is))
+                            and isinstance(t_expr.comparators[0], ast.Constant)
+                            and t_expr.comparators[0].value is None
+                        )
+                        or (
+                            isinstance(t_expr, ast.Call)
+                            and isinstance(t_expr.func, ast.Name)
+                            and t_expr.func.id in {"callable", "hasattr"}
+                        )
+                    )
+                    if not is_weak_only:
+                        strong_assert_count += 1
             elif isinstance(sub, ast.Call):
                 unparsed = ast.unparse(sub.func)
-                if unparsed in ("pytest.raises", "pytest.fail") or unparsed.startswith("assert_"):
+                if unparsed in ("pytest.skip", "pytest.xfail"):
+                    issues.append(f"{fn.name}: forbidden runtime `{unparsed}` bypass")
+                elif unparsed in ("pytest.raises", "pytest.fail") or unparsed.startswith("assert_"):
                     raises_count += 1
+                    strong_assert_count += 1
             elif isinstance(sub, ast.ExceptHandler):
                 if _is_stub_body(sub.body) or not _handler_has_real_check(sub):
                     issues.append(f"{fn.name}: swallowed exception without assert/raise (`except`)")
@@ -227,7 +254,36 @@ def audit_test_quality_source(
         if assert_count == 0 and raises_count == 0:
             issues.append(f"{fn.name}: no assertions or pytest.raises checks")
 
-    return {"ok": len(issues) == 0, "test_count": len(test_fns), "issues": issues}
+    # Test counts and assertion counts alone do not establish meaningful verification:
+    # require at least one behavioral value/comparison/exception assertion across the suite.
+    total_strong = 0
+    for fn in test_fns:
+        for sub in ast.walk(fn):
+            if isinstance(sub, ast.Assert) and _is_tautological_assert(sub) is None:
+                t_expr = sub.test
+                if not (
+                    (
+                        isinstance(t_expr, ast.Compare)
+                        and len(t_expr.ops) == 1
+                        and isinstance(t_expr.ops[0], (ast.IsNot, ast.Is))
+                        and isinstance(t_expr.comparators[0], ast.Constant)
+                        and t_expr.comparators[0].value is None
+                    )
+                    or (
+                        isinstance(t_expr, ast.Call)
+                        and isinstance(t_expr.func, ast.Name)
+                        and t_expr.func.id in {"callable", "hasattr"}
+                    )
+                ):
+                    total_strong += 1
+            elif isinstance(sub, ast.Call):
+                unp = ast.unparse(sub.func)
+                if unp in ("pytest.raises", "pytest.fail") or unp.startswith("assert_"):
+                    total_strong += 1
+    if test_fns and not issues and total_strong == 0:
+        issues.append("Suite contains only trivial `is not None` / `callable` / `hasattr` checks without behavioral assertions")
+
+    return {"ok": len(issues) == 0, "test_count": len(test_fns), "behavioral_assertion_count": total_strong, "issues": issues}
 
 
 def audit_test_quality(
@@ -344,6 +400,191 @@ def run_lightweight_mutation_check(
         "killed": rc_m != 0,
         "mutant_rc": rc_m,
         "excerpt": out_m[-400:],
+    }
+
+
+def _generate_ast_mutants(source: str, rel_path: str, *, limit: int = 6) -> list[dict[str, Any]]:
+    """Generate deterministic single-point AST mutants across comparison, arithmetic, boolean, and return ops."""
+    try:
+        base_tree = ast.parse(source, filename=rel_path)
+    except SyntaxError:
+        return []
+
+    cmp_swaps: dict[type[ast.AST], type[ast.AST]] = {
+        ast.Eq: ast.NotEq,
+        ast.NotEq: ast.Eq,
+        ast.Lt: ast.GtE,
+        ast.Gt: ast.LtE,
+        ast.LtE: ast.Gt,
+        ast.GtE: ast.Lt,
+        ast.In: ast.NotIn,
+        ast.NotIn: ast.In,
+    }
+    bin_swaps: dict[type[ast.AST], type[ast.AST]] = {
+        ast.Add: ast.Sub,
+        ast.Sub: ast.Add,
+        ast.Mult: ast.FloorDiv,
+        ast.FloorDiv: ast.Add,
+        ast.Mod: ast.Add,
+    }
+    bool_swaps: dict[type[ast.AST], type[ast.AST]] = {
+        ast.And: ast.Or,
+        ast.Or: ast.And,
+    }
+
+    candidates: list[tuple[str, int, Any]] = []
+    nodes_base = list(ast.walk(base_tree))
+    for idx, node in enumerate(nodes_base):
+        ln = getattr(node, "lineno", 0)
+        if isinstance(node, ast.Compare) and node.ops and type(node.ops[0]) in cmp_swaps:
+            candidates.append(("cmp_swap", ln, idx))
+        elif isinstance(node, ast.BinOp) and type(node.op) in bin_swaps:
+            candidates.append(("arith_swap", ln, idx))
+        elif isinstance(node, ast.BoolOp) and type(node.op) in bool_swaps:
+            candidates.append(("bool_op_swap", ln, idx))
+        elif isinstance(node, ast.Return) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, bool):
+            candidates.append(("return_bool_flip", ln, idx))
+        elif isinstance(node, ast.Return) and node.value is not None and not isinstance(node.value, ast.Constant):
+            candidates.append(("return_nullify", ln, idx))
+
+    mutants: list[dict[str, Any]] = []
+    seen_srcs: set[str] = set()
+    for kind, ln, target_idx in candidates:
+        if len(mutants) >= limit:
+            break
+        clone = ast.parse(source, filename=rel_path)
+        clone_nodes = list(ast.walk(clone))
+        if target_idx >= len(clone_nodes):
+            continue
+        target = clone_nodes[target_idx]
+        if kind == "cmp_swap" and isinstance(target, ast.Compare) and target.ops:
+            target.ops[0] = cmp_swaps[type(target.ops[0])]()
+        elif kind == "arith_swap" and isinstance(target, ast.BinOp):
+            target.op = bin_swaps[type(target.op)]()
+        elif kind == "bool_op_swap" and isinstance(target, ast.BoolOp):
+            target.op = bool_swaps[type(target.op)]()
+        elif kind == "return_bool_flip" and isinstance(target, ast.Return) and isinstance(target.value, ast.Constant):
+            target.value = ast.Constant(value=not bool(target.value.value))
+        elif kind == "return_nullify" and isinstance(target, ast.Return):
+            target.value = ast.Constant(value=None)
+        else:
+            continue
+        m_src = ast.unparse(clone) + "\n"
+        if m_src not in seen_srcs:
+            seen_srcs.add(m_src)
+            mutants.append({"kind": kind, "path": rel_path, "line": ln, "source": m_src})
+    return mutants
+
+
+def run_mutation_suite(
+    workspace: str | Path,
+    target_rel_paths: Sequence[str],
+    test_targets: Sequence[str] = ("tests",),
+    *,
+    max_mutants: int = 6,
+    use_os_sandbox: bool = True,
+) -> dict[str, Any]:
+    """Execute multi-operator AST mutation testing in isolated sandbox copies to measure behavioral sensitivity."""
+    ws = Path(workspace).expanduser().resolve()
+    all_mutants: list[dict[str, Any]] = []
+    per_file = max(1, max_mutants // max(1, len(target_rel_paths)))
+    for rel in target_rel_paths:
+        fp = (ws / rel).resolve()
+        if not fp.is_relative_to(ws) or not fp.is_file() or not rel.endswith(".py"):
+            continue
+        all_mutants.extend(
+            _generate_ast_mutants(
+                fp.read_text(encoding="utf-8", errors="replace"),
+                rel,
+                limit=max(2, per_file),
+            )
+        )
+    selected = all_mutants[: max(1, int(max_mutants))]
+    if not selected:
+        return {
+            "mutants_tested": 0,
+            "mutants_killed": 0,
+            "mutation_score": 1.0,
+            "surviving_mutants": [],
+        }
+
+    killed = 0
+    surviving: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="horus_mut_suite_") as tmpdir:
+        m_dir = Path(tmpdir) / "repo"
+        shutil.copytree(ws, m_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        originals = {m["path"]: (m_dir / m["path"]).read_text(encoding="utf-8") for m in selected}
+        for mut in selected:
+            rel_p = mut["path"]
+            (m_dir / rel_p).write_text(mut["source"], encoding="utf-8", newline="\n")
+            try:
+                rc_m, _ = _run_pytest_isolated(m_dir, list(test_targets) or ["tests"], use_os_sandbox=use_os_sandbox)
+            finally:
+                (m_dir / rel_p).write_text(originals[rel_p], encoding="utf-8", newline="\n")
+            if rc_m != 0:
+                killed += 1
+            else:
+                surviving.append({"kind": mut["kind"], "path": rel_p, "line": mut["line"]})
+
+    tested = len(selected)
+    return {
+        "mutants_tested": tested,
+        "mutants_killed": killed,
+        "mutation_score": round(killed / float(tested), 4) if tested else 1.0,
+        "surviving_mutants": surviving,
+    }
+
+
+def run_property_and_invariant_checks(
+    workspace: str | Path,
+    *,
+    module_imports: Sequence[str],
+    invariant_checks: Sequence[str],
+    seed: int = 20261215,
+    samples: int = 24,
+    use_os_sandbox: bool = True,
+) -> dict[str, Any]:
+    """Execute deterministic stdlib seeded property-based & invariant checks inside an isolated sandbox."""
+    ws = Path(workspace).expanduser().resolve()
+    if not invariant_checks:
+        return {"passed": True, "samples_executed": 0, "failures": []}
+
+    imp_block = "\n".join(_normalize_imports(module_imports))
+    body_lines = [
+        "import copy, random",
+        imp_block,
+        "",
+        f"def test_horus_generated_properties_and_invariants():",
+        f"    rng = random.Random({int(seed)})",
+        f"    for sample_idx in range({max(1, int(samples))}):",
+        "        n_pos = rng.randint(1, 50)",
+        "        n_any = rng.randint(-50, 50)",
+        "        s_tok = f'k_{rng.randint(0, 20)}'",
+        "        sample_dict = {f'k{i}': rng.randint(0, 10) for i in range(rng.randint(0, 5))}",
+        "        snap_dict = copy.deepcopy(sample_dict)",
+    ]
+    for expr in invariant_checks:
+        clean = str(expr).strip()
+        if clean:
+            stmt = clean if clean.startswith("assert ") else f"assert {clean}"
+            body_lines.append(f"        {stmt}")
+    prop_src = "\n".join(body_lines) + "\n"
+    ast.parse(prop_src)
+
+    with tempfile.TemporaryDirectory(prefix="horus_prop_inv_") as tmpdir:
+        p_dir = Path(tmpdir) / "repo"
+        shutil.copytree(ws, p_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        prop_rel = "tests/_test_horus_ephemeral_invariants.py"
+        prop_fp = p_dir / prop_rel
+        prop_fp.parent.mkdir(parents=True, exist_ok=True)
+        prop_fp.write_text(prop_src, encoding="utf-8", newline="\n")
+        rc, out = _run_pytest_isolated(p_dir, [prop_rel], use_os_sandbox=use_os_sandbox)
+
+    return {
+        "passed": rc == 0,
+        "returncode": rc,
+        "samples_executed": max(1, int(samples)) if rc == 0 else 0,
+        "output_excerpt": out[-600:] if rc != 0 else "",
     }
 
 

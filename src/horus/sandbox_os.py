@@ -266,6 +266,17 @@ def _build_bwrap_argv(
     return cmd
 
 
+# Python trusts a cached .pyc when the source has the same size and the same modification second.
+# An edit can meet both, and the tests would then judge code that is no longer on disk. So write no
+# cache, and look for existing ones under /dev/null, where none can exist.
+SOURCE_ONLY_PYTHON_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPYCACHEPREFIX": os.devnull}
+
+
+def host_test_env() -> dict[str, str]:
+    """Environment for running tests without the OS sandbox."""
+    return {**os.environ, **SOURCE_ONLY_PYTHON_ENV}
+
+
 def run_in_os_sandbox(
     argv_or_cmd: list[str] | str,
     workspace: Path,
@@ -293,7 +304,7 @@ def run_in_os_sandbox(
         )
 
     exec_env = dict(env if env is not None else os.environ)
-    exec_env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    exec_env.update(SOURCE_ONLY_PYTHON_ENV)
     exec_env.setdefault("PYTHONNOUSERSITE", "1")
 
     if use_bwrap:

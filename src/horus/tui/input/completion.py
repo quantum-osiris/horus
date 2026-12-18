@@ -14,14 +14,18 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 from horus.assimilated.vibe_io import read_safe
 from horus.quality.procedures import index_repository
 from horus.quality.verifier import _SKIP_DIRS
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
-_AT_REF_RE = re.compile(r"(?<!\w)@([A-Za-z0-9_./:\\-]+)")
+if TYPE_CHECKING:
+    from horus.tui.input.composer import ComposerState
+    from horus.tui.runtime import HorusRuntimeController
+
+_AT_REF_RE = re.compile(r'(?<!\w)@(?:"([^"\n]+)"|([\w./:\\+-]+))')
 
 
 def _fuzzy_score(query: str, candidate: str) -> int | None:
@@ -126,6 +130,27 @@ def complete_task_reference(prefix: str, tasks: Sequence[dict[str, Any]], *, lim
     return [tok for _, tok in scored[:limit]]
 
 
+def complete_at_cursor(composer: ComposerState, controller: HorusRuntimeController) -> tuple[str, list[str]]:
+    """The word before the cursor, and what it could become."""
+    from horus.tui.commands.registry import command_arguments, list_command_names
+
+    before = composer.buffer[composer.row][: composer.col]
+    word = re.search(r'(?:@"[^"]*|\S*)\Z', before)
+    token = word.group() if word else ""
+    if token.startswith("@"):
+        return token, complete_at_reference(token.replace('"', ""), controller.repo)
+    if token.startswith("#"):
+        return token, complete_task_reference(token, controller.state.tasks)
+    if composer.active_mode() == "slash" and composer.row == 0:
+        if token == before:
+            return token, complete_slash_command(token, list_command_names())
+        scored = [(_fuzzy_score(token, arg), arg) for arg in command_arguments(before.split()[0], controller)]
+        return token, [arg for sc, arg in sorted(((s, a) for s, a in scored if s is not None), key=lambda x: (-x[0], x[1]))][:12]
+    if composer.is_empty():
+        return "", complete_slash_command("/", list_command_names(), limit=8)
+    return token, []
+
+
 def expand_safe_file_references(text: str, workspace: str | Path) -> tuple[str, list[str], list[str]]:
     """Expand `@path` or `@path:symbol` safely via `SafePathGuard`, returning `(expanded, attached, blocked)`."""
     ws = Path(workspace).expanduser().resolve()
@@ -136,7 +161,7 @@ def expand_safe_file_references(text: str, workspace: str | Path) -> tuple[str, 
     seen: set[str] = set()
 
     for m in _AT_REF_RE.finditer(text or ""):
-        token = m.group(1)
+        token = m.group(1) or m.group(2).rstrip(".:")  # a sentence may end right after the name
         if token in seen:
             continue
         seen.add(token)

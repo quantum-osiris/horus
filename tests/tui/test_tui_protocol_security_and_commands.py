@@ -7,7 +7,7 @@
 - Unicode display-width correctness & 40-column Node Alpha compact layout
 - Multiline composer, paste-as-data containment, NEXUS keyboard chords, `@`/`/`/`#` completion
 - Governed AuthorizationBroker (500ms grace period, action hash binding, replay & model-text rejection)
-- Complete 34-command registry, session persistence, baseline drift reconciliation, and offline mode
+- Complete 35-command registry, session persistence, baseline drift reconciliation, and offline mode
 """
 
 from __future__ import annotations
@@ -215,7 +215,7 @@ def test_authorization_broker_grace_period_binding_and_replay_protection() -> No
 
 
 def test_all_34_commands_four_modes_session_recovery_and_dual_substrate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert len(COMMAND_SPECS) == 34
+    assert len(COMMAND_SPECS) == 35
     repo = _make_git_repo(tmp_path / "cmd_repo")
     db_file = tmp_path / "tui.db"
 
@@ -234,7 +234,7 @@ def test_all_34_commands_four_modes_session_recovery_and_dual_substrate(tmp_path
     assert all(display_width(ln) <= 40 for ln in banner_40.splitlines())
     monkeypatch.delenv("TERMUX_VERSION", raising=False)
 
-    def fake_chat(_model: str, _msgs: list[dict[str, Any]], **_kw: Any) -> dict[str, Any]:
+    def fake_chat(*_args: Any, **_kw: Any) -> dict[str, Any]:
         return {"content": "Inspection complete (untrusted proposal).", "prompt_eval_count": 12, "eval_count": 8, "done": True}
 
     ctrl = HorusRuntimeController(

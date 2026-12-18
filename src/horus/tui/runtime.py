@@ -34,6 +34,7 @@ from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
 from horus.protocol.events import AcceptanceState, ProtocolEvent, SessionEventJournal
+from horus.protocol.worklock import repo_work_lock
 from horus.quality.orchestrator import orchestrate_engineering_task, run_s10_independent_qca
 from horus.quality.pqe import compute_workspace_tree_sha256
 from horus.quality.procedures import extract_requirement_checklist, index_repository
@@ -162,10 +163,12 @@ class HorusRuntimeController:
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
-        try:
-            recover_incomplete_transactions(self.repo)
-        except OSError:
-            pass
+        with repo_work_lock(self.repo) as free:
+            if free:  # otherwise the unfinished edits belong to a job that is still running
+                try:
+                    recover_incomplete_transactions(self.repo)
+                except OSError:
+                    pass
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
@@ -189,7 +192,12 @@ class HorusRuntimeController:
         self._active_proc: subprocess.Popen[str] | None = None
         self.route_target = "local"  # "local" | "node_beta_remote"
         self._nodes_cache: tuple[float, dict[str, Any]] | None = None
+        self.compact_max_chars = 28000
+        self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
+        self._link: Any = None
+        self._open_session(session_id, resume_last=resume_last)
 
+    def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
         substrate_label, self.node_id = _detect_substrate_label()
         branch = _detect_git_branch(self.repo)
         cur_tree_sha = _fast_workspace_fingerprint(self.repo)
@@ -223,7 +231,7 @@ class HorusRuntimeController:
 
         self.state = TuiState(
             session_id=sid,
-            mode=mode,
+            mode=self.mode,
             repo_path=str(self.repo),
             repo_branch=branch,
             baseline_tree_sha256=recorded_sha,
@@ -236,7 +244,7 @@ class HorusRuntimeController:
         self.journal = SessionEventJournal(jpath, session_id=sid)
         for old_ev in self.journal.load_durable_events():
             reduce_event(self.state, old_ev)
-        self.journal.subscribe(lambda ev: reduce_event(self.state, ev))
+        self.journal.subscribe(self._on_event)
 
         self.loop_session = Session(sess_dir / f"{sid}.engine.jsonl", task="tui-session", model=self.model)
         self.toolbox = Toolbox(
@@ -312,6 +320,47 @@ class HorusRuntimeController:
                 execution_node=self.node_id,
             )
 
+    def _on_event(self, ev: ProtocolEvent) -> None:
+        reduce_event(self.state, ev)
+        if self.listener is not None:
+            self.listener(ev)
+
+    def start_link(self) -> str:
+        """Serve paired phones from this console. Returns a note when something else already does."""
+        from horus.link import LinkServer
+
+        if self._link is None:
+            try:
+                self._link = LinkServer([self.repo], db_path=self.db_target).start()
+            except OSError:
+                return "Another HORUS is already serving the phone link; it will accept this code."
+        return ""
+
+    def stop_link(self) -> None:
+        link, self._link = self._link, None
+        if link is not None:
+            link.stop()
+
+    def switch_session(self, session_id: str) -> None:
+        """Leave this session as it is and continue another one of the same repository."""
+        self._sync_session_row()
+        self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
+        details, tab = self.state.details_expanded, self.state.active_tab
+        self._open_session(session_id, resume_last=False)
+        self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or self.num_ctx)
+        self.state.num_ctx = self.num_ctx
+        self.state.details_expanded, self.state.active_tab = details, tab
+
+    def prompt_history(self) -> list[str]:
+        """What the operator sent earlier in this session, oldest first."""
+        return [str(i["text"]) for i in self.state.scrollback if i.get("role") == "operator"]
+
+    def context_tokens(self) -> int:
+        """Estimated size of the conversation that the next message sends along."""
+        msgs = self.loop_session.messages()
+        _compact_messages(msgs, max_chars=self.compact_max_chars)
+        return sum(approx_token_count(str(m.get("content") or "")) for m in msgs)
+
     def _sync_session_row(self, *, last_objective: str | None = None, receipt_id: str | None = None) -> None:
         now = utc_now_iso()
         cur_sha = _fast_workspace_fingerprint(self.repo)
@@ -343,13 +392,14 @@ class HorusRuntimeController:
         self.conn.commit()
 
     def close(self) -> None:
+        self.stop_link()
         try:
             self._sync_session_row()
             self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
         finally:
             self.conn.close()
 
-    def cancel_active(self) -> float:
+    def cancel_active(self, request_id: str | None = None) -> float:
         """Signal immediate cancellation and terminate any active subprocess group; returns ack latency ms."""
         t0 = time.monotonic()
         self._cancel_event.set()
@@ -366,6 +416,7 @@ class HorusRuntimeController:
         self.journal.emit(
             "execution.cancelled",
             producer="horus.runtime",
+            correlation_id=request_id or "",
             payload={"reason": "operator_interrupt"},
             execution_node=self.node_id,
         )
@@ -586,20 +637,58 @@ class HorusRuntimeController:
         )
         return {"ok": rc == 0, "returncode": rc, "duration_ms": dur_ms, "output": combined}
 
+    def _submitted(self, text: str, kind: str, request_id: str | None) -> None:
+        self.journal.emit(
+            "message.submitted",
+            producer="horus.runtime",
+            correlation_id=request_id or "",
+            payload={"text": sanitize_terminal_output(text, allow_sgr=False, redact=True), "kind": kind},
+            execution_node=self.node_id,
+        )
+
+    def _busy(self, request_id: str | None) -> dict[str, Any]:
+        msg = "Another HORUS job is working in this repository. Wait for it or cancel it."
+        self.journal.emit(
+            "error.structured",
+            producer="horus.runtime",
+            correlation_id=request_id or "",
+            payload={"code": "WORKSPACE_BUSY", "message": msg},
+            execution_node=self.node_id,
+        )
+        return {"ok": False, "accepted": False, "code": "WORKSPACE_BUSY", "outcome": "WORKSPACE_BUSY", "error": msg}
+
+    def interrupted(self, request_id: str | None = None) -> None:
+        """Record that the operator stopped the work, and take the files as they are as the new baseline."""
+        self.cancel_active(request_id)
+        self._sync_session_row()
+
     def run_conversational_objective(
         self,
         raw_objective: str,
         *,
         on_delta: Callable[[str], None] | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        with repo_work_lock(self.repo) as free:
+            if not free:
+                return self._busy(request_id)
+            return self._run_conversational_objective(raw_objective, on_delta=on_delta, request_id=request_id)
+
+    def _run_conversational_objective(
+        self,
+        raw_objective: str,
+        *,
+        on_delta: Callable[[str], None] | None,
+        request_id: str | None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
         if self.state.reconcile_required:
-            msg = "Blocked: repository state changed outside session. Run `/status` or `/checkpoint` to reconcile baseline before source mutations."
+            msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
             self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
             return {"ok": False, "error": msg}
 
         self._cancel_event.clear()
-        self.state.append_scrollback("operator", raw_objective)
+        self._submitted(raw_objective, "chat", request_id)
         ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
         self.journal.emit(
             "checkpoint.created",
@@ -667,10 +756,14 @@ class HorusRuntimeController:
                 allow_new_tests=True,
                 use_os_sandbox=self.use_os_sandbox,
                 append_user_turn=True,
+                compact_max_chars=self.compact_max_chars,
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
                 on_event=_handle_loop_event,
             )
+            if stats.llm_errors >= 3:  # the loop gave up on the model
+                failures = [e for e in stats.errors if e.startswith("llm_error: ")]
+                raise OllamaChatError(failures[-1].removeprefix("llm_error: "))
         except OllamaChatError as exc:
             err_s = sanitize_terminal_output(str(exc))
             self.journal.emit(
@@ -682,7 +775,11 @@ class HorusRuntimeController:
             )
             return {"ok": False, "code": "UNAVAILABLE", "error": err_s}
 
-        final_txt = sanitize_terminal_output(str((msgs[-1].get("content") if msgs else "") or ""), allow_sgr=False, redact=True)
+        if msgs and msgs[-1].get("role") == "assistant":
+            answer = str(msgs[-1].get("content") or "")
+        else:  # the last message is a tool result or an instruction, not something the model said
+            answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
+        final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
         # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
         self.journal.emit(
             "stream.completed",
@@ -709,7 +806,16 @@ class HorusRuntimeController:
             "blocked_references": blocked,
         }
 
-    def dispatch_procedure_work(self, objective: str) -> dict[str, Any]:
+    def dispatch_procedure_work(
+        self, objective: str, *, acceptance_tests: Sequence[str] = (), request_id: str | None = None
+    ) -> dict[str, Any]:
+        with repo_work_lock(self.repo) as free:
+            if not free:
+                return self._busy(request_id)
+            self._submitted(objective, "task", request_id)
+            return self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
+
+    def _dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str]) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
         tid = f"task_{uuid.uuid4().hex[:8]}"
         self.journal.emit(
@@ -736,6 +842,7 @@ class HorusRuntimeController:
             timeout_s=180,
             use_os_sandbox=self.use_os_sandbox,
             conn=self.conn,
+            acceptance_tests=acceptance_tests,
         )
         accepted = bool(res.get("accepted")) and res.get("outcome") == "VERIFIED_SUCCESS"
         rcpt_id = str(res.get("acceptance_receipt_id") or "")
@@ -749,6 +856,7 @@ class HorusRuntimeController:
                 "deterministic_all_passed": accepted,
                 "verification_receipt_id": rcpt_id,
                 "outcome": res.get("outcome"),
+                "verification_note": res.get("verification_note"),
                 "work_order": (res.get("work_orders") or [None])[-1],
             },
             execution_node=self.node_id,
@@ -806,6 +914,8 @@ class HorusRuntimeController:
                 "qca_verdict": wo.verdict,
                 "deterministic_all_passed": bool(det.get("all_passed") and qca_ok),
                 "verification_receipt_id": rcpt_id,
+                # The repository's own tests passing is a check, not proof that a task was solved.
+                "outcome": "INTERNAL_CHECKS_PASSED" if det.get("all_passed") and qca_ok else "VERIFICATION_FAILURE",
                 "work_order": wo.__dict__,
             },
             execution_node=self.node_id,

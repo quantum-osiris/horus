@@ -9,6 +9,9 @@ Modifications for HORUS:
 - Decoupled from Aider's ``Coder`` base class so parsing and applying operate
   purely on strings and a caller-provided file reader.
 - Pre-strips local-model reasoning tags via ``strip_all_reasoning_blocks``.
+- Refuses a section that fits several places instead of taking the first one. ``@@`` narrows the
+  search to the code after that line, and a repeated ``@@`` line counts as several places.
+- Splits on ``\\n`` only and keeps a missing final newline, so untouched lines stay unchanged.
 """
 
 from __future__ import annotations
@@ -18,6 +21,8 @@ from enum import Enum
 from typing import Callable
 
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
+from horus.assimilated.opencode_edit_hints import describe_location
+from horus.assimilated.vibe_io import split_lines_verbatim
 
 
 class DiffError(ValueError):
@@ -71,6 +76,22 @@ def find_context_core(lines: list[str], context: list[str], start: int) -> tuple
         if [s.strip() for s in lines[i : i + len(context)]] == norm_context_strip:
             return i, 100
     return -1, 0
+
+
+def _matching_places(lines: list[str], context: list[str], scopes: list[int], *, scoped: bool) -> list[int]:
+    """Rows where `context` fits: every one, or the first after each `@@` position."""
+    found: list[tuple[int, int]] = []
+    for n, start in enumerate(scopes):
+        limit = scopes[n + 1] if n + 1 < len(scopes) else len(lines)
+        row, fuzz = find_context_core(lines, context, start)
+        while row != -1 and row < limit:
+            found.append((fuzz, row))
+            if scoped:
+                break
+            row, fuzz = find_context_core(lines, context, row + 1)
+    # A looser match elsewhere does not compete with an exact one.
+    strictest = min((fuzz for fuzz, _ in found), default=0)
+    return sorted({row for fuzz, row in found if fuzz == strictest})
 
 
 def find_context(lines: list[str], context: list[str], start: int, eof: bool) -> tuple[int, int]:
@@ -183,7 +204,7 @@ def _parse_update_file_sections(
     lines: list[str], index: int, file_content: str
 ) -> tuple[PatchAction, int, int]:
     action = PatchAction(type=ActionType.UPDATE, path="")
-    orig_lines = file_content.splitlines()
+    orig_lines = split_lines_verbatim(file_content)
     current_file_index = 0
     total_fuzz = 0
 
@@ -200,21 +221,16 @@ def _parse_update_file_sections(
                 scope_lines.append(scope_line_content)
             index += 1
 
+        scopes = [current_file_index]
         if scope_lines:
-            found_scope = False
-            temp_index = current_file_index
-            while temp_index < len(orig_lines):
-                if all(
-                    temp_index + i < len(orig_lines)
-                    and _norm(orig_lines[temp_index + i]).strip() == scope
-                    for i, scope in enumerate(scope_lines)
-                ):
-                    current_file_index = temp_index + len(scope_lines)
-                    found_scope = True
-                    break
-                temp_index += 1
-            if not found_scope:
+            scopes = [
+                i + len(scope_lines)
+                for i in range(current_file_index, len(orig_lines) - len(scope_lines) + 1)
+                if [_norm(line).strip() for line in orig_lines[i : i + len(scope_lines)]] == scope_lines
+            ]
+            if not scopes:
                 raise DiffError(f"Could not find scope context: {' / '.join(scope_lines)}")
+            current_file_index = scopes[0]
 
         context_block, chunks_in_section, next_index, is_eof = peek_next_section(lines, index)
         found_index, fuzz = find_context(orig_lines, context_block, current_file_index, is_eof)
@@ -223,6 +239,14 @@ def _parse_update_file_sections(
             raise DiffError(
                 f"Could not find patch context starting near line {current_file_index + 1}"
             )
+        if context_block and not is_eof:
+            places = _matching_places(orig_lines, context_block, scopes, scoped=bool(scope_lines))
+            if len(places) > 1:
+                named = "; ".join(describe_location(file_content, row) for row in places[:5])
+                raise DiffError(
+                    f"ambiguous patch context: matches {len(places)} places. Nothing was changed. Add "
+                    f"surrounding lines or an `@@` line that occurs once. Candidates: {named}"
+                )
         for chunk in chunks_in_section:
             chunk.orig_index += found_index
             action.chunks.append(chunk)
@@ -345,7 +369,7 @@ def apply_update_action(text: str, action: PatchAction) -> str:
     """Apply parsed ``Chunk`` updates from ``action`` onto ``text``."""
     if action.type is not ActionType.UPDATE:
         raise DiffError("apply_update_action called with non-update action")
-    orig_lines = text.splitlines()
+    orig_lines = split_lines_verbatim(text)
     dest_lines: list[str] = []
     current_idx = 0
     for chunk in sorted(action.chunks, key=lambda c: c.orig_index):
@@ -362,6 +386,6 @@ def apply_update_action(text: str, action: PatchAction) -> str:
         current_idx = chunk.orig_index + num_del
     dest_lines.extend(orig_lines[current_idx:])
     result = "\n".join(dest_lines)
-    if result or orig_lines:
+    if dest_lines and (text.endswith("\n") or not text):
         result += "\n"
     return result

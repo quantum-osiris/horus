@@ -202,6 +202,25 @@ def display_width(text: str) -> int:
     return total
 
 
+def graphemes(text: str) -> list[str]:
+    """Split text into what a person sees as single characters, so editing never cuts one in half."""
+    out: list[str] = []
+    for ch in text:
+        cp = ord(ch)
+        joins = cp >= 0x20 and _char_cell_width(ch) == 0 or 0x1F3FB <= cp <= 0x1F3FF
+        if out and out[-1] >= " ":
+            flag = 0x1F1E6 <= cp <= 0x1F1FF and len(out[-1]) == 1 and 0x1F1E6 <= ord(out[-1]) <= 0x1F1FF
+            if joins or flag or out[-1].endswith("\u200d"):
+                out[-1] += ch
+                continue
+        out.append(ch)
+    return out
+
+
+def grapheme_width(cluster: str) -> int:
+    return 0 if cluster < " " else min(2, display_width(cluster))
+
+
 def clip_to_width(text: str, max_cols: int, *, ellipsis: str = "…") -> str:
     """Clip a plain or sanitized line to `max_cols` columns without splitting wide CJK/emoji cells."""
     if max_cols <= 0:
@@ -298,6 +317,11 @@ class TerminalStateGuard:
                     os.write(self._stdout_fd, init_seq.encode("ascii"))
                 except OSError:
                     pass
+
+    @property
+    def normal_mode(self) -> list[Any] | None:
+        """Terminal settings from before HORUS started; None when stdin is not a terminal."""
+        return self._saved_termios
 
     def set_cbreak_no_echoctl(self) -> bool:
         """Disable `ECHOCTL` (`^[[200~` echo on Termux) while keeping line/signal safety or raw input."""

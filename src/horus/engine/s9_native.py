@@ -22,8 +22,9 @@ from typing import Any, Callable, Sequence
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.assimilated.aider_udiff import apply_unified_diff_to_content, find_diffs
 from horus.assimilated.gemini_guards import detect_omission_placeholders
-from horus.assimilated.vibe_io import atomic_replace, read_safe
+from horus.assimilated.vibe_io import read_safe
 from horus.engine.edits import apply_edit_to_content, parse_search_replace_blocks
+from horus.engine.transaction import EditTransaction, TransactionError
 from horus.engine.ollama_chat import OllamaChat
 from horus.engine.profiles import get_profile
 from horus.engine.session import Session
@@ -38,7 +39,7 @@ from horus.quality.procedures import (
     validate_source_mutations,
 )
 from horus.quality.verifier import _normalize_rel_posix
-from horus.sandbox_os import run_in_os_sandbox
+from horus.sandbox_os import host_test_env, run_in_os_sandbox
 from horus.security import SafePathError, SafePathGuard
 
 _FILE_BLOCK_RE = re.compile(
@@ -125,7 +126,10 @@ def _apply_candidate_response(
     allow_new_tests: Sequence[str] | bool,
     permitted_files: Sequence[str] | None,
 ) -> tuple[list[str], list[str]]:
-    """Apply parsed FILE blocks / SEARCH-REPLACE / udiffs with immediate syntax & protection checks."""
+    """Apply parsed FILE blocks / SEARCH-REPLACE / udiffs with syntax & protection checks.
+
+    Refused paths are skipped; the remaining edits are written together, or not at all.
+    """
     guard = SafePathGuard(repo)
     prot_set = {_normalize_rel_posix(p) for p in protected_tests}
     allow_set = (
@@ -135,6 +139,8 @@ def _apply_candidate_response(
     )
     applied: list[str] = []
     errors: list[str] = []
+    rejected: list[str] = []  # edits that were allowed but could not be applied
+    tx = EditTransaction(repo)
 
     def _can_write(rel: str, is_create: bool) -> tuple[bool, Path | None]:
         norm = _normalize_rel_posix(rel)
@@ -158,30 +164,42 @@ def _apply_candidate_response(
                 errors.append(f"path outside permitted_files: {norm}")
                 return False, None
         try:
-            target = guard.resolve_safe(norm, allow_nonexistent=True)
+            target = guard.resolve_safe(norm, allow_nonexistent=True).resolve()
             return True, target
         except SafePathError as exc:
             errors.append(str(exc))
             return False, None
 
-    def _validate_and_write(target: Path, rel: str, new_txt: str, enc: str = "utf-8", nl: str = "\n") -> bool:
+    def _validate_and_write(target: Path, rel: str, new_txt: str) -> bool:
         placeholders = detect_omission_placeholders(new_txt)
         if placeholders and target.is_file():
-            errors.append(f"omission placeholder rejected in {rel}: {placeholders[0]!r}")
+            rejected.append(f"omission placeholder rejected in {rel}: {placeholders[0]!r}")
             return False
         if target.suffix == ".py":
             try:
                 ast.parse(new_txt, filename=rel)
             except SyntaxError as exc:
-                errors.append(f"SyntaxError in {rel} line {exc.lineno}: {exc.msg}")
+                rejected.append(f"SyntaxError in {rel} line {exc.lineno}: {exc.msg}")
                 return False
             dups = find_duplicate_top_level_imports(new_txt)
             if dups:
-                errors.append(f"duplicate top-level imports rejected in {rel}: {dups}")
+                rejected.append(f"duplicate top-level imports rejected in {rel}: {dups}")
                 return False
-        atomic_replace(target, new_txt, encoding=enc, newline=nl)
-        applied.append(rel)
+        tx.write(target, new_txt)
+        if rel not in applied:
+            applied.append(rel)
         return True
+
+    def _finish() -> tuple[list[str], list[str]]:
+        if not rejected:
+            try:
+                tx.commit()
+                return applied, errors
+            except TransactionError as exc:
+                rejected.append(str(exc))
+        elif applied:
+            rejected.append("no file was changed, because the edits in a reply are applied together")
+        return [], errors + rejected
 
     writes, _ = _extract_file_writes(raw_content)
     if writes:
@@ -189,15 +207,8 @@ def _apply_candidate_response(
             ok, target = _can_write(rel, True)
             if not ok or target is None:
                 continue
-            enc, nl = ("utf-8", "\n")
-            if target.is_file():
-                try:
-                    dec = read_safe(target)
-                    enc, nl = dec.encoding, dec.newline
-                except OSError:
-                    pass
-            _validate_and_write(target, _normalize_rel_posix(rel), body, enc, nl)
-        return applied, errors
+            _validate_and_write(target, _normalize_rel_posix(rel), body)
+        return _finish()
 
     cleaned = strip_all_reasoning_blocks(raw_content or "")
     sr_blocks = parse_search_replace_blocks(cleaned)
@@ -208,17 +219,14 @@ def _apply_candidate_response(
             ok, target = _can_write(rel, not bool(search.strip()))
             if not ok or target is None:
                 continue
-            dec = read_safe(target) if target.is_file() else None
-            cur = dec.text if dec else ""
-            enc = dec.encoding if dec else "utf-8"
-            nl = dec.newline if dec else "\n"
+            cur = tx.read(target) or ""
             try:
                 nxt = apply_edit_to_content(cur, search, replace)
             except ValueError as exc:
-                errors.append(f"SEARCH/REPLACE mismatch in {rel}: {exc}")
+                rejected.append(f"SEARCH/REPLACE mismatch in {rel}: {exc}")
                 continue
-            _validate_and_write(target, _normalize_rel_posix(rel), nxt, enc, nl)
-        return applied, errors
+            _validate_and_write(target, _normalize_rel_posix(rel), nxt)
+        return _finish()
 
     udiffs = find_diffs(cleaned)
     for rel, hunk in udiffs:
@@ -227,17 +235,14 @@ def _apply_candidate_response(
         ok, target = _can_write(rel, True)
         if not ok or target is None:
             continue
-        dec = read_safe(target) if target.is_file() else None
-        cur = dec.text if dec else None
-        enc = dec.encoding if dec else "utf-8"
-        nl = dec.newline if dec else "\n"
+        cur = tx.read(target)
         try:
             nxt = apply_unified_diff_to_content(cur, hunk)
         except Exception as exc:
-            errors.append(f"udiff error in {rel}: {exc}")
+            rejected.append(f"udiff error in {rel}: {exc}")
             continue
-        _validate_and_write(target, _normalize_rel_posix(rel), nxt, enc, nl)
-    return applied, errors
+        _validate_and_write(target, _normalize_rel_posix(rel), nxt)
+    return _finish()
 
 
 def _run_pytest(repo: Path, *, use_os_sandbox: bool, timeout_s: int = 45) -> tuple[bool, str]:
@@ -247,7 +252,7 @@ def _run_pytest(repo: Path, *, use_os_sandbox: bool, timeout_s: int = 45) -> tup
     if use_os_sandbox:
         rc, out, err, _meta = run_in_os_sandbox(argv, repo, shell=False, timeout_s=timeout_s)
     else:
-        proc = subprocess.run(argv, cwd=str(repo), capture_output=True, text=True, timeout=timeout_s, check=False)
+        proc = subprocess.run(argv, cwd=str(repo), env=host_test_env(), capture_output=True, text=True, timeout=timeout_s, check=False)
         rc, out, err = proc.returncode, proc.stdout or "", proc.stderr or ""
     combined = (out + ("\n" + err if err else "")).strip()
     return rc == 0, combined[-4000:]

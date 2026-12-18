@@ -26,14 +26,17 @@ ALLOWED: dict[MissionState, frozenset[MissionState]] = {
     MissionState.AWAITING_AUTHORIZATION: frozenset({MissionState.AUTHORIZED, MissionState.CANCELLED}),
     MissionState.AUTHORIZED: frozenset({MissionState.EXECUTING, MissionState.CANCELLED}),
     MissionState.EXECUTING: frozenset({MissionState.VERIFYING, MissionState.BLOCKED, MissionState.CANCELLED}),
-    MissionState.VERIFYING: frozenset({MissionState.DELIVERING, MissionState.BLOCKED, MissionState.CANCELLED}),
+    MissionState.VERIFYING: frozenset({
+        MissionState.DELIVERING, MissionState.COMPLETED, MissionState.RECOVERY_REQUIRED,
+        MissionState.BLOCKED, MissionState.CANCELLED,
+    }),
     MissionState.DELIVERING: frozenset({MissionState.COMPLETED, MissionState.BLOCKED, MissionState.RECOVERY_REQUIRED}),
     MissionState.BLOCKED: frozenset({MissionState.EXECUTING, MissionState.CANCELLED, MissionState.RECOVERY_REQUIRED}),
     MissionState.CANCELLED: frozenset({MissionState.RECOVERING}),
     MissionState.RECOVERING: frozenset({MissionState.ROLLED_BACK, MissionState.RECOVERY_REQUIRED, MissionState.CANCELLED}),
     MissionState.COMPLETED: frozenset(),
     MissionState.ROLLED_BACK: frozenset(),
-    MissionState.RECOVERY_REQUIRED: frozenset({MissionState.RECOVERING, MissionState.CANCELLED}),
+    MissionState.RECOVERY_REQUIRED: frozenset({MissionState.EXECUTING, MissionState.RECOVERING, MissionState.CANCELLED}),
 }
 
 

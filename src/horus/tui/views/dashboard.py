@@ -94,9 +94,9 @@ def render_dashboard_frame(controller: HorusRuntimeController, profile: RenderPr
             )
     else:
         # Console tab: recent conversation + live streaming + recent tool cards
-        for item in list(st.scrollback)[-8:]:
+        for item in list(st.scrollback)[-60:]:
             role = str(item.get("role") or "info").upper()
-            prefix = f"[{role}] "
+            prefix = "" if role == "HORUS" else f"[{role}] "
             for idx_w, wln in enumerate(wrap_to_width(str(item.get("text") or ""), max(20, cols - len(prefix)))):
                 body_lines.append((prefix if idx_w == 0 else " " * len(prefix)) + wln)
         if st.streaming_buffer:
@@ -109,7 +109,9 @@ def render_dashboard_frame(controller: HorusRuntimeController, profile: RenderPr
                 profile.style("fg_muted", "  Describe your engineering objective, `@file` reference, `/command`, or `!shell`.")
             )
 
-    visible_body = body_lines[-body_budget:]
+    st.scroll_offset = min(st.scroll_offset, max(0, len(body_lines) - body_budget))
+    last = len(body_lines) - st.scroll_offset
+    visible_body = body_lines[max(0, last - body_budget) : last]
     while len(visible_body) < body_budget:
         visible_body.append("")
 

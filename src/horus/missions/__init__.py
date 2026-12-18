@@ -27,6 +27,7 @@ from horus.missions.authorization import (
 )
 from horus.missions.capabilities import (
     CAPABILITY_DENIED,
+    NO_QUALIFIED_ENGINE,
     ActionRequest,
     ActionResult,
     EnforcementError,
@@ -51,6 +52,7 @@ __all__ = [
     "sign_manifest",
     "verify_signature",
     "CAPABILITY_DENIED",
+    "NO_QUALIFIED_ENGINE",
     "ActionRequest",
     "ActionResult",
     "EnforcementError",

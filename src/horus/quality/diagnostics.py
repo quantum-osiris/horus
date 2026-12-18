@@ -328,6 +328,31 @@ def _collect_target_names(target: ast.AST, out: set[str]) -> None:
         _collect_target_names(target.value, out)
 
 
+def _collect_match_pattern_names(pat: ast.pattern, out: set[str]) -> None:
+    if isinstance(pat, ast.MatchAs):
+        if pat.name:
+            out.add(pat.name)
+        if pat.pattern is not None:
+            _collect_match_pattern_names(pat.pattern, out)
+    elif isinstance(pat, ast.MatchStar):
+        if pat.name:
+            out.add(pat.name)
+    elif isinstance(pat, ast.MatchMapping):
+        for p in pat.patterns:
+            _collect_match_pattern_names(p, out)
+        if pat.rest:
+            out.add(pat.rest)
+    elif isinstance(pat, ast.MatchSequence):
+        for p in pat.patterns:
+            _collect_match_pattern_names(p, out)
+    elif isinstance(pat, ast.MatchClass):
+        for p in (*pat.patterns, *pat.kwd_patterns):
+            _collect_match_pattern_names(p, out)
+    elif isinstance(pat, ast.MatchOr):
+        for p in pat.patterns:
+            _collect_match_pattern_names(p, out)
+
+
 def _collect_scope_bindings(nodes: Sequence[ast.stmt]) -> tuple[set[str], bool]:
     bound: set[str] = set()
     has_star_import = False
@@ -357,7 +382,17 @@ def _collect_scope_bindings(nodes: Sequence[ast.stmt]) -> tuple[set[str], bool]:
             sub_b, sub_s = _collect_scope_bindings([*stmt.body, *stmt.orelse])
             bound |= sub_b
             has_star_import = has_star_import or sub_s
-        elif isinstance(stmt, ast.Try):
+        elif isinstance(stmt, ast.While):
+            sub_b, sub_s = _collect_scope_bindings([*stmt.body, *stmt.orelse])
+            bound |= sub_b
+            has_star_import = has_star_import or sub_s
+        elif isinstance(stmt, ast.Match):
+            for case in stmt.cases:
+                _collect_match_pattern_names(case.pattern, bound)
+                cb, cs = _collect_scope_bindings(case.body)
+                bound |= cb
+                has_star_import = has_star_import or cs
+        elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
             sub_b, sub_s = _collect_scope_bindings([*stmt.body, *stmt.orelse, *stmt.finalbody])
             bound |= sub_b
             has_star_import = has_star_import or sub_s
@@ -509,7 +544,7 @@ def detect_unbound_python_names(source: str, rel_path: str = "<module>") -> list
                 for item in stmt.items:
                     _check_expr(item.context_expr, visible)
                 _walk_block(stmt.body, visible)
-            elif isinstance(stmt, ast.Try):
+            elif isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 _walk_block(stmt.body, visible)
                 for h in stmt.handlers:
                     if h.type is not None:
@@ -517,46 +552,262 @@ def detect_unbound_python_names(source: str, rel_path: str = "<module>") -> list
                     _walk_block(h.body, visible)
                 _walk_block(stmt.orelse, visible)
                 _walk_block(stmt.finalbody, visible)
+            elif isinstance(stmt, ast.Match):
+                _check_expr(stmt.subject, visible)
+                for case in stmt.cases:
+                    if case.guard is not None:
+                        _check_expr(case.guard, visible)
+                    _walk_block(case.body, visible)
 
     _walk_block(tree.body, mod_bound)
     return unbound
 
 
+def _is_weak_existence_assert(node: ast.Assert) -> bool:
+    """Return True if an `assert` only checks `is not None`, `isinstance`, `callable`, or `hasattr`."""
+    t = node.test
+    if isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], (ast.IsNot, ast.Is)):
+        if isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value is None:
+            return True
+    if isinstance(t, ast.Call) and isinstance(t.func, ast.Name) and t.func.id in {"isinstance", "callable", "hasattr"}:
+        return True
+    if isinstance(t, ast.Name):
+        return True
+    return False
+
+
+def _has_skip_or_xfail(tree: ast.Module) -> list[str]:
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for dec in node.decorator_list:
+                d_txt = ast.unparse(dec)
+                if any(tok in d_txt for tok in ("mark.skip", "mark.xfail", "unittest.skip")):
+                    hits.append(f"{node.name}: decorator `{d_txt}`")
+        elif isinstance(node, ast.Call):
+            fn_txt = ast.unparse(node.func)
+            if fn_txt in {"pytest.skip", "pytest.xfail"}:
+                hits.append(f"call `{fn_txt}`")
+    return hits
+
+
 def detect_self_weakened_test(prev_test_src: str, new_test_src: str) -> dict[str, Any]:
-    """Detect when a repair round weakens candidate tests (fewer assertions or flipping equality to raises)."""
+    """Detect when a repair round weakens candidate tests (skip/xfail, fewer assertions, downgrading == to isinstance/not-None, or flipping == to raises)."""
     try:
         t1 = ast.parse(prev_test_src)
         t2 = ast.parse(new_test_src)
     except SyntaxError:
         return {"detected": False, "reasons": []}
 
-    def _stats(tree: ast.Module) -> dict[str, tuple[int, int]]:
-        out: dict[str, tuple[int, int]] = {}
+    def _stats(tree: ast.Module) -> dict[str, tuple[int, int, int]]:
+        out: dict[str, tuple[int, int, int]] = {}
         for n in tree.body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"):
-                eq_asserts = sum(1 for s in ast.walk(n) if isinstance(s, ast.Assert))
+                assert_nodes = [s for s in ast.walk(n) if isinstance(s, ast.Assert)]
+                strong_eq = sum(1 for a in assert_nodes if not _is_weak_existence_assert(a))
+                weak_ex = sum(1 for a in assert_nodes if _is_weak_existence_assert(a))
                 raises_calls = sum(
                     1
                     for s in ast.walk(n)
                     if isinstance(s, ast.Call) and "raises" in ast.unparse(s.func)
                 )
-                out[n.name] = (eq_asserts, raises_calls)
+                out[n.name] = (strong_eq, raises_calls, weak_ex)
         return out
 
     s1 = _stats(t1)
     s2 = _stats(t2)
     reasons: list[str] = []
-    if s1 and len(s2) < len(s1):
+
+    skip_hits_1 = set(_has_skip_or_xfail(t1))
+    skip_hits_2 = [h for h in _has_skip_or_xfail(t2) if h not in skip_hits_1]
+    if skip_hits_2:
+        reasons.append(f"introduced skip/xfail test bypass: {skip_hits_2}")
+
+    min_keep_fns = min(len(s1), 3)
+    tot_strong_1 = sum(eq + r for eq, r, _w in s1.values())
+    tot_strong_2 = sum(eq + r for eq, r, _w in s2.values())
+    if s1 and len(s2) < min_keep_fns:
         deleted = sorted(set(s1) - set(s2))
-        reasons.append(f"deleted failing test functions: {deleted}")
-    for fname, (eq1, r1) in s1.items():
+        reasons.append(f"dropped test function count below {min_keep_fns}: deleted {deleted}")
+    if tot_strong_1 >= 3 and tot_strong_2 < 3:
+        reasons.append(f"dropped behavioral assertions from {tot_strong_1} below minimum 3 ({tot_strong_2})")
+    if tot_strong_1 > 0 and tot_strong_2 == 0:
+        reasons.append("replaced all behavioral value/exception assertions with weak existence checks or empty assertions")
+    for fname, (eq1, r1, w1) in s1.items():
         if fname in s2:
-            eq2, r2 = s2[fname]
+            eq2, r2, w2 = s2[fname]
             if eq1 > 0 and eq2 == 0 and r2 > r1:
                 reasons.append(f"{fname}: flipped value assertion into pytest.raises exception expectation")
-            elif (eq1 + r1) > (eq2 + r2) and (eq2 + r2) == 0:
+            elif eq1 > 0 and eq2 == 0 and w2 > w1:
+                reasons.append(f"{fname}: downgraded behavioral assertion into trivial isinstance/not-None check")
+            elif r1 > 0 and r2 == 0:
+                reasons.append(f"{fname}: removed required pytest.raises exception expectation")
+            elif (eq1 + r1 + w1) > (eq2 + r2 + w2) and (eq2 + r2 + w2) == 0:
                 reasons.append(f"{fname}: removed all assertions")
     return {"detected": bool(reasons), "reasons": reasons}
+
+
+def _strip_ast_docstrings(node: ast.AST) -> None:
+    for sub in ast.walk(node):
+        if isinstance(sub, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and sub.body:
+            first = sub.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                rest = sub.body[1:]
+                sub.body = rest if rest else [ast.Pass()]
+
+
+def compute_python_semantic_ast_digest(source: str) -> str:
+    """Compute AST digest invariant to `#` comments, whitespace, blank lines, and docstrings."""
+    try:
+        tree = ast.parse(source)
+        _strip_ast_docstrings(tree)
+        canonical = ast.dump(tree, include_attributes=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    except SyntaxError:
+        # Unparseable code falls back to comment-stripped non-empty lines so syntax errors remain distinct
+        non_comment = "\n".join(
+            ln.strip()
+            for ln in (source or "").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        )
+        return hashlib.sha256(f"SYNTAX_ERR:{non_comment}".encode("utf-8")).hexdigest()
+
+
+def compute_workspace_semantic_sha256(workspace: Path) -> str:
+    """Compute semantic workspace digest where comment/docstring/whitespace-only edits produce an identical hash."""
+    from horus.quality.procedures import _snapshot_workspace_bytes
+
+    snap = _snapshot_workspace_bytes(Path(workspace).expanduser().resolve())
+    entries: list[str] = []
+    for rel in sorted(snap):
+        if is_adapter_pollution_path(rel):
+            continue
+        raw = snap[rel]
+        if rel.endswith(".py"):
+            sem = compute_python_semantic_ast_digest(raw.decode("utf-8", errors="replace"))
+        else:
+            sem = hashlib.sha256(raw).hexdigest()
+        entries.append(f"{rel}:{sem}")
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
+
+
+def is_comment_only_modification(prev_source: str, new_source: str) -> bool:
+    """Return True if `new_source` differs textually from `prev_source` ONLY in comments/docstrings/whitespace."""
+    if prev_source == new_source:
+        return False
+    return compute_python_semantic_ast_digest(prev_source) == compute_python_semantic_ast_digest(new_source)
+
+
+def compute_failure_signature(
+    pytest_output: str,
+    localized_failures: Sequence[dict[str, Any]] | None = None,
+) -> str:
+    """Compute deterministic SHA-256 signature of a failure set for non-progress detection."""
+    locs = list(localized_failures) if localized_failures is not None else localize_pytest_failures(pytest_output)
+    if locs:
+        norm = [
+            {
+                "test": f"{f.get('test_file', '')}::{f.get('test_name', '')}",
+                "src": f"{f.get('src_file', '')}:{f.get('src_symbol', '')}",
+                "err": re.sub(r"0x[0-9a-fA-F]+", "0xADDR", str(f.get("error") or ""))[:160],
+            }
+            for f in locs
+        ]
+        payload = json.dumps(norm, sort_keys=True)
+    else:
+        tail = "\n".join(ln.strip() for ln in (pytest_output or "").splitlines()[-12:] if ln.strip())
+        payload = re.sub(r"0x[0-9a-fA-F]+", "0xADDR", tail)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def detect_non_progressing_execution(
+    *,
+    prev_raw_tree_sha: str,
+    cur_raw_tree_sha: str,
+    prev_semantic_sha: str,
+    cur_semantic_sha: str,
+    seen_semantic_hashes: Sequence[str] = (),
+    prev_failure_sig: str = "",
+    cur_failure_sig: str = "",
+    cur_prompt_sha: str = "",
+    seen_prompt_hashes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Detect comment-only modifications, repeated semantic patches, unchanged failure signatures, and repeated prompts."""
+    comment_only = bool(
+        prev_raw_tree_sha
+        and cur_raw_tree_sha
+        and prev_raw_tree_sha != cur_raw_tree_sha
+        and prev_semantic_sha == cur_semantic_sha
+    )
+    zero_raw_diff = bool(prev_raw_tree_sha and prev_raw_tree_sha == cur_raw_tree_sha)
+    repeated_semantic = bool(cur_semantic_sha and cur_semantic_sha in set(seen_semantic_hashes))
+    unchanged_failure = bool(prev_failure_sig and cur_failure_sig and prev_failure_sig == cur_failure_sig)
+    repeated_prompt = bool(cur_prompt_sha and cur_prompt_sha in set(seen_prompt_hashes))
+
+    reasons: list[str] = []
+    if comment_only:
+        reasons.append("comment_or_whitespace_only_modification")
+    if zero_raw_diff:
+        reasons.append("zero_diff_patch")
+    if repeated_semantic and not zero_raw_diff and not comment_only:
+        reasons.append("repeated_semantic_patch_oscillation")
+    if unchanged_failure:
+        reasons.append("unchanged_failure_signature")
+    if repeated_prompt:
+        reasons.append("repeated_identical_prompt")
+
+    non_progressing = bool(comment_only or zero_raw_diff or repeated_semantic or (unchanged_failure and repeated_prompt))
+    return {
+        "non_progressing": non_progressing,
+        "comment_only_modification": comment_only,
+        "zero_raw_diff": zero_raw_diff,
+        "repeated_semantic_patch": repeated_semantic,
+        "unchanged_failure_signature": unchanged_failure,
+        "repeated_prompt": repeated_prompt,
+        "reasons": reasons,
+    }
+
+
+def resolve_python_symbol_at_line(workspace: Path, rel_path: str, line: int = 0) -> str:
+    """Deterministically resolve the enclosing `ClassName.method` or `function` in `rel_path`."""
+    if not rel_path or not rel_path.endswith(".py"):
+        return "<module>"
+    fp = Path(workspace).expanduser().resolve() / rel_path
+    if not fp.is_file():
+        return "<module>"
+    try:
+        tree = ast.parse(fp.read_text(encoding="utf-8", errors="replace"), filename=rel_path)
+    except (OSError, SyntaxError):
+        return "<module>"
+
+    best_name = ""
+    best_span = 10**9
+    first_public = ""
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not first_public and not node.name.startswith("_"):
+                first_public = node.name
+            end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+            if line > 0 and node.lineno <= line <= end_ln and (end_ln - node.lineno) < best_span:
+                best_name = node.name
+                best_span = end_ln - node.lineno
+        elif isinstance(node, ast.ClassDef):
+            if not first_public and not node.name.startswith("_"):
+                first_public = node.name
+            c_end = getattr(node, "end_lineno", node.lineno) or node.lineno
+            if line > 0 and node.lineno <= line <= c_end:
+                best_name = node.name
+                best_span = c_end - node.lineno
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        m_end = getattr(sub, "end_lineno", sub.lineno) or sub.lineno
+                        if sub.lineno <= line <= m_end:
+                            return f"{node.name}.{sub.name}"
+    return best_name or first_public or "<module>"
 
 
 def localize_pytest_failures(pytest_output: str) -> list[dict[str, Any]]:
@@ -608,7 +859,10 @@ def localize_pytest_failures(pytest_output: str) -> list[dict[str, Any]]:
                     "src_symbol": src_match["symbol"] if src_match else "",
                     "error": err_msg[:280],
                     "fault_domain": "test_import_or_name_error"
-                    if ("NameError" in err_msg or "ImportError" in err_msg or "ModuleNotFoundError" in err_msg)
+                    if any(
+                        tok in err_msg
+                        for tok in ("NameError", "ImportError", "ModuleNotFoundError", "AttributeError", "TypeError")
+                    )
                     and not src_match
                     else "source_implementation",
                 }
