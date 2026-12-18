@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import sqlite3
 import time
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS actions (
     idempotency_key TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL,
     result_json TEXT NOT NULL DEFAULT '{}',
+    request_json TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -62,6 +64,10 @@ CREATE TABLE IF NOT EXISTS events (
     payload_json TEXT NOT NULL,
     prev_hash TEXT NOT NULL,
     event_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS action_requests (
+    idempotency_key TEXT PRIMARY KEY,
+    request_json TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS checkpoints (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +87,9 @@ CREATE TABLE IF NOT EXISTS trusted_signers (
 """
 
 EMPTY_SHA = hashlib.sha256(b"").hexdigest()
+# Trust-anchor changes are global registry events, not transitions of any one
+# mission.  Keep them in the same hash chain with a stable synthetic owner.
+TRUST_REGISTRY_MISSION_ID = "horus:trusted-signers"
 
 
 class AuthorizationError(ValueError):
@@ -203,10 +212,20 @@ class MissionStore:
         self._db.execute("PRAGMA foreign_keys = ON;")
         self._db.execute("PRAGMA busy_timeout = 5000;")
         self._db.executescript(SCHEMA_SQL)
+        action_columns = {
+            str(row["name"]) for row in self._db.execute("PRAGMA table_info(actions)")
+        }
+        if "request_json" not in action_columns:
+            self._db.execute("ALTER TABLE actions ADD COLUMN request_json TEXT")
         self._db.commit()
 
     def close(self) -> None:
         self._db.close()
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        """Read-only-by-convention access for co-located THOTH qualification lookup."""
+        return self._db
 
     def _event(self, mission_id: str, kind: str, payload: dict[str, Any]) -> str:
         row = self._db.execute(
@@ -294,8 +313,10 @@ class MissionStore:
         """Export the authoritative event chain as append-only JSONL (one JCS line per event).
 
         Idempotent: under an exclusive lock, resumes after the last exported
-        seq so repeated exports never duplicate rows. Returns lines written
-        in this call.
+        seq so repeated exports never duplicate rows.  The exported tail is
+        checked against the database hash chain before any new line is written;
+        a truncated, replaced, or tampered tail therefore fails closed.
+        Returns lines written in this call.
         """
         try:
             import fcntl
@@ -311,29 +332,109 @@ class MissionStore:
             if fcntl is not None:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:
+                db_rows = self._db.execute(
+                    "SELECT seq, mission_id, kind, payload_json, prev_hash, event_hash"
+                    " FROM events ORDER BY seq"
+                ).fetchall()
+                db_seqs = [int(row["seq"]) for row in db_rows]
+                if not self.verify_ledger_chain() or db_seqs != list(range(1, len(db_rows) + 1)):
+                    raise AuthorizationError("database event chain is broken or non-contiguous; refusing to export")
+                db_by_seq = {int(row["seq"]): row for row in db_rows}
                 last_seq = 0
+                last_record: dict[str, Any] | None = None
+                export_prev = EMPTY_SHA
+                expected_seq = 1
+                needs_newline = False
                 fh.seek(0)
                 for raw_line in fh:
+                    needs_newline = not raw_line.endswith(b"\n")
                     line = raw_line.strip()
                     if not line:
                         continue
                     try:
-                        last_seq = max(last_seq, int(json.loads(line)["seq"]))
-                    except (ValueError, KeyError, json.JSONDecodeError):
+                        record = json.loads(line)
+                        seq = int(record["seq"])
+                    except (TypeError, ValueError, KeyError, json.JSONDecodeError):
                         raise AuthorizationError(
                             f"export target {target} contains a malformed line; refusing to append"
                         )
+                    db_row = db_by_seq.get(seq)
+                    if db_row is None or any(
+                        record.get(field) != db_row[field]
+                        for field in ("mission_id", "kind", "payload_json", "prev_hash", "event_hash")
+                    ):
+                        raise AuthorizationError(
+                            f"export target {target} tail event_hash/database mismatch at seq {seq}; "
+                            "refusing to append"
+                        )
+                    if seq != expected_seq or record.get("prev_hash") != export_prev:
+                        raise AuthorizationError(
+                            f"export target {target} has a chain linkage gap at seq {seq}; "
+                            "refusing to append"
+                        )
+                    try:
+                        expected_hash = receipt_event_hash({
+                            "kind": record["kind"],
+                            "mission_id": record["mission_id"],
+                            "payload": record["payload_json"],
+                            "prev_hash": record["prev_hash"],
+                        })
+                    except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                        raise AuthorizationError(
+                            f"export target {target} contains an invalid event at seq {seq}; "
+                            "refusing to append"
+                        )
+                    if record.get("event_hash") != expected_hash:
+                        raise AuthorizationError(
+                            f"export target {target} tail event_hash mismatch at seq {seq}; "
+                            "refusing to append"
+                        )
+                    last_seq = seq
+                    last_record = record
+                    export_prev = str(record["event_hash"])
+                    expected_seq += 1
+
+                if last_record is not None:
+                    row = self._db.execute(
+                        "SELECT seq, mission_id, kind, payload_json, prev_hash, event_hash"
+                        " FROM events WHERE seq=?",
+                        (last_seq,),
+                    ).fetchone()
+                    if row is None:
+                        raise AuthorizationError(
+                            f"export target {target} tail seq {last_seq} is absent from the ledger; "
+                            "refusing to append"
+                        )
+                    expected_hash = receipt_event_hash({
+                        "kind": row["kind"],
+                        "mission_id": row["mission_id"],
+                        "payload": row["payload_json"],
+                        "prev_hash": row["prev_hash"],
+                    })
+                    if (
+                        last_record.get("event_hash") != row["event_hash"]
+                        or expected_hash != row["event_hash"]
+                        or last_record.get("prev_hash") != row["prev_hash"]
+                        or last_record.get("payload_json") != row["payload_json"]
+                        or last_record.get("kind") != row["kind"]
+                        or last_record.get("mission_id") != row["mission_id"]
+                    ):
+                        raise AuthorizationError(
+                            f"export target {target} tail event_hash mismatch at seq {last_seq}; "
+                            "refusing to append"
+                        )
+
                 fh.seek(0, os.SEEK_END)
-                for row in self._db.execute(
-                    "SELECT seq, mission_id, kind, payload_json, prev_hash, event_hash FROM events"
-                    " WHERE seq > ? ORDER BY seq",
-                    (last_seq,),
-                ):
+                for row in db_rows:
+                    if int(row["seq"]) <= last_seq:
+                        continue
                     line = jcs_dumps({
                         "seq": row["seq"], "mission_id": row["mission_id"], "kind": row["kind"],
                         "payload_json": row["payload_json"], "prev_hash": row["prev_hash"],
                         "event_hash": row["event_hash"],
                     })
+                    if count == 0 and needs_newline:
+                        fh.write(b"\n")
                     fh.write(line + b"\n")
                     count += 1
             finally:
@@ -362,12 +463,33 @@ class MissionStore:
                 " pinned_at=excluded.pinned_at, revoked_at=NULL",
                 (clean_id, alg, clean_pub, _now()),
             )
+            self._event(
+                TRUST_REGISTRY_MISSION_ID,
+                "TRUST_KEY",
+                {"key_id": clean_id, "alg": alg},
+            )
 
     def unpin_trusted_signer(self, key_id: str) -> None:
+        clean_id = str(key_id).strip()
+        if not clean_id:
+            raise AuthorizationError("key_id required")
         with self._db:
             self._db.execute(
-                "UPDATE trusted_signers SET revoked_at=? WHERE key_id=?", (_now(), key_id)
+                "UPDATE trusted_signers SET revoked_at=? WHERE key_id=?", (_now(), clean_id)
             )
+            self._event(
+                TRUST_REGISTRY_MISSION_ID,
+                "UNTRUST_KEY",
+                {"key_id": clean_id},
+            )
+
+    def trust_key(self, key_id: str, pub_hex: str, alg: str = "Ed25519") -> None:
+        """CLI-compatible alias for pinning a trust anchor with an audit event."""
+        self.pin_trusted_signer(key_id, pub_hex, alg)
+
+    def untrust_key(self, key_id: str) -> None:
+        """CLI-compatible alias for revoking a trust anchor with an audit event."""
+        self.unpin_trusted_signer(key_id)
 
     def trusted_ed25519_pubs(self) -> dict[str, str]:
         return {
@@ -423,8 +545,16 @@ class MissionStore:
                 if row["nonce"] != manifest["nonce"]:
                     raise AuthorizationError("activation nonce mismatch (replay)")
                 self._db.execute(
-                    "UPDATE missions SET status=?, digest=?, activated_at=? WHERE mission_id=?",
-                    (MissionState.AUTHORIZED.value, digest, _now(), mission_id),
+                    "UPDATE missions SET manifest_json=?, digest=?, status=?, activated_at=?, expires_at=?"
+                    " WHERE mission_id=?",
+                    (
+                        json.dumps(manifest, sort_keys=True),
+                        digest,
+                        MissionState.AUTHORIZED.value,
+                        _now(),
+                        m.expires_at,
+                        mission_id,
+                    ),
                 )
             self._event(mission_id, "MISSION_ACTIVATED", {"digest": digest})
             self._db.commit()
@@ -474,26 +604,141 @@ class MissionStore:
     # --- actions / idempotency ---
 
     def record_action(self, mission_id: str, action_id: str, op: str,
-                      idempotency_key: str, status: str, result: dict[str, Any]) -> bool:
-        """Returns True if newly recorded; False if idempotency_key already seen."""
+                      idempotency_key: str, status: str, result: dict[str, Any],
+                      *, request: Any = None) -> bool:
+        """Record an action atomically, rechecking spend before committing it."""
+        request_json = _request_json(request)
         try:
-            with self._db:
-                self._db.execute(
-                    "INSERT INTO actions(action_id, mission_id, op, idempotency_key, status, result_json, created_at)"
-                    " VALUES (?,?,?,?,?,?,?)",
-                    (action_id, mission_id, op, idempotency_key, status,
-                     json.dumps(result, sort_keys=True), _now()),
+            self._db.execute("BEGIN IMMEDIATE")
+            if request is not None:
+                self._remember_action_request_in_tx(request, request_json)
+            else:
+                registered = self.action_request_by_idempotency(idempotency_key)
+                if registered is not None:
+                    try:
+                        bound = json.loads(registered["request_json"])
+                        if bound.get("mission_id") != mission_id or bound.get("op") != op:
+                            raise AuthorizationError("registered request does not match action identity")
+                    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                        raise AuthorizationError(f"invalid registered request binding: {exc}") from exc
+                    request_json = registered["request_json"]
+            if request is not None or registered is not None:
+                mission_row = self._db.execute(
+                    "SELECT manifest_json FROM missions WHERE mission_id=?", (mission_id,)
+                ).fetchone()
+                if mission_row is None:
+                    raise AuthorizationError(f"unknown mission {mission_id}")
+                manifest = validate_manifest(json.loads(mission_row["manifest_json"]))
+                max_spend = float(manifest.limits.get("max_spend_usd", 0))
+                cost_source = request if request is not None else registered
+                request_cost = float(
+                    cost_source.get("cost_usd", 0.0) if isinstance(cost_source, dict)
+                    else getattr(cost_source, "cost_usd", 0.0)
                 )
-                self._event(mission_id, "ACTION_" + status.upper(), {"action_id": action_id, "op": op})
+                if not math.isfinite(max_spend) or max_spend < 0:
+                    raise AuthorizationError("mission spend cap is invalid")
+                if not math.isfinite(request_cost) or request_cost < 0:
+                    raise AuthorizationError("request cost must be finite and non-negative")
+                if self.recorded_spend(mission_id) + request_cost > max_spend:
+                    raise AuthorizationError("spend limit exceeded while recording action")
+            self._db.execute(
+                "INSERT INTO actions(action_id, mission_id, op, idempotency_key, status, result_json, request_json, created_at)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (action_id, mission_id, op, idempotency_key, status,
+                 json.dumps(result, sort_keys=True), request_json, _now()),
+            )
+            self._event(mission_id, "ACTION_" + status.upper(), {"action_id": action_id, "op": op})
+            self._db.commit()
             return True
         except sqlite3.IntegrityError:
+            self._db.rollback()
             return False
+        except Exception:
+            self._db.rollback()
+            raise
 
     def action_by_idempotency(self, idempotency_key: str) -> dict[str, Any] | None:
         row = self._db.execute(
             "SELECT * FROM actions WHERE idempotency_key=?", (idempotency_key,)
         ).fetchone()
         return dict(row) if row else None
+
+    def action_request_by_idempotency(self, idempotency_key: str) -> dict[str, Any] | None:
+        row = self._db.execute(
+            "SELECT * FROM action_requests WHERE idempotency_key=?", (idempotency_key,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _request_key(self, request: Any) -> str:
+        key = request.get("idempotency_key") if isinstance(request, dict) else getattr(request, "idempotency_key", "")
+        if not str(key or "").strip():
+            raise AuthorizationError("idempotency_key required for request binding")
+        return str(key)
+
+    def _remember_action_request_in_tx(self, request: Any, request_json: str) -> None:
+        key = self._request_key(request)
+        row = self._db.execute(
+            "SELECT request_json FROM action_requests WHERE idempotency_key=?", (key,)
+        ).fetchone()
+        if row is None:
+            self._db.execute(
+                "INSERT INTO action_requests(idempotency_key, request_json) VALUES (?,?)",
+                (key, request_json),
+            )
+        elif row["request_json"] != request_json:
+            raise AuthorizationError("idempotency key is bound to a different request")
+
+    def remember_action_request(self, request: Any) -> None:
+        request_json = _request_json(request)
+        if request_json is None:
+            raise AuthorizationError("request required for binding")
+        with self._db:
+            self._remember_action_request_in_tx(request, request_json)
+
+    def recorded_spend(self, mission_id: str) -> float:
+        """Return recorded per-action spend; legacy rows without request cost are zero."""
+        total = 0.0
+        rows = self._db.execute(
+            "SELECT a.request_json, r.request_json AS registered_request_json"
+            " FROM actions a LEFT JOIN action_requests r"
+            " ON r.idempotency_key=a.idempotency_key WHERE a.mission_id=?",
+            (mission_id,),
+        ).fetchall()
+        for row in rows:
+            raw = row["request_json"] or row["registered_request_json"]
+            if not raw:
+                continue
+            try:
+                request = json.loads(raw)
+                cost = float(request.get("cost_usd", 0.0))
+                if not math.isfinite(cost) or cost < 0:
+                    raise ValueError("cost must be finite and non-negative")
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise AuthorizationError(f"invalid recorded spend request: {exc}") from exc
+            total += cost
+        return total
+
+
+def _request_json(request: Any) -> str | None:
+    if request is None:
+        return None
+    if isinstance(request, dict):
+        source = request
+    elif hasattr(request, "__dict__"):
+        source = vars(request)
+    else:
+        raise TypeError("request must be an ActionRequest-like object or dict")
+    # Store identity and a detail digest only.  Tool details can contain command
+    # arguments or other sensitive data and must not be copied into the ledger.
+    payload = {
+        key: source[key]
+        for key in ("mission_id", "action_id", "idempotency_key", "op", "repo", "branch", "device", "cost_usd")
+        if key in source
+    }
+    if "detail" in source:
+        detail_json = json.dumps(source["detail"], sort_keys=True, separators=(",", ":"))
+        payload["detail_sha256"] = hashlib.sha256(detail_json.encode("utf-8")).hexdigest()
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
 def _now() -> str:

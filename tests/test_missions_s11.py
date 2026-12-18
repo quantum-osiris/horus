@@ -45,6 +45,17 @@ from horus.missions.manifest import (
     validate_manifest,
 )
 
+from horus.db import connect, init_db
+from horus.engines.base import (
+    EngineCapabilities,
+    EngineOutcome,
+    EngineProvider,
+    EngineRunResult,
+    EngineTaskSpec,
+)
+from horus.quality.orchestrator import orchestrate_engineering_task, select_qualified_worker
+from horus.thoth.competencies import record_model_engine_competency
+
 KEY = b"k" * 32
 OTHER_KEY = b"x" * 32
 
@@ -449,3 +460,632 @@ def test_antigravity_adapter_registered_and_fails_closed(monkeypatch: pytest.Mon
         result = engine.execute(EngineTaskSpec(task_id="t1", workspace=tmp_path, objective="x"))
         assert result.outcome.value == "ENGINE_UNAVAILABLE"
         assert "antigravity" in (result.error or "")
+
+
+# --- Step 9: mission -> THOTH competency routing ---
+
+
+def _step9_activate(store: MissionStore, *, required=None, allowed=None, max_spend=None) -> dict:
+    manifest = _manifest()
+    if max_spend is not None:
+        manifest["limits"]["max_spend_usd"] = max_spend
+    manifest["scope"]["required_competencies"] = list(required or [])
+    manifest["scope"]["allowed_engines"] = list(allowed or [])
+    signed = sign_manifest(manifest, KEY)
+    store.activate(manifest["mission_id"], signed, KEY)
+    return manifest
+
+
+def _step9_engines() -> list[dict]:
+    return [
+        {
+            "engine_id": engine_id,
+            "available": True,
+            "supported_languages": ("python",),
+            "supports_bwrap_isolation": True,
+        }
+        for engine_id in ("native_horus", "aider", "opencode")
+    ]
+
+
+def _step9_qualify(conn, engine_id: str, model: str = "m1", competency: str = "source_editing") -> None:
+    record_model_engine_competency(
+        conn,
+        engine_id=engine_id,
+        model=model,
+        model_digest="digest-" + engine_id,
+        competency=competency,
+        trials_passed=5,
+        trials_total=5,
+        capability_class="live_inference",
+        verification_receipt_id="vrcpt_step9_" + engine_id,
+    )
+
+
+def _step9_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "step9_repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "app.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (repo / "tests" / "test_app.py").write_text(
+        "from app import f\ndef test_f():\n    assert f() == 1\n", encoding="utf-8"
+    )
+    (repo / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\npythonpath = ["."]\ntestpaths = ["tests"]\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=step9@t", "-c", "user.name=step9",
+         "commit", "-q", "-m", "init"],
+        check=True,
+    )
+    return repo
+
+
+class _Step9Provider(EngineProvider):
+    def __init__(self, engine_id: str, callback) -> None:
+        self.engine_id = engine_id
+        self.display_name = engine_id
+        self._callback = callback
+
+    def probe_capabilities(self) -> EngineCapabilities:
+        return EngineCapabilities(
+            engine_id=self.engine_id,
+            display_name=self.engine_id,
+            available=True,
+            status="AVAILABLE",
+        )
+
+    def execute(self, spec: EngineTaskSpec, **kwargs):
+        return self._callback(self, spec)
+
+
+def _step9_accepted_review(**kwargs) -> dict:
+    return {
+        "content": (
+            '{"requirement_audit":[{"requirement_id":"R1","met":true,'
+            '"path":"app.py","observed":"unchanged","expected":""}],"verdict":"accepted"}'
+        ),
+        "prompt_eval_count": 1,
+        "eval_count": 1,
+    }
+
+
+def test_step9_manifest_routing_defaults_and_validation():
+    manifest = _manifest()
+    validated = validate_manifest(manifest)
+    assert validated.required_competencies == []
+    assert validated.allowed_engines == []
+
+    manifest["scope"]["required_competencies"] = ["source_editing"]
+    manifest["scope"]["allowed_engines"] = ["native_horus"]
+    validated = validate_manifest(manifest)
+    assert validated.required_competencies == ["source_editing"]
+    assert validated.allowed_engines == ["native_horus"]
+
+    policy_manifest = _manifest(policy={"required_competencies": ["regression_testing"]})
+    assert validate_manifest(policy_manifest).required_competencies == ["regression_testing"]
+    bad = _manifest()
+    bad["scope"]["allowed_engines"] = "native_horus"
+    with pytest.raises(ManifestError):
+        validate_manifest(bad)
+
+
+def test_step9_trust_events_and_export_tail_verification(store: MissionStore, tmp_path: Path):
+    store.trust_key("horus:operator:step9", "a" * 64)
+    store.untrust_key("horus:operator:step9")
+    kinds = [row["kind"] for row in store._db.execute("SELECT kind FROM events ORDER BY seq")]
+    assert kinds[-2:] == ["TRUST_KEY", "UNTRUST_KEY"]
+    assert store.verify_ledger_chain()
+
+    out = tmp_path / "step9-events.jsonl"
+    assert store.export_events_jsonl(out) >= 2
+    records = [json.loads(line) for line in out.read_bytes().splitlines()]
+    records[-1]["event_hash"] = "0" * 64
+    out.write_bytes(b"\n".join(json.dumps(record, sort_keys=True).encode() for record in records) + b"\n")
+    before = out.read_bytes()
+    with pytest.raises(AuthorizationError, match="tail event_hash"):
+        store.export_events_jsonl(out)
+    assert out.read_bytes() == before
+
+
+def test_step9_selection_filters_unqualified_primary_and_escalation(tmp_path: Path):
+    conn = connect(init_db(tmp_path / "step9-selection.db"))
+    try:
+        _step9_qualify(conn, "aider")
+        _step9_qualify(conn, "opencode")
+        sel = select_qualified_worker(
+            "defect_repair",
+            "python",
+            available_engines=_step9_engines(),
+            available_models=["m1", "m2"],
+            conn=conn,
+            required_competencies=["source_editing"],
+            allowed_engines=["native_horus", "aider", "opencode"],
+        )
+        assert sel["available"]
+        assert sel["engine_id"] in {"aider", "opencode"}
+        assert sel["secondary_engine_id"] in {"aider", "opencode"}
+        assert "native_horus" not in {sel["engine_id"], sel["secondary_engine_id"]}
+        assert sel["model"] == "m1" and sel["secondary_model"] == "m1"
+
+        _step9_qualify(conn, "native_horus")
+        qualified = select_qualified_worker(
+            "defect_repair",
+            "python",
+            available_engines=_step9_engines(),
+            available_models=["m1", "m2"],
+            conn=conn,
+            required_competencies=["source_editing"],
+            allowed_engines=["native_horus", "aider", "opencode"],
+        )
+        assert qualified["engine_id"] == "native_horus"
+        assert qualified["secondary_engine_id"] in {"aider", "opencode", "native_horus"}
+    finally:
+        conn.close()
+
+
+def test_step9_zero_qualified_engine_fail_closed(store: MissionStore, tmp_path: Path):
+    manifest = _step9_activate(store, required=["source_editing"], allowed=["native_horus"])
+    conn = connect(init_db(tmp_path / "step9-empty.db"))
+    calls = []
+    try:
+        result = orchestrate_engineering_task(
+            workspace=_step9_repo(tmp_path),
+            task_id="zero-qualified",
+            objective="- R1 Repair app.",
+            mission_id=manifest["mission_id"],
+            mission_store=store,
+            repo="demo/repo",
+            branch="main",
+            available_engines=_step9_engines(),
+            available_models=["m1"],
+            conn=conn,
+            engine_factory=lambda engine_id: calls.append(engine_id),
+            use_os_sandbox=False,
+        )
+        assert result["outcome"] == CAPABILITY_DENIED
+        assert result["code"] == "NO_QUALIFIED_ENGINE"
+        assert result["allowed"] is False
+        assert result["rule"] and result["covered_by"] and result["remediation"]
+        assert calls == []
+        assert store.action_by_idempotency(
+            f"{manifest['mission_id']}:zero-qualified:attempt:1"
+        ) is None
+        missing = orchestrate_engineering_task(
+            workspace=tmp_path,
+            task_id="missing-store",
+            objective="x",
+            mission_id=manifest["mission_id"],
+            mission_store=None,
+        )
+        assert missing["outcome"] == CAPABILITY_DENIED
+        assert missing["code"] == "MISSION_STORE_REQUIRED"
+    finally:
+        conn.close()
+
+
+def test_step9_qualified_primary_e2e_and_attempt_ledger(store: MissionStore, tmp_path: Path):
+    manifest = _step9_activate(store, required=["source_editing"], allowed=["native_horus"])
+    conn = connect(init_db(tmp_path / "step9-success.db"))
+    _step9_qualify(conn, "native_horus")
+    calls = []
+
+    def execute(provider, spec):
+        calls.append((provider.engine_id, spec.task_id))
+        return EngineRunResult(
+            engine_id=provider.engine_id,
+            model=spec.model,
+            outcome=EngineOutcome.VERIFIED_SUCCESS,
+            changed_files=[],
+        )
+
+    try:
+        result = orchestrate_engineering_task(
+            workspace=_step9_repo(tmp_path),
+            task_id="qualified-primary",
+            objective="- R1 Keep behavior unchanged.",
+            mission_id=manifest["mission_id"],
+            mission_store=store,
+            repo="demo/repo",
+            branch="main",
+            available_engines=_step9_engines(),
+            available_models=["m1"],
+            conn=conn,
+            engine_factory=lambda engine_id: _Step9Provider(engine_id, execute),
+            reviewer_chat_fn=_step9_accepted_review,
+            use_os_sandbox=False,
+            expect_no_change=True,
+            protected_tests=("tests/test_app.py",),
+            max_revisions=1,
+        )
+        assert result["outcome"] == "VERIFIED_SUCCESS"
+        assert result["accepted"] is True
+        assert calls == [("native_horus", "qualified-primary_att1")]
+        key = f"{manifest['mission_id']}:qualified-primary:attempt:1"
+        dispatch = store.action_by_idempotency(key)
+        assert dispatch is not None and dispatch["status"] == "DISPATCHED"
+        assert store.get(manifest["mission_id"])["status"] == MissionState.COMPLETED.value
+        assert store.verify_ledger_chain()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("mode", ["revoke", "cancel"])
+def test_step9_mid_escalation_revocation_blocks_attempt_2(
+    store: MissionStore, tmp_path: Path, mode: str
+):
+    manifest = _step9_activate(
+        store, required=["source_editing"], allowed=["native_horus", "aider"]
+    )
+    conn = connect(init_db(tmp_path / f"step9-{mode}.db"))
+    _step9_qualify(conn, "native_horus")
+    _step9_qualify(conn, "aider")
+    worker_calls = []
+
+    def execute(provider, spec):
+        worker_calls.append((provider.engine_id, spec.task_id))
+        # Keep tests green but produce a real diff so the independent QCA
+        # reviewer runs; it then revokes/cancels before attempt 2 can escalate.
+        (spec.workspace / "app.py").write_text(
+            "# candidate revision\ndef f():\n    return 1\n", encoding="utf-8"
+        )
+        return EngineRunResult(
+            engine_id=provider.engine_id,
+            model=spec.model,
+            outcome=EngineOutcome.ENGINEERING_FAILURE,
+            changed_files=["app.py"],
+        )
+
+    def review(**kwargs):
+        if mode == "revoke":
+            store.revoke(manifest["mission_id"])
+        else:
+            store.cancel(manifest["mission_id"])
+        return {
+            "content": (
+                '{"requirement_audit":[{"requirement_id":"R1","met":false,'
+                '"path":"app.py","observed":"broken","expected":"valid Python"}],'
+                '"verdict":"rejected"}'
+            ),
+            "prompt_eval_count": 1,
+            "eval_count": 1,
+        }
+
+    try:
+        result = orchestrate_engineering_task(
+            workspace=_step9_repo(tmp_path),
+            task_id=f"mid-escalation-{mode}",
+            objective="- R1 Repair app.",
+            mission_id=manifest["mission_id"],
+            mission_store=store,
+            repo="demo/repo",
+            branch="main",
+            available_engines=_step9_engines(),
+            available_models=["m1"],
+            conn=conn,
+            engine_factory=lambda engine_id: _Step9Provider(engine_id, execute),
+            reviewer_chat_fn=review,
+            use_os_sandbox=False,
+            max_revisions=2,
+        )
+        assert result["outcome"] == CAPABILITY_DENIED
+        assert result["code"] == ("REVOKED" if mode == "revoke" else "NOT_ACTIVE")
+        assert len(worker_calls) == 1
+        assert store.action_by_idempotency(
+            f"{manifest['mission_id']}:mid-escalation-{mode}:attempt:2"
+        ) is None
+        assert store.get(manifest["mission_id"])["status"] == MissionState.CANCELLED.value
+    finally:
+        conn.close()
+
+
+def test_step9_retry_rechecks_thoth_and_escalates_to_qualified_engine(
+    store: MissionStore, tmp_path: Path
+):
+    manifest = _step9_activate(
+        store, required=["source_editing"], allowed=["native_horus", "aider"]
+    )
+    conn = connect(init_db(tmp_path / "step9-retry-qualification.db"))
+    _step9_qualify(conn, "native_horus")
+    _step9_qualify(conn, "aider")
+    calls = []
+
+    def execute(provider, spec):
+        calls.append((provider.engine_id, spec.task_id))
+        (spec.workspace / "app.py").write_text(
+            "# candidate revision\ndef f():\n    return 1\n", encoding="utf-8"
+        )
+        return EngineRunResult(
+            engine_id=provider.engine_id,
+            model=spec.model,
+            outcome=EngineOutcome.ENGINEERING_FAILURE,
+            changed_files=["app.py"],
+        )
+
+    def review(**kwargs):
+        # Downgrade the primary after attempt 1.  Attempt 2 must not reuse it.
+        record_model_engine_competency(
+            conn,
+            engine_id="native_horus",
+            model="m1",
+            model_digest="digest-native_horus",
+            competency="source_editing",
+            trials_passed=0,
+            trials_total=5,
+            capability_class="live_inference",
+            verification_receipt_id="vrcpt_step9_downgrade",
+        )
+        return {
+            "content": (
+                '{"requirement_audit":[{"requirement_id":"R1","met":false,'
+                '"path":"app.py","observed":"bad","expected":"good"}],"verdict":"rejected"}'
+            ),
+            "prompt_eval_count": 1,
+            "eval_count": 1,
+        }
+
+    try:
+        result = orchestrate_engineering_task(
+            workspace=_step9_repo(tmp_path),
+            task_id="retry-qualification",
+            objective="- R1 Repair app.",
+            mission_id=manifest["mission_id"],
+            mission_store=store,
+            repo="demo/repo",
+            branch="main",
+            available_engines=_step9_engines(),
+            available_models=["m1"],
+            conn=conn,
+            engine_factory=lambda engine_id: _Step9Provider(engine_id, execute),
+            reviewer_chat_fn=review,
+            use_os_sandbox=False,
+            max_revisions=2,
+        )
+        assert calls == [
+            ("native_horus", "retry-qualification_att1"),
+            ("aider", "retry-qualification_att2"),
+        ]
+        assert result["mission_status"] == MissionState.RECOVERY_REQUIRED.value
+        for attempt in (1, 2):
+            assert store.action_by_idempotency(
+                f"{manifest['mission_id']}:retry-qualification:attempt:{attempt}"
+            ) is not None
+    finally:
+        conn.close()
+
+
+def test_step9_signed_activation_and_replay_binding(store: MissionStore):
+    pending = _manifest()
+    store.insert_pending(pending, "horus:operator:devin", canonical_manifest_digest(pending))
+    updated = json.loads(json.dumps(pending))
+    updated["scope"]["required_competencies"] = ["source_editing"]
+    updated["scope"]["allowed_engines"] = ["native_horus"]
+    signed = sign_manifest(updated, KEY)
+    store.activate(updated["mission_id"], signed, KEY)
+    row = store.get(updated["mission_id"])
+    assert json.loads(row["manifest_json"])["scope"]["allowed_engines"] == ["native_horus"]
+    assert json.loads(row["manifest_json"])["scope"]["required_competencies"] == ["source_editing"]
+
+    req = _req(updated["mission_id"], "commit", repo="demo/repo", branch="main")
+    assert authorize_action(store, req).allowed
+    assert store.record_action(
+        updated["mission_id"], req.action_id, req.op, req.idempotency_key, "DONE", {}, request=req
+    )
+    assert authorize_action(store, req).replayed
+    other = _req(
+        updated["mission_id"], "commit", repo="demo/repo", branch="hotfix/x",
+        action_id="different-action", idempotency_key=req.idempotency_key,
+    )
+    denied = authorize_action(store, other)
+    assert not denied.allowed and denied.code == "IDEMPOTENCY_CONFLICT"
+
+
+def test_step9_conflicting_routing_policy_and_missing_branch_fail_closed(store: MissionStore):
+    conflict = _manifest()
+    conflict["scope"]["allowed_engines"] = []
+    conflict["policy"] = {"allowed_engines": ["native_horus"]}
+    with pytest.raises(ManifestError, match="conflicting allowed_engines"):
+        validate_manifest(conflict)
+
+    mid = _activate(store)["manifest"]["mission_id"]
+    denied = authorize_action(store, _req(mid, "push", repo="demo/repo", branch=None))
+    assert not denied.allowed and denied.code == CAPABILITY_DENIED
+
+
+def test_step9_export_rejects_earlier_tamper_and_handles_missing_newline(store: MissionStore, tmp_path: Path):
+    mid = _activate(store)["manifest"]["mission_id"]
+    tampered = tmp_path / "tampered.jsonl"
+    store.export_events_jsonl(tampered)
+    records = [json.loads(line) for line in tampered.read_bytes().splitlines()]
+    records[0]["event_hash"] = "0" * 64
+    tampered.write_bytes(b"\n".join(json.dumps(record).encode() for record in records))
+    before = tampered.read_bytes()
+    with pytest.raises(AuthorizationError):
+        store.export_events_jsonl(tampered)
+    assert tampered.read_bytes() == before
+
+    out = tmp_path / "newline.jsonl"
+    store.export_events_jsonl(out)
+    store.set_state(mid, MissionState.EXECUTING)
+    out.write_bytes(out.read_bytes().rstrip(b"\n"))
+    assert store.export_events_jsonl(out) == 1
+    assert len(out.read_bytes().splitlines()) == 2
+    assert store.verify_ledger_chain()
+
+
+def test_step9_cumulative_spend_blocks_second_attempt(store: MissionStore, tmp_path: Path):
+    manifest = _step9_activate(
+        store,
+        required=["source_editing"],
+        allowed=["native_horus", "aider"],
+        max_spend=1.0,
+    )
+    conn = connect(init_db(tmp_path / "step9-spend.db"))
+    _step9_qualify(conn, "native_horus")
+    _step9_qualify(conn, "aider")
+    calls = []
+
+    def execute(provider, spec):
+        calls.append(provider.engine_id)
+        (spec.workspace / "app.py").write_text(
+            "# candidate revision\ndef f():\n    return 1\n", encoding="utf-8"
+        )
+        return EngineRunResult(
+            engine_id=provider.engine_id,
+            model=spec.model,
+            outcome=EngineOutcome.ENGINEERING_FAILURE,
+            changed_files=["app.py"],
+        )
+
+    def review(**kwargs):
+        return {
+            "content": (
+                '{"requirement_audit":[{"requirement_id":"R1","met":false,'
+                '"path":"app.py","observed":"bad","expected":"good"}],"verdict":"rejected"}'
+            ),
+            "prompt_eval_count": 1,
+            "eval_count": 1,
+        }
+
+    try:
+        result = orchestrate_engineering_task(
+            workspace=_step9_repo(tmp_path),
+            task_id="cumulative-spend",
+            objective="- R1 Repair app.",
+            mission_id=manifest["mission_id"],
+            mission_store=store,
+            repo="demo/repo",
+            branch="main",
+            available_engines=_step9_engines(),
+            available_models=["m1"],
+            conn=conn,
+            engine_factory=lambda engine_id: _Step9Provider(engine_id, execute),
+            reviewer_chat_fn=review,
+            use_os_sandbox=False,
+            max_revisions=2,
+            cost_usd=0.6,
+        )
+        assert result["code"] == "SPEND_LIMIT"
+        assert len(calls) == 1
+        assert store.action_by_idempotency(
+            f"{manifest['mission_id']}:cumulative-spend:attempt:1"
+        ) is not None
+        assert store.action_by_idempotency(
+            f"{manifest['mission_id']}:cumulative-spend:attempt:2"
+        ) is None
+    finally:
+        conn.close()
+
+
+def test_step9_unbound_legacy_replay_is_denied(store: MissionStore):
+    mid = _activate(store)["manifest"]["mission_id"]
+    req = _req(mid, "commit", repo="demo/repo", branch="main")
+    assert store.record_action(mid, req.action_id, req.op, req.idempotency_key, "DONE", {})
+    denied = authorize_action(store, req)
+    assert not denied.allowed and denied.code == "IDEMPOTENCY_CONFLICT"
+
+
+def test_step9_atomic_spend_recheck(store: MissionStore, tmp_path: Path):
+    manifest = _step9_activate(store, max_spend=1.0)
+    mid = manifest["mission_id"]
+    other = MissionStore(store.path)
+    first = _req(mid, "edit", repo="demo/repo", branch="main", cost_usd=0.6,
+                 idempotency_key="spend-race-1")
+    second = _req(mid, "edit", repo="demo/repo", branch="main", cost_usd=0.6,
+                  idempotency_key="spend-race-2")
+    try:
+        assert authorize_action(store, first).allowed
+        assert authorize_action(other, second).allowed
+        assert store.record_action(
+            mid, first.action_id, first.op, first.idempotency_key, "DONE", {}, request=first
+        )
+        with pytest.raises(AuthorizationError, match="spend limit"):
+            other.record_action(
+                mid, second.action_id, second.op, second.idempotency_key, "DONE", {}, request=second
+            )
+        assert store.recorded_spend(mid) == pytest.approx(0.6)
+    finally:
+        other.close()
+
+
+def test_step9_nonfinite_and_recovery_spend_denied(store: MissionStore):
+    mid = _activate(store)["manifest"]["mission_id"]
+    for bad_cost in (float("nan"), float("inf"), float("-inf")):
+        result = authorize_action(
+            store,
+            _req(mid, "edit", repo="demo/repo", branch="main", cost_usd=bad_cost),
+        )
+        assert not result.allowed and result.code == "SPEND_LIMIT"
+
+    store.set_state(mid, MissionState.EXECUTING)
+    store.cancel(mid)
+    recovery = authorize_recovery_action(
+        store,
+        _req(mid, "revert_commit", repo="demo/repo", branch="main", cost_usd=1.0),
+    )
+    assert not recovery.allowed and recovery.code == "SPEND_LIMIT"
+
+
+def test_step9_thoth_digest_and_score_gate(tmp_path: Path):
+    conn = connect(init_db(tmp_path / "step9-digest.db"))
+    _step9_qualify(conn, "native_horus")
+    kwargs = {
+        "available_engines": _step9_engines(),
+        "available_models": ["m1"],
+        "conn": conn,
+        "required_competencies": ["source_editing"],
+        "allowed_engines": ["native_horus"],
+    }
+    try:
+        stale = select_qualified_worker(
+            "defect_repair", "python", current_model_digests={"m1": "wrong-digest"}, **kwargs
+        )
+        assert not stale["available"] and stale["code"] == "NO_QUALIFIED_ENGINE"
+        conn.execute(
+            "UPDATE thoth_engine_competencies SET score=0.5"
+            " WHERE engine_id='native_horus' AND model='m1'"
+        )
+        conn.commit()
+        low_score = select_qualified_worker(
+            "defect_repair", "python",
+            current_model_digests={"m1": "digest-native_horus"}, **kwargs
+        )
+        assert not low_score["available"] and low_score["code"] == "NO_QUALIFIED_ENGINE"
+    finally:
+        conn.close()
+
+
+def test_step9_export_refuses_database_gap(store: MissionStore, tmp_path: Path):
+    mid = _activate(store)["manifest"]["mission_id"]
+    store.set_state(mid, MissionState.EXECUTING)
+    store._db.execute("DELETE FROM events WHERE seq=1")
+    store._db.commit()
+    with pytest.raises(AuthorizationError, match="chain"):
+        store.export_events_jsonl(tmp_path / "gap.jsonl")
+
+
+def test_step9_toolbox_replay_skips_side_effect(
+    store: MissionStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    manifest = _activate(store)["manifest"]
+    mid = manifest["mission_id"]
+    monkeypatch.setenv("HORUS_MISSION_ID", mid)
+    monkeypatch.setenv("HORUS_MISSION_DB", str(store.path))
+    monkeypatch.setenv("HORUS_MISSION_REPO", "demo/repo")
+    monkeypatch.setenv("HORUS_MISSION_BRANCH", "main")
+    from horus.engine.tools import Toolbox
+
+    repo = tmp_path / "toolbox-replay"
+    repo.mkdir()
+    box = Toolbox(repo, use_os_sandbox=False)
+    box.write_file("note.txt", "hello")
+    replay = box.write_file("note.txt", "hello")
+    assert "DONE" in replay
+    assert (repo / "note.txt").read_text(encoding="utf-8") == "hello"
+    assert store._db.execute("SELECT COUNT(*) FROM actions").fetchone()[0] == 1
+
+    box.write_file("note.txt", "hello again", overwrite=True)
+    assert (repo / "note.txt").read_text(encoding="utf-8") == "hello again"
+    assert store._db.execute("SELECT COUNT(*) FROM actions").fetchone()[0] == 2
