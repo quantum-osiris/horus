@@ -43,7 +43,7 @@ from horus.quality.verifier import run_deterministic_quality_checks
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
-from horus.tui.intent import is_coding_request
+from horus.tui.intent import forbids_changes, is_coding_request
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -772,7 +772,9 @@ class HorusRuntimeController:
                     execution_node=self.node_id,
                 )
 
-        if self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
+        # "Do not change any files": the request runs with every file-changing tool refused.
+        read_only = forbids_changes(raw_objective)
+        if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
             return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked)
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
@@ -805,6 +807,7 @@ class HorusRuntimeController:
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
                 on_event=_handle_loop_event,
+                read_only=read_only,
             )
             if stats.llm_errors >= 3:  # the loop gave up on the model
                 failures = [e for e in stats.errors if e.startswith("llm_error: ")]
@@ -842,6 +845,12 @@ class HorusRuntimeController:
             execution_node=self.node_id,
         )
         self._sync_session_row(last_objective=raw_objective)
+        if not (msgs and msgs[-1].get("role") == "assistant"):
+            # No answer is not a finished request: record it as failed, and still say what changed.
+            why = f"stopped without a final answer ({stats.failure_class or 'turn limit reached'})"
+            if stats.edits_applied:
+                why += f"; {stats.edits_applied} edit(s) applied: `/diff` shows them, `/undo` takes them back"
+            return {"ok": False, "code": "NO_ANSWER", "error": why, "content": "", "stats": stats.__dict__}
         return {
             "ok": True,
             "content": final_txt,
@@ -907,20 +916,43 @@ class HorusRuntimeController:
         }
 
     def dispatch_procedure_work(
-        self, objective: str, *, acceptance_tests: Sequence[str] = (), request_id: str | None = None
+        self,
+        objective: str,
+        *,
+        acceptance_tests: Sequence[str] = (),
+        request_id: str | None = None,
+        resumes: str | None = None,
     ) -> dict[str, Any]:
+        """Run an engineering task. `resumes` names the interrupted request this one continues:
+        its recorded original files, not today's partly changed ones, are what the result is judged against."""
+        from horus.quality.originals import discard_request_original, load_request_original, record_request_original
+
         request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
-            extra = {"acceptance_tests": [str(t) for t in acceptance_tests]} if acceptance_tests else {}
+            extra: dict[str, Any] = {"acceptance_tests": [str(t) for t in acceptance_tests]} if acceptance_tests else {}
+            if resumes:
+                extra["resumes"] = resumes
+            origin = resumes or request_id
+            if not resumes:
+                try:
+                    record_request_original(self.repo, origin)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # judged against the files at the start of this run instead
+            # A resumed request without a record (started by an older HORUS) falls back the same way.
+            original = load_request_original(origin)
             self._submitted(objective, "task", request_id, **extra)
             self._sync_session_row(last_objective=objective)
-            res = self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
+            res = self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests, original_files=original)
             self._completed(request_id, "task", res)
+            if res.get("outcome") == "VERIFIED_SUCCESS":
+                discard_request_original(origin, request_id)
             return res
 
-    def _dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str]) -> dict[str, Any]:
+    def _dispatch_procedure_work(
+        self, objective: str, *, acceptance_tests: Sequence[str], original_files: Any = None
+    ) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
         tid = f"task_{uuid.uuid4().hex[:8]}"
         self.journal.emit(
@@ -948,6 +980,7 @@ class HorusRuntimeController:
             use_os_sandbox=self.use_os_sandbox,
             conn=self.conn,
             acceptance_tests=acceptance_tests,
+            original_files=original_files,
         )
         accepted = bool(res.get("accepted")) and res.get("outcome") == "VERIFIED_SUCCESS"
         rcpt_id = str(res.get("acceptance_receipt_id") or "")

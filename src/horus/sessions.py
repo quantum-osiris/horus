@@ -88,6 +88,8 @@ def last_request(events: Sequence[ProtocolEvent]) -> dict[str, Any] | None:
         "state": state,
         "outcome": outcome,
         "submitted_seq": start.seq,
+        # The request this one resumed, if any; resuming again keeps that first request as the origin.
+        "resumes": str(payload.get("resumes") or ""),
     }
 
 
@@ -353,7 +355,8 @@ class SessionService:
                 "Files changed since this session last saw them (maybe your own edits). "
                 "Resume again with accept_current_files to continue from the files as they are.",
             )
-        extra = ["--accept-current-files"] if accept else []
+        origin = last["resumes"] or last["request_id"]  # a resumed resume still has the first request's original
+        extra = ["--resumes", origin, *(["--accept-current-files"] if accept else [])]
         started = self._spawn(
             session_id, row, last["text"], kind=last["kind"], request_id=request_id, tests=tests, extra_args=extra
         )

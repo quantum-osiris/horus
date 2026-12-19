@@ -338,6 +338,7 @@ def run_loop(
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
     enable_structured_tools: bool = True,
+    read_only: bool = False,
     dynamic_tool_exposure: bool = False,
     append_user_turn: bool = False,
     completion_gate: bool = False,
@@ -382,6 +383,7 @@ def run_loop(
         use_os_sandbox=use_os_sandbox,
         require_os_sandbox=require_os_sandbox,
         permitted_files=permitted_files,
+        read_only=read_only,
     )
     if enable_structured_tools:
         from .structured_tools import register_structured_tools

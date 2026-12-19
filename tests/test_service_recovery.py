@@ -203,12 +203,19 @@ def test_resume_keeps_the_kind_and_acceptance_tests(client: Client, tmp_path: Pa
     monkeypatch.setattr(service, "_spawn", fake_spawn)
     out = service.resume(sid, {"request_id": "t2"})
     assert out["kind"] == "task" and seen["kind"] == "task" and seen["tests"] == [str(hidden)]
+    assert list(seen["extra_args"]) == ["--resumes", "t1"]  # judged against the files as t1 found them
+    # Resuming a request that was itself a resume keeps the first request as the origin.
+    _journal(client, sid).emit("message.submitted", producer="horus.runtime", correlation_id="t2",
+                               payload={"text": "repair totals", "kind": "task", "acceptance_tests": [str(hidden)],
+                                        "resumes": "t1"})
+    service.resume(sid, {"request_id": "t3"})
+    assert list(seen["extra_args"]) == ["--resumes", "t1"]
     assert seen["text"] == "repair totals"
     hidden.unlink()
     from horus.sessions import SessionError
 
     with pytest.raises(SessionError, match="no longer there"):
-        service.resume(sid, {"request_id": "t3"})
+        service.resume(sid, {"request_id": "t4"})
 
 
 def test_a_terminated_worker_records_its_own_cancellation(client: Client, model: FakeModel) -> None:  # noqa: F811

@@ -65,6 +65,12 @@ class ToolError_(Exception):
     pass
 
 
+READ_ONLY_REFUSAL = (
+    "refused: the operator asked for no file changes in this request, so it is read-only. "
+    "Answer from what you have read."
+)
+
+
 def _python_syntax_note(path: Path, text: str) -> str:
     if path.suffix != ".py":
         return ""
@@ -269,8 +275,11 @@ class Toolbox:
         use_os_sandbox: bool = True,
         require_os_sandbox: bool = False,
         permitted_files: Sequence[str] | None = None,
+        read_only: bool = False,
     ):
         self.root = Path(workspace).resolve()
+        # The operator's own words can make a request read-only; nothing can make it less so.
+        self.read_only = bool(read_only)
         self._guard = SafePathGuard(self.root)
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
@@ -413,6 +422,8 @@ class Toolbox:
 
     def _check_permitted(self, rel: str, *, detail: dict[str, Any] | None = None) -> Any:
         """Every tool that writes a file calls this first."""
+        if self.read_only:
+            raise ToolError_(f"{READ_ONLY_REFUSAL} Nothing was written to {rel!r}.")
         request_detail = dict(detail or {})
         request_detail["path"] = rel
         replay = self._enforce_mission("edit", detail=request_detail)
@@ -737,7 +748,22 @@ class Toolbox:
             raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}") from exc
         return proc.returncode, ((stdout or "") + (stderr or "")).strip()
 
+    def _refuse_if_command_writes(self, command: str) -> None:
+        """Read-only requests run only commands that read: listing, searching, git inspection, tests."""
+        for r_match in _REDIRECT_RE.finditer(command):
+            if r_match.group(2) != "/dev/null":
+                raise ToolError_(f"{READ_ONLY_REFUSAL} The command writes to {r_match.group(2)!r}.")
+        for seg in _split_shell_segments(command):
+            try:
+                tokens = shlex.split(seg)
+            except ValueError:
+                tokens = seg.split()
+            if tokens and not (is_read_only_command(tokens) or _is_test_runner_invocation(tokens)):
+                raise ToolError_(f"{READ_ONLY_REFUSAL} {seg.strip()!r} may change files.")
+
     def run_command(self, command: str) -> str:
+        if self.read_only:
+            self._refuse_if_command_writes(command)
         try:
             is_test = _is_test_runner_invocation(shlex.split(command))
         except ValueError:  # unbalanced quote; the shell will report it

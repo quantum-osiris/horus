@@ -40,3 +40,28 @@ def is_coding_request(text: str) -> bool:
     if any(_IMPERATIVE.match(s) and not s.endswith("?") for s in sentences):
         return True
     return bool(_SPEC.search(body)) and not body.endswith("?")
+
+
+# "Do not change any files", "don't modify anything", "without editing the code", "make no changes".
+# Only a whole-request prohibition counts: "except stock.py", "any other files", "in tests/",
+# "anything else" or "to the API" limit part of a change, and leave the request able to edit.
+_NEG = r"(?:do\s+not|don['\u2019]?t|never|without)"
+_PARTIAL = r"(?!\s*,?\s*(?:other|outside|except|besides|beyond|unrelated|else|in|under|within|but|apart|to|from|of|that|which)\b)"
+_NO_CHANGES = (
+    re.compile(
+        rf"\b{_NEG}\s+(?:chang|modif|edit|touch|writ|alter|updat|delet)\w*\s+"
+        r"(?:(?:any|the|a|my|your|these|those|this)\s+)?"
+        rf"(?:files?|code(?:base)?|anything|repo(?:sitory)?|source(?:\s+code)?|workspace|working\s+tree)\b{_PARTIAL}",
+        re.I,
+    ),
+    re.compile(rf"\b{_NEG}\s+mak(?:e|ing)\s+any\s+(?:file\s+)?(?:changes|edits|modifications)\b{_PARTIAL}", re.I),
+    re.compile(rf"\bmak(?:e|ing)\s+no\s+(?:file\s+)?(?:changes|edits|modifications)\b{_PARTIAL}", re.I),
+)
+
+
+def forbids_changes(text: str) -> bool:
+    """True when the operator says this request must not change any files.
+
+    Restriction only: a match makes the request read-only; nothing here can allow more."""
+    body = str(text or "")
+    return any(p.search(body) for p in _NO_CHANGES)

@@ -796,6 +796,57 @@ def independent_evidence_gap(
     return ""
 
 
+def required_tests_detect_original(
+    workspace: Path,
+    required_new_tests: Sequence[str],
+    original_files: Mapping[str, bytes],
+    changed_files: Sequence[str],
+    *,
+    use_os_sandbox: bool = True,
+) -> list[dict[str, Any]]:
+    """Run each required new test on the original code and on the result.
+
+    A test passes this check when it fails on the original because a test failed (pytest exit 1,
+    not an import or collection error) and passes on the result. Empty when no source changed.
+    """
+    from horus.quality.test_engineer import verify_regression_test_discriminates
+
+    required = {str(t) for t in required_new_tests}
+    candidates = set(changed_files)
+    changed_since = getattr(original_files, "changed_since", None)
+    if callable(changed_since):  # a recorded original: also files an interrupted earlier run changed
+        candidates |= set(changed_since(workspace))
+    source: list[str] = []
+    before: dict[str, bytes | None] = {}
+    for rel in sorted(candidates - required):
+        path = workspace / rel
+        now = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+        try:
+            then: bytes | None = original_files[rel]
+        except KeyError:
+            then = None
+        if now != then:
+            source.append(rel)
+            before[rel] = then
+    if not required or not source:
+        return []
+    baseline = {rel: data.decode("utf-8", errors="replace") for rel, data in before.items() if data is not None}
+    created = [rel for rel, data in before.items() if data is None]
+    out: list[dict[str, Any]] = []
+    for test in required_new_tests:
+        d = verify_regression_test_discriminates(
+            workspace, str(test), baseline, use_os_sandbox=use_os_sandbox, created_files=created
+        )
+        out.append({
+            "test": str(test),
+            "passed": bool(d.get("discriminates")) and bool(d.get("failed_for_reason")),
+            "baseline_rc": d.get("baseline_rc"),
+            "repaired_rc": d.get("repaired_rc"),
+            "baseline_excerpt": str(d.get("baseline_excerpt") or d.get("reason") or "")[-400:],
+        })
+    return out
+
+
 def finalize_repository_acceptance(
     workspace: str | Path,
     *,
@@ -814,11 +865,16 @@ def finalize_repository_acceptance(
     replay_registry: ReplayRegistry | None = None,
     operator_tests: OperatorAcceptanceTests | None = None,
     changed_files: Sequence[str] = (),
+    original_files: Mapping[str, bytes] | None = None,
 ) -> tuple[AcceptanceLifecycleState, dict[str, Any], dict[str, Any]]:
     """Authoritative repository verification authority issuing `VERIFIED_SUCCESS` or `REJECTED` receipts.
 
     Raises `AcceptanceContractError("no_independent_evidence")` when nothing independent of the
     worker can settle the result; see `independent_evidence_gap`.
+
+    `original_files` is the workspace as it was before the task (path -> bytes). With it, every
+    required new test must also fail on the original code and pass on the result, so a test that
+    cannot detect the defect it was written for is rejected.
     """
     from horus.quality.verifier import run_deterministic_quality_checks
 
@@ -861,6 +917,18 @@ def finalize_repository_acceptance(
     scope_clean = not bool(det.get("unauthorized_file_changes") or det.get("unauthorized_files"))
     test_quality_ok = not bool(det.get("test_quality_issues") or det.get("weak_tests"))
     req_tests_ok = bool(det.get("required_new_tests_ok", True)) and not bool(det.get("missing_required_tests"))
+    discrimination = (
+        required_tests_detect_original(
+            ws,
+            required_new_tests,
+            original_files,
+            sorted({*clean_changed, *(str(c) for c in changed_files if not is_adapter_pollution_path(str(c)))}),
+            use_os_sandbox=use_os_sandbox,
+        )
+        if original_files is not None and req_tests_ok
+        else []
+    )
+    det["regression_discrimination"] = discrimination
 
     collected = int(rcpt.get("collected_tests") or 0)
     passed_t = int(rcpt.get("passed_tests") or 0)
@@ -884,6 +952,12 @@ def finalize_repository_acceptance(
         {"check": "authorized_write_scope", "passed": scope_clean},
         {"check": "candidate_test_quality", "passed": test_quality_ok},
         {"check": "required_new_tests", "passed": req_tests_ok},
+        *(
+            [{"check": "required_tests_detect_original_defect", "passed": all(d["passed"] for d in discrimination),
+              "tests": [{k: d[k] for k in ("test", "passed", "baseline_rc", "repaired_rc")} for d in discrimination]}]
+            if discrimination
+            else []
+        ),
         {"check": "no_change_contract", "passed": no_change_ok},
         {"check": "independent_pytest_suite", "passed": pytest_ok},
         {"check": "advisory_qca_gate", "passed": bool(advisory_audit_passed)},
@@ -897,6 +971,7 @@ def finalize_repository_acceptance(
         )
     all_ok = bool(det.get("all_passed")) and all(bool(item["passed"]) for item in individual_outcomes)
     decision = AcceptanceLifecycleState.VERIFIED_SUCCESS if all_ok else AcceptanceLifecycleState.REJECTED
+    det["acceptance_checks"] = individual_outcomes
 
     minted = mint_authoritative_acceptance_receipt(
         verifier_identity="horus.authority.independent_repo_verifier",

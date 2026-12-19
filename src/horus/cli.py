@@ -380,9 +380,12 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
                 procedure_mode=bool(getattr(args, "procedure", False)),
                 acceptance_tests=accept_with,
                 request_id=request_id,
+                resumes=getattr(args, "resumes", None),
             )
         if getattr(args, "procedure", False):
-            res = ctrl.dispatch_procedure_work(objective, acceptance_tests=accept_with)
+            res = ctrl.dispatch_procedure_work(
+                objective, acceptance_tests=accept_with, resumes=getattr(args, "resumes", None)
+            )
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
         if objective.strip().startswith("/"):
@@ -470,6 +473,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--accept-current-files",
         action="store_true",
         help="Take the files as they are now as the session baseline before running (continue after an interruption)",
+    )
+    p_run.add_argument(
+        "--resumes",
+        default=None,
+        metavar="REQUEST_ID",
+        help="The interrupted request this one continues; the result is judged against the files as they were when it started",
     )
     p_run.set_defaults(func=_cmd_headless_run)
 

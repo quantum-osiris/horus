@@ -167,6 +167,36 @@ def _handler_has_real_check(handler: ast.ExceptHandler) -> bool:
     return False
 
 
+# Handlers that can swallow an assertion failure or any error.
+_BROAD_EXCEPTIONS = frozenset({"Exception", "BaseException", "AssertionError"})
+
+
+def _handler_is_broad(handler: ast.ExceptHandler) -> bool:
+    if handler.type is None:
+        return True
+    names = list(handler.type.elts) if isinstance(handler.type, ast.Tuple) else [handler.type]
+    return any(ast.unparse(n).split(".")[-1] in _BROAD_EXCEPTIONS for n in names)
+
+
+def _checked_outside_try(fn: ast.AST, handler: ast.ExceptHandler) -> bool:
+    """True when `fn` asserts something outside the whole `try` statement that owns `handler`,
+    e.g. `try: s.remove(9) except InsufficientStock: pass` followed by `assert s.on_hand() == 2`."""
+    owner = next(
+        (t for t in ast.walk(fn) if isinstance(t, ast.Try) and handler in t.handlers), None
+    )
+    inside = {id(n) for n in ast.walk(owner)} if owner is not None else set()
+    for node in ast.walk(fn):
+        if id(node) in inside:
+            continue
+        if isinstance(node, ast.Assert) and _is_tautological_assert(node) is None:
+            return True
+        if isinstance(node, ast.Call):
+            fn_name = ast.unparse(node.func)
+            if fn_name in ("pytest.raises", "pytest.fail") or fn_name.startswith("assert_"):
+                return True
+    return False
+
+
 def audit_test_quality_source(
     source: str,
     filename: str = "<test>",
@@ -248,7 +278,10 @@ def audit_test_quality_source(
                     raises_count += 1
                     strong_assert_count += 1
             elif isinstance(sub, ast.ExceptHandler):
-                if _is_stub_body(sub.body) or not _handler_has_real_check(sub):
+                swallows = _is_stub_body(sub.body) or not _handler_has_real_check(sub)
+                # Catching a specific expected exception and then asserting the resulting state
+                # outside the `try` is a real check; a broad catch, or nothing checked after, is not.
+                if swallows and (_handler_is_broad(sub) or not _checked_outside_try(fn, sub)):
                     issues.append(f"{fn.name}: swallowed exception without assert/raise (`except`)")
 
         if assert_count == 0 and raises_count == 0:
@@ -320,8 +353,14 @@ def verify_regression_test_discriminates(
     baseline_files: dict[str, str],
     *,
     use_os_sandbox: bool = True,
+    created_files: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Verify `test_rel_path` FAILS against pre-repair `baseline_files` and PASSES on `workspace`."""
+    """Verify `test_rel_path` FAILS against pre-repair `baseline_files` and PASSES on `workspace`.
+
+    `created_files` are files the repair added; they are removed from the pre-repair copy.
+    `failed_for_reason` is True when the pre-repair run collected the test and a test failed
+    (pytest exit 1), rather than failing to import or collect it (exit 2, 4 or 5).
+    """
     ws = Path(workspace).resolve()
     test_fp = (ws / test_rel_path).resolve()
     if not test_fp.is_relative_to(ws) or not test_fp.is_file():
@@ -337,10 +376,15 @@ def verify_regression_test_discriminates(
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(content, encoding="utf-8", newline="\n")
+        for rel in created_files:
+            dst = (base_dir / rel).resolve()
+            if dst.is_relative_to(base_dir) and dst.is_file() and rel != test_rel_path:
+                dst.unlink()
         rc_baseline, out_baseline = _run_pytest_isolated(base_dir, [test_rel_path], use_os_sandbox=use_os_sandbox)
 
     return {
         "discriminates": rc_repaired == 0 and rc_baseline != 0,
+        "failed_for_reason": rc_baseline == 1,
         "repaired_rc": rc_repaired,
         "baseline_rc": rc_baseline,
         "repaired_excerpt": out_repaired[-400:],

@@ -239,6 +239,82 @@ def extract_requirement_checklist(objective: str) -> list[dict[str, str]]:
     return reqs
 
 
+# "Add a regression test", "write tests that would have caught this", "add a failing test" ...
+_TEST_REQUEST_RE = re.compile(
+    r"\bregression[- ]tests?\b"
+    r"|\b(?:add|write|create|author|include|provide|supply)\s+(?:(?:a|an|new|one|some|the|unit|pytest|failing|behavioral)\s+)*tests?\b"
+    r"|\btests?\s+that\s+(?:would\s+have\s+)?(?:caught|catch|catches|detect|detects|expose|exposes|reproduce|reproduces)\b",
+    re.IGNORECASE,
+)
+# ... unless the request is negated: "do not add tests", "without writing tests", "no new tests".
+_TEST_REFUSAL_RE = re.compile(
+    r"\b(?:do\s+not|don't|never|without)\s+(?:add|adding|write|writing|create|creating)\b[^.;\n]{0,30}?\btests?\b"
+    r"|\bno\s+(?:new\s+)?(?:regression\s+)?tests?\b",
+    re.IGNORECASE,
+)
+_TEST_FILE_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*(?:test_[\w-]+|[\w-]+_test)\.py)\b")
+_IDENT_CAMEL_RE = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b")
+_IDENT_SNAKE_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b")
+_SLUG_STOPWORDS = frozenset(
+    "a an and any are as be been but by can each every for from has have in into is it its must "
+    "never no not of on only or should so such than that the their then there these this those to "
+    "was were what when where which while who will with would add write create test tests regression "
+    "make sure ensure fix repair caught catch being wrong bug bugs issue problem behavior behaviour "
+    "properly correctly correct work works again first then also just please".split()
+)
+
+
+def objective_requests_regression_test(objective: str) -> bool:
+    """True when the objective asks for a new test, and does not say not to add one."""
+    text = objective or ""
+    refused = [m.span() for m in _TEST_REFUSAL_RE.finditer(text)]
+    return any(
+        not any(a <= m.start() < b or a < m.end() <= b for a, b in refused) for m in _TEST_REQUEST_RE.finditer(text)
+    )
+
+
+def requested_regression_tests(
+    objective: str, workspace: str | Path, *, original: Any = None
+) -> list[str]:
+    """Test files a repair must add because the objective asks for a regression test.
+
+    Uses the test file the objective names; otherwise picks a new file in the repository's test
+    folder, named after the first code identifier in the objective. Returns [] when no test was asked for.
+    `original` (path -> bytes, as the files were when the request first started) makes the name
+    stable across a resume: a test file the interrupted run already wrote is the same requirement.
+    """
+    if not objective_requests_regression_test(objective):
+        return []
+    ws = Path(workspace).expanduser().resolve()
+    named: list[str] = []
+    for m in _TEST_FILE_RE.finditer(objective):
+        rel = _normalize_rel_posix(m.group(1))
+        if rel and not rel.startswith("../") and (ws / rel).resolve().is_relative_to(ws) and rel not in named:
+            named.append(rel)
+    if named:
+        return named
+    folder = next((d for d in ("tests", "test") if (ws / d).is_dir()), "tests")
+    camel = _IDENT_CAMEL_RE.search(objective)
+    snake = _IDENT_SNAKE_RE.search(objective)
+    if camel:
+        slug = re.sub(r"(?<!^)(?=[A-Z])", "_", camel.group(0)).lower()
+    elif snake:
+        slug = (snake.group(1) or snake.group(2)).lower()
+    else:
+        words = [w for w in re.findall(r"[a-z]{4,}", objective.lower()) if w not in _SLUG_STOPWORDS]
+        slug = "_".join(words[:2]) or "change"
+    slug = re.sub(r"[^a-z0-9_]+", "_", slug).strip("_")[:40] or "change"
+    def exists(rel: str) -> bool:
+        return rel in original if original is not None else (ws / rel).exists()
+
+    rel = f"{folder}/test_{slug}_regression.py"
+    n = 2
+    while exists(rel):
+        rel = f"{folder}/test_{slug}_regression_{n}.py"
+        n += 1
+    return [rel]
+
+
 def find_duplicate_top_level_imports(source: str) -> list[str]:
     """Return any module/symbol names imported redundantly across multiple top-level import lines."""
     try:

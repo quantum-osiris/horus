@@ -73,6 +73,7 @@ from horus.quality.procedures import (
     TransactionalWorkspaceGuard,
     extract_requirement_checklist,
     index_repository,
+    requested_regression_tests,
     run_baseline_reproduction,
 )
 from horus.quality.state_machine import (
@@ -146,6 +147,55 @@ def build_localized_defect(
         "authorized_modification_scope": scope_list,
         "required_regression_evidence": str(required_regression_evidence),
     }
+
+
+def _acceptance_check_defects(
+    ws: Path, failed_checks: Sequence[Mapping[str, Any]], det: Mapping[str, Any], required_new_tests: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Turn independent acceptance checks that failed into defects the next attempt must fix."""
+    defects: list[dict[str, Any]] = []
+    tests = [str(t) for t in required_new_tests]
+    for check in failed_checks:
+        name = str(check.get("check") or "")
+        if name == "required_new_tests":
+            missing = list(det.get("missing_required_tests") or []) or tests
+            defects.append(build_localized_defect(
+                ws, requirement_id="TEST", requirement_text="Add the regression test the objective asks for",
+                source_file=missing[0] if missing else "workspace", symbol="<module>",
+                observed_behavior=f"Required regression test missing, empty or not passing: {missing}",
+                expected_behavior="Create the file with behavioral pytest tests of the requested behavior that pass on the repaired code",
+                reproduction_procedure=f"python3 -m pytest -q {' '.join(missing)}",
+                authorized_modification_scope=missing,
+                required_regression_evidence="The test collects at least one test and passes on the repaired code",
+            ))
+        elif name == "required_tests_detect_original_defect":
+            for d in det.get("regression_discrimination") or []:
+                if d.get("passed"):
+                    continue
+                rc = d.get("baseline_rc")
+                why = (
+                    "passes on the original code, so it cannot detect the defect"
+                    if rc == 0
+                    else f"fails on the original code only because pytest could not import or collect it (exit {rc})"
+                    if rc in (2, 3, 4, 5)
+                    else f"does not pass on the repaired code (exit {d.get('repaired_rc')})"
+                )
+                defects.append(build_localized_defect(
+                    ws, requirement_id="TEST", requirement_text="The regression test must detect the original defect",
+                    source_file=str(d.get("test")), symbol="<module>",
+                    observed_behavior=f"`{d.get('test')}` {why}. Original-code run: {str(d.get('baseline_excerpt') or '')[-200:]}",
+                    expected_behavior="Assert the requested behavior so the test FAILS on the original code and PASSES on the repaired code",
+                    reproduction_procedure=f"python3 -m pytest -q {d.get('test')}",
+                    authorized_modification_scope=[str(d.get("test"))],
+                    required_regression_evidence="Fails on the original code with a failing assertion; passes on the repaired code",
+                ))
+        elif name != "advisory_qca_gate":
+            defects.append(build_localized_defect(
+                ws, requirement_id="ACCEPT", requirement_text=f"Independent check {name}", symbol="<module>",
+                observed_behavior=f"Independent acceptance check `{name}` failed",
+                expected_behavior=f"`{name}` passes",
+            ))
+    return defects
 
 
 @dataclass
@@ -1826,11 +1876,16 @@ def orchestrate_engineering_task(
     current_model_digests: Mapping[str, str] | None = None,
     cancel_event: threading.Event | None = None,
     on_event: Callable[[Any], None] | None = None,
+    original_files: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
     """HORUS S10.1 Engineering Quality Dispatcher with authoritative acceptance contract, QCA work orders & bounded redispatch.
 
     `acceptance_tests` are test files outside the repository. Workers never see them, and they
     decide whether the outcome is `VERIFIED_SUCCESS`.
+
+    `original_files` is the repository as it was when the request first started (see
+    `horus.quality.originals`); a resumed request passes it so a requested regression test is still
+    judged against the original code. Without it, the files at the start of this call are used.
     """
     t0 = time.monotonic()
     ws = Path(workspace).expanduser().resolve()
@@ -1863,6 +1918,9 @@ def orchestrate_engineering_task(
     initial_semantic_sha = compute_workspace_semantic_sha256(ws)
     lifecycle = LifecycleTracker(task_id=task_id)
     task_info = classify_engineering_task(objective, ws)
+    if not required_new_tests and not expect_no_change and task_info.get("primary_language") == "python":
+        # The operator asked for a regression test: make it a requirement the result is checked against.
+        required_new_tests = tuple(requested_regression_tests(objective, ws, original=original_files))
     reqs = extract_requirement_checklist(objective)
     baseline_idx = index_repository(ws)
     baseline_symbols = dict(baseline_idx.get("python_symbols") or {})
@@ -2373,6 +2431,7 @@ def orchestrate_engineering_task(
                 conn=conn,
                 operator_tests=operator_tests,
                 changed_files=clean_changed,
+                original_files=original_files if original_files is not None else outer_guard.before_bytes,
             )
             operator_run = det.get("operator_acceptance")
             if operator_run is not None:
@@ -2420,6 +2479,12 @@ def orchestrate_engineering_task(
                     reason="operator_acceptance_tests_failed",
                 )
                 break
+            failed_checks = [c for c in (det.get("acceptance_checks") or []) if not c.get("passed")]
+            if failed_checks:
+                wo.verdict = "rejected"
+                wo.defects.extend(_acceptance_check_defects(ws, failed_checks, det, required_new_tests))
+                wo.summary = f"{wo.summary} Independent acceptance rejected: {', '.join(c['check'] for c in failed_checks)}.".strip()
+                work_orders[-1] = asdict(wo)
 
         cur_fail_sig = compute_failure_signature(str(det.get("failure_excerpt") or ""))
         np_check = detect_non_progressing_execution(
