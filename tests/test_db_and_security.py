@@ -141,6 +141,10 @@ def test_sqlite_anti_fixture_and_update_bypass_triggers(tmp_path: Path) -> None:
             request_payload={"prompt": "test-constructed live receipt", "test_constructed": True},
             response_text="ok",
             latency_ms=1,
+            metadata={
+                "test_constructed": True,
+                "runtime_attestation": {"attested": True, "mock_header_detected": False, "model_digest": "b" * 64},
+            },
         )
 
         # Fixture receipt cannot be laundered into deterministic lab_run or exam_attempt.

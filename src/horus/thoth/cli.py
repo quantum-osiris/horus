@@ -311,7 +311,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         action="store_true",
         help="Label the --code-file submission as a test fixture (fixture_driven; never credential-eligible)",
     )
-    p_lab.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_lab.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow Ollama GPU contention")
     p_lab.add_argument("--db", default=None, help="Path to SQLite database")
     p_lab.add_argument("--json", action="store_true", help="Emit JSON output")
     p_lab.set_defaults(func=_cmd_run_lab)
@@ -328,7 +328,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Generate exam solutions via inference provider",
     )
     p_exam.add_argument("--model", default=None, help="Model override when --provider is set")
-    p_exam.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_exam.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow Ollama GPU contention")
     p_exam.add_argument(
         "--award-qualifications",
         action="store_true",

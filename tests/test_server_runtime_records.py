@@ -16,6 +16,12 @@ from horus.db import connect, init_db, utc_now_iso
 from horus.memory.experience import LESSON_SCHEMA, failure_signature, store_lesson
 from horus.server import create_server
 
+# TEST-CONSTRUCTED runtime attestation; live_inference attempts require it in SQLite.
+ATTESTED_METADATA = json.dumps(
+    {"test_constructed": True,
+     "runtime_attestation": {"attested": True, "mock_header_detected": False, "model_digest": "b" * 64}}
+)
+
 
 def _http_json(method: str, url: str, body: dict | None = None):
     import urllib.request
@@ -48,9 +54,9 @@ def test_runtime_record_endpoints_serve_real_rows(tmp_path: Path) -> None:
             INSERT INTO inference_receipts
             (receipt_id, provider, model, capability_class, is_fixture, prompt_sha256,
              response_sha256, request_json, response_text, latency_ms, metadata_json, created_at)
-            VALUES ('rcpt_x','ollama','agy-qwen3-8b-16k:16k','live_inference',0,'p','r','{}','',1,'{}',?)
+            VALUES ('rcpt_x','ollama','agy-qwen3-8b-16k:16k','live_inference',0,'p','r','{}','',1,?,?)
             """,
-            (ts,),
+            (ATTESTED_METADATA, ts),
         )
         conn.execute(
             """
