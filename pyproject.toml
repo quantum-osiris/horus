@@ -15,7 +15,8 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+# cryptography: tests/test_mission_enforcement.py signs and verifies Ed25519 mission grants.
+dev = ["pytest>=8.0", "cryptography>=41"]
 yaml = ["PyYAML>=6.0"]
 rich = ["rich>=13.0"]
 engines = []  # Runtime-discovered native/external engines (aider, opencode, vibe, pi, codex, goose, antigravity) under ~/.local/share/horus-engines/
