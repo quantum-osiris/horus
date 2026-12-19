@@ -95,7 +95,9 @@ def _seed_live_employee(
     sid = f"sk_{skill_slug}"
     cid = f"crs_{skill_slug}"
     eid = f"exam_{skill_slug}"
-    aid = f"att_{agent.agent_id[:8]}"
+    # The whole id: agent ids are "agent_" + hex, so the first 8 characters kept only two random
+    # hex digits and two employees in one test collided one run in 256 (UNIQUE failed, CI 3.14).
+    aid = f"att_{agent.agent_id}"
     conn.execute(
         "INSERT OR IGNORE INTO thoth_knowledge (id, slug, title, domain, content, created_at) VALUES (?, ?, ?, 'engineering', 'core', ?)",
         (kid, skill_slug, skill_slug, ts),
