@@ -652,9 +652,13 @@ def _print_status(report: dict[str, Any]) -> None:
         print(f"  sessions     unavailable ({sessions['error']})")
     ollama = h.get("ollama") or {}
     if ollama:
+        loaded = ", ".join(ollama.get("resident_models") or []) or "none loaded"
+        installed = f"{len(ollama.get('models') or [])} models installed"
         if ollama.get("available"):
-            loaded = ", ".join(ollama.get("resident_models") or []) or "none loaded"
-            print(f"  ollama       reachable; {len(ollama.get('models') or [])} models installed; {loaded}")
+            print(f"  ollama       reachable; {installed}; {loaded}")
+        elif (ollama.get("metadata") or {}).get("reachable"):
+            # Answering, but the provider declined for another reason (e.g. a model already holds the GPU).
+            print(f"  ollama       reachable; {installed}; loaded: {loaded} (busy: {ollama.get('reason') or 'unavailable'})")
         else:
             print(f"  ollama       NOT reachable: {ollama.get('reason') or 'no answer'}")
     if ide is not None:

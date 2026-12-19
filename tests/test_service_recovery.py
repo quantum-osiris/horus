@@ -359,3 +359,16 @@ def test_up_takes_over_from_an_unmanaged_copy_only_when_told(repo: Path, isolate
         down(backend=backend)
         if stray.poll() is None:
             stray.kill()
+
+
+def test_status_tells_a_busy_ollama_from_an_unreachable_one(capsys) -> None:
+    from horus.service import _print_status
+
+    busy = {"available": False, "reason": "Single-slot GPU contention guard", "models": ["a", "b"],
+            "resident_models": ["qwen25c-7b-16k:latest"], "metadata": {"reachable": True, "gpu_contended": True}}
+    _print_status({"horus": {"healthy": True, "port": 8775, "ollama": busy}})
+    out = capsys.readouterr().out
+    assert "NOT reachable" not in out
+    assert "reachable; 2 models installed; loaded: qwen25c-7b-16k:latest (busy: Single-slot GPU contention guard)" in out
+    _print_status({"horus": {"healthy": True, "port": 8775, "ollama": {"available": False, "reason": "connection refused"}}})
+    assert "ollama       NOT reachable: connection refused" in capsys.readouterr().out
