@@ -41,7 +41,7 @@ mission reaches it either through the environment (`HORUS_MISSION_ID` + `HORUS_M
 | Shell commands (`run_command`) | `src/horus/engine/tools.py:740` → `_enforce_mission("test"/"build", record_now=True)`; then denylist, redirect checks, OS sandbox (network off) | Yes, per command |
 | Multi-file transactional commit | `src/horus/engine/transaction.py:159` `EditTransaction.commit` (`enforce_mission=True` by default) | Yes, per batch |
 | PQE FILE/patch blocks | `src/horus/quality/pqe.py:356` `apply_pqe_mutations` → `EditTransaction(repo)` | Yes, per batch |
-| External engines (aider, vibe, opencode, codex, goose, pi, antigravity) | `src/horus/engines/base.py` (subprocesses in the workspace) | **Only at dispatch**: the dispatcher authorizes before and after the run; the engine's own writes are not authorized one by one. Post-hoc guard: protected tests, permitted files, secret scan, rollback |
+| External engines (aider, vibe, opencode, codex, goose, pi, antigravity) | `src/horus/engines/base.py` (subprocesses in the workspace) | **At dispatch and after the run**: the engine must be in the signed manifest's `allowed_engines` (`quality/orchestrator.py`, routing with `mission_context["allowed_engines"]`), and the dispatcher authorizes before and after. The engine's own writes are not authorized one by one; the post-run guard checks file scope, protected tests and secrets, and rolls back a violation |
 | Job cards | `src/horus/job/run.py:127` | Separate model: writes only files named on the approved card, in a work copy |
 | `/undo` | `src/horus/tui/commands/registry.py:324` (`checkpointer.undo_last`) | No (restores a HORUS checkpoint) |
 | Dispatcher rollback | `quality/procedures.py` `TransactionalWorkspaceGuard._restore_file` | No (restores pre-task bytes after a violation) |
@@ -56,7 +56,8 @@ writes and the post-task guard. This is the "routine engineering is authorized" 
 1. `ConfigurationPolicy` (`src/horus/configuration/policy.py:112`) is implemented and tested but no
    tool path calls it, so profile restrictions (sensitive paths, command allowlist, deny) apply
    nowhere yet. Composition point: the same two Toolbox hooks (`_check_permitted`, `run_command`).
-2. External engines are governed only at dispatch while a mission is active. Fail-closed option:
-   refuse external engines when a mission requires per-action authorization.
+2. External engines cannot be authorized write by write (they are separate programs). Under a
+   mission they run only when the manifest's `allowed_engines` names them, so the operator decides;
+   the post-run guard is the remaining check.
 3. Whether everyday sessions should run under an implicit per-repository mission is an operator
    decision (it would change the console's behavior); not decided here.
