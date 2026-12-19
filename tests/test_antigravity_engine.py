@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import select
 import socket
 import subprocess
 import threading
@@ -142,6 +143,23 @@ def test_gate_sends_on_only_the_chosen_model_within_limits(ollama: FakeOllama) -
     (sent,) = ollama.requests
     assert sent["model"] == "local:1"
     assert sent["max_tokens"] == ag.MAX_REPLY_TOKENS and "max_completion_tokens" not in sent
+
+
+def test_gate_reads_a_refused_body_before_answering(ollama: FakeOllama) -> None:
+    # Answering first and hanging up resets a connection whose body is still on its way, and the
+    # client gets a broken pipe instead of the 403 (CI, Python 3.13). Hold the body back: the gate
+    # must not answer until it has it.
+    with ag.model_gate("local:1") as folder:
+        for method, path in (("POST", "/api/pull"), ("GET", "/api/tags")):
+            sock = socket.socket(socket.AF_UNIX)
+            sock.connect(str(folder / "model.sock"))
+            sock.sendall(f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n".encode())
+            early, _, _ = select.select([sock], [], [], 0.5)
+            assert early == [], f"{method} {path} was answered before its body arrived"
+            sock.sendall(b"{}")
+            with sock, sock.makefile("rb") as reply:
+                assert reply.readline().split()[1] == b"403"
+    assert ollama.requests == []
 
 
 def test_gate_refuses_everything_else(ollama: FakeOllama) -> None:

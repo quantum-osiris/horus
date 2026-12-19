@@ -95,6 +95,7 @@ class _Gate(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 class _GateHandler(BaseHTTPRequestHandler):
     server: _Gate
+    _body_read = False
 
     def log_message(self, *_args: Any) -> None:
         pass
@@ -102,7 +103,26 @@ class _GateHandler(BaseHTTPRequestHandler):
     def address_string(self) -> str:
         return "sandbox"
 
+    def _discard_body(self) -> None:
+        """Read a request body nobody has read yet, so that answering cannot reset the connection.
+
+        The gate answers and then hangs up. If the client is still sending a body that was never
+        read, the hang-up resets the connection and the client gets a broken pipe, not the answer.
+        A body without a usable Content-Length, or over MAX_REQUEST_BYTES, stays unread.
+        """
+        if self._body_read:
+            return
+        self._body_read = True
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < length <= MAX_REQUEST_BYTES:
+            with contextlib.suppress(OSError):
+                self.rfile.read(length)
+
     def _refuse(self, status: int, why: str) -> None:
+        self._discard_body()
         body = json.dumps({"error": {"message": why}}).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -111,16 +131,20 @@ class _GateHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:  # noqa: N802
+        self._body_read = False
         self._refuse(403, "only chat completions are available")
 
     def do_POST(self) -> None:  # noqa: N802
+        self._body_read = False
         if self.path != "/v1/chat/completions":
             return self._refuse(403, "only chat completions are available")
         try:
             length = int(self.headers.get("Content-Length") or "")
             if not 0 < length <= MAX_REQUEST_BYTES:
                 raise ValueError
-            body = json.loads(self.rfile.read(length))
+            raw = self.rfile.read(length)
+            self._body_read = True
+            body = json.loads(raw)
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
