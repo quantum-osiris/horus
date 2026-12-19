@@ -43,7 +43,7 @@ from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
-from horus.tui.intent import forbids_changes, is_coding_request
+from horus.tui.intent import forbids_changes, only_asks, is_coding_request
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -774,8 +774,9 @@ class HorusRuntimeController:
                     execution_node=self.node_id,
                 )
 
-        # "Do not change any files": the request runs with every file-changing tool refused.
-        read_only = forbids_changes(raw_objective)
+        # "Do not change any files", or only a question ("why did this build fail?"): the request runs
+        # with every file-changing tool refused. The operator asks for the change in the next request.
+        read_only = forbids_changes(raw_objective) or only_asks(raw_objective)
         if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
             return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked)
         if self._task_note:  # what the procedure did, so a follow-up question has the facts

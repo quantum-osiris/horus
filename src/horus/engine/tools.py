@@ -86,8 +86,8 @@ def command_reads_only(command: str) -> bool:
 
 
 READ_ONLY_REFUSAL = (
-    "refused: the operator asked for no file changes in this request, so it is read-only. "
-    "Answer from what you have read."
+    "refused: this request is read-only (the operator asked a question, or asked for no file changes). "
+    "Answer from what you have read; the operator can ask for the change next."
 )
 
 

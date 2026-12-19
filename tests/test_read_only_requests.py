@@ -15,7 +15,7 @@ import pytest
 
 from horus.engine.tools import READ_ONLY_REFUSAL, Toolbox, ToolError_
 from horus.tui import runtime
-from horus.tui.intent import forbids_changes
+from horus.tui.intent import forbids_changes, only_asks
 
 READ_ONLY = [
     "Reply with one short sentence about what this repository contains. Do not change any files.",
@@ -106,6 +106,53 @@ def test_a_chat_that_forbids_changes_refuses_the_models_edit(tmp_path: Path) -> 
     assert res["ok"] and res["content"] == "It holds one constant, X."
     assert (repo / "app.py").read_text(encoding="utf-8") == "X = 1\n"
     assert any(READ_ONLY_REFUSAL in text for text in seen)
+
+
+@pytest.mark.parametrize("text", [
+    "Why did this build fail?",
+    "Why did that last command fail? Answer in one or two sentences.",
+    "Find where this function is called.",
+    "Show me what changed since the last verified build.",
+    "How do I add a test?",
+    "Why did the build fail and how do I fix it?",
+])
+def test_questions_are_read_only(text: str) -> None:
+    assert only_asks(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Fix the failing tests and show me the diff.",
+    "Can you fix the failing test?",
+    "Why does it fail? Fix it.",
+    "Show me the diff and apply it.",
+    "Explain the bug, then fix it.",
+    "do it",
+    "Compile this circuit for the selected simulator.",
+])
+def test_requests_for_a_change_stay_able_to_edit(text: str) -> None:
+    assert not only_asks(text)
+
+
+def test_a_question_cannot_change_files_even_when_the_model_tries(tmp_path: Path) -> None:
+    """Found live on Beta: asked why `ls build/` failed, the model wrote a file named `build`."""
+    repo = _repo(tmp_path)
+    replies = iter([
+        _call("write_file", path="build", content="mkdir build\n"),
+        {"content": "There is no build directory."},
+    ])
+    seen: list[str] = []
+
+    def chat(**kw):
+        seen.extend(str(m.get("content") or "") for m in kw["messages"] if m.get("role") == "tool")
+        return next(replies)
+
+    ctrl = runtime.HorusRuntimeController(repo=str(repo), mode="headless", db_path=str(tmp_path / "s.db"), chat_fn=chat)
+    try:
+        res = ctrl.run_conversational_objective("Why did that last command fail?")
+    finally:
+        ctrl.close()
+    assert res["ok"] and res["content"] == "There is no build directory."
+    assert not (repo / "build").exists() and any(READ_ONLY_REFUSAL in text for text in seen)
 
 
 def test_a_chat_that_ends_without_an_answer_is_not_recorded_as_finished(tmp_path: Path) -> None:

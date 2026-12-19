@@ -65,3 +65,32 @@ def forbids_changes(text: str) -> bool:
     Restriction only: a match makes the request read-only; nothing here can allow more."""
     body = str(text or "")
     return any(p.search(body) for p in _NO_CHANGES)
+
+
+# "Why did this build fail?", "Find where this function is called.", "Show me what changed since the
+# last verified build." A question or a request for information cannot need an edit, so it runs
+# read-only; "can you fix it?", "explain it and then rename it" or "show the diff and apply it" ask for
+# a change and keep the request able to edit. Restriction only, like `forbids_changes`.
+_INFO_START = re.compile(
+    r"^(?:what|why|how|when|where|who|whose|which|explain|show|list|tell|describe|summari[sz]e|find|search|"
+    r"look|answer|reply|respond|keep\s+it|be\s+(?:brief|concise|short))\b",
+    re.I,
+)
+_ASKS_FOR_CHANGE = re.compile(
+    rf"\b(?:(?:can|could|would|will)\s+you|please|and(?:\s+then)?|then|go\s+ahead\s+and)\s+(?:please\s+)?(?:{_VERBS})\b",
+    re.I,
+)
+
+
+def only_asks(text: str) -> bool:
+    """True when every sentence asks a question or for information and none asks for a change."""
+    body = str(text or "").strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", body) if s.strip()]
+    if not sentences:
+        return False
+    for sentence in sentences:
+        if _ASKS_FOR_CHANGE.search(sentence) or _IMPERATIVE.match(sentence):
+            return False
+        if not (sentence.endswith("?") or _INFO_START.match(sentence)):
+            return False
+    return True
