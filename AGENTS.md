@@ -21,7 +21,7 @@
 
 ## Rules
 - Preserve user edits. Interrupted work resumes with `/resume`; after outside edits run `/checkpoint` first.
-- Propose-only git: commit locally if asked; never push, merge, deploy or force-push without the operator's yes.
+- Git: committing your own work on a feature branch is routine (never on `main`, never another agent's uncommitted work); never push, merge, deploy or force-push without the operator's yes.
 - Never print secrets (`.env.local`, tokens).
 
 ## Recovery
