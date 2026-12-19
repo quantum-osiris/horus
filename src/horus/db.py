@@ -57,6 +57,23 @@ BEGIN
        OR OLD.metadata_json != NEW.metadata_json;
 END;
 
+-- INSERT OR REPLACE deletes the existing row and inserts a new one, so BEFORE UPDATE
+-- triggers never fire, and DELETE triggers fire only under PRAGMA recursive_triggers.
+-- These two triggers do not depend on any per-connection pragma: a receipt_id can never
+-- be written twice, and a receipt row can never be deleted (and re-inserted).
+CREATE TRIGGER IF NOT EXISTS trg_receipt_block_rewrite_insert
+BEFORE INSERT ON inference_receipts
+WHEN EXISTS (SELECT 1 FROM inference_receipts r WHERE r.receipt_id = NEW.receipt_id)
+BEGIN
+    SELECT RAISE(ABORT, 'inference_receipts rows are immutable; an existing receipt_id cannot be rewritten (INSERT OR REPLACE)');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_receipt_block_delete
+BEFORE DELETE ON inference_receipts
+BEGIN
+    SELECT RAISE(ABORT, 'inference_receipts rows cannot be deleted');
+END;
+
 -- ---------------------------------------------------------------------------
 -- 5.2 THOTH Educational Progression Tables
 -- ---------------------------------------------------------------------------
@@ -922,6 +939,44 @@ BEGIN
           AND r.provider IN ('ollama', 'litert_lm')
           AND r.capability_class = 'live_inference'
           AND r.is_fixture = 0
+    );
+END;
+
+-- Mirrors the metadata half of grader.verify_receipt_attestation in SQLite. The response
+-- hash and code-match checks need SHA-256 and code extraction, so they stay in Python.
+CREATE TRIGGER IF NOT EXISTS trg_exam_attempt_live_attestation_insert
+BEFORE INSERT ON thoth_exam_attempts
+WHEN NEW.capability_class = 'live_inference'
+BEGIN
+    SELECT RAISE(ABORT, 'live_inference exam attempt requires a runtime-attested authorship receipt (attested=true, no mock header, 64-hex model digest)')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM (
+            SELECT r.metadata_json AS m FROM inference_receipts r
+            WHERE r.receipt_id = NEW.receipt_id AND json_valid(r.metadata_json)
+        ) x
+        WHERE json_type(x.m, '$.runtime_attestation') = 'object'
+          AND json_type(x.m, '$.runtime_attestation.attested') = 'true'
+          AND COALESCE(json_type(x.m, '$.runtime_attestation.mock_header_detected'), 'false') IN ('false', 'null')
+          AND length(lower(trim(COALESCE(NULLIF(CAST(json_extract(x.m, '$.runtime_attestation.model_digest') AS TEXT), ''), CAST(json_extract(x.m, '$.model_digest') AS TEXT), '')))) = 64
+          AND lower(trim(COALESCE(NULLIF(CAST(json_extract(x.m, '$.runtime_attestation.model_digest') AS TEXT), ''), CAST(json_extract(x.m, '$.model_digest') AS TEXT), ''))) NOT GLOB '*[^0-9a-f]*'
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_exam_attempt_live_attestation_update
+BEFORE UPDATE ON thoth_exam_attempts
+WHEN NEW.capability_class = 'live_inference'
+BEGIN
+    SELECT RAISE(ABORT, 'live_inference exam attempt requires a runtime-attested authorship receipt (attested=true, no mock header, 64-hex model digest)')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM (
+            SELECT r.metadata_json AS m FROM inference_receipts r
+            WHERE r.receipt_id = NEW.receipt_id AND json_valid(r.metadata_json)
+        ) x
+        WHERE json_type(x.m, '$.runtime_attestation') = 'object'
+          AND json_type(x.m, '$.runtime_attestation.attested') = 'true'
+          AND COALESCE(json_type(x.m, '$.runtime_attestation.mock_header_detected'), 'false') IN ('false', 'null')
+          AND length(lower(trim(COALESCE(NULLIF(CAST(json_extract(x.m, '$.runtime_attestation.model_digest') AS TEXT), ''), CAST(json_extract(x.m, '$.model_digest') AS TEXT), '')))) = 64
+          AND lower(trim(COALESCE(NULLIF(CAST(json_extract(x.m, '$.runtime_attestation.model_digest') AS TEXT), ''), CAST(json_extract(x.m, '$.model_digest') AS TEXT), ''))) NOT GLOB '*[^0-9a-f]*'
     );
 END;
 
