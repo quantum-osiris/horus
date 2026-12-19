@@ -33,7 +33,7 @@ class InferenceRouter:
         ollama_provider: OllamaInferenceProvider | None = None,
         litert_provider: LiteRTLMProvider | None = None,
         fixture_provider: FixtureInferenceProvider | None = None,
-        allow_gpu_contend: bool = False,
+        allow_gpu_contend: bool | None = None,
     ) -> None:
         self.conn = conn
         self.ollama = ollama_provider or OllamaInferenceProvider(allow_gpu_contend=allow_gpu_contend)
