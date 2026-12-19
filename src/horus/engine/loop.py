@@ -568,6 +568,7 @@ def run_loop(
         if all(ok for ok, _ in results):
             try:
                 written = tx.commit()
+                box.remember(*written)
                 if not written:
                     failure = "no change: the files already have exactly this content"
             except TransactionError as exc:

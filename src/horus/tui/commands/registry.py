@@ -18,7 +18,7 @@ from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.components.approval import AuthorizationError, render_approval_dialog
 from horus.tui.rendering.diff_view import render_diff_lines
-from horus.tui.rendering.theme import RenderProfile
+from horus.tui.rendering.theme import RenderProfile, render_theme_preview
 from horus.tui.runtime import HorusRuntimeController
 
 
@@ -61,6 +61,10 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/skills", "Intelligence", "[filter]", "Discover registered THOTH skills and engine tools", "thoth.skills_and_tools"),
     CommandSpec("/thoth", "Intelligence", "[subject_or_model]", "Inspect THOTH courses, exams, and 10-competency matrix", "thoth.competencies.inspect"),
     CommandSpec("/qualifications", "Intelligence", "", "Inspect HORUS internal designations (H-CAPM..H-IQA)", "thoth.designations.list"),
+    CommandSpec("/quantum", "Intelligence", "[refresh]", "Show the DNA-Lang toolchain and local simulator HORUS uses (no hardware execution)", "research.toolchain.discover"),
+    CommandSpec("/circuit", "Intelligence", "<circuit.dna | example>", "Compile a DNA-Lang circuit to OpenQASM 3", "research.commands.circuit"),
+    CommandSpec("/simulate", "Intelligence", "<circuit> [shots] [seed] [question=…]", "Simulate a circuit locally and save it as an experiment", "research.experiments.simulate"),
+    CommandSpec("/experiments", "Intelligence", "[id | rerun id | compare a b | export id]", "List, show, rerun, compare and export saved experiments", "research.experiments"),
     CommandSpec("/research", "Intelligence", "[verify]", "Run deterministic GF(2) Wen-plaquette & CODATA research verification", "assimilated.physics_bounds"),
     CommandSpec("/memory", "Intelligence", "[query]", "Search leak-free persistent engineering experience & memory", "memory.experience_ledger"),
     # Governance (5)
@@ -73,11 +77,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/status", "Runtime", "", "Inspect runtime, procedure state, acceptance state & budgets", "tui.runtime.status"),
     CommandSpec("/nodes", "Runtime", "", "Discover Node Beta (WSL2/GPU) & Node Alpha (Termux/ARM64) state", "resources.dual_substrate"),
     CommandSpec("/route", "Runtime", "[local|node_beta|node_alpha]", "Configure governed workload routing across substrates", "resources.workload_routing"),
-    CommandSpec("/context", "Runtime", "", "Inspect active context window capacity & token utilization", "engine.session.context"),
+    CommandSpec("/context", "Runtime", "[tokens]", "Workspace, services, tools, models, devices and context-window use", "tui.workspace_context.snapshot"),
     CommandSpec("/compact", "Runtime", "", "Compact intermediate session context preserving objective", "assimilated.vibe_compaction"),
     CommandSpec("/sessions", "Runtime", "", "Browse persisted durable engineering sessions", "db.tui_engineering_sessions"),
     CommandSpec("/resume", "Runtime", "<session_id>", "Switch to a persisted session with baseline check", "tui.runtime.resume"),
-    CommandSpec("/settings", "Runtime", "[key=value]", "Inspect or update runtime settings (details, temperature, tab)", "tui.runtime.settings"),
+    CommandSpec("/settings", "Runtime", "[search | key [value|reset]]", "List, search and change your HORUS settings (saved to ~/.horus/config.toml)", "configuration.settings"),
+    CommandSpec("/theme", "Runtime", "[name]", "Preview every theme in its own colours, then switch to one", "tui.rendering.theme.render_theme_preview"),
     CommandSpec("/help", "Runtime", "[group_or_cmd]", "List all registered HORUS commands and keyboard shortcuts", "tui.commands.help"),
     CommandSpec("/pair", "Runtime", "[list|remove <id>|off]", "Connect your phone to this console's sessions", "link.pair"),
     CommandSpec("/exit", "Runtime", "", "Save session state, restore terminal, and exit cleanly", "tui.runtime.exit"),
@@ -106,6 +111,24 @@ def command_arguments(command: str, controller: HorusRuntimeController) -> list[
         return [r.authorization_id for r in controller.auth_broker.pending_requests()]
     if command == "/help":
         return [s.name for s in COMMAND_SPECS]
+    if command in ("/circuit", "/simulate"):
+        from horus.research.commands import circuit_choices
+
+        return circuit_choices(controller.repo)
+    if command == "/experiments":
+        from horus.research.experiments import list_experiments
+
+        return ["rerun", "compare", "export", *[str(r["experiment_id"]) for r in list_experiments()[:10]]]
+    if command == "/quantum":
+        return ["refresh"]
+    if command == "/theme":
+        from horus.configuration.settings import THEMES
+
+        return list(THEMES)
+    if command == "/settings":
+        from horus.configuration.settings import REGISTRY
+
+        return sorted(REGISTRY)
     return {
         "/provider": ["auto", "litert", "ollama"],
         "/route": ["local", "node_alpha", "node_beta"],
@@ -152,6 +175,90 @@ def _pair_command(arg: str, controller: HorusRuntimeController, provenance: str)
     return done(link.pairing_text() + ("\n" + note if note else ""))
 
 
+
+def _settings_command(arg: str, controller: HorusRuntimeController) -> CommandResult:
+    """`/settings`: the same settings as `horus config`, read and changed from the console."""
+    from horus.configuration.settings import (
+        REGISTRY, SettingError, load_settings, parse_value, resolve_key, update_settings,
+    )
+
+    cmd = "/settings"
+    words = arg.replace("=", " ", 1).split(None, 1) if arg else []
+    try:
+        setting = resolve_key(words[0]) if words else None
+    except (SettingError, KeyError):
+        setting = None
+    if words and setting is not None and len(words) == 2:
+        raw = words[1].strip()
+        try:
+            value = None if raw.lower() in ("reset", "default") else parse_value(setting, raw)
+            path = update_settings({setting.key: value})
+        except SettingError as exc:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=str(exc))
+        now = load_settings(controller.repo)
+        if setting.key == "models.temperature":
+            controller.temperature = float(now.get(setting.key))
+        shown = now.rows(search=setting.key)
+        display = next((r["display"] for r in shown if r["key"] == setting.key), str(now.get(setting.key)))
+        text = f"{setting.key} = {display}  (saved to {path}; applies: {setting.applies})"
+        return CommandResult(command=cmd, ok=True, text=text, data={"key": setting.key, "value": now.get(setting.key),
+                             "appearance_changed": setting.key.startswith("appearance.")})
+    current = load_settings(controller.repo)
+    if words and setting is not None:
+        row = next(r for r in current.rows() if r["key"] == setting.key)
+        lines = [f"{row['key']} = {row['display']}  ({row['source']})", f"  {row['description']}",
+                 f"  default {row['default']!r}; applies: {row['applies']}"]
+        if row["choices"]:
+            lines.append(f"  choices: {', '.join(row['choices'])}")
+        lines.append(f"  change: /settings {row['key']} <value>   ·   back to default: /settings {row['key']} reset")
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=row)
+    rows = current.rows(search=arg or None)
+    if not rows:
+        return CommandResult(command=cmd, ok=False, code="NOT_FOUND",
+                             text=f"No setting matches {arg!r}. `/settings` lists all {len(REGISTRY)}.")
+    lines, category = [], ""
+    for r in rows:
+        if r["category"] != category:
+            category = r["category"]
+            lines.append(category)
+        mark = "" if r["source"] == "default" else f"  ({r['source']})"
+        lines.append(f"  {r['key']} = {r['display']}{mark}")
+    lines.append("/settings <key> shows details · /settings <key> <value> changes it · /theme previews themes")
+    for problem in current.problems:
+        lines.append(f"! {problem}")
+    return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"rows": rows})
+
+
+def _research_command(cmd: str, arg: str, controller: HorusRuntimeController) -> CommandResult:
+    from horus.research import commands as rc
+
+    try:
+        if cmd == "/quantum":
+            ok, code, text, data = rc.quantum(arg)
+        elif cmd == "/circuit":
+            ok, code, text, data = rc.circuit(arg, controller.repo)
+        elif cmd == "/simulate":
+            ok, code, text, data = rc.simulate(arg, controller.repo)
+        else:
+            ok, code, text, data = rc.experiments(arg)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return CommandResult(command=cmd, ok=False, code="ERROR", text=f"{cmd} failed: {exc}")
+    return CommandResult(command=cmd, ok=ok, code=code, text=text, data=data)
+
+
+def _theme_command(arg: str, controller: HorusRuntimeController, profile: RenderProfile) -> CommandResult:
+    from horus.configuration.settings import THEMES, load_settings
+
+    current = load_settings(controller.repo)
+    theme, accent = str(current.get("appearance.theme")), str(current.get("appearance.accent"))
+    name = arg.strip().lower()
+    if not name:
+        text = render_theme_preview(profile, current=(theme, accent))
+        return CommandResult(command="/theme", ok=True, text=f"{text}\n/theme <name> switches; your choice is saved.",
+                             data={"themes": list(THEMES), "current": theme})
+    res = _settings_command(f"appearance.theme {name}", controller)
+    return CommandResult(command="/theme", ok=res.ok, code=res.code, text=res.text, data=res.data)
+
 def execute_slash_command(
     raw_line: str,
     controller: HorusRuntimeController,
@@ -170,6 +277,8 @@ def execute_slash_command(
         cmd = "/exit"
     if cmd == "/models":
         cmd = "/model"
+    if cmd == "/commands":  # search the registry: `/commands diff`
+        cmd = "/help"
 
     if cmd not in _SPEC_BY_NAME:
         return CommandResult(
@@ -615,6 +724,12 @@ def execute_slash_command(
             f"Context Window: {est_tok} / {controller.num_ctx} tokens ({pct}%) across {len(msgs)} message(s) | "
             f"cumulative={controller.state.prompt_tokens_used}+{controller.state.completion_tokens_used}"
         )
+        if arg.strip().lower() not in ("tokens", "window"):  # `/context tokens` keeps the short form
+            from horus.tui.workspace_context import render, snapshot
+
+            snap = snapshot(controller, full=True)
+            data["workspace"] = snap
+            txt = "\n".join([*render(snap), txt])
         return CommandResult(command=cmd, ok=True, text=txt, data=data)
 
     if cmd == "/compact":
@@ -704,6 +819,16 @@ def execute_slash_command(
         if drift:
             txt += " — workspace changed since session snapshot; run `/checkpoint` to reconcile before mutating source."
         return CommandResult(command=cmd, ok=True, text=txt, data={**dict(row), "baseline_drift": drift, "switched_session": switched})
+
+    if cmd == "/theme":
+        return _theme_command(arg, controller, profile)
+
+    if cmd in ("/quantum", "/circuit", "/simulate", "/experiments"):
+        return _research_command(cmd, arg, controller)
+
+    # `details` and `tab` are view toggles for this console only; everything else is a saved setting.
+    if cmd == "/settings" and not (arg and arg.split("=", 1)[0].strip() in ("details", "tab")):
+        return _settings_command(arg, controller)
 
     if cmd == "/settings":
         if arg and "=" in arg:

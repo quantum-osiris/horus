@@ -64,7 +64,8 @@ def test_a_read_only_toolbox_writes_nothing(tmp_path: Path) -> None:
         box.write_file("new.py", "Y = 1\n")
     with pytest.raises(ToolError_, match="read-only"):
         box.apply_edit("app.py", "X = 1", "X = 3")
-    for command in ("echo hi > out.txt", "touch made.txt", "rm app.py", "sed -i s/1/9/ app.py"):
+    for command in ("echo hi > out.txt", "touch made.txt", "rm app.py", "sed -i s/1/9/ app.py",
+                    "cat app.py>copy.py", "ls $(touch made.txt)", "ls `touch made.txt`", "cat <(touch made.txt)"):
         with pytest.raises(ToolError_, match="read-only"):
             box.run_command(command)
     assert (repo / "app.py").read_text(encoding="utf-8") == "X = 1\n"

@@ -356,7 +356,9 @@ def register_structured_tools(toolbox: Toolbox) -> None:
 
     def _commit(tx: EditTransaction) -> list[str]:
         try:
-            return tx.commit()
+            written = tx.commit()
+            toolbox.remember(*written)
+            return written
         except TransactionError as exc:
             raise ToolError_(str(exc)) from exc
 

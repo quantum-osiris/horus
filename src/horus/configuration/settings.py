@@ -39,7 +39,7 @@ PROJECT_DIR = ".horus"
 PROJECT_FILE = "config.toml"
 PROFILES_DIR = "profiles"
 
-CATEGORIES = ("General", "Appearance", "Models", "Engineering", "Service")
+CATEGORIES = ("General", "Appearance", "Models", "Engineering", "Research", "Service")
 THEMES = ("horus-dark", "horus-light", "high-contrast", "oled-black", "gruvbox")
 ACCENTS = ("gold", "blue", "green", "violet", "cyan")
 ENGINES = ("native_horus", "aider", "opencode", "vibe", "pi", "codex", "antigravity", "goose")
@@ -166,6 +166,12 @@ _REGISTRY: tuple[Setting, ...] = (
         "ide.mode", "enum", "dev", "Service",
         "Run the web IDE as a development server (dev) or from a production build (start).",
         "horus.service:ServicePlan", choices=("dev", "start"), applies="service restart",
+    ),
+    Setting(
+        "research.dnalang_env", "path", "", "Research",
+        "Python environment (a venv folder) with DNA-Lang installed, for /circuit and /simulate "
+        "(empty: try ~/.venvs/osiris, then HORUS's own environment).",
+        "horus.research.toolchain:discover",
     ),
 )
 

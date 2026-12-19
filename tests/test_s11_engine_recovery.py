@@ -189,13 +189,17 @@ def test_overwrite_guard_allows_concise_code_and_stops_lost_definitions(repo: Pa
     assert target.read_text() == concise
 
     two = "def keep(n):\n" + "    n += 1\n" * 30 + "    return n\n\n\ndef lost(n):\n" + "    n -= 1\n" * 30 + "    return n\n"
-    target.write_text(two)
+    target.write_text(two)  # changed outside the toolbox: a write now needs a fresh read first
+    with pytest.raises(Exception, match="changed since you last read it"):
+        box.write_file("solution.py", concise)
+    box.read_file("solution.py")
     with pytest.raises(Exception, match="drops top-level lost — likely truncated"):
         box.write_file("solution.py", two.split("\n\n\n")[0] + "\n" + "# pad\n" * 60)  # long, but a function is gone
     shorter = "def keep(n):\n" + "    n += 1\n" * 22 + "    return n\n\n\ndef lost(n):\n    return n - 30\n"
     assert 0.35 < len(shorter) / len(two) < 0.5
     box.write_file("solution.py", shorter)  # blocked by the old 50% rule, allowed now
     target.write_text(two)
+    box.read_file("solution.py")
     with pytest.raises(Exception, match="much shorter"):
         box.write_file("solution.py", "def keep(n): ...\ndef lost(n): ...\n")
     assert target.read_text() == two

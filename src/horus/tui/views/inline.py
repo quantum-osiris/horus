@@ -379,6 +379,8 @@ def run_interactive_session(
                                     profile,
                                     transport_provenance=ev.transport_provenance,
                                 )
+                            if cmd_res.data.get("appearance_changed"):  # a new theme applies at once
+                                profile = detect_render_profile(force_plain=force_plain, columns=profile.columns, rows=profile.rows)
                             if cmd_res.text:
                                 say(profile.style("state_red", cmd_res.text) if not cmd_res.ok else cmd_res.text)
                             if cmd_res.data.get("switched_session"):

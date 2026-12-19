@@ -21,7 +21,6 @@ from typing import Any, Callable, Sequence
 
 from horus.assimilated.vibe_checkpoints import VibeWorkspaceCheckpointer
 from horus.assimilated.vibe_compaction import approx_token_count
-from horus.assimilated.vibe_shell_policy import is_read_only_command
 from horus.config import default_db_path, ensure_horus_home, get_horus_home
 from horus.db import connect, init_db, record_verification_receipt, utc_now_iso
 from horus.engine.loop import _compact_messages, run_loop
@@ -29,7 +28,7 @@ from horus.engine.ollama_chat import OllamaChat, OllamaChatError
 from horus.engine.profiles import PROFILES, get_profile
 from horus.engine.session import Session
 from horus.engine.structured_tools import recover_incomplete_transactions, register_structured_tools
-from horus.engine.tools import ToolError_, Toolbox
+from horus.engine.tools import ToolError_, Toolbox, command_reads_only
 from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
@@ -43,6 +42,7 @@ from horus.quality.verifier import run_deterministic_quality_checks
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
+from horus.tui.workspace_context import prompt_block, remember_shell
 from horus.tui.intent import forbids_changes, is_coding_request
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
@@ -189,6 +189,7 @@ class HorusRuntimeController:
         self.chat_fn = chat_fn
         self.route_coding_chat = chat_fn is None  # an injected chat function stands in for the model
         self._task_note = ""
+        self._last_shell: dict[str, Any] | None = None  # end of the last `!command`, for the next request
         self.auth_broker = AuthorizationBroker()
         self.checkpointer = VibeWorkspaceCheckpointer(self.repo)
         self._cancel_event = threading.Event()
@@ -561,7 +562,7 @@ class HorusRuntimeController:
         if not clean_cmd:
             return {"ok": False, "output": "Empty shell command."}
 
-        read_only = is_read_only_command(clean_cmd)
+        read_only = command_reads_only(clean_cmd)  # a string: the policy itself takes tokens
         target_res = (str(self.repo),)
         if not read_only:
             if authorization_id:
@@ -650,6 +651,7 @@ class HorusRuntimeController:
             },
             execution_node=self.node_id,
         )
+        remember_shell(self, clean_cmd, rc, combined)
         return {"ok": rc == 0, "returncode": rc, "duration_ms": dur_ms, "output": combined}
 
     def _submitted(self, text: str, kind: str, request_id: str | None, **extra: Any) -> None:
@@ -779,6 +781,9 @@ class HorusRuntimeController:
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
             self._task_note = ""
+        facts = prompt_block(self)  # empty when the session already has these facts
+        if facts:
+            expanded_obj = f"{facts}\n\n{expanded_obj}"
 
         exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
         mem_ctx = "\n".join(

@@ -13,6 +13,7 @@ Security properties (documented, not claimed as complete isolation):
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -59,10 +60,29 @@ DANGEROUS_PATTERNS = [
 _UNTRACKED_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__"})
 _ALLOWED_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TERM", "VIRTUAL_ENV")
 _REDIRECT_RE = re.compile(r"(?:^|[\s;|&])(?:\d*>>?|>{1,2}\|?)\s*(['\"]?)([^\s'\"|;&]+)\1")
+# Command and process substitution run a second command that no segment check sees.
+_SUBSTITUTION_RE = re.compile(r"\$\(|`|<\(|>\(")
+# Output that goes nowhere: what is left with a `>` in it may write a file (even `a.py>out`).
+_HARMLESS_REDIRECT_RE = re.compile(r"(?:&|\d*)>>?\s*/dev/null\b|\d*>&\d")
 
 
 class ToolError_(Exception):
     pass
+
+
+def command_reads_only(command: str) -> bool:
+    """True only when every part of a shell command just reads: no substitution, no output to a file,
+    and each `;`/`&&`/`|` segment is a read-only invocation. Anything unclear counts as writing."""
+    if not command.strip() or _SUBSTITUTION_RE.search(command) or ">" in _HARMLESS_REDIRECT_RE.sub("", command):
+        return False
+    for seg in _split_shell_segments(command):
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            return False
+        if tokens and not is_read_only_command(tokens):
+            return False
+    return True
 
 
 READ_ONLY_REFUSAL = (
@@ -280,6 +300,9 @@ class Toolbox:
         self.root = Path(workspace).resolve()
         # The operator's own words can make a request read-only; nothing can make it less so.
         self.read_only = bool(read_only)
+        # repo-relative path -> sha256 of the bytes as the model last read them or HORUS last wrote them.
+        # A write to a file that has changed since then would overwrite an edit made outside this session.
+        self._seen: dict[str, str] = {}
         self._guard = SafePathGuard(self.root)
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
@@ -420,10 +443,44 @@ class Toolbox:
                 f"creating test file {rel_posix!r} not in allowlisted new tests: {sorted(allowed)}"
             )
 
+    def remember(self, *paths: str | Path) -> None:
+        """Record files as the model now knows them: after it read them, or after HORUS wrote them."""
+        for raw in paths:
+            p = Path(raw) if Path(raw).is_absolute() else self.root / str(raw)
+            try:
+                key = p.resolve().relative_to(self.root).as_posix()
+            except (OSError, ValueError):
+                continue  # outside the repository: never written by the toolbox
+            try:
+                self._seen[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                self._seen.pop(key, None)  # gone: nothing left to protect
+
+    def _refuse_if_changed_outside(self, rel: str) -> None:
+        try:
+            p = self._resolve(rel, allow_nonexistent=True)
+            key = p.relative_to(self.root).as_posix()
+        except (ToolError_, ValueError):
+            return  # the path checks that follow give the real refusal
+        seen = self._seen.get(key)
+        if seen is None:
+            return
+        try:
+            now: str | None = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            now = None
+        if now != seen:
+            what = "was deleted" if now is None else "changed"
+            raise ToolError_(
+                f"refused: {key!r} {what} since you last read it (an edit made outside this session). "
+                "Nothing was written. Read it again and make the change against the current text."
+            )
+
     def _check_permitted(self, rel: str, *, detail: dict[str, Any] | None = None) -> Any:
         """Every tool that writes a file calls this first."""
         if self.read_only:
             raise ToolError_(f"{READ_ONLY_REFUSAL} Nothing was written to {rel!r}.")
+        self._refuse_if_changed_outside(rel)
         request_detail = dict(detail or {})
         request_detail["path"] = rel
         replay = self._enforce_mission("edit", detail=request_detail)
@@ -482,6 +539,7 @@ class Toolbox:
         end_line = offset + len(res.lines)
         start_disp = offset + 1 if res.lines else offset
         header = f"{path} [{total_desc} lines total, showing {start_disp}-{end_line}]"
+        self.remember(p)
         return header + "\n" + "\n".join(res.lines)
 
     def grep(self, pattern: str, path: str = ".") -> str:
@@ -669,7 +727,7 @@ class Toolbox:
             # replay (the original run's DONE already covers it).
             tx = EditTransaction(self.root, enforce_mission=False)
             message = self.stage_edit(tx, path, search, replace)
-            tx.commit()
+            self.remember(*tx.commit())
         except TransactionError as exc:
             raise ToolError_(f"edit failed for {path!r}: {exc}") from exc
         if not self._last_edit_replayed:
@@ -696,6 +754,7 @@ class Toolbox:
                 f"{error.lineno}: {error.msg}. Nothing was written. Fix the syntax and send the file again."
             )
         _atomic_write(p, content)
+        self.remember(p)
         self._record_mission(path, "edit", {"content": content, "overwrite": overwrite})
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
@@ -750,6 +809,10 @@ class Toolbox:
 
     def _refuse_if_command_writes(self, command: str) -> None:
         """Read-only requests run only commands that read: listing, searching, git inspection, tests."""
+        if _SUBSTITUTION_RE.search(command):
+            raise ToolError_(f"{READ_ONLY_REFUSAL} Command substitution can run anything; run the inner command by itself.")
+        if ">" in _HARMLESS_REDIRECT_RE.sub("", command):
+            raise ToolError_(f"{READ_ONLY_REFUSAL} The command sends output to a file.")
         for r_match in _REDIRECT_RE.finditer(command):
             if r_match.group(2) != "/dev/null":
                 raise ToolError_(f"{READ_ONLY_REFUSAL} The command writes to {r_match.group(2)!r}.")
