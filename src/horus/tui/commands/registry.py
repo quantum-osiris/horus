@@ -13,7 +13,12 @@ from typing import Any
 
 from horus.engines.registry import discover_all_engines
 from horus.memory.experience_ledger import retrieve_verified_experience
-from horus.quality.procedures import discover_dependencies, extract_requirement_checklist, index_repository
+from horus.quality.procedures import (
+    discover_dependencies,
+    extract_requirement_checklist,
+    index_repository,
+    not_a_project,
+)
 from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.components.approval import AuthorizationError, render_approval_dialog
@@ -259,6 +264,24 @@ def _theme_command(arg: str, controller: HorusRuntimeController, profile: Render
     res = _settings_command(f"appearance.theme {name}", controller)
     return CommandResult(command="/theme", ok=res.ok, code=res.code, text=res.text, data=res.data)
 
+def palette_text(typed: str, controller: HorusRuntimeController | None, profile: RenderProfile) -> str:
+    """Ctrl+P: the commands matching the `/command` being typed, and what happens to the line.
+
+    The line stays in the input (Enter still runs it), so the whole registry would only bury it:
+    with a command typed, list just the commands it could be. Otherwise list them all.
+    """
+    line = (typed or "").strip()
+    word = line.split(None, 1)[0].lower() if line.startswith("/") else ""
+    matches = [s for s in COMMAND_SPECS if len(word) > 1 and s.name.startswith(word)]
+    if matches:
+        text = "\n".join(f"  {f'{s.name} {s.arg_schema}'.strip():<28} {s.summary}" for s in matches)
+    else:
+        text = execute_slash_command("/help", controller, profile).text  # type: ignore[arg-type]
+    if line:
+        text += "\nYour line is still in the input: Enter runs it, Ctrl+U clears it."
+    return text
+
+
 def execute_slash_command(
     raw_line: str,
     controller: HorusRuntimeController,
@@ -323,8 +346,14 @@ def execute_slash_command(
     if cmd == "/plan":
         obj = arg or "Inspect current repository requirements and verification obligations"
         reqs = extract_requirement_checklist(obj)
-        idx = index_repository(controller.repo)
-        deps = discover_dependencies(controller.repo)
+        workspace = Path(controller.repo).expanduser().resolve()
+        too_broad = not_a_project(workspace)
+        if too_broad:
+            idx: dict[str, Any] = {"primary_language": "unknown", "file_count": 0, "truncated": False}
+            deps: dict[str, Any] = {"local_modules": []}
+        else:
+            idx = index_repository(workspace)
+            deps = discover_dependencies(workspace, idx=idx)
         plan = {
             "objective": obj,
             "lifecycle": [
@@ -344,12 +373,22 @@ def execute_slash_command(
             "indexed_files": idx["file_count"],
             "local_modules": deps["local_modules"][:15],
             "selected_worker": f"{controller.engine_id}:{controller.model}",
+            "index_truncated": bool(idx.get("truncated")),
+            "not_indexed": bool(too_broad),
         }
+        files_note = "files not indexed" if too_broad else f"{idx['file_count']} files"
         txt = (
-            f"Deterministic S10 Plan ({idx['file_count']} files, lang={idx['primary_language']}, worker={controller.engine_id}:{controller.model}):\n"
+            f"Deterministic S10 Plan ({files_note}, lang={idx['primary_language']}, worker={controller.engine_id}:{controller.model}):\n"
             + "\n".join(f"  {r['id']}: {r['text']}" for r in reqs)
             + "\n  Stages: INTAKE -> REQUIREMENTS -> REPOSITORY_DISCOVERY -> BASELINE_REPRODUCTION -> LOCALIZATION -> IMPLEMENTATION -> STATIC_ANALYSIS -> REGRESSION_TESTING -> INDEPENDENT_VERIFICATION -> ACCEPTANCE"
         )
+        if too_broad:
+            txt += f"\n  Files: not indexed, because {too_broad}"
+        elif idx.get("truncated"):
+            txt += (
+                f"\n  Files: indexed only the first {idx['file_count']} files; this folder is larger than a project "
+                "normally is. Run /plan from the project's own folder for a full index."
+            )
         return CommandResult(command=cmd, ok=True, text=txt, data=plan)
 
     if cmd in ("/work", "/dispatch"):

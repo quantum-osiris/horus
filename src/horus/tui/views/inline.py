@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.protocol.events import ProtocolEvent
-from horus.tui.commands.registry import execute_slash_command
+from horus.tui.commands.registry import execute_slash_command, palette_text
 from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
 from horus.tui.input.completion import complete_at_cursor
@@ -320,8 +320,7 @@ def run_interactive_session(
                                 frame_hook(controller, profile)
                             continue
                         if ev.kind == "palette":
-                            res_p = execute_slash_command("/help", controller, profile)
-                            say(res_p.text)
+                            say(palette_text(ev.text, controller, profile))
                             continue
                         if ev.kind == "toggle_details":
                             controller.state.details_expanded = not controller.state.details_expanded

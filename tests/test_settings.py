@@ -73,6 +73,31 @@ def test_project_file_only_sets_project_safe_keys(tmp_path: Path) -> None:
         update_settings({"service.port": 9000}, scope="project", repo=repo)
 
 
+def test_the_home_folder_project_file_is_the_user_file_and_is_read_once(tmp_path: Path) -> None:
+    # Found live: `horus` started in the home folder read ~/.horus/config.toml a second time
+    # as that folder's project file and warned that the user's own user-only keys were ignored.
+    home = tmp_path / "home"
+    (home / ".horus").mkdir(parents=True)
+    (home / ".horus" / "config.toml").write_text(
+        '[service]\nrepos = ["/src/a"]\nport = 9001\n[models]\ndefault = "qwen3-8b-16k:latest"\n',
+        encoding="utf-8",
+    )
+    s = load_settings(home, home=home / ".horus", environ={})
+    assert s.problems == []
+    assert s.get("service.port") == 9001 and s.get("service.repos") == ("/src/a",)
+    assert s.source("service.port").startswith("user (") and s.source("models.default").startswith("user (")
+    # Saving a "project" setting there would really change the user file: refused with the reason.
+    with pytest.raises(SettingError, match="your user settings file"):
+        update_settings({"models.default": "x:latest"}, scope="project", repo=home, home=home / ".horus")
+    # Another folder's project file is still a project file.
+    repo = home / "src" / "repo"
+    (repo / ".horus").mkdir(parents=True)
+    (repo / ".horus" / "config.toml").write_text('[service]\nport = 9999\n', encoding="utf-8")
+    s2 = load_settings(repo, home=home / ".horus", environ={})
+    assert s2.get("service.port") == 9001
+    assert any("service.port" in p and "user settings" in p for p in s2.problems)
+
+
 def test_bad_files_and_values_fall_back_and_are_reported(isolated_horus_env: Path) -> None:
     isolated_horus_env.mkdir(parents=True, exist_ok=True)
     (isolated_horus_env / "config.toml").write_text(

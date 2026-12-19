@@ -39,7 +39,13 @@ from horus.assimilated.vibe_shell_policy import (
     is_read_only_command,
     path_candidates,
 )
-from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
+from horus.security import (
+    SafePathError,
+    SafePathGuard,
+    is_forbidden_secret_name,
+    is_path_permitted,
+    normalize_rel_posix,
+)
 
 from .edits import AmbiguousEditError, apply_edit_to_content, build_edit_miss_hint
 from .transaction import EditTransaction, TransactionError
@@ -264,24 +270,10 @@ def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
         )
 
 
-def _normalize_rel_posix(raw_path: str) -> str:
-    norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
-    return "" if norm == "." else norm
-
-
-def _is_path_permitted(rel_posix: str, permitted: Sequence[str]) -> bool:
-    norm_rel = _normalize_rel_posix(rel_posix)
-    if not norm_rel:
-        return False
-    for raw_pat in permitted:
-        raw_str = str(raw_pat).strip().replace("\\", "/").lstrip("./")
-        if raw_str.endswith("/"):
-            prefix = raw_str.rstrip("/")
-            if norm_rel == prefix or norm_rel.startswith(prefix + "/"):
-                return True
-        elif norm_rel == _normalize_rel_posix(raw_str):
-            return True
-    return False
+# The verifier checks scope with the same functions (it once had its own copy, and the two
+# disagreed: this one stripped every leading dot, so a scope of `github/` let `.github/` through).
+_normalize_rel_posix = normalize_rel_posix
+_is_path_permitted = is_path_permitted
 
 
 class Toolbox:
@@ -321,13 +313,10 @@ class Toolbox:
         self.last_sandbox_mode = "uninitialized"
         self._extra_schemas: list[dict[str, Any]] = []
         self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
-        self._initial_test_files: set[Path] = set()
-        for folder, subfolders, names in os.walk(self.root):
-            subfolders[:] = [d for d in subfolders if d not in _UNTRACKED_DIRS]
-            for name in names:
-                found = Path(folder, name)
-                if _is_test_path(found.relative_to(self.root).as_posix()):
-                    self._initial_test_files.add(found.resolve())
+        # The test files that existed before the first change, which the worker may not modify. Listed
+        # on first need (see _initial_test_files), not here: in a home folder this walk alone took
+        # half a minute, and a session that only reads, plans or chats never needs it.
+        self._initial_tests: set[Path] | None = None
         # Pre-resolve the interpreter once, deterministically, instead of retrying a
         # side-effectful command after a 127 (SYS: resolve executables before execution).
         self._python_exe = shutil.which("python3") or shutil.which("python") or "python3"
@@ -424,12 +413,30 @@ class Toolbox:
         except SafePathError as exc:
             raise ToolError_(str(exc)) from exc
 
+    def _initial_test_files(self) -> set[Path]:
+        """The test files that existed before this toolbox changed anything, listed once.
+
+        Every tool that can change a file reaches this before it changes anything (write_file and
+        the staged edits through _protected, run_command at its start, an added tool in dispatch),
+        so the list is the one a walk at construction would have made.
+        """
+        if self._initial_tests is None:
+            found_tests: set[Path] = set()
+            for folder, subfolders, names in os.walk(self.root):
+                subfolders[:] = [d for d in subfolders if d not in _UNTRACKED_DIRS]
+                for name in names:
+                    found = Path(folder, name)
+                    if _is_test_path(found.relative_to(self.root).as_posix()):
+                        found_tests.add(found.resolve())
+            self._initial_tests = found_tests
+        return self._initial_tests
+
     def _protected(self, rel: str, *, allow_create_new: bool = False, from_shell: bool = False) -> None:
         p = self._resolve(rel, allow_nonexistent=True)
         rel_posix = p.relative_to(self.root).as_posix()
         if not self.protect_tests:
             return
-        if p in self._initial_test_files:
+        if p in self._initial_test_files():
             raise ToolError_(f"modifying test files is not allowed: {rel!r}")
         if _is_test_path(rel_posix):
             if from_shell or (not allow_create_new and isinstance(self.allow_new_tests, bool) and not self.allow_new_tests):
@@ -828,7 +835,7 @@ class Toolbox:
         if self.use_os_sandbox:
             ro_subs: list[Path] = []
             if self.protect_tests:
-                ro_subs.extend(sorted(self._initial_test_files))
+                ro_subs.extend(sorted(self._initial_test_files()))
             git_dir = self.root / ".git"
             if git_dir.exists():
                 ro_subs.append(git_dir)
@@ -895,6 +902,8 @@ class Toolbox:
                 raise ToolError_(f"{READ_ONLY_REFUSAL} {seg.strip()!r} may change files.")
 
     def run_command(self, command: str) -> str:
+        if self.protect_tests and not self.read_only:
+            self._initial_test_files()  # before the command can create or change a test file
         if self.read_only:
             self._refuse_if_command_writes(command)
             # A test run in a question is arbitrary code: it runs only in the OS sandbox, with the
@@ -1139,6 +1148,8 @@ class Toolbox:
         if name == "run_command":
             return self.run_command(arguments["command"])
         if name in self._extra_handlers:
+            if self.protect_tests and not self.read_only:
+                self._initial_test_files()  # an added tool may change files: list the tests first
             return self._extra_handlers[name](arguments)
         raise ToolError_(f"unknown tool: {name!r}")
 

@@ -37,6 +37,7 @@ from horus.db import utc_now_iso
 from horus.engine.bridge_receipts import jcs_dumps
 from horus.quality.diagnostics import is_adapter_pollution_path
 from horus.quality.procedures import _snapshot_hashes, _snapshot_workspace_bytes
+from horus.security import normalize_rel_posix
 
 ACCEPTANCE_RECEIPT_SCHEMA = "horus.acceptance-receipt.v2"
 AUTHORITATIVE_VERIFIER_VERSION = "horus-authoritative-verifier/2.0"
@@ -220,9 +221,12 @@ def compute_protected_manifest_digest(
     file_hashes: Mapping[str, str],
     protected_tests: Sequence[str],
 ) -> tuple[str, dict[str, str]]:
-    """Compute canonical RFC 8785 digest over `{protected_rel_path: sha256}`."""
+    """Compute canonical RFC 8785 digest over `{protected_rel_path: sha256}`.
+
+    Paths are normalised as the workspace hashes are, so a test in a dot-folder is found.
+    """
     manifest: dict[str, str] = {}
-    for rel in sorted({Path(str(p).strip().replace("\\", "/")).as_posix().lstrip("./") for p in protected_tests if str(p).strip()}):
+    for rel in sorted({normalize_rel_posix(str(p)) for p in protected_tests if str(p).strip()}):
         manifest[rel] = str(file_hashes.get(rel) or "MISSING")
     return jcs_sha256(manifest), manifest
 

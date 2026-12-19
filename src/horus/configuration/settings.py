@@ -325,6 +325,20 @@ def project_config_path(repo: str | Path) -> Path:
     return Path(repo).expanduser().resolve() / PROJECT_DIR / PROJECT_FILE
 
 
+def is_user_file(path: Path, home: Path | None = None) -> bool:
+    """True when `path` is the user settings file: the home folder's project file is the user file.
+
+    Read as a project file it would be applied twice, and its user-only keys reported as ignored.
+    """
+    user = user_config_path(home)
+    try:
+        if path.expanduser().resolve() == user.expanduser().resolve():
+            return True
+        return path.exists() and user.exists() and os.path.samefile(path, user)
+    except OSError:
+        return False
+
+
 def _flatten(raw: Mapping[str, Any], origin: str, problems: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for section, body in raw.items():
@@ -441,7 +455,7 @@ def load_settings(
     user_path = user_config_path(home)
     apply(_flatten(_read_toml(user_path, problems), str(user_path), problems), f"user ({user_path})", project=False)
     project_path = project_config_path(repo) if repo is not None else None
-    if project_path is not None:
+    if project_path is not None and not is_user_file(project_path, home):
         layer = _flatten(_read_toml(project_path, problems), str(project_path), problems)
         apply(layer, f"project ({project_path})", project=True)
     for setting in _REGISTRY:
@@ -532,6 +546,11 @@ def update_settings(
     if scope == "project" and repo is None:
         raise SettingError("a project setting needs the repository.")
     path = user_config_path(home) if scope == "user" else project_config_path(repo)  # type: ignore[arg-type]
+    if scope == "project" and is_user_file(path, home):
+        raise SettingError(
+            f"this folder's project settings file is your user settings file ({path}); "
+            "save it as a user setting instead."
+        )
     checked: dict[str, Any] = {}
     for key, value in changes.items():
         setting = resolve_key(key)

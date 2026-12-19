@@ -11,14 +11,12 @@ Adapted from:
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 
 from horus.assimilated.vibe_io import read_safe
-from horus.quality.procedures import index_repository
-from horus.quality.verifier import _SKIP_DIRS
+from horus.quality.procedures import index_repository, list_project_files, not_a_project
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
 if TYPE_CHECKING:
@@ -84,24 +82,20 @@ def complete_at_reference(
     raw_q = prefix.lstrip("@").strip()
     scored: list[tuple[int, str]] = []
 
-    for cur_root, dirs, files in os.walk(ws, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
-        for fname in sorted(files):
-            if is_forbidden_secret_name(fname):
-                continue
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink():
-                continue
-            rel = fpath.relative_to(ws).as_posix()
-            if is_forbidden_secret_name(rel):
-                continue
-            tok = "@" + _safe_completion_token(rel)
-            sc = _fuzzy_score(raw_q, rel)
-            if sc is not None:
-                scored.append((sc, tok))
+    # One bounded read of the tree: the index when symbols are wanted, else just the file list.
+    # Symbols are never parsed in a home folder: that is every project at once.
+    want_symbols = include_symbols and (":" in raw_q or len(raw_q) >= 2) and not not_a_project(ws)
+    idx = index_repository(ws) if want_symbols else None
+    rels = idx["files"] if idx is not None else [rel for rel, _ in list_project_files(ws)[0]]
+    for rel in rels:
+        if is_forbidden_secret_name(rel):
+            continue
+        tok = "@" + _safe_completion_token(rel)
+        sc = _fuzzy_score(raw_q, rel)
+        if sc is not None:
+            scored.append((sc, tok))
 
-    if include_symbols and (":" in raw_q or len(raw_q) >= 2):
-        idx = index_repository(ws)
+    if idx is not None:
         for rel, info in (idx.get("python_symbols") or {}).items():
             if is_forbidden_secret_name(rel):
                 continue

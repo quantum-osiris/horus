@@ -21,6 +21,7 @@ from horus.configuration.settings import (
     apply_profile,
     export_settings,
     import_settings_file,
+    is_user_file,
     list_profiles,
     load_settings,
     parse_value,
@@ -182,7 +183,9 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 def _cmd_path(args: argparse.Namespace) -> int:
     print(f"user:    {user_config_path()}")
     repo = _repo(args) or Path.cwd()
-    print(f"project: {project_config_path(repo)}")
+    project = project_config_path(repo)
+    same = " (this is your user file, so this folder has no separate project settings)" if is_user_file(project) else ""
+    print(f"project: {project}{same}")
     return 0
 
 
