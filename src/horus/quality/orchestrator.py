@@ -27,7 +27,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.assimilated.vibe_io import read_safe
@@ -40,6 +40,16 @@ from horus.engines.base import (
     EngineTaskSpec,
 )
 from horus.engines.registry import discover_all_engines, get_engine
+from horus.missions.authorization import MissionStore
+from horus.missions.capabilities import (
+    CAPABILITY_DENIED,
+    NO_QUALIFIED_ENGINE,
+    ActionRequest,
+    ActionResult,
+    authorize_action,
+)
+from horus.missions.lifecycle import MissionState
+from horus.missions.manifest import validate_manifest
 from horus.quality.acceptance import (
     AcceptanceLifecycleState,
     LifecycleTracker,
@@ -63,6 +73,7 @@ from horus.quality.procedures import (
     TransactionalWorkspaceGuard,
     extract_requirement_checklist,
     index_repository,
+    requested_regression_tests,
     run_baseline_reproduction,
 )
 from horus.quality.state_machine import (
@@ -72,7 +83,7 @@ from horus.quality.state_machine import (
     TransitionEvidence,
 )
 from horus.quality.verifier import run_deterministic_quality_checks
-from horus.thoth.competencies import score_pairing_for_task_class
+from horus.thoth.competencies import inspect_pairing_qualifications, score_pairing_for_task_class
 
 
 class RecoveryStrategy(StrEnum):
@@ -136,6 +147,55 @@ def build_localized_defect(
         "authorized_modification_scope": scope_list,
         "required_regression_evidence": str(required_regression_evidence),
     }
+
+
+def _acceptance_check_defects(
+    ws: Path, failed_checks: Sequence[Mapping[str, Any]], det: Mapping[str, Any], required_new_tests: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Turn independent acceptance checks that failed into defects the next attempt must fix."""
+    defects: list[dict[str, Any]] = []
+    tests = [str(t) for t in required_new_tests]
+    for check in failed_checks:
+        name = str(check.get("check") or "")
+        if name == "required_new_tests":
+            missing = list(det.get("missing_required_tests") or []) or tests
+            defects.append(build_localized_defect(
+                ws, requirement_id="TEST", requirement_text="Add the regression test the objective asks for",
+                source_file=missing[0] if missing else "workspace", symbol="<module>",
+                observed_behavior=f"Required regression test missing, empty or not passing: {missing}",
+                expected_behavior="Create the file with behavioral pytest tests of the requested behavior that pass on the repaired code",
+                reproduction_procedure=f"python3 -m pytest -q {' '.join(missing)}",
+                authorized_modification_scope=missing,
+                required_regression_evidence="The test collects at least one test and passes on the repaired code",
+            ))
+        elif name == "required_tests_detect_original_defect":
+            for d in det.get("regression_discrimination") or []:
+                if d.get("passed"):
+                    continue
+                rc = d.get("baseline_rc")
+                why = (
+                    "passes on the original code, so it cannot detect the defect"
+                    if rc == 0
+                    else f"fails on the original code only because pytest could not import or collect it (exit {rc})"
+                    if rc in (2, 3, 4, 5)
+                    else f"does not pass on the repaired code (exit {d.get('repaired_rc')})"
+                )
+                defects.append(build_localized_defect(
+                    ws, requirement_id="TEST", requirement_text="The regression test must detect the original defect",
+                    source_file=str(d.get("test")), symbol="<module>",
+                    observed_behavior=f"`{d.get('test')}` {why}. Original-code run: {str(d.get('baseline_excerpt') or '')[-200:]}",
+                    expected_behavior="Assert the requested behavior so the test FAILS on the original code and PASSES on the repaired code",
+                    reproduction_procedure=f"python3 -m pytest -q {d.get('test')}",
+                    authorized_modification_scope=[str(d.get("test"))],
+                    required_regression_evidence="Fails on the original code with a failing assertion; passes on the repaired code",
+                ))
+        elif name != "advisory_qca_gate":
+            defects.append(build_localized_defect(
+                ws, requirement_id="ACCEPT", requirement_text=f"Independent check {name}", symbol="<module>",
+                observed_behavior=f"Independent acceptance check `{name}` failed",
+                expected_behavior=f"`{name}` passes",
+            ))
+    return defects
 
 
 @dataclass
@@ -514,6 +574,311 @@ def _query_historical_engine_rates(conn: sqlite3.Connection | None) -> dict[str,
     return stats
 
 
+def _clean_routing_list(values: Sequence[str] | None) -> tuple[str, ...]:
+    """Normalize optional manifest routing lists without changing their meaning."""
+    if values is None:
+        return ()
+    if isinstance(values, str):
+        values = [values]
+    return tuple(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
+
+
+THOTH_QUALIFICATION_MIN_SCORE = 0.80
+
+
+def _qualified_models_for_engine(
+    conn: sqlite3.Connection | None,
+    engine_id: str,
+    models: Sequence[str],
+    required: Sequence[str],
+    current_model_digests: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Return models with an active QUALIFIED THOTH row for every required tag.
+
+    Qualification is deliberately model/engine bound.  A qualification for one
+    model must not make another model on the same engine dispatchable.  The
+    existing THOTH inspector supplies the latest status for each pairing and
+    fills missing competencies as UNQUALIFIED.
+    """
+    if not required:
+        return list(models)
+    if conn is None:
+        return []
+    qualified: list[str] = []
+    for model in models:
+        current_digest = current_model_digests.get(model) if current_model_digests is not None else None
+        if current_model_digests is not None and not current_digest:
+            continue
+        try:
+            report = inspect_pairing_qualifications(
+                conn,
+                engine_id=engine_id,
+                model=model,
+                current_model_digest=current_digest,
+            )
+        except Exception:
+            # Any qualification inspection inconsistency is unqualified, never
+            # an implicit grant.
+            continue
+        competencies = report.get("competencies") or {}
+        if not all(
+            (competencies.get(tag) or {}).get("status") == "QUALIFIED"
+            for tag in required
+        ):
+            continue
+        # The status alone is not enough when a database was populated outside
+        # the qualification service: fixture or non-live rows are not active
+        # production qualifications and must never authorize dispatch.
+        try:
+            provenance_ok = True
+            for tag in required:
+                row = conn.execute(
+                    "SELECT capability_class, is_fixture, verification_receipt_id, model_digest, score"
+                    " FROM thoth_engine_competencies"
+                    " WHERE engine_id=? AND model=? AND competency=?"
+                    " ORDER BY recorded_at DESC LIMIT 1",
+                    (engine_id, model, tag),
+                ).fetchone()
+                if (
+                    row is None
+                    or row["capability_class"] != "live_inference"
+                    or int(row["is_fixture"]) != 0
+                    or not str(row["verification_receipt_id"] or "").strip()
+                    or float(row["score"]) < THOTH_QUALIFICATION_MIN_SCORE
+                    or (current_digest is not None and row["model_digest"] != current_digest)
+                ):
+                    provenance_ok = False
+                    break
+            if provenance_ok:
+                qualified.append(model)
+        except Exception:
+            continue
+    return qualified
+
+
+def _worker_matches_routing(
+    conn: sqlite3.Connection | None,
+    engine_id: str,
+    model: str,
+    required: Sequence[str],
+    allowed: Sequence[str],
+    available_engines: Sequence[dict[str, Any]] | None = None,
+    available_models: Sequence[str] | None = None,
+    current_model_digests: Mapping[str, str] | None = None,
+) -> bool:
+    try:
+        discovered = (
+            discover_all_engines() if available_engines is None else list(available_engines)
+        )
+    except Exception:
+        return False
+    available_ids = {str(e.get("engine_id")) for e in discovered if e.get("available")}
+    if engine_id not in available_ids:
+        return False
+    if available_models is not None and model not in available_models:
+        return False
+    if allowed and engine_id not in allowed:
+        return False
+    if required and model not in _qualified_models_for_engine(
+        conn, engine_id, [model], required, current_model_digests
+    ):
+        return False
+    return True
+
+
+def _no_qualified_selection(
+    *,
+    preferred_engine: str | None,
+    preferred_model: str | None,
+    models: Sequence[str],
+    required: Sequence[str],
+    allowed: Sequence[str],
+) -> dict[str, Any]:
+    """Structured ACT-07 denial used by both selection and orchestration."""
+    rule = (
+        "every dispatched engine must be available, allowed by the mission, and "
+        "hold active QUALIFIED THOTH status for every required_competencies tag"
+    )
+    covered_by = (
+        f"required_competencies={list(required)}; allowed_engines={list(allowed)}; "
+        f"available_models={list(models)}"
+    )
+    remediation = (
+        "operator: qualify an allowed engine/model pairing in THOTH or revise and "
+        "re-authorize the mission routing policy; never dispatch an unqualified default prior"
+    )
+    return {
+        "engine_id": preferred_engine or "",
+        "available": False,
+        "model": preferred_model or (models[0] if models else ""),
+        "secondary_engine_id": None,
+        "secondary_model": None,
+        "audit_model": None,
+        "reason": f"no qualified engine satisfies the mission routing policy: {covered_by}",
+        "code": NO_QUALIFIED_ENGINE,
+        "outcome": CAPABILITY_DENIED,
+        "rule": rule,
+        "covered_by": covered_by,
+        "remediation": remediation,
+        "required_competencies": list(required),
+        "allowed_engines": list(allowed),
+        "allowed": False,
+        "replayed": False,
+        "recorded_result": None,
+    }
+
+
+def _select_constrained_worker(
+    task_class: str,
+    repo_lang: str,
+    *,
+    avail_by_id: dict[str, dict[str, Any]],
+    models: Sequence[str],
+    free_vram_mib: int | None,
+    conn: sqlite3.Connection | None,
+    policy: str,
+    preferred_engine: str | None,
+    preferred_model: str | None,
+    required: Sequence[str],
+    allowed: Sequence[str],
+    current_model_digests: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Select only mission-qualified primary and QCA escalation pairings."""
+    allowed_set = set(allowed)
+    candidates = {
+        engine_id: cap
+        for engine_id, cap in avail_by_id.items()
+        if not allowed_set or engine_id in allowed_set
+    }
+    qualified_by_engine: dict[str, list[str]] = {}
+    for engine_id in list(candidates):
+        qualified_models = _qualified_models_for_engine(
+            conn, engine_id, models, required, current_model_digests
+        )
+        if required and not qualified_models:
+            del candidates[engine_id]
+            continue
+        qualified_by_engine[engine_id] = qualified_models or list(models)
+
+    if not candidates:
+        return _no_qualified_selection(
+            preferred_engine=preferred_engine,
+            preferred_model=preferred_model,
+            models=models,
+            required=required,
+            allowed=allowed,
+        )
+
+    preferred_rejected = bool(
+        (preferred_engine and preferred_engine not in candidates)
+        or (
+            preferred_engine
+            and preferred_model
+            and required
+            and preferred_model not in qualified_by_engine.get(preferred_engine, [])
+        )
+    )
+
+    ranked_implementers = select_qualified_models(
+        list(models), free_vram_mib=free_vram_mib, role="implementer"
+    ) or list(models)
+    ranked_reviewers = select_qualified_models(
+        list(models), free_vram_mib=free_vram_mib, role="qca_reviewer"
+    ) or ranked_implementers
+    ranked_tool_models = select_qualified_models(
+        list(models), free_vram_mib=free_vram_mib, require_native_tools=True
+    ) or ranked_implementers
+    default_primary_model = preferred_model or ranked_implementers[0]
+    default_tool_model = ranked_tool_models[0]
+    hist = _query_historical_engine_rates(conn)
+    base_priors = {
+        "native_horus": 0.90,
+        "aider": 0.72,
+        "opencode": 0.68,
+        "pi": 0.65,
+        "vibe": 0.35,
+        "codex": 0.25,
+        "antigravity": 0.25,
+    }
+
+    ranked: list[tuple[tuple[float, float, int], str]] = []
+    for engine_id, cap in candidates.items():
+        if repo_lang == "python" and "python" not in cap.get("supported_languages", ()):
+            continue
+        model_hint = (
+            default_tool_model
+            if engine_id in {"opencode", "pi", "vibe", "antigravity"}
+            else default_primary_model
+        )
+        qualified_models = qualified_by_engine[engine_id]
+        if model_hint not in qualified_models:
+            model_hint = next((m for m in models if m in qualified_models), qualified_models[0])
+        ok_n, tot_n = hist.get(engine_id, (0, 0))
+        hist_rate = (ok_n / tot_n) if tot_n >= 2 else base_priors.get(engine_id, 0.4)
+        comp_score, _ = score_pairing_for_task_class(
+            conn, engine_id=engine_id, model=model_hint, task_class=task_class
+        )
+        eff_rate = (0.6 * comp_score + 0.4 * hist_rate) if comp_score > 0.0 else hist_rate
+        sandbox_bonus = 1 if cap.get("supports_bwrap_isolation") else 0
+        ranked.append(((eff_rate, comp_score, sandbox_bonus), engine_id))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    if not ranked:
+        return _no_qualified_selection(
+            preferred_engine=preferred_engine,
+            preferred_model=preferred_model,
+            models=models,
+            required=required,
+            allowed=allowed,
+        )
+
+    ranked_ids = {engine_id for _, engine_id in ranked}
+    if preferred_engine and preferred_engine in ranked_ids:
+        primary_engine = preferred_engine
+        secondary_engine = next(
+            (engine_id for _, engine_id in ranked if engine_id != primary_engine),
+            primary_engine,
+        )
+    else:
+        primary_engine = ranked[0][1]
+        secondary_engine = (
+            ranked[1][1]
+            if policy == "heterogeneous" and len(ranked) > 1
+            else primary_engine
+        )
+
+    def choose_model(engine_id: str, hint: str) -> str:
+        qualified_models = qualified_by_engine[engine_id]
+        if hint in qualified_models:
+            return hint
+        return next((model for model in models if model in qualified_models), qualified_models[0])
+
+    primary_model = choose_model(primary_engine, default_primary_model)
+    secondary_hint = (
+        default_tool_model
+        if secondary_engine in {"opencode", "pi", "vibe", "antigravity"}
+        else primary_model
+    )
+    secondary_model = choose_model(secondary_engine, secondary_hint)
+    audit_model = choose_model(primary_engine, ranked_reviewers[0])
+    return {
+        "engine_id": primary_engine,
+        "available": True,
+        "model": primary_model,
+        "secondary_engine_id": secondary_engine,
+        "secondary_model": secondary_model,
+        "audit_model": audit_model,
+        "reason": (
+            f"task_class={task_class}, lang={repo_lang}, "
+            f"primary={primary_engine}:{primary_model}, "
+            f"escalation={secondary_engine}:{secondary_model}; "
+            f"required_competencies={list(required)}, allowed_engines={list(allowed)}"
+        ),
+        "required_competencies": list(required),
+        "allowed_engines": list(allowed),
+        "preferred_engine_rejected": preferred_engine if preferred_rejected else None,
+    }
+
+
 def select_qualified_worker(
     task_class: str,
     repo_lang: str,
@@ -525,11 +890,54 @@ def select_qualified_worker(
     policy: str = "heterogeneous",
     preferred_engine: str | None = None,
     preferred_model: str | None = None,
+    required_competencies: Sequence[str] | None = None,
+    allowed_engines: Sequence[str] | None = None,
+    current_model_digests: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Select primary & fallback `(engine, model)` using measured THOTH competency & historical performance."""
+    required = _clean_routing_list(required_competencies)
+    allowed = _clean_routing_list(allowed_engines)
     engines = list(available_engines) if available_engines is not None else discover_all_engines()
     avail_by_id = {e["engine_id"]: e for e in engines if e.get("available")}
-    models = list(available_models or ["qwen25c-7b-16k:latest", "qwen3-8b-16k:latest", "mistral:7b"])
+    models = (
+        list(available_models)
+        if available_models is not None
+        else ["qwen25c-7b-16k:latest", "qwen3-8b-16k:latest", "mistral:7b"]
+    )
+    if not models:
+        if required or allowed:
+            return _no_qualified_selection(
+                preferred_engine=preferred_engine,
+                preferred_model=preferred_model,
+                models=models,
+                required=required,
+                allowed=allowed,
+            )
+        return {
+            "engine_id": preferred_engine or "",
+            "available": False,
+            "model": "",
+            "secondary_engine_id": None,
+            "secondary_model": None,
+            "audit_model": None,
+            "reason": "no available models were supplied",
+            "code": "ENGINE_UNAVAILABLE",
+        }
+    if required or allowed:
+        return _select_constrained_worker(
+            task_class,
+            repo_lang,
+            avail_by_id=avail_by_id,
+            models=models,
+            free_vram_mib=free_vram_mib,
+            conn=conn,
+            policy=policy,
+            preferred_engine=preferred_engine,
+            preferred_model=preferred_model,
+            required=required,
+            allowed=allowed,
+            current_model_digests=current_model_digests,
+        )
     hist = _query_historical_engine_rates(conn)
 
     if preferred_engine:
@@ -553,7 +961,7 @@ def select_qualified_worker(
             "engine_id": preferred_engine,
             "available": True,
             "model": chosen_model,
-            "secondary_engine_id": "native_horus",
+            "secondary_engine_id": "native_horus" if "native_horus" in avail_by_id else preferred_engine,
             "secondary_model": chosen_model,
             "audit_model": chosen_model,
             "reason": f"explicit engine={preferred_engine} with qualified model={chosen_model}",
@@ -629,6 +1037,21 @@ def select_qualified_worker(
         primary_engine = "native_horus"
         secondary_engine = "native_horus"
         secondary_model = alt_implementer
+
+    if primary_engine not in avail_by_id:
+        return {
+            "engine_id": primary_engine,
+            "available": False,
+            "model": primary_model,
+            "secondary_engine_id": None,
+            "secondary_model": None,
+            "audit_model": None,
+            "reason": f"selected primary engine {primary_engine!r} is not registered and available",
+            "code": "ENGINE_UNAVAILABLE",
+        }
+    if secondary_engine not in avail_by_id:
+        secondary_engine = primary_engine
+        secondary_model = primary_model
 
     return {
         "engine_id": primary_engine,
@@ -1096,6 +1519,326 @@ def run_s10_independent_qca(
 run_s9_independent_qca = run_s10_independent_qca
 
 
+def _act07_denial(
+    code: str,
+    reason: str,
+    *,
+    rule: str = "mission authorization and capability policy must allow the dispatch",
+    covered_by: str = "none",
+    remediation: str = "operator: correct the mission or capability policy and re-authorize",
+) -> dict[str, Any]:
+    return ActionResult(
+        False, reason, code, rule=rule, covered_by=covered_by, remediation=remediation
+    ).to_dict()
+
+
+def _early_orchestration_denial(
+    task_id: str,
+    procedure_id: str | None,
+    procedure_state: str,
+    denial: dict[str, Any] | ActionResult,
+    *,
+    mission_id: str | None = None,
+    selection: dict[str, Any] | None = None,
+    worker_history: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return a structured fail-closed result with ACT-07 fields at top level."""
+    payload = denial.to_dict() if isinstance(denial, ActionResult) else dict(denial)
+    payload.setdefault("allowed", False)
+    payload.setdefault("code", NO_QUALIFIED_ENGINE)
+    payload.setdefault(
+        "rule", "mission authorization and capability policy must allow the dispatch"
+    )
+    payload.setdefault("covered_by", "none")
+    payload.setdefault(
+        "remediation", "operator: correct the mission or capability policy and re-authorize"
+    )
+    result = {
+        "task_id": task_id,
+        "procedure_id": procedure_id,
+        "procedure_state": procedure_state,
+        "outcome": CAPABILITY_DENIED,
+        "accepted": False,
+        "error": payload.get("reason") or payload.get("code"),
+        "selection": selection or {},
+        "worker_history": worker_history or [],
+        "work_orders": [],
+        "authorization": payload,
+    }
+    if mission_id is not None:
+        result["mission_id"] = mission_id
+    # Keep the five ACT-07 fields directly accessible to callers, in addition
+    # to the nested authorization object for backwards-compatible consumers.
+    result.update(payload)
+    result["outcome"] = CAPABILITY_DENIED
+    result["accepted"] = False
+    return result
+
+
+def _early_orchestration_replay(
+    task_id: str,
+    procedure_id: str | None,
+    procedure_state: str,
+    auth: ActionResult,
+    *,
+    mission_id: str,
+    worker_history: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    return {
+        "task_id": task_id,
+        "procedure_id": procedure_id,
+        "procedure_state": procedure_state,
+        "mission_id": mission_id,
+        "outcome": "REPLAY",
+        "accepted": False,
+        "replayed": True,
+        "code": "REPLAY",
+        "recorded_result": auth.recorded_result,
+        "worker_history": worker_history or [],
+    }
+
+
+def _git_branch(workspace: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(workspace), "branch", "--show-current"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    branch = proc.stdout.strip()
+    return branch or None
+
+
+def _resolve_mission_target(
+    workspace: Path,
+    manifest: Any,
+    repo: str | None,
+    branch: str | None,
+) -> tuple[str | None, str | None, dict[str, Any] | None]:
+    repositories = manifest.scope.get("repositories", [])
+    if repo is None:
+        if len(repositories) == 1:
+            repo = str(repositories[0]["repo"])
+        else:
+            return None, None, _act07_denial(
+                "MISSION_TARGET_REQUIRED",
+                "mission dispatch requires an unambiguous repo",
+                rule="repo/branch must be explicit or unambiguous in mission scope",
+                covered_by=f"mission repositories={list(repositories)}",
+                remediation="operator: pass repo/branch or re-authorize with one unambiguous repository",
+            )
+    entry = next((item for item in repositories if item.get("repo") == repo), None)
+    if branch is None:
+        branch = _git_branch(workspace)
+    if branch is None and entry is not None and len(entry.get("branches", [])) == 1:
+        branch = str(entry["branches"][0])
+    if branch is None:
+        return repo, None, _act07_denial(
+            "MISSION_BRANCH_REQUIRED",
+            "mission dispatch requires a current or explicit branch",
+            rule="branch must be explicit or unambiguous in mission scope",
+            covered_by=f"repo={repo}; branches={list(entry.get('branches', []) if entry else [])}",
+            remediation="operator: pass branch or re-authorize with one unambiguous branch",
+        )
+    return repo, branch, None
+
+
+def _mission_request(
+    context: dict[str, Any], suffix: str, *, cost_usd: float | None = None
+) -> ActionRequest:
+    key = f"{context['mission_id']}:{context['task_id']}:{suffix}"
+    effective_cost = context["cost_usd"] if cost_usd is None else cost_usd
+    return ActionRequest(
+        mission_id=context["mission_id"],
+        action_id=key,
+        idempotency_key=key,
+        op=context["op"],
+        repo=context["repo"],
+        branch=context["branch"],
+        cost_usd=effective_cost,
+        detail={"task_id": context["task_id"], "workspace": str(context["workspace"])},
+    )
+
+
+def _prepare_mission_context(
+    *,
+    mission_store: MissionStore | None,
+    mission_id: str,
+    task_id: str,
+    workspace: Path,
+    repo: str | None,
+    branch: str | None,
+    op: str,
+    cost_usd: float,
+    spend_usd: float | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Authorize the mission before any worker dispatch and resolve its routing policy."""
+    if mission_store is None:
+        return None, _act07_denial(
+            "MISSION_STORE_REQUIRED",
+            "mission_id requires a MissionStore",
+            rule="every mission dispatch requires its authoritative MissionStore",
+            covered_by=f"mission_id={mission_id}",
+            remediation="operator: provide the activated MissionStore or omit mission_id for non-mission work",
+        )
+    try:
+        row = mission_store.get(mission_id)
+    except Exception as exc:
+        return None, _act07_denial(
+            "MISSION_STORE_ERROR", f"mission store could not be read: {exc}",
+            covered_by=f"mission_id={mission_id}",
+        )
+    if row is None:
+        # Use the enforcement boundary itself for the canonical NO_MISSION
+        # fields rather than synthesizing a different authorization decision.
+        try:
+            placeholder = {
+                "mission_id": mission_id,
+                "task_id": task_id,
+                "workspace": workspace,
+                "repo": repo,
+                "branch": branch,
+                "op": op or "edit",
+                "cost_usd": float(spend_usd if spend_usd is not None else cost_usd),
+            }
+            auth = authorize_action(mission_store, _mission_request(placeholder, "predispatch"))
+            return None, auth.to_dict()
+        except Exception as exc:
+            return None, _act07_denial("MISSION_AUTHORIZATION_ERROR", str(exc))
+    try:
+        manifest = validate_manifest(json.loads(row["manifest_json"]))
+    except Exception as exc:
+        return None, _act07_denial(
+            "MISSION_MANIFEST_INVALID", f"mission manifest is invalid: {exc}",
+            covered_by=f"mission_id={mission_id}",
+            remediation="operator: re-authorize a valid signed manifest",
+        )
+    resolved_repo, resolved_branch, target_denial = _resolve_mission_target(
+        workspace, manifest, repo, branch
+    )
+    if target_denial is not None:
+        return None, target_denial
+    try:
+        effective_cost = float(spend_usd if spend_usd is not None else cost_usd)
+        if effective_cost < 0:
+            raise ValueError("spend budget cannot be negative")
+        if not op:
+            raise ValueError("operation is required")
+    except (TypeError, ValueError) as exc:
+        return None, _act07_denial("MISSION_BUDGET_INVALID", str(exc))
+    context = {
+        "store": mission_store,
+        "mission_id": mission_id,
+        "task_id": task_id,
+        "workspace": workspace,
+        "manifest": manifest,
+        "repo": resolved_repo,
+        "branch": resolved_branch,
+        "op": op,
+        "cost_usd": effective_cost,
+        "required_competencies": manifest.required_competencies,
+        "allowed_engines": manifest.allowed_engines,
+    }
+    try:
+        auth = authorize_action(
+            mission_store, _mission_request(context, "predispatch", cost_usd=0.0)
+        )
+    except Exception as exc:
+        return None, _act07_denial("MISSION_AUTHORIZATION_ERROR", str(exc))
+    if not auth.allowed:
+        return None, auth.to_dict()
+    # AUTHORIZED -> EXECUTING is the runtime's dispatch gate, not a worker
+    # self-transition.  Later states are changed only by the post-run gate.
+    if row["status"] == MissionState.AUTHORIZED.value:
+        try:
+            mission_store.set_state(mission_id, MissionState.EXECUTING)
+        except Exception as exc:
+            return None, _act07_denial(
+                "MISSION_STATE_ERROR", f"could not enter EXECUTING: {exc}",
+                covered_by=f"mission_id={mission_id}",
+            )
+    context["authorization"] = auth
+    return context, None
+
+
+def _authorize_mission_request(context: dict[str, Any], request: ActionRequest) -> ActionResult:
+    try:
+        return authorize_action(context["store"], request)
+    except Exception as exc:
+        return ActionResult(
+            False,
+            f"mission authorization error: {exc}",
+            "MISSION_AUTHORIZATION_ERROR",
+            rule="authorization inconsistencies fail closed",
+            covered_by=f"mission_id={context['mission_id']}",
+            remediation="operator: inspect and re-authorize the mission",
+        )
+
+
+def _dispatch_mission_attempt(
+    context: dict[str, Any], attempt: int, engine_id: str, model: str
+) -> tuple[ActionRequest, ActionResult, bool]:
+    """Authorize and durably record one attempt before calling a worker."""
+    request = _mission_request(context, f"attempt:{attempt}", cost_usd=context["cost_usd"])
+    auth = _authorize_mission_request(context, request)
+    if not auth.allowed:
+        return request, auth, False
+    if auth.replayed or context["store"].action_by_idempotency(request.idempotency_key) is not None:
+        return request, auth, False
+    try:
+        recorded = context["store"].record_action(
+            context["mission_id"],
+            request.action_id,
+            request.op,
+            request.idempotency_key,
+            "DISPATCHED",
+            {"attempt": attempt, "engine_id": engine_id, "model": model},
+            request=request,
+        )
+    except Exception as exc:
+        return request, ActionResult(
+            False,
+            f"mission dispatch ledger write failed: {exc}",
+            "MISSION_LEDGER_ERROR",
+            rule="every worker dispatch must be durably recorded before execution",
+            covered_by=request.idempotency_key,
+            remediation="operator: inspect the mission ledger and re-authorize the attempt",
+        ), False
+    return request, auth, recorded
+
+
+def _finalize_mission_after_run(
+    context: dict[str, Any], *, accepted: bool, revisions_exhausted: bool
+) -> None:
+    """The sole mission lifecycle transition point after worker verification."""
+    store: MissionStore = context["store"]
+    mission_id = context["mission_id"]
+    row = store.get(mission_id)
+    if row is None or row["revoked"]:
+        return
+    current = MissionState(row["status"])
+    if current == MissionState.AUTHORIZED:
+        store.set_state(mission_id, MissionState.EXECUTING)
+        current = MissionState.EXECUTING
+    if current == MissionState.EXECUTING:
+        store.set_state(mission_id, MissionState.VERIFYING)
+        current = MissionState.VERIFYING
+    if current == MissionState.VERIFYING:
+        if accepted:
+            store.set_state(mission_id, MissionState.COMPLETED)
+        elif revisions_exhausted:
+            store.set_state(mission_id, MissionState.RECOVERY_REQUIRED)
+    elif current == MissionState.DELIVERING:
+        if accepted:
+            store.set_state(mission_id, MissionState.COMPLETED)
+        elif revisions_exhausted:
+            store.set_state(mission_id, MissionState.RECOVERY_REQUIRED)
+
+
 def orchestrate_engineering_task(
     *,
     workspace: str | Path,
@@ -1120,16 +1863,54 @@ def orchestrate_engineering_task(
     artifact_dir: Path | None = None,
     external_verification_required: bool = False,
     acceptance_tests: Sequence[str | Path] = (),
+    mission_id: str | None = None,
+    mission_store: MissionStore | None = None,
+    available_engines: Sequence[dict[str, Any]] | None = None,
+    required_competencies: Sequence[str] | None = None,
+    allowed_engines: Sequence[str] | None = None,
+    repo: str | None = None,
+    branch: str | None = None,
+    op: str = "edit",
+    cost_usd: float = 0.0,
+    spend_usd: float | None = None,
+    current_model_digests: Mapping[str, str] | None = None,
     cancel_event: threading.Event | None = None,
     on_event: Callable[[Any], None] | None = None,
+    original_files: Mapping[str, bytes] | None = None,
 ) -> dict[str, Any]:
     """HORUS S10.1 Engineering Quality Dispatcher with authoritative acceptance contract, QCA work orders & bounded redispatch.
 
     `acceptance_tests` are test files outside the repository. Workers never see them, and they
     decide whether the outcome is `VERIFIED_SUCCESS`.
+
+    `original_files` is the repository as it was when the request first started (see
+    `horus.quality.originals`); a resumed request passes it so a requested regression test is still
+    judged against the original code. Without it, the files at the start of this call are used.
     """
     t0 = time.monotonic()
     ws = Path(workspace).expanduser().resolve()
+    mission_context: dict[str, Any] | None = None
+    if mission_id is not None:
+        mission_context, mission_denial = _prepare_mission_context(
+            mission_store=mission_store,
+            mission_id=mission_id,
+            task_id=task_id,
+            workspace=ws,
+            repo=repo,
+            branch=branch,
+            op=op,
+            cost_usd=cost_usd,
+            spend_usd=spend_usd,
+        )
+        if mission_denial is not None:
+            return _early_orchestration_denial(
+                task_id, None, "BLOCKED", mission_denial, mission_id=mission_id
+            )
+        eff_required = mission_context["required_competencies"]
+        eff_allowed = mission_context["allowed_engines"]
+    else:
+        eff_required = _clean_routing_list(required_competencies)
+        eff_allowed = _clean_routing_list(allowed_engines)
     operator_tests = OperatorAcceptanceTests.read(acceptance_tests, ws) if acceptance_tests else None
     verification_note = ""
     acceptance_failure = ""
@@ -1137,6 +1918,9 @@ def orchestrate_engineering_task(
     initial_semantic_sha = compute_workspace_semantic_sha256(ws)
     lifecycle = LifecycleTracker(task_id=task_id)
     task_info = classify_engineering_task(objective, ws)
+    if not required_new_tests and not expect_no_change and task_info.get("primary_language") == "python":
+        # The operator asked for a regression test: make it a requirement the result is checked against.
+        required_new_tests = tuple(requested_regression_tests(objective, ws, original=original_files))
     reqs = extract_requirement_checklist(objective)
     baseline_idx = index_repository(ws)
     baseline_symbols = dict(baseline_idx.get("python_symbols") or {})
@@ -1200,14 +1984,21 @@ def orchestrate_engineering_task(
         ),
     )
 
+    qualification_conn = conn
+    if qualification_conn is None and mission_context is not None:
+        qualification_conn = mission_context["store"].connection
     sel = select_qualified_worker(
         task_info["task_class"],
         task_info["primary_language"],
+        available_engines=available_engines,
         available_models=available_models,
-        conn=conn,
+        conn=qualification_conn,
         policy=policy,
         preferred_engine=preferred_engine,
         preferred_model=preferred_model,
+        required_competencies=eff_required,
+        allowed_engines=eff_allowed,
+        current_model_digests=current_model_digests,
     )
     if not sel.get("available"):
         proc_engine.transition(
@@ -1220,6 +2011,15 @@ def orchestrate_engineering_task(
                 notes=str(sel.get("reason") or "worker_unavailable"),
             ),
         )
+        if sel.get("outcome") == CAPABILITY_DENIED or sel.get("code") == NO_QUALIFIED_ENGINE:
+            return _early_orchestration_denial(
+                task_id,
+                pid,
+                proc_engine.load(pid).current_state.value,
+                sel,
+                mission_id=mission_id,
+                selection=sel,
+            )
         return {
             "task_id": task_id,
             "procedure_id": pid,
@@ -1305,6 +2105,81 @@ def orchestrate_engineering_task(
             if cur_engine_id != "native_horus" and rem_s < min_ext_s and engine_factory is None:
                 break
 
+        if attempt > 1 and not _worker_matches_routing(
+            qualification_conn,
+            cur_engine_id,
+            cur_model,
+            eff_required,
+            eff_allowed,
+            available_engines=available_engines,
+            available_models=available_models,
+            current_model_digests=current_model_digests,
+        ):
+            # THOTH status is re-read at every escalation.  Never carry an
+            # unqualified primary into attempt 2 merely because it was selected
+            # before a qualification was revoked or downgraded.
+            replacement = select_qualified_worker(
+                task_info["task_class"],
+                task_info["primary_language"],
+                available_engines=available_engines,
+                available_models=available_models,
+                conn=qualification_conn,
+                policy=policy,
+                required_competencies=eff_required,
+                allowed_engines=eff_allowed,
+                current_model_digests=current_model_digests,
+            )
+            if not replacement.get("available"):
+                if replacement.get("outcome") == CAPABILITY_DENIED or replacement.get("code") == NO_QUALIFIED_ENGINE:
+                    return _early_orchestration_denial(
+                        task_id,
+                        pid,
+                        proc_engine.load(pid).current_state.value,
+                        replacement,
+                        mission_id=mission_id,
+                        selection=replacement,
+                        worker_history=worker_history,
+                    )
+                return {
+                    "task_id": task_id,
+                    "procedure_id": pid,
+                    "procedure_state": proc_engine.load(pid).current_state.value,
+                    "outcome": EngineOutcome.ENGINE_UNAVAILABLE.value,
+                    "selection": replacement,
+                    "error": replacement.get("reason"),
+                    "worker_history": worker_history,
+                }
+            cur_engine_id = str(replacement["engine_id"])
+            cur_model = str(replacement["model"])
+            sel = replacement
+            if audit_model is None:
+                eff_audit_model = sel.get("audit_model")
+
+        mission_attempt_request: ActionRequest | None = None
+        if mission_context is not None:
+            mission_attempt_request, mission_attempt_auth, dispatched = _dispatch_mission_attempt(
+                mission_context, attempt, cur_engine_id, cur_model
+            )
+            if not mission_attempt_auth.allowed:
+                return _early_orchestration_denial(
+                    task_id,
+                    pid,
+                    proc_engine.load(pid).current_state.value,
+                    mission_attempt_auth,
+                    mission_id=mission_id,
+                    selection=sel,
+                    worker_history=worker_history,
+                )
+            if not dispatched:
+                return _early_orchestration_replay(
+                    task_id,
+                    pid,
+                    proc_engine.load(pid).current_state.value,
+                    mission_attempt_auth,
+                    mission_id=mission_id,
+                    worker_history=worker_history,
+                )
+
         if proc_engine.load(pid).current_state == ProcedureState.LOCALIZATION:
             proc_engine.transition(
                 pid,
@@ -1344,6 +2219,25 @@ def orchestrate_engineering_task(
         hooks = {k: v for k, v in (("cancel_event", cancel_event), ("on_event", on_event)) if v is not None}
         res = provider.execute(spec, **hooks)
         final_res = res
+        if mission_context is not None and mission_attempt_request is not None:
+            post_attempt_auth = _authorize_mission_request(mission_context, mission_attempt_request)
+            if not post_attempt_auth.allowed:
+                worker_history.append({
+                    "attempt": attempt,
+                    "engine_id": cur_engine_id,
+                    "model": cur_model,
+                    "engine_outcome": res.outcome.value,
+                    "mission_authorization": post_attempt_auth.to_dict(),
+                })
+                return _early_orchestration_denial(
+                    task_id,
+                    pid,
+                    proc_engine.load(pid).current_state.value,
+                    post_attempt_auth,
+                    mission_id=mission_id,
+                    selection=sel,
+                    worker_history=worker_history,
+                )
         total_ptok += res.prompt_tokens
         total_ctok += res.completion_tokens
 
@@ -1369,6 +2263,8 @@ def orchestrate_engineering_task(
             ),
         )
 
+        # A retry gets its own evidence and operator guidance.
+        verification_note = ""
         # Static Analysis + Deterministic Verification (pytest in bwrap + VerificationReceipt)
         static_rep = run_static_analysis_procedure(
             ws,
@@ -1482,6 +2378,19 @@ def orchestrate_engineering_task(
         })
         work_orders.append(asdict(wo))
 
+        if mission_context is not None and mission_attempt_request is not None:
+            post_qca_auth = _authorize_mission_request(mission_context, mission_attempt_request)
+            if not post_qca_auth.allowed:
+                return _early_orchestration_denial(
+                    task_id,
+                    pid,
+                    proc_engine.load(pid).current_state.value,
+                    post_qca_auth,
+                    mission_id=mission_id,
+                    selection=sel,
+                    worker_history=worker_history,
+                )
+
         if (
             qca_ok
             and det["all_passed"]
@@ -1522,6 +2431,7 @@ def orchestrate_engineering_task(
                 conn=conn,
                 operator_tests=operator_tests,
                 changed_files=clean_changed,
+                original_files=original_files if original_files is not None else outer_guard.before_bytes,
             )
             operator_run = det.get("operator_acceptance")
             if operator_run is not None:
@@ -1569,6 +2479,12 @@ def orchestrate_engineering_task(
                     reason="operator_acceptance_tests_failed",
                 )
                 break
+            failed_checks = [c for c in (det.get("acceptance_checks") or []) if not c.get("passed")]
+            if failed_checks:
+                wo.verdict = "rejected"
+                wo.defects.extend(_acceptance_check_defects(ws, failed_checks, det, required_new_tests))
+                wo.summary = f"{wo.summary} Independent acceptance rejected: {', '.join(c['check'] for c in failed_checks)}.".strip()
+                work_orders[-1] = asdict(wo)
 
         cur_fail_sig = compute_failure_signature(str(det.get("failure_excerpt") or ""))
         np_check = detect_non_progressing_execution(
@@ -1602,9 +2518,16 @@ def orchestrate_engineering_task(
                 "wall_s": res.wall_s,
                 "changed_files": clean_changed,
                 "work_orders": [asdict(wo)],
-                "grade": {"passed": False, "required_tests_present": not bool(val_after["missing_required_tests"])},
+                "grade": {
+                    "passed": False,
+                    "required_tests_present": not bool(val_after["missing_required_tests"]),
+                    "baseline_returncode": baseline["returncode"],
+                    "receipt": rcpt_dict,
+                },
             }
         )
+        if diag_mech is CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE and not verification_note:
+            verification_note = diag_sum
         ledger.prior_failures.append(
             {
                 "attempt": attempt,
@@ -1689,8 +2612,48 @@ def orchestrate_engineering_task(
             else EngineOutcome.VERIFICATION_FAILURE
         )
 
+    if mission_context is not None:
+        final_request = _mission_request(mission_context, "verification", cost_usd=0.0)
+        final_auth = _authorize_mission_request(mission_context, final_request)
+        if not final_auth.allowed:
+            return _early_orchestration_denial(
+                task_id,
+                pid,
+                proc_engine.load(pid).current_state.value,
+                final_auth,
+                mission_id=mission_id,
+                selection=sel,
+                worker_history=worker_history,
+            )
+        revisions_exhausted = bool(
+            worker_history
+            and len(worker_history) >= max_revisions
+            and not accepted
+            and not candidate_ready_for_external
+        )
+        try:
+            _finalize_mission_after_run(
+                mission_context,
+                accepted=accepted,
+                revisions_exhausted=revisions_exhausted,
+            )
+        except Exception as exc:
+            return _early_orchestration_denial(
+                task_id,
+                pid,
+                proc_engine.load(pid).current_state.value,
+                _act07_denial(
+                    "MISSION_STATE_ERROR",
+                    f"post-run mission transition failed: {exc}",
+                    covered_by=f"mission_id={mission_id}",
+                ),
+                mission_id=mission_id,
+                selection=sel,
+                worker_history=worker_history,
+            )
+
     final_proc = proc_engine.load(pid)
-    return {
+    result = {
         "task_id": task_id,
         "procedure_id": pid,
         "procedure_state": final_proc.current_state.value,
@@ -1714,3 +2677,9 @@ def orchestrate_engineering_task(
         "completion_tokens": total_ctok,
         "wall_s": round(time.monotonic() - t0, 2),
     }
+    if mission_context is not None:
+        result["mission_id"] = mission_id
+        result["mission_authorization"] = mission_context["authorization"].to_dict()
+        mission_row = mission_store.get(mission_id) if mission_store is not None else None
+        result["mission_status"] = mission_row["status"] if mission_row else None
+    return result

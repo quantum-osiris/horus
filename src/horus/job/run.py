@@ -98,12 +98,21 @@ def _read(root: Path, raw: Any) -> str:
 
 
 def _act(card: Card, work: Path, name: str, args: dict[str, Any]) -> str:
+    from horus.configuration.enforcement import active_restrictions
+
+    restrictions = active_restrictions()
     if name == "read":
+        refusal = restrictions.refusal(tool="read_file", path=str(args.get("path")))
+        if refusal:
+            raise Violation(refusal)
         return _read(work, args.get("path"))
     if name == "run":
         command = args.get("command")
         if command not in card.run:
             raise Violation(f"ran a command that is not on the card: {str(command)[:200]!r}")
+        refusal = restrictions.refusal(tool="bash", command=str(command))
+        if refusal:
+            raise Violation(refusal)
         code, output = run_locked(command, work, card.change)
         return f"exit {code}\n{output}"
     if name not in ("write", "edit"):
@@ -111,6 +120,11 @@ def _act(card: Card, work: Path, name: str, args: dict[str, Any]) -> str:
     path = args.get("path")
     if path not in card.change:
         raise Violation(f"tried to change a file that is not on the card: {str(path)[:200]!r}")
+    refusal = restrictions.refusal(
+        tool="write_file" if name == "write" or not (work / path).exists() else "edit", path=str(path)
+    )
+    if refusal:  # an approved card does not lift the operator's restrictions profile (HORUS-CFG-004)
+        raise Violation(refusal)
     target = work / path
     if name == "write":
         content = args.get("content")

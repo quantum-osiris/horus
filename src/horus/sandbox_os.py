@@ -186,6 +186,7 @@ def _build_bwrap_argv(
     ro_subpaths: Sequence[Path] | None = None,
     supports_unshare_ipc: bool = False,
     supports_cap_drop_all: bool = False,
+    workspace_read_only: bool = False,
 ) -> list[str]:
     ws_resolved = workspace.resolve()
     ws = str(ws_resolved)
@@ -242,7 +243,8 @@ def _build_bwrap_argv(
     )
     for ro_path in _runtime_ro_binds(ws_resolved, extra_ro_binds):
         cmd.extend(["--ro-bind", str(ro_path), str(ro_path)])
-    cmd.extend(["--bind", ws, ws])
+    # A read-only request mounts the whole workspace read-only: what runs cannot change a file.
+    cmd.extend(["--ro-bind" if workspace_read_only else "--bind", ws, ws])
     # Codex-style ordered mount layering: re-apply --ro-bind for protected
     # subpaths *after* --bind <ws> <ws> so protected files win inside the writable root.
     seen_subpaths: set[Path] = set()
@@ -288,8 +290,12 @@ def run_in_os_sandbox(
     extra_ro_binds: list[Path] | None = None,
     ro_subpaths: Sequence[Path] | None = None,
     require_os_sandbox: bool = False,
+    workspace_read_only: bool = False,
 ) -> tuple[int, str, str, dict[str, Any]]:
-    """Run a command inside a minimal `bwrap` sandbox when supported; report honest metadata."""
+    """Run a command inside a minimal `bwrap` sandbox when supported; report honest metadata.
+
+    `workspace_read_only` mounts the workspace read-only. Only the sandbox can promise that, so it
+    implies `require_os_sandbox`: there is no host fallback."""
     if isinstance(argv_or_cmd, str) and not shell:
         raise ValueError("String command requires shell=True")
     ws = Path(workspace).resolve()
@@ -298,7 +304,7 @@ def run_in_os_sandbox(
 
     probe = probe_bwrap_sandbox()
     use_bwrap = bool(probe.get("available"))
-    if require_os_sandbox and not use_bwrap:
+    if (require_os_sandbox or workspace_read_only) and not use_bwrap:
         raise SandboxUnavailableError(
             f"OS sandbox required but unavailable: {probe.get('reason')}"
         )
@@ -321,6 +327,7 @@ def run_in_os_sandbox(
             ro_subpaths=ro_subpaths,
             supports_unshare_ipc=bool(probe.get("supports_unshare_ipc")),
             supports_cap_drop_all=bool(probe.get("supports_cap_drop_all")),
+            workspace_read_only=workspace_read_only,
         )
         run_shell = False
         sandbox_mode = "bwrap_isolated"

@@ -257,6 +257,20 @@ def run_contained_external_engine(
             outcome=EngineOutcome.ENGINE_UNAVAILABLE,
             error=caps.unavailable_reason or f"{engine_id} unavailable",
         )
+    from horus.configuration.enforcement import active_restrictions
+
+    restrictions = active_restrictions()
+    if restrictions.active:  # HORUS-CFG-004: no tool path may run outside the operator's restrictions
+        return EngineRunResult(
+            engine_id=engine_id,
+            model=spec.model,
+            outcome=EngineOutcome.BLOCKED,
+            error=(
+                f"{engine_id} is a separate program whose tool calls HORUS cannot check one by one, so it "
+                f"does not run while a restrictions profile is in force ({', '.join(restrictions.sources)}). "
+                "Use HORUS's own engine, or turn the profile off."
+            ),
+        )
 
     art_dir: Path | None = None
     events_log: list[dict[str, Any]] = []

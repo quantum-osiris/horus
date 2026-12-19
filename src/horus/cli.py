@@ -10,6 +10,7 @@ import importlib
 import json
 import platform
 import sqlite3
+import shutil
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -55,6 +56,8 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.engines.cli",
     "horus.missions.cli",
     "horus.job.cli",
+    "horus.configuration.cli",
+    "horus.service",
 )
 
 
@@ -282,20 +285,42 @@ def _cmd_tui(args: argparse.Namespace) -> int:
     elif getattr(args, "inline", False):
         mode = "inline"
 
-    engine_id, model = _console_worker(getattr(args, "engine", None), getattr(args, "model", None))
+    from horus.configuration.settings import load_settings
+
+    repo = getattr(args, "repo", ".")
+    settings = load_settings(repo)
+    for problem in settings.problems:
+        print(f"settings: {problem}", file=sys.stderr)
+    engine_id, model = _console_worker(getattr(args, "engine", None), getattr(args, "model", None), settings)
+    session_id = getattr(args, "session", None)
+    resume = bool(getattr(args, "resume", False)) or (
+        session_id is None and bool(settings.get("general.resume_last_session"))
+    )
     launch_horus_tui(
         mode=mode,
-        repo=getattr(args, "repo", "."),
+        repo=repo,
         model=model,
         provider=getattr(args, "provider", "ollama"),
         engine_id=engine_id,
         db_path=getattr(args, "db", None),
-        session_id=getattr(args, "session", None),
-        resume_last=bool(getattr(args, "resume", False)),
-        host=getattr(args, "host", None),
+        session_id=session_id,
+        resume_last=resume,
+        host=getattr(args, "host", None) or settings.get("models.ollama_url"),
         use_os_sandbox=not bool(getattr(args, "no_os_sandbox", False)),
+        **_generation_settings(settings),
     )
     return 0
+
+
+def _generation_settings(settings: Any) -> dict[str, Any]:
+    """Model call settings for the runtime controller (0 context = the model's own profile)."""
+    return {
+        "temperature": settings.get("models.temperature"),
+        "num_ctx": settings.get("models.context_tokens") or None,
+        "num_predict": settings.get("models.max_output_tokens"),
+        "task_timeout_s": settings.get("engineering.task_timeout_s"),
+        "tool_details": settings.get("appearance.tool_details"),
+    }
 
 
 def _cmd_headless_run(args: argparse.Namespace) -> int:
@@ -318,17 +343,35 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 2
+    from horus.configuration.settings import load_settings
+
+    settings = load_settings(getattr(args, "repo", "."))
+    engine_id, model = _console_worker(getattr(args, "engine", None), getattr(args, "model", None), settings)
+    gen = _generation_settings(settings)
+    gen.pop("tool_details")
     ctrl = HorusRuntimeController(
         repo=getattr(args, "repo", "."),
-        model=getattr(args, "model", None) or "qwen25c-7b-16k:latest",
+        model=model,
         provider=getattr(args, "provider", "ollama"),
-        engine_id=getattr(args, "engine", None) or "native_horus",
+        engine_id=engine_id,
         mode="headless",
         db_path=getattr(args, "db", None),
         session_id=getattr(args, "session", None),
-        host=getattr(args, "host", None),
+        host=getattr(args, "host", None) or settings.get("models.ollama_url"),
         use_os_sandbox=not bool(getattr(args, "no_os_sandbox", False)),
+        **{k: v for k, v in gen.items() if v is not None},
     )
+    if getattr(args, "accept_current_files", False) and ctrl.state.reconcile_required:
+        # The operator chose to continue from the files as they are now (e.g. after an interrupted job).
+        ctrl.reconcile_workspace_baseline()
+    import signal
+    import threading
+
+    def _stop(_sig: int, _frame: Any) -> None:  # `kill` or a service stop: same as Ctrl-C, so it is recorded
+        raise KeyboardInterrupt
+
+    on_main = threading.current_thread() is threading.main_thread()
+    previous_term = signal.signal(signal.SIGTERM, _stop) if on_main else None
     try:
         if getattr(args, "json", False):
             return run_headless_json(
@@ -337,11 +380,25 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
                 procedure_mode=bool(getattr(args, "procedure", False)),
                 acceptance_tests=accept_with,
                 request_id=request_id,
+                resumes=getattr(args, "resumes", None),
             )
         if getattr(args, "procedure", False):
-            res = ctrl.dispatch_procedure_work(objective, acceptance_tests=accept_with)
+            res = ctrl.dispatch_procedure_work(
+                objective, acceptance_tests=accept_with, resumes=getattr(args, "resumes", None)
+            )
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
+        if objective.strip().startswith("/"):
+            # Text mode must honour `/command` exactly like `--json` and the console do; otherwise
+            # recovery commands such as `/checkpoint` are unreachable behind the guard they clear.
+            from horus.tui.commands.registry import execute_slash_command
+            from horus.tui.rendering.theme import detect_render_profile
+
+            cres = execute_slash_command(
+                objective.strip(), ctrl, detect_render_profile(force_plain=True), transport_provenance="typed"
+            )
+            print(cres.text)
+            return 0 if cres.ok else 1
         res = ctrl.run_conversational_objective(objective)
         if res.get("ok"):
             print(res.get("content", ""))
@@ -354,6 +411,8 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
         return 130
     finally:
         ctrl.close()
+        if on_main:
+            signal.signal(signal.SIGTERM, previous_term)
 
 
 def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
@@ -363,7 +422,7 @@ def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--repo", default=".", help="Target repository workspace (default: .)")
     p.add_argument("--model", default=None, help="Local inference model tag")
     p.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"), help="Local inference provider")
-    p.add_argument("--engine", default=None, help="Engine for engineering tasks (default: native_horus)")
+    p.add_argument("--engine", default=None, help="Engine for engineering tasks (default: native_horus; upstream adapters stay fail-closed when unavailable)")
     p.add_argument("--db", default=None, help="Path to HORUS SQLite database")
     p.add_argument("--session", default=None, help="Explicit TUI session ID to open or resume")
     p.add_argument("--resume", action="store_true", help="Resume latest engineering session for repository")
@@ -402,14 +461,25 @@ def build_parser() -> argparse.ArgumentParser:
         "only these tests can make the outcome VERIFIED_SUCCESS (repeatable)",
     )
     p_run.add_argument("--repo", default=".", help="Target repository workspace")
-    p_run.add_argument("--model", default="qwen25c-7b-16k:latest", help="Local inference model tag")
+    p_run.add_argument("--model", default=None, help="Local inference model tag (default: setting models.default)")
     p_run.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"))
-    p_run.add_argument("--engine", default="native_horus", help="Qualified engineering execution engine")
+    p_run.add_argument("--engine", default=None, help="Qualified engineering execution engine (default: setting engineering.engine)")
     p_run.add_argument("--db", default=None, help="Path to HORUS SQLite database")
     p_run.add_argument("--session", default=None, help="Explicit session ID")
     p_run.add_argument("--request-id", default=None, help="Your own ID for this request, recorded in the session journal")
     p_run.add_argument("--host", default=None, help="Loopback Ollama URL override")
     p_run.add_argument("--no-os-sandbox", action="store_true")
+    p_run.add_argument(
+        "--accept-current-files",
+        action="store_true",
+        help="Take the files as they are now as the session baseline before running (continue after an interruption)",
+    )
+    p_run.add_argument(
+        "--resumes",
+        default=None,
+        metavar="REQUEST_ID",
+        help="The interrupted request this one continues; the result is judged against the files as they were when it started",
+    )
     p_run.set_defaults(func=_cmd_headless_run)
 
     p_init = subparsers.add_parser("init", help="Initialize HORUS_HOME and SQLite database")
@@ -483,19 +553,45 @@ _TUI_ROOT_FLAGS: frozenset[str] = frozenset(
 )
 
 
-def _console_worker(engine: str | None, model: str | None) -> tuple[str, str]:
+def _console_worker(engine: str | None, model: str | None, settings: Any = None) -> tuple[str, str]:
     """Pick the console's task engine and model where the operator named none.
 
-    On 8 unseen tasks (2026-12-16, one local model) HORUS's own procedure solved 5; OpenCode,
-    Copilot and the plain chat loop solved 1 each. qwen3 is used because it returns real tool calls.
+    Named on the command line > settings (`engineering.engine`, `models.default`) > built-in default.
+
+    Default is the native HORUS engine: it is the only candidate whose session, model,
+    tool, editing, test and recovery paths are complete in-repo (offline-capable, bwrap
+    confined) and that verified work end-to-end in the S9/S10 harnesses. External engines
+    (opencode, aider, pi, vibe, codex, antigravity) remain selectable via --engine but stay
+    fail-closed when their binary/model is unavailable, and none has out-scored native on
+    the unchanged held-out suites (docs/S9_ENGINEERING_REPORT.md; S10 gate NOT_QUALIFIED).
     """
-    return engine or "native_horus", model or "qwen3-8b-16k:latest"
+    if settings is None:
+        from horus.configuration.settings import load_settings
+
+        settings = load_settings()
+    if engine is None:
+        engine = str(settings.get("engineering.engine"))
+    if model:
+        return engine, model
+    if engine == "opencode" and settings.is_default("models.default"):
+        return engine, "qwen3-8b-16k:latest"  # the measured OpenCode tool-calling model
+    return engine, str(settings.get("models.default"))
 
 
 def _console_defaults() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="horus")
     _add_tui_launch_flags(parser)
-    return parser.parse_args([])
+    args = parser.parse_args([])
+    from horus.configuration.settings import load_settings
+
+    default_repo = load_settings().get("general.default_repo")
+    if default_repo and Path(default_repo).is_dir() and not _inside_git_repo(Path.cwd()):
+        args.repo = default_repo
+    return args
+
+
+def _inside_git_repo(path: Path) -> bool:
+    return any((p / ".git").exists() for p in (path.resolve(), *path.resolve().parents))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -22,6 +22,8 @@ import hashlib
 import json
 import re
 import time
+
+from horus.missions.enforcement import MissionBoundary, MissionDenied
 import uuid
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -92,10 +94,14 @@ def restore_line_endings(raw_old: str, new_text: str, newline: str) -> str:
 class EditTransaction:
     """Stage edits to files under `root`, then write all of them or none."""
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, enforce_mission: bool = True) -> None:
         self.root = Path(root).resolve()
         self._sources: dict[Path, _Source] = {}
         self._staged: dict[Path, str | None] = {}
+        # Toolbox-managed transactions already authorize per edit before
+        # staging; only free-standing transactions (procedure engines)
+        # enforce at the commit effect point.
+        self.enforce_mission = bool(enforce_mission)
 
     def _source(self, path: Path) -> _Source:
         if path not in self._sources:
@@ -151,9 +157,51 @@ class EditTransaction:
             ) from exc
 
     def commit(self) -> list[str]:
-        """Write every staged change; returns the repo-relative paths that changed."""
+        """Write every staged change; returns the repo-relative paths that changed.
+
+        S11: when a mission is configured (HORUS_MISSION_ID + HORUS_MISSION_DB),
+        the whole batch passes the single authorization boundary before any
+        byte is written. A denial raises TransactionError and nothing is
+        written; an identical replay of a previously recorded batch skips the
+        write entirely. Without a mission the legacy behavior is unchanged.
+        """
         pending = {p: self._render(p) for p in self._staged}
         pending = {p: data for p, data in pending.items() if data != self._sources[p].data}
+        if pending:  # the operator's restrictions profile (HORUS-CFG-004) applies with or without a mission
+            from horus.configuration.enforcement import active_restrictions
+
+            restrictions = active_restrictions()
+            if restrictions.active:
+                for path, data in pending.items():
+                    creates_or_deletes = data is None or self._sources[path].data is None
+                    refusal = restrictions.refusal(
+                        tool="write_file" if creates_or_deletes else "edit", path=self.rel(path)
+                    )
+                    if refusal:
+                        raise TransactionError(f"{refusal}. Nothing was written.")
+        boundary = MissionBoundary.from_env() if self.enforce_mission else None
+        authorized: Any = None
+        if boundary is not None and pending:
+            detail = {
+                "paths": sorted(self.rel(p) for p in pending),
+                "content_sha256": {
+                    self.rel(p): (hashlib.sha256(data).hexdigest() if data is not None else None)
+                    for p, data in pending.items()
+                },
+            }
+            try:
+                outcome = boundary.enforce("edit", detail)
+            except MissionDenied as exc:
+                raise TransactionError(
+                    f"mission boundary denied this edit batch: [{exc.result.code}] "
+                    f"{exc.result.reason}. Nothing was written."
+                ) from exc
+            from horus.missions.capabilities import ActionResult as _AR
+
+            if isinstance(outcome, _AR) and outcome.replayed:
+                # Identical batch already effectuated: no second write.
+                return []
+            authorized = outcome
         for path in pending:
             if _read_bytes(path) != self._sources[path].data:
                 raise TransactionError(
@@ -183,6 +231,11 @@ class EditTransaction:
             raise TransactionError(f"write failed, every file was restored: {exc}") from exc
         if manifest is not None:
             manifest.unlink(missing_ok=True)
+        if boundary is not None and authorized is not None:
+            # The batch physically landed: DONE is recorded only now, reusing
+            # the authorized request. A denied or failed batch raised before
+            # reaching this line and left no record.
+            boundary.record_authorized(authorized)
         return [self.rel(p) for p in pending]
 
     def _restore(self, paths: list[Path]) -> list[Path]:

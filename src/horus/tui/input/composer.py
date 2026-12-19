@@ -408,8 +408,8 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
         elif ch == "\x04":  # Ctrl+D
             if state.is_empty():
                 events.append(ComposerEvent(kind="eof"))
-        elif ch == "\x10":  # Ctrl+P
-            events.append(ComposerEvent(kind="palette"))
+        elif ch == "\x10":  # Ctrl+P: the palette helps with the line as it is when the key is pressed
+            events.append(ComposerEvent(kind="palette", text=state.current_text()))
         elif ch == "\x0f":  # Ctrl+O
             events.append(ComposerEvent(kind="toggle_details"))
         elif ch == "\x12":  # Ctrl+R

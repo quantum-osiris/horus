@@ -27,7 +27,8 @@ from typing import Any
 
 from horus.config import get_horus_home
 from horus.db import connect
-from horus.protocol.events import SessionEventJournal
+from horus.protocol.events import ProtocolEvent, SessionEventJournal
+from horus.protocol.worklock import repo_work_held, repo_work_lock
 
 TOKEN_FILE = "serve.token"
 MAX_MESSAGE_CHARS = 20_000
@@ -37,6 +38,61 @@ MAX_DIFF_CHARS = 200_000
 CANCEL_GRACE_S = 5.0
 
 
+# A request ends with `task.updated` carrying its request_id and a status (done, failed,
+# interrupted), or with `execution.cancelled`. `session.closed` is written by every normal exit,
+# also by HORUS versions older than request endings, so a request followed by none of these had
+# its process killed: it is reported as interrupted when the service starts.
+REQUEST_END_STATUSES = frozenset({"done", "failed", "interrupted"})
+
+
+def _request_end(ev: ProtocolEvent, rid: str) -> bool:
+    p = ev.payload or {}
+    return ev.event_type == "task.updated" and bool(rid) and p.get("request_id") == rid and p.get("status") in REQUEST_END_STATUSES
+
+
+def last_request(events: Sequence[ProtocolEvent]) -> dict[str, Any] | None:
+    """The newest request in a session journal and how it ended: finished, failed, cancelled,
+    interrupted or open (no ending recorded yet: running, or its process died)."""
+    start: ProtocolEvent | None = None
+    start_index = -1
+    for index, ev in enumerate(events):
+        if ev.event_type == "message.submitted":
+            start, start_index = ev, index
+    if start is None:
+        return None
+    rid = start.correlation_id or ""
+    state, outcome = "open", ""
+    for ev in events[start_index + 1 :]:
+        same = bool(rid) and ev.correlation_id == rid
+        if _request_end(ev, rid):
+            status = str(ev.payload.get("status"))
+            outcome = str(ev.payload.get("outcome") or "")
+            state = {"done": "finished", "failed": "failed", "interrupted": "interrupted"}[status]
+            break
+        if ev.event_type == "execution.cancelled":
+            state = "cancelled"
+            break
+        if ev.event_type == "error.structured" and same:
+            outcome = str(ev.payload.get("code") or "")
+            state = "interrupted" if outcome == "INTERRUPTED" else "failed"
+            break
+        if ev.event_type == "session.closed":
+            state = "finished_unrecorded"  # a normal exit, from a HORUS without request endings
+            break
+    payload = start.payload or {}
+    return {
+        "request_id": rid,
+        "kind": str(payload.get("kind") or "chat"),
+        "text": str(payload.get("text") or ""),
+        "acceptance_tests": [str(t) for t in payload.get("acceptance_tests") or []],
+        "state": state,
+        "outcome": outcome,
+        "submitted_seq": start.seq,
+        # The request this one resumed, if any; resuming again keeps that first request as the origin.
+        "resumes": str(payload.get("resumes") or ""),
+    }
+
+
 class SessionError(Exception):
     """A refused request: HTTP status, stable code, message for the operator."""
 
@@ -44,6 +100,12 @@ class SessionError(Exception):
         super().__init__(message)
         self.status = status
         self.code = code
+
+
+def _tree_fingerprint(row: dict[str, Any]) -> str:
+    from horus.tui.runtime import _fast_workspace_fingerprint
+
+    return _fast_workspace_fingerprint(Path(row["workspace_path"]))
 
 
 def load_or_create_token(home: Path | None = None) -> str:
@@ -132,7 +194,50 @@ class SessionService:
         return {"repos": [str(r) for r in self.repos], "sessions": [self._public(r) for r in self._rows()]}
 
     def get_session(self, session_id: str) -> dict[str, Any]:
-        return self._public(self._row(session_id))
+        row = self._row(session_id)
+        out = self._public(row)
+        last = last_request(SessionEventJournal(row["journal_path"]).load_durable_events())
+        if last is not None:
+            if out["running"] == last["request_id"] and last["state"] == "open":
+                last["state"] = "running"  # the journal shows no ending yet and its worker is alive
+            elif last["state"] == "open" and repo_work_held(row["workspace_path"]):
+                last["state"] = "running_elsewhere"  # a terminal session is still working on it
+            last["text"] = last["text"][:400]
+            last["resumable"] = last["state"] in ("interrupted", "cancelled", "failed", "open") and not out["running"]
+        out["last_request"] = last
+        return out
+
+    def recover_interrupted(self) -> list[dict[str, Any]]:
+        """Run once when the service starts: requests whose process died with the previous service
+        are marked INTERRUPTED in their journals, so every client shows the truth and offers Resume.
+
+        A repository whose work lock is held (a console or worker is still on it) is left alone.
+        """
+        recovered: list[dict[str, Any]] = []
+        for row in self._rows():
+            journal = SessionEventJournal(row["journal_path"], session_id=row["session_id"])
+            last = last_request(journal.load_durable_events())
+            if last is None or last["state"] != "open":
+                continue
+            with repo_work_lock(Path(row["workspace_path"])) as free:
+                if not free:
+                    continue
+                rid = last["request_id"]
+                journal.emit(
+                    "error.structured", producer="horus.sessions", correlation_id=rid,
+                    payload={
+                        "code": "INTERRUPTED",
+                        "message": "This work stopped when HORUS restarted. Resume continues it from the files as they are.",
+                        "recoverable": True,
+                    },
+                )
+                journal.emit(
+                    "task.updated", producer="horus.sessions", correlation_id=rid,
+                    payload={"request_id": rid, "kind": last["kind"], "status": "interrupted", "ok": False,
+                             "outcome": "INTERRUPTED"},
+                )
+            recovered.append({"session_id": row["session_id"], "request_id": rid, "text": last["text"][:120]})
+        return recovered
 
     def create_session(self, body: dict[str, Any]) -> dict[str, Any]:
         from horus.tui.runtime import HorusRuntimeController
@@ -177,9 +282,22 @@ class SessionService:
         if tests and kind != "task":
             raise SessionError(400, "INVALID_TESTS", "Acceptance tests need kind 'task'.")
 
+        return self._spawn(session_id, row, text, kind=kind, request_id=request_id, tests=tests)
+
+    def _spawn(
+        self,
+        session_id: str,
+        row: dict[str, Any],
+        text: str,
+        *,
+        kind: str,
+        request_id: str,
+        tests: Sequence[str] = (),
+        extra_args: Sequence[str] = (),
+    ) -> dict[str, Any]:
         argv = [
             sys.executable, "-m", "horus", "run", "--json", "--task", "-", "--request-id", request_id,
-            "--repo", row["workspace_path"], "--session", session_id,
+            "--repo", row["workspace_path"], "--session", session_id, *extra_args,
         ]
         if self.db_path is not None:
             argv += ["--db", str(self.db_path)]
@@ -204,6 +322,45 @@ class SessionService:
             self._jobs[session_id] = job
         threading.Thread(target=self._follow, args=(session_id, job, text), daemon=True).start()
         return {"request_id": request_id, "duplicate": False}
+
+    def resume(self, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Run the session's last unfinished request again, as it was asked (same kind, same tests).
+
+        Effects that already happened are not repeated blindly: the engine re-reads the files and the
+        mission ledger skips identical writes. If the files changed since the session last saw them,
+        the operator must say to continue from them (`accept_current_files`), because the change may
+        be their own edit.
+        """
+        row = self._row(session_id)
+        request_id = str(body.get("request_id") or uuid.uuid4().hex)
+        accept = body.get("accept_current_files", False)
+        if not isinstance(accept, bool):
+            raise SessionError(400, "INVALID_REQUEST", "'accept_current_files' must be true or false.")
+        known = self._jobs.get(session_id)
+        if (known and known.request_id == request_id) or self._was_submitted(row, request_id):
+            return {"request_id": request_id, "duplicate": True, "resumed": False}  # a retried resume
+        last = last_request(SessionEventJournal(row["journal_path"]).load_durable_events())
+        if last is None or not last["text"].strip():
+            raise SessionError(409, "NOTHING_TO_RESUME", "This session has no earlier request to resume.")
+        if last["state"] in ("finished", "finished_unrecorded"):
+            return {"resumed": False, "reason": "The last request already finished.", "last_request": last}
+        if self._running(session_id):
+            raise SessionError(409, "BUSY", "This session is still working. Cancel it or wait.")
+        tests = [t for t in last["acceptance_tests"] if t.startswith("/")]
+        if last["kind"] == "task" and tests and not all(Path(t).is_file() for t in tests):
+            raise SessionError(409, "TESTS_MISSING", "The acceptance tests of the last request are no longer there.")
+        if not accept and row["latest_tree_sha256"] and row["latest_tree_sha256"] != _tree_fingerprint(row):
+            raise SessionError(
+                409, "RECONCILE_REQUIRED",
+                "Files changed since this session last saw them (maybe your own edits). "
+                "Resume again with accept_current_files to continue from the files as they are.",
+            )
+        origin = last["resumes"] or last["request_id"]  # a resumed resume still has the first request's original
+        extra = ["--resumes", origin, *(["--accept-current-files"] if accept else [])]
+        started = self._spawn(
+            session_id, row, last["text"], kind=last["kind"], request_id=request_id, tests=tests, extra_args=extra
+        )
+        return {**started, "resumed": not started["duplicate"], "resumes": last["request_id"], "kind": last["kind"]}
 
     def _was_submitted(self, row: dict[str, Any], request_id: str) -> bool:
         return any(

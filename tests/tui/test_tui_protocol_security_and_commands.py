@@ -215,7 +215,7 @@ def test_authorization_broker_grace_period_binding_and_replay_protection() -> No
 
 
 def test_all_34_commands_four_modes_session_recovery_and_dual_substrate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert len(COMMAND_SPECS) == 35
+    assert len(COMMAND_SPECS) == 40  # + /theme, /quantum, /circuit, /simulate, /experiments
     repo = _make_git_repo(tmp_path / "cmd_repo")
     db_file = tmp_path / "tui.db"
 
@@ -272,6 +272,7 @@ def test_all_34_commands_four_modes_session_recovery_and_dual_substrate(tmp_path
             "/compact",
             "/sessions",
             "/settings details=true",
+            "/theme",
             "/verify",
             "/evidence",
         ):

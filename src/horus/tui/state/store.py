@@ -38,6 +38,7 @@ class TuiState:
     repo_branch: str = ""
     baseline_tree_sha256: str = ""
     reconcile_required: bool = False
+    last_configuration: dict[str, Any] | None = None  # what the session last ran under (HORUS-CFG-006)
     substrate: str = "Node Beta · WSL2"
     provider: str = "ollama"
     model: str = "qwen25c-7b-16k:latest"
@@ -89,6 +90,12 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         state.engine_id = str(p.get("engine_id") or state.engine_id)
         state.provider = str(p.get("provider") or state.provider)
         state.substrate = str(p.get("substrate") or state.substrate)
+    elif et == "request.effects":
+        state.append_scrollback("system", str(p.get("message") or ""))
+    elif et == "session.configuration":
+        state.last_configuration = p.get("resumed_with") or p.get("started_with") or state.last_configuration
+    elif et == "session.configuration_changed":
+        state.append_scrollback("system", str(p.get("message") or "Settings changed since this session started."))
     elif et == "session.reconcile_required":
         state.reconcile_required = True
         state.acceptance_state = AcceptanceState.BLOCKED
@@ -96,6 +103,13 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
             "system",
             f"Repository baseline changed ({p.get('expected_sha', '')[:10]} -> {p.get('observed_sha', '')[:10]}). Reconciliation required before mutating source.",
         )
+    elif et == "checkpoint.created" and p.get("tree_sha256"):
+        # An operator `/checkpoint` accepts the workspace as it is. Replaying the journal must not
+        # resurrect an earlier `session.reconcile_required` once it has been accepted.
+        state.baseline_tree_sha256 = str(p["tree_sha256"])
+        if state.reconcile_required:
+            state.reconcile_required = False
+            state.acceptance_state = AcceptanceState.PROPOSED
     elif et == "message.submitted":
         state.append_scrollback("operator", str(p.get("text") or ""))
     elif et == "stream.delta":

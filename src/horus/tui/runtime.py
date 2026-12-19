@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import sqlite3
@@ -21,7 +22,6 @@ from typing import Any, Callable, Sequence
 
 from horus.assimilated.vibe_checkpoints import VibeWorkspaceCheckpointer
 from horus.assimilated.vibe_compaction import approx_token_count
-from horus.assimilated.vibe_shell_policy import is_read_only_command
 from horus.config import default_db_path, ensure_horus_home, get_horus_home
 from horus.db import connect, init_db, record_verification_receipt, utc_now_iso
 from horus.engine.loop import _compact_messages, run_loop
@@ -29,7 +29,7 @@ from horus.engine.ollama_chat import OllamaChat, OllamaChatError
 from horus.engine.profiles import PROFILES, get_profile
 from horus.engine.session import Session
 from horus.engine.structured_tools import recover_incomplete_transactions, register_structured_tools
-from horus.engine.tools import ToolError_, Toolbox
+from horus.engine.tools import ToolError_, Toolbox, command_reads_only
 from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
@@ -43,7 +43,8 @@ from horus.quality.verifier import run_deterministic_quality_checks
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
-from horus.tui.intent import is_coding_request
+from horus.tui.workspace_context import prompt_block, remember_shell
+from horus.tui.intent import asks_about_tests, forbids_changes, only_asks, is_coding_request
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -155,12 +156,13 @@ class HorusRuntimeController:
         session_id: str | None = None,
         resume_last: bool = False,
         host: str | None = None,
-        num_ctx: int = 16384,
+        num_ctx: int | None = None,
         temperature: float = 0.1,
         num_predict: int = 2048,
         use_os_sandbox: bool = True,
         client: OllamaChat | None = None,
         chat_fn: Callable[..., dict[str, Any]] | None = None,
+        task_timeout_s: int = 180,
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
@@ -173,13 +175,16 @@ class HorusRuntimeController:
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
+        columns = {str(row[1]) for row in self.conn.execute("PRAGMA table_info(tui_engineering_sessions)")}
+        if "configuration" not in columns:  # older databases gain the column; their rows read as NULL
+            self.conn.execute("ALTER TABLE tui_engineering_sessions ADD COLUMN configuration TEXT")
         self.conn.commit()
 
         self.provider = provider
         self.model = model
         self.engine_id = engine_id
         self.mode = mode
-        self.num_ctx = int(num_ctx)
+        self.num_ctx = int(num_ctx or 16384)  # 0/None: the model's measured profile, set once the session is open
         self.temperature = float(temperature)
         self.num_predict = int(num_predict)
         self.use_os_sandbox = bool(use_os_sandbox)
@@ -188,6 +193,7 @@ class HorusRuntimeController:
         self.chat_fn = chat_fn
         self.route_coding_chat = chat_fn is None  # an injected chat function stands in for the model
         self._task_note = ""
+        self._last_shell: dict[str, Any] | None = None  # end of the last `!command`, for the next request
         self.auth_broker = AuthorizationBroker()
         self.checkpointer = VibeWorkspaceCheckpointer(self.repo)
         self._cancel_event = threading.Event()
@@ -198,7 +204,11 @@ class HorusRuntimeController:
         self.compact_max_chars = 28000
         self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
         self._link: Any = None
+        self.task_timeout_s = int(task_timeout_s)
         self._open_session(session_id, resume_last=resume_last)
+        if not num_ctx:  # follow the (possibly resumed) model's measured context window
+            self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or 16384)
+            self.state.num_ctx = self.num_ctx
 
     def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
         substrate_label, self.node_id = _detect_substrate_label()
@@ -249,6 +259,8 @@ class HorusRuntimeController:
             reduce_event(self.state, old_ev)
         self.journal.subscribe(self._on_event)
 
+        identity, recorded_identity, config_notice = self._session_configuration(resumed_row)
+
         self.loop_session = Session(sess_dir / f"{sid}.engine.jsonl", task="tui-session", model=self.model)
         self.toolbox = Toolbox(
             self.repo,
@@ -274,6 +286,19 @@ class HorusRuntimeController:
                 },
                 execution_node=self.node_id,
             )
+            self.journal.emit(
+                "session.configuration",
+                producer="horus.runtime",
+                payload={"started_with": recorded_identity, "resumed_with": identity},
+                execution_node=self.node_id,
+            )
+            if config_notice:
+                self.journal.emit(
+                    "session.configuration_changed",
+                    producer="horus.runtime",
+                    payload=config_notice,
+                    execution_node=self.node_id,
+                )
             if recorded_sha and recorded_sha != cur_tree_sha:
                 self.journal.emit(
                     "session.reconcile_required",
@@ -289,8 +314,8 @@ class HorusRuntimeController:
                     session_id, workspace_path, repo_branch, baseline_tree_sha256,
                     latest_tree_sha256, provider, model, engine_id, mode, journal_path,
                     last_objective, acceptance_state, verification_receipt_id,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?)
+                    created_at, updated_at, configuration
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -305,9 +330,16 @@ class HorusRuntimeController:
                     str(jpath),
                     now,
                     now,
+                    json.dumps(identity, sort_keys=True),
                 ),
             )
             self.conn.commit()
+            self.journal.emit(
+                "session.configuration",
+                producer="horus.runtime",
+                payload={"started_with": identity},
+                execution_node=self.node_id,
+            )
             self.journal.emit(
                 "session.started",
                 producer="horus.runtime",
@@ -322,6 +354,154 @@ class HorusRuntimeController:
                 },
                 execution_node=self.node_id,
             )
+
+    def _asked_before(self, text: str) -> bool:
+        """Whether the operator already asked this, in other spacing or case, earlier in the session."""
+
+        def key(t: str) -> str:
+            return " ".join(re.findall(r"[a-z0-9_./-]+", t.lower()))
+
+        wanted = key(text)
+        return bool(wanted) and any(
+            key(str(item.get("text") or "")) == wanted for item in self.state.scrollback if item.get("role") == "operator"
+        )
+
+    def _report_resumed_effects(self, origin: str, request_id: str) -> tuple[str, Any]:
+        """Say what changed since the interrupted request `origin` first started, from the files.
+
+        Shown to the operator (a `request.effects` event) and returned as a note for the model, with
+        the original files (None when HORUS has no record of them).
+        """
+        from horus.quality.originals import load_request_original
+
+        original = load_request_original(origin)
+        changes: list[dict[str, str]] = []
+        if original is None:
+            message = ("This continues an interrupted request, but HORUS has no record of the files when it first "
+                       "started (an older HORUS, or more than 14 days ago), so it cannot tell what changed since.")
+            note = ("This continues a request that stopped before it finished. HORUS cannot tell what the interrupted "
+                    "attempt already changed. Read the files involved before changing them, do not redo work that is "
+                    "already there, and do not undo changes you did not make.")
+        else:
+            for rel in original.changed_since(self.repo):
+                if Path(rel).name.startswith(".horus_"):
+                    continue
+                path = self.repo / rel
+                now = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                try:
+                    before: bytes | None = original[rel]
+                except KeyError:
+                    before = None
+                if before != now:
+                    changes.append({"path": rel, "change": "created" if before is None
+                                    else "deleted" if now is None else "changed"})
+            listed = ", ".join(f"{c['path']} ({c['change']})" for c in changes[:20])
+            if len(changes) > 20:
+                listed += f", and {len(changes) - 20} more"
+            if changes:
+                message = (f"This continues an interrupted request. Since it first started: {listed}. "
+                           "Some of this may be your own edits.")
+                note = (f"This continues a request that stopped before it finished. Since it first started, these "
+                        f"files changed: {listed}. Some of that is probably its own earlier work and some may be the "
+                        "operator's edits. Read those files first, do not redo what is already done, and do not undo "
+                        "changes you did not make. Then finish what remains.")
+            else:
+                message = "This continues an interrupted request; no file has changed since it first started."
+                note = ("This continues a request that stopped before it finished; no file has changed since it "
+                        "first started, so start from the beginning.")
+        self.journal.emit(
+            "request.effects",
+            producer="horus.runtime",
+            correlation_id=request_id,
+            payload={"resumes": origin, "known": original is not None, "changes": changes, "message": message},
+            execution_node=self.node_id,
+        )
+        return note, original
+
+    def _session_configuration(
+        self, resumed_row: sqlite3.Row | None
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
+        """Record what this session runs under, and keep the restrictions it started with (HORUS-CFG-006).
+
+        A resumed session never runs under looser restrictions than it started with: the recorded
+        ones stay in force alongside the current ones until a new session starts, and the change
+        is reported. Returns (identity now, identity recorded at the start, notice or None).
+        """
+        from horus.configuration.enforcement import (
+            current_restrictions, expansions, restrictions_from_snapshot, set_session_floor, snapshot_digest,
+        )
+        from horus.configuration.session import identity_differences, runtime_identity
+        from horus.configuration.settings import load_settings
+
+        settings = load_settings(self.repo)
+        current = current_restrictions(settings)
+        identity = runtime_identity(
+            settings=settings, restrictions=current, model=self.model, provider=self.provider,
+            host=self.host or getattr(self.client, "base_url", None), context_tokens=self.num_ctx,
+            temperature=self.temperature, max_output_tokens=self.num_predict,
+            mission_id=(os.environ.get("HORUS_MISSION_ID") or "").strip() or None,
+        )
+        if resumed_row is None:
+            tools = current.snapshot
+            set_session_floor(restrictions_from_snapshot(
+                tools, f"this session's start ({current.profile})") if tools else None)
+            return identity, identity, None
+        recorded: dict[str, Any] | None = None
+        raw = resumed_row["configuration"] if "configuration" in resumed_row.keys() else None
+        if raw:
+            try:
+                parsed = json.loads(str(raw))
+                recorded = parsed if isinstance(parsed, dict) else None
+            except ValueError:
+                recorded = None
+        recorded_restr = (recorded or {}).get("restrictions") or {}
+        recorded_tools = recorded_restr.get("tools") if isinstance(recorded_restr, dict) else None
+        floor = None
+        if isinstance(recorded_tools, dict) and recorded_tools:
+            floor = restrictions_from_snapshot(
+                recorded_tools,
+                f"this session's start ({recorded_restr.get('profile')}, {(recorded or {}).get('recorded_at')})",
+            )
+        set_session_floor(floor)
+        if recorded is None:
+            return identity, None, {
+                "message": "This session was recorded before HORUS kept each session's configuration; "
+                           "it runs under the current settings.",
+                "widened": [], "differences": [], "kept_earlier_restrictions": False,
+            }
+        # The floor comes from the start; the notice compares with the last run, so a change is said once,
+        # not again on every later request (the service runs each request as a resume).
+        last = self.state.last_configuration if isinstance(self.state.last_configuration, dict) else recorded
+        last_restr = last.get("restrictions") or {}
+        last_tools = last_restr.get("tools") if isinstance(last_restr, dict) else None
+        last_tools = last_tools if isinstance(last_tools, dict) else None
+        last_usable = not isinstance(last_restr, dict) or last_restr.get("usable", True) is not False
+        start_tools = recorded_tools if isinstance(recorded_tools, dict) else None
+        widened = [] if current.error else expansions(start_tools, current.snapshot)
+        restrictions_changed = (snapshot_digest(last_tools) != snapshot_digest(current.snapshot)
+                                or last_usable == bool(current.error))
+        back_to_start = not current.error and snapshot_digest(start_tools) == snapshot_digest(current.snapshot)
+        report_restrictions = restrictions_changed and not back_to_start  # a rollback needs no notice
+        differences = identity_differences(last, identity)
+        if not (differences or report_restrictions):
+            return identity, recorded, None
+        parts = []
+        if report_restrictions and current.error:
+            parts.append(f"The restrictions profile cannot be used now: {current.error}.")
+        elif report_restrictions and widened:
+            parts.append("Your restrictions allow more than when this session started (" + "; ".join(widened)
+                         + "). This session keeps the restrictions it started with; start a new session "
+                         "to work under the current ones.")
+        elif report_restrictions:
+            parts.append("Your restrictions changed since this session last ran; "
+                         + ("it keeps both the old and the new ones." if floor is not None else "they apply now."))
+        if differences:
+            parts.append("Settings changed since this session last ran: " + "; ".join(differences) + ".")
+        message = " ".join(parts)
+        return identity, recorded, {
+            "message": message, "widened": widened, "differences": differences,
+            "kept_earlier_restrictions": floor is not None,
+        }
 
     def _on_event(self, ev: ProtocolEvent) -> None:
         reduce_event(self.state, ev)
@@ -395,6 +575,9 @@ class HorusRuntimeController:
         self.conn.commit()
 
     def close(self) -> None:
+        from horus.configuration.enforcement import set_session_floor
+
+        set_session_floor(None)  # the session's own restrictions end with it
         self.stop_link()
         try:
             self._sync_session_row()
@@ -431,6 +614,13 @@ class HorusRuntimeController:
         self.state.reconcile_required = False
         self.state.acceptance_state = AcceptanceState.PROPOSED
         self._sync_session_row()
+        # Persist the accepted baseline: otherwise the next process resumes against the stale one
+        # and demands reconciliation again, forever.
+        self.conn.execute(
+            "UPDATE tui_engineering_sessions SET baseline_tree_sha256 = ? WHERE session_id = ?",
+            (cur_sha, self.state.session_id),
+        )
+        self.conn.commit()
         return cur_sha
 
     def switch_model(self, model_name: str) -> dict[str, Any]:
@@ -549,7 +739,7 @@ class HorusRuntimeController:
         if not clean_cmd:
             return {"ok": False, "output": "Empty shell command."}
 
-        read_only = is_read_only_command(clean_cmd)
+        read_only = command_reads_only(clean_cmd)  # a string: the policy itself takes tokens
         target_res = (str(self.repo),)
         if not read_only:
             if authorization_id:
@@ -638,14 +828,32 @@ class HorusRuntimeController:
             },
             execution_node=self.node_id,
         )
+        remember_shell(self, clean_cmd, rc, combined)
         return {"ok": rc == 0, "returncode": rc, "duration_ms": dur_ms, "output": combined}
 
-    def _submitted(self, text: str, kind: str, request_id: str | None) -> None:
+    def _submitted(self, text: str, kind: str, request_id: str | None, **extra: Any) -> None:
         self.journal.emit(
             "message.submitted",
             producer="horus.runtime",
             correlation_id=request_id or "",
-            payload={"text": sanitize_terminal_output(text, allow_sgr=False, redact=True), "kind": kind},
+            payload={"text": sanitize_terminal_output(text, allow_sgr=False, redact=True), "kind": kind, **extra},
+            execution_node=self.node_id,
+        )
+
+    def _completed(self, request_id: str, kind: str, res: dict[str, Any]) -> None:
+        """Mark the end of a request in the journal, so a restarted service can tell finished work
+        from work whose process died (which it reports as interrupted and lets the operator resume).
+
+        Uses the existing `task.updated` event (no task_id, so task lists ignore it) so that older
+        HORUS builds can still read journals written by this one.
+        """
+        ok = res.get("outcome") == "VERIFIED_SUCCESS" if kind == "task" else bool(res.get("ok"))
+        outcome = str(res.get("outcome") or res.get("code") or ("OK" if ok else "ERROR"))
+        self.journal.emit(
+            "task.updated",
+            producer="horus.runtime",
+            correlation_id=request_id,
+            payload={"request_id": request_id, "kind": kind, "status": "done" if ok else "failed", "ok": ok, "outcome": outcome},
             execution_node=self.node_id,
         )
 
@@ -671,11 +879,23 @@ class HorusRuntimeController:
         *,
         on_delta: Callable[[str], None] | None = None,
         request_id: str | None = None,
+        resumes: str | None = None,
     ) -> dict[str, Any]:
+        """Run one chat request. `resumes` names the interrupted request this one continues: HORUS
+        compares the files with how they were when that request first started and says what changed."""
+        from horus.quality.originals import discard_request_original
+
+        request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
-            return self._run_conversational_objective(raw_objective, on_delta=on_delta, request_id=request_id)
+            res = self._run_conversational_objective(
+                raw_objective, on_delta=on_delta, request_id=request_id, resumes=resumes
+            )
+            self._completed(request_id, "chat", res)
+            if res.get("ok"):
+                discard_request_original(resumes or request_id, request_id)  # nothing left to resume
+            return res
 
     def _run_conversational_objective(
         self,
@@ -683,15 +903,34 @@ class HorusRuntimeController:
         *,
         on_delta: Callable[[str], None] | None,
         request_id: str | None,
+        resumes: str | None = None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
-        if self.state.reconcile_required:
+        read_only_request = forbids_changes(raw_objective) or only_asks(raw_objective)
+        asked_before = read_only_request and self._asked_before(raw_objective)  # before it is recorded
+        # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
+        # are now. Anything that may write still waits, because the change may be the operator's own edit.
+        if self.state.reconcile_required and not read_only_request:
             msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
             self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
             return {"ok": False, "error": msg}
 
         self._cancel_event.clear()
-        self._submitted(raw_objective, "chat", request_id)
+        self._submitted(raw_objective, "chat", request_id, **({"resumes": resumes} if resumes else {}))
+        # Record the objective NOW so an interrupted or crashed run can be resumed with `/resume`.
+        self._sync_session_row(last_objective=raw_objective)
+        # A request that may change files keeps how the repository looked when it first started, so a
+        # resume can say what the interrupted attempt already did (the worker's checkpoints die with it).
+        resume_note, original = "", None
+        if resumes and not read_only_request:
+            resume_note, original = self._report_resumed_effects(resumes, request_id or "")
+        elif not read_only_request and request_id:
+            from horus.quality.originals import record_request_original
+
+            try:
+                record_request_original(self.repo, request_id)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # a resume then says it cannot tell what changed
         ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
         self.journal.emit(
             "checkpoint.created",
@@ -738,11 +977,23 @@ class HorusRuntimeController:
                     execution_node=self.node_id,
                 )
 
-        if self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
-            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked)
+        # "Do not change any files", or only a question ("why did this build fail?"): the request runs
+        # with every file-changing tool refused. The operator asks for the change in the next request.
+        read_only = read_only_request
+        if resume_note:
+            expanded_obj = f"{resume_note}\n\n{expanded_obj}"
+        if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
+            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked,
+                                       original_files=original)
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
             self._task_note = ""
+        facts = prompt_block(self)  # empty when the session already has these facts
+        if facts:
+            expanded_obj = f"{facts}\n\n{expanded_obj}"
+        if self.state.reconcile_required:  # only a read-only request gets here (see above)
+            expanded_obj = ("Files in this repository changed since this session last saw them. Read them again; "
+                            "do not rely on earlier messages for their contents.\n\n" + expanded_obj)
 
         exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
         mem_ctx = "\n".join(
@@ -750,13 +1001,20 @@ class HorusRuntimeController:
             for h in exp_hits
         )
 
+        # A question asked again is answered on a fresh context, as in a new session; only the question
+        # and its new answer join the session's history. Seen live: with its earlier wrong reply in the
+        # history, a local model repeated it 4 times out of 4, even after reading the right file.
+        fresh = None
+        if asked_before:
+            fresh = Session(self.loop_session.path.with_name(f"{self.loop_session.path.stem}.reask-{uuid.uuid4().hex[:8]}.jsonl"),
+                            task="question asked again", model=self.model)
         try:
             msgs, stats = run_loop(
                 repo=self.repo,
                 objective=expanded_obj,
                 model=self.model,
                 client=self.client,
-                session=self.loop_session,
+                session=fresh or self.loop_session,
                 max_turns=14,
                 num_ctx=self.num_ctx,
                 temperature=self.temperature,
@@ -771,11 +1029,19 @@ class HorusRuntimeController:
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
                 on_event=_handle_loop_event,
+                read_only=read_only,
+                question_runs_tests=not read_only or asks_about_tests(raw_objective),
             )
             if stats.llm_errors >= 3:  # the loop gave up on the model
                 failures = [e for e in stats.errors if e.startswith("llm_error: ")]
                 raise OllamaChatError(failures[-1].removeprefix("llm_error: "))
+        except KeyboardInterrupt:  # stopped by the operator: no temporary context left behind
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
+            raise
         except OllamaChatError as exc:
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
             err_s = sanitize_terminal_output(str(exc))
             self.journal.emit(
                 "error.structured",
@@ -790,6 +1056,10 @@ class HorusRuntimeController:
             answer = str(msgs[-1].get("content") or "")
         else:  # the last message is a tool result or an instruction, not something the model said
             answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
+        if fresh is not None:  # the fresh run's question and answer, so a follow-up question has them
+            self.loop_session.event("user_message", content=expanded_obj)
+            self.loop_session.event("llm_turn", content=answer, tool_calls=[])
+            fresh.path.unlink(missing_ok=True)
         final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
         # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
         self.journal.emit(
@@ -808,6 +1078,12 @@ class HorusRuntimeController:
             execution_node=self.node_id,
         )
         self._sync_session_row(last_objective=raw_objective)
+        if not (msgs and msgs[-1].get("role") == "assistant"):
+            # No answer is not a finished request: record it as failed, and still say what changed.
+            why = f"stopped without a final answer ({stats.failure_class or 'turn limit reached'})"
+            if stats.edits_applied:
+                why += f"; {stats.edits_applied} edit(s) applied: `/diff` shows them, `/undo` takes them back"
+            return {"ok": False, "code": "NO_ANSWER", "error": why, "content": "", "stats": stats.__dict__}
         return {
             "ok": True,
             "content": final_txt,
@@ -825,9 +1101,13 @@ class HorusRuntimeController:
         on_loop_event: Callable[[dict[str, Any]], None],
         attached: list[str],
         blocked: list[str],
+        *,
+        original_files: Any = None,
     ) -> dict[str, Any]:
-        """A chat message that asks for a change: one worker, checked and repaired by the procedure."""
+        """A chat message that asks for a change: one worker, checked and repaired by the procedure.
+        A resumed one is judged against the files as they were when it first started (`original_files`)."""
         res = orchestrate_engineering_task(
+            original_files=original_files,
             workspace=self.repo,
             task_id=f"task_{uuid.uuid4().hex[:8]}",
             objective=objective,
@@ -873,15 +1153,43 @@ class HorusRuntimeController:
         }
 
     def dispatch_procedure_work(
-        self, objective: str, *, acceptance_tests: Sequence[str] = (), request_id: str | None = None
+        self,
+        objective: str,
+        *,
+        acceptance_tests: Sequence[str] = (),
+        request_id: str | None = None,
+        resumes: str | None = None,
     ) -> dict[str, Any]:
+        """Run an engineering task. `resumes` names the interrupted request this one continues:
+        its recorded original files, not today's partly changed ones, are what the result is judged against."""
+        from horus.quality.originals import discard_request_original, load_request_original, record_request_original
+
+        request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
-            self._submitted(objective, "task", request_id)
-            return self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
+            extra: dict[str, Any] = {"acceptance_tests": [str(t) for t in acceptance_tests]} if acceptance_tests else {}
+            if resumes:
+                extra["resumes"] = resumes
+            origin = resumes or request_id
+            if not resumes:
+                try:
+                    record_request_original(self.repo, origin)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # judged against the files at the start of this run instead
+            # A resumed request without a record (started by an older HORUS) falls back the same way.
+            original = load_request_original(origin)
+            self._submitted(objective, "task", request_id, **extra)
+            self._sync_session_row(last_objective=objective)
+            res = self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests, original_files=original)
+            self._completed(request_id, "task", res)
+            if res.get("outcome") == "VERIFIED_SUCCESS":
+                discard_request_original(origin, request_id)
+            return res
 
-    def _dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str]) -> dict[str, Any]:
+    def _dispatch_procedure_work(
+        self, objective: str, *, acceptance_tests: Sequence[str], original_files: Any = None
+    ) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
         tid = f"task_{uuid.uuid4().hex[:8]}"
         self.journal.emit(
@@ -905,10 +1213,11 @@ class HorusRuntimeController:
             preferred_engine=self.engine_id,
             preferred_model=self.model,
             policy="single" if self.engine_id != "native_horus" else "heterogeneous",
-            timeout_s=180,
+            timeout_s=self.task_timeout_s,
             use_os_sandbox=self.use_os_sandbox,
             conn=self.conn,
             acceptance_tests=acceptance_tests,
+            original_files=original_files,
         )
         accepted = bool(res.get("accepted")) and res.get("outcome") == "VERIFIED_SUCCESS"
         rcpt_id = str(res.get("acceptance_receipt_id") or "")

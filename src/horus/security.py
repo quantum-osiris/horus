@@ -9,6 +9,7 @@ import ast
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Sequence
 
 FORBIDDEN_SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^\.env($|\.)", re.IGNORECASE),
@@ -173,6 +174,37 @@ def is_forbidden_secret_name(name: str) -> bool:
     if not base:
         return False
     return any(pat.match(base) for pat in FORBIDDEN_SECRET_PATTERNS)
+
+
+def normalize_rel_posix(raw_path: str) -> str:
+    """Workspace-relative POSIX form of `raw_path`, for comparing paths in scope checks.
+
+    Only a leading `./` goes. `.env` stays `.env`, and `../x` or `/x` keep the part that puts
+    them outside the workspace, so a scope check cannot mistake them for files inside it.
+    """
+    norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return "" if norm == "." else norm
+
+
+def is_path_permitted(rel_posix: str, permitted: Sequence[str]) -> bool:
+    """True when `rel_posix` is one of the `permitted` files, or inside a permitted `folder/`.
+
+    A path outside the workspace (`../x`, `/x`) is never permitted, whatever the list says.
+    """
+    norm_rel = normalize_rel_posix(rel_posix)
+    if not norm_rel or norm_rel.startswith("/") or ".." in Path(norm_rel).parts:
+        return False
+    for raw_pat in permitted:
+        raw_str = str(raw_pat).strip().replace("\\", "/")
+        if raw_str.endswith("/"):
+            prefix = normalize_rel_posix(raw_str.rstrip("/"))
+            if prefix and (norm_rel == prefix or norm_rel.startswith(prefix + "/")):
+                return True
+        elif norm_rel == normalize_rel_posix(raw_str):
+            return True
+    return False
 
 
 class SafePathGuard:

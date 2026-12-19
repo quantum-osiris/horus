@@ -11,6 +11,7 @@ receipts share one canonical serialization.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -60,6 +61,34 @@ class MissionManifest:
     @property
     def expires_at(self) -> str:
         return self.raw["expires_at"]
+
+    @property
+    def required_competencies(self) -> list[str]:
+        """THOTH tags required for every dispatched worker (empty means unrestricted)."""
+        return list(_routing_field(self.raw, "required_competencies"))
+
+    @property
+    def allowed_engines(self) -> list[str]:
+        """Engine allow-list; an empty list means every registered available engine."""
+        return list(_routing_field(self.raw, "allowed_engines"))
+
+
+def _routing_field(raw: dict[str, Any], field: str) -> list[str]:
+    """Read routing policy from scope, top-level policy, or a legacy top-level field.
+
+    All supplied locations are validated to agree; scope is the canonical
+    representation used when reading the validated manifest.
+    """
+    scope = raw.get("scope")
+    if isinstance(scope, dict) and field in scope:
+        return scope[field]
+    if isinstance(scope, dict) and isinstance(scope.get("policy"), dict):
+        if field in scope["policy"]:
+            return scope["policy"][field]
+    policy = raw.get("policy")
+    if isinstance(policy, dict) and field in policy:
+        return policy[field]
+    return raw.get(field, [])
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -112,11 +141,42 @@ def validate_manifest(m: dict[str, Any]) -> MissionManifest:
     for x in denied:
         _require(x in DENIABLE_CAPABILITIES, f"unknown deniable capability: {x!r}")
 
+    # Routing fields are optional.  Validate all supported locations without
+    # rewriting the manifest, so existing signed S11 manifests retain their
+    # exact canonical digest and default to an empty allow-list/requirement set.
+    policy = m.get("policy")
+    scope_policy = scope.get("policy") if isinstance(scope.get("policy"), dict) else None
+    for field in ("required_competencies", "allowed_engines"):
+        containers = [("scope", scope), ("top-level", m)]
+        if scope_policy is not None:
+            containers.append(("scope.policy", scope_policy))
+        if isinstance(policy, dict):
+            containers.append(("policy", policy))
+        supplied = []
+        for label, container in containers:
+            if field not in container:
+                continue
+            value = container[field]
+            _require(isinstance(value, list), f"{label}.{field} must be a list")
+            for item in value:
+                _require(
+                    isinstance(item, str) and bool(item.strip()),
+                    f"{label}.{field} entries must be non-empty strings",
+                )
+            supplied.append((label, value))
+        if supplied:
+            canonical = sorted(supplied[0][1])
+            for label, value in supplied[1:]:
+                _require(
+                    sorted(value) == canonical,
+                    f"conflicting {field} policies in scope and {label}",
+                )
+
     limits = m.get("limits", {})
     _require(isinstance(limits, dict), "limits must be an object")
     max_spend = limits.get("max_spend_usd", 0)
-    _require(isinstance(max_spend, (int, float)) and max_spend >= 0,
-             "max_spend_usd must be >= 0")
+    _require(isinstance(max_spend, (int, float)) and math.isfinite(float(max_spend)) and max_spend >= 0,
+             "max_spend_usd must be finite and >= 0")
     max_runtime = limits.get("max_runtime_s")
     _require(max_runtime is None or (isinstance(max_runtime, int) and max_runtime > 0),
              "max_runtime_s must be positive")

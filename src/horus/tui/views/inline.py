@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.protocol.events import ProtocolEvent
-from horus.tui.commands.registry import execute_slash_command
+from horus.tui.commands.registry import execute_slash_command, palette_text
 from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
 from horus.tui.input.completion import complete_at_cursor
@@ -68,7 +68,7 @@ def render_remote_activity(controller: HorusRuntimeController, profile: RenderPr
             add(f"[other device] {p.get('text', '')}", "gold_accent")
         elif ev.event_type == "stream.completed":
             add(p.get("content"))
-        elif ev.event_type == "task.updated":
+        elif ev.event_type == "task.updated" and (ev.task_id or p.get("task_id")):
             add(f"[task {p.get('task_id')}] {p.get('status')}", "fg_muted")
         elif ev.event_type == "execution.cancelled":
             add("[other device] cancelled the work", "state_amber")
@@ -320,8 +320,7 @@ def run_interactive_session(
                                 frame_hook(controller, profile)
                             continue
                         if ev.kind == "palette":
-                            res_p = execute_slash_command("/help", controller, profile)
-                            say(res_p.text)
+                            say(palette_text(ev.text, controller, profile))
                             continue
                         if ev.kind == "toggle_details":
                             controller.state.details_expanded = not controller.state.details_expanded
@@ -379,6 +378,8 @@ def run_interactive_session(
                                     profile,
                                     transport_provenance=ev.transport_provenance,
                                 )
+                            if cmd_res.data.get("appearance_changed"):  # a new theme applies at once
+                                profile = detect_render_profile(force_plain=force_plain, columns=profile.columns, rows=profile.rows)
                             if cmd_res.text:
                                 say(profile.style("state_red", cmd_res.text) if not cmd_res.ok else cmd_res.text)
                             if cmd_res.data.get("switched_session"):

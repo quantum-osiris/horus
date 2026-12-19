@@ -40,3 +40,71 @@ def is_coding_request(text: str) -> bool:
     if any(_IMPERATIVE.match(s) and not s.endswith("?") for s in sentences):
         return True
     return bool(_SPEC.search(body)) and not body.endswith("?")
+
+
+# "Do not change any files", "don't modify anything", "without editing the code", "make no changes".
+# Only a whole-request prohibition counts: "except stock.py", "any other files", "in tests/",
+# "anything else" or "to the API" limit part of a change, and leave the request able to edit.
+_NEG = r"(?:do\s+not|don['\u2019]?t|never|without)"
+_PARTIAL = r"(?!\s*,?\s*(?:other|outside|except|besides|beyond|unrelated|else|in|under|within|but|apart|to|from|of|that|which)\b)"
+_NO_CHANGES = (
+    re.compile(
+        rf"\b{_NEG}\s+(?:chang|modif|edit|touch|writ|alter|updat|delet)\w*\s+"
+        r"(?:(?:any|the|a|my|your|these|those|this)\s+)?"
+        rf"(?:files?|code(?:base)?|anything|repo(?:sitory)?|source(?:\s+code)?|workspace|working\s+tree)\b{_PARTIAL}",
+        re.I,
+    ),
+    re.compile(rf"\b{_NEG}\s+mak(?:e|ing)\s+any\s+(?:file\s+)?(?:changes|edits|modifications)\b{_PARTIAL}", re.I),
+    re.compile(rf"\bmak(?:e|ing)\s+no\s+(?:file\s+)?(?:changes|edits|modifications)\b{_PARTIAL}", re.I),
+)
+
+
+def forbids_changes(text: str) -> bool:
+    """True when the operator says this request must not change any files.
+
+    Restriction only: a match makes the request read-only; nothing here can allow more."""
+    body = str(text or "")
+    return any(p.search(body) for p in _NO_CHANGES)
+
+
+# "Why did this build fail?", "Find where this function is called.", "Show me what changed since the
+# last verified build." A question or a request for information cannot need an edit, so it runs
+# read-only; "can you fix it?", "explain it and then rename it" or "show the diff and apply it" ask for
+# a change and keep the request able to edit. Restriction only, like `forbids_changes`.
+_INFO_START = re.compile(
+    r"^(?:what|why|how|when|where|who|whose|which|explain|show|list|tell|describe|summari[sz]e|find|search|"
+    r"look|answer|reply|respond|keep\s+it|be\s+(?:brief|concise|short))\b",
+    re.I,
+)
+_ASKS_FOR_CHANGE = re.compile(
+    rf"\b(?:(?:can|could|would|will)\s+you|please|and(?:\s+then)?|then|go\s+ahead\s+and)\s+(?:please\s+)?(?:{_VERBS})\b",
+    re.I,
+)
+
+
+# "Why does test_parse fail?", "Do the tests pass?", "What broke CI?": running tests can answer these.
+# "What does this repository contain?" cannot (seen live: a local model ran the whole suite twice).
+_ABOUT_TESTS = re.compile(
+    r"\b(?:tests?|testing|pytest|unittest|fail(?:s|ed|ing|ure|ures)?|pass(?:es|ed|ing)?|errors?|"
+    r"exceptions?|tracebacks?|crash(?:es|ed|ing)?|broke|broken|breaks?|regressions?|ci|build)\b|test_\w+",
+    re.I,
+)
+
+
+def asks_about_tests(text: str) -> bool:
+    """True when running tests can help answer the request (a question about tests or a failure)."""
+    return bool(_ABOUT_TESTS.search(str(text or "")))
+
+
+def only_asks(text: str) -> bool:
+    """True when every sentence asks a question or for information and none asks for a change."""
+    body = str(text or "").strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", body) if s.strip()]
+    if not sentences:
+        return False
+    for sentence in sentences:
+        if _ASKS_FOR_CHANGE.search(sentence) or _IMPERATIVE.match(sentence):
+            return False
+        if not (sentence.endswith("?") or _INFO_START.match(sentence)):
+            return False
+    return True

@@ -48,7 +48,7 @@ def _jcs_string(s: str) -> str:
     out = ['"']
     for ch in s:
         o = ord(ch)
-        if ch in _ESC:
+        if o in _ESC:
             out.append(_ESC[o])
         elif o < 0x20 or o in (0x85, 0x2028, 0x2029):
             out.append(f"\\u{o:04x}")

@@ -77,7 +77,7 @@ def _init_git_repo(root: Path, files: dict[str, str]) -> Path:
 
 def test_engine_registry_discovery_profiles_and_goose_unavailable(capsys: pytest.CaptureFixture[str]) -> None:
     ids = list_engines()
-    assert set(ids) == {"native_horus", "aider", "opencode", "vibe", "pi", "codex", "goose", "antigravity"}
+    assert set(ids) == {"native_horus", "antigravity", "aider", "opencode", "vibe", "pi", "codex", "goose"}
 
     discovered = {r["engine_id"]: r for r in discover_all_engines()}
     assert discovered["native_horus"]["available"] is True
@@ -343,6 +343,31 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(
     # Escalation needs a second engine. Supply one, so the test does not depend on what is installed.
     installed = [asdict(_factory(eid).probe_capabilities()) for eid in ("native_horus", "aider")]
     monkeypatch.setattr("horus.quality.orchestrator.discover_all_engines", lambda *_a, **_kw: installed)
+
+    def _qca_reviewer(**kw):
+        import json as _json
+        import re as _re
+
+        msgs = kw.get("messages") or [{}]
+        user_text = str(msgs[-1].get("content", ""))
+        m = _re.search(r"MUST audit all: \[(.*?)\]", user_text)
+        req_ids = _re.findall(r"'([^']+)'", m.group(1)) if m else ["R1"]
+        audit = [
+            {
+                "requirement_id": rid,
+                "met": True,
+                "path": "src/app.py",
+                "observed": "verified against the changed source and candidate tests",
+                "expected": "",
+            }
+            for rid in req_ids
+        ]
+        return {
+            "content": _json.dumps({"requirement_audit": audit, "verdict": "accepted"}),
+            "prompt_eval_count": 5,
+            "eval_count": 5,
+        }
+
     res = orchestrate_engineering_task(
         workspace=repo,
         task_id="orch_test",
@@ -353,31 +378,7 @@ def test_capability_orchestrator_qca_work_orders_and_escalation(
         max_revisions=2,
         use_os_sandbox=False,
         engine_factory=_factory,
-        reviewer_chat_fn=lambda **kw: {
-            "content": json.dumps(
-                {
-                    "requirement_audit": [
-                        {
-                            "requirement_id": "R1",
-                            "met": True,
-                            "path": "src/app.py",
-                            "observed": "sub(a, b) returns a - b cleanly",
-                            "expected": "",
-                        },
-                        {
-                            "requirement_id": "R2",
-                            "met": True,
-                            "path": "tests/test_app_s9.py",
-                            "observed": "test_neg asserts sub(2, 5) == -3",
-                            "expected": "",
-                        },
-                    ],
-                    "verdict": "accepted",
-                }
-            ),
-            "prompt_eval_count": 5,
-            "eval_count": 5,
-        },
+        reviewer_chat_fn=_qca_reviewer,
     )
     assert res["outcome"] == EngineOutcome.VERIFIED_SUCCESS.value
     assert len(res["worker_history"]) == 2

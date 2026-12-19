@@ -338,6 +338,8 @@ def run_loop(
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
     enable_structured_tools: bool = True,
+    read_only: bool = False,
+    question_runs_tests: bool = True,
     dynamic_tool_exposure: bool = False,
     append_user_turn: bool = False,
     completion_gate: bool = False,
@@ -382,6 +384,8 @@ def run_loop(
         use_os_sandbox=use_os_sandbox,
         require_os_sandbox=require_os_sandbox,
         permitted_files=permitted_files,
+        read_only=read_only,
+        question_runs_tests=question_runs_tests,
     )
     if enable_structured_tools:
         from .structured_tools import register_structured_tools
@@ -566,6 +570,7 @@ def run_loop(
         if all(ok for ok, _ in results):
             try:
                 written = tx.commit()
+                box.remember(*written)
                 if not written:
                     failure = "no change: the files already have exactly this content"
             except TransactionError as exc:
@@ -923,9 +928,14 @@ def run_loop(
             rep = max(seen_call_keys, key=seen_call_keys.get)
             if stats.repeated_errors < 5 and stats.turns < max_turns - 1:
                 stats.repeated_errors += 1
-                nudge = (f"You have repeated the same tool call ({rep[0]}) {seen_call_keys[rep]} times. "
-                         "STOP repeating it. Change strategy: read the file, make a different edit, "
-                         "or run the tests.")
+                if read_only:  # a question: the next step is the answer, not an edit
+                    nudge = (f"You have repeated the same tool call ({rep[0]}) {seen_call_keys[rep]} times; "
+                             "it returns the same text each time. Answer the question now from what you have "
+                             "already read, without calling tools, or read a different part (offset).")
+                else:
+                    nudge = (f"You have repeated the same tool call ({rep[0]}) {seen_call_keys[rep]} times. "
+                             "STOP repeating it. Change strategy: read the file, make a different edit, "
+                             "or run the tests.")
                 session.event("user_message", content=nudge)
                 messages.append({"role": "user", "content": nudge})
             if seen_call_keys[rep] >= 5:
@@ -950,6 +960,9 @@ def run_loop(
             nudge = ("You have explored for many turns without changing anything. STOP exploring. "
                      "Now make the edit with apply_edit (read_file the exact region first) or "
                      "write_file for a new file, then run the tests.")
+            if read_only:
+                nudge = ("You have read for many turns. Stop exploring and answer the question now from "
+                         "what you have read.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
         # guardrail: after 2 consecutive edit failures, force a re-read of the target file
@@ -995,6 +1008,29 @@ def run_loop(
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
     if stats.failure_class == "completed" and incomplete_work(repo, objective, edited_files, baseline_stubs):
         stats.failure_class = "incomplete_work"
+    last = messages[-1] if messages else {}
+    answered = last.get("role") == "assistant" and not last.get("tool_calls") and str(last.get("content") or "").strip()
+    if read_only and not answered and stats.llm_errors < 3 and stats.failure_class not in ("timeout", "inference_error"):
+        # A question that ran out of useful tool calls still gets an answer from what was read,
+        # instead of nothing (a repeated read or a turn limit is not a reason to stay silent).
+        ask = ("Stop using tools. Answer the operator's question now, in plain text, from what you have "
+               "already read above. If that does not settle it, say what is missing.")
+        session.event("user_message", content=ask)
+        messages.append({"role": "user", "content": ask})
+        try:
+            resp = chat_fn(messages=messages, tools=[], temperature=temperature,
+                           num_ctx=num_ctx, num_predict=num_predict)
+        except Exception as exc:  # inference error: the run stays unanswered
+            stats.llm_errors += 1
+            stats.errors.append(f"llm_error: {exc}")
+        else:
+            text = str(resp.get("content") or "").strip()
+            names = {str(((t.get("function") or {}).get("name")) or "") for t in box.schemas()}
+            if text and not resp.get("tool_calls") and not parse_text_tool_calls(text, names):
+                session.event("llm_turn", content=text, tool_calls=[], final_without_tools=True)
+                messages.append({"role": "assistant", "content": text})
+                stats.errors.append(f"answered without tools after the loop stopped ({stats.failure_class})")
+                stats.failure_class = "answered_after_tool_stop"
     # A dead inference socket is not a completed run: if every LLM call errored
     # (or the transport timed out) and no tool turn ever succeeded, reclassify and
     # never report attested=true for a run that produced no model output.

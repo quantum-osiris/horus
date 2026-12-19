@@ -47,8 +47,17 @@ def launch_horus_tui(
     scripted_inputs: Sequence[str] | None = None,
     output_fn: Callable[[str], None] | None = None,
     chat_fn: Callable[..., dict[str, Any]] | None = None,
+    temperature: float | None = None,
+    num_ctx: int | None = None,
+    num_predict: int | None = None,
+    task_timeout_s: int | None = None,
+    tool_details: bool = False,
 ) -> dict[str, Any]:
-    """Launch HORUS interactive console in `inline`, `dashboard`, or `compact` mode."""
+    """Launch HORUS interactive console in `inline`, `dashboard`, or `compact` mode.
+
+    `temperature`, `num_ctx`, `num_predict` and `task_timeout_s` come from the operator's settings
+    (`horus config`); None keeps the runtime default (for `num_ctx`: the model's measured profile).
+    """
     eff_mode, force_plain = select_auto_tui_mode(explicit_mode=mode)
     ctrl = HorusRuntimeController(
         repo=repo,
@@ -62,7 +71,15 @@ def launch_horus_tui(
         host=host,
         use_os_sandbox=use_os_sandbox,
         chat_fn=chat_fn,
+        num_ctx=num_ctx,
+        **{
+            k: v
+            for k, v in (("temperature", temperature), ("num_predict", num_predict), ("task_timeout_s", task_timeout_s))
+            if v is not None
+        },
     )
+    if tool_details:
+        ctrl.state.details_expanded = True
     try:
         if eff_mode == "dashboard":
             return run_dashboard_console(

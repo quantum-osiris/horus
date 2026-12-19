@@ -195,74 +195,136 @@ def test_s31_live_browser_cdp_local_webapp(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_s32_desktop_policy_and_live_uia_notepad(tmp_path: Path) -> None:
+# One fixed Windows folder; every run gets its own uniquely named scratch file inside it.
+_DESK_DIR = Path("/mnt/c/Users/Public/horus_s3_desk")
+
+_LIST_NOTEPAD_PS = r"""
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$root=[System.Windows.Automation.AutomationElement]::RootElement
+$tabC=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem)
+$btnC=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,"Don't save")
+$tabs=@(); $dlg=0
+foreach($p in Get-Process -Name notepad -ErrorAction SilentlyContinue){
+  $pc=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
+  foreach($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children,$pc)){
+    foreach($t in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$tabC)){ $tabs += [string]$t.Current.Name }
+    if($w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$btnC)){ $dlg++ }
+  }
+}
+@{tabs=$tabs; save_prompts=$dlg} | ConvertTo-Json -Compress
+"""
+
+
+def _notepad_snapshot(tmp_path: Path) -> dict[str, Any]:
+    """Read-only UIA listing of every Notepad tab (all sessions) and any open save prompt."""
+    import json
+    import subprocess
+
+    ps = tmp_path / f"snap_{uuid.uuid4().hex[:6]}.ps1"
+    ps.write_text(_LIST_NOTEPAD_PS, encoding="utf-8")
+    from horus.browser.cdp import wsl_to_windows_path
+
+    out = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", wsl_to_windows_path(ps)],
+        capture_output=True, text=True, timeout=40,
+    ).stdout.strip()
+    data = json.loads(out.splitlines()[-1])
+    tabs = data.get("tabs") or []
+    return {"tabs": [tabs] if isinstance(tabs, str) else list(tabs), "save_prompts": int(data.get("save_prompts") or 0)}
+
+
+def _run_notepad_scenario(tmp_path: Path, *, fail_after_launch: bool) -> None:
     if not shutil.which("powershell.exe"):
         pytest.skip("powershell.exe unavailable (non-WSL2 host)")
 
-    save_dir = Path(f"/mnt/c/Users/Public/horus_s3_desk_{uuid.uuid4().hex[:8]}")
-    save_dir.mkdir(parents=True, exist_ok=True)
+    _DESK_DIR.mkdir(parents=True, exist_ok=True)
+    scratch_name = f"horus_note_{uuid.uuid4().hex[:10]}.txt"
+    note_file = _DESK_DIR / scratch_name
     outside_dir = tmp_path / "outside"
     outside_dir.mkdir()
 
+    before = _notepad_snapshot(tmp_path)
+    assert not any(t.startswith(scratch_name) for t in before["tabs"])
+
+    bridge = WindowsDesktopBridge(
+        DesktopPolicy(allowed_processes=("notepad", "notepad.exe"), allowed_save_dir=_DESK_DIR)
+    )
+    pid: int | None = None
     try:
-        policy = DesktopPolicy(
-            allowed_processes=("notepad", "notepad.exe"),
-            allowed_save_dir=save_dir,
-        )
-        with WindowsDesktopBridge(policy) as bridge:
-            # Negatives enforced before touching any unauthorized target.
-            with pytest.raises(DesktopPolicyError):
-                bridge.launch_app("cmd.exe")
-            with pytest.raises(DesktopPolicyError):
-                bridge.launch_app("powershell.exe")
-            with pytest.raises(DesktopPolicyError):
-                bridge.close_launched_app(999999)
+        # Negatives enforced before touching any unauthorized target.
+        with pytest.raises(DesktopPolicyError):
+            bridge.launch_app("cmd.exe")
+        with pytest.raises(DesktopPolicyError):
+            bridge.launch_app("powershell.exe")
+        with pytest.raises(DesktopPolicyError):
+            bridge.close_launched_app(999999)
 
-            probe = bridge.probe_windows_host()
-            assert probe["available"] is True
-            assert probe["uia_available"] is True
-            assert int(probe["screen_width"]) > 0
+        probe = bridge.probe_windows_host()
+        assert probe["available"] is True
+        assert probe["uia_available"] is True
+        assert int(probe["screen_width"]) > 0
+        assert isinstance(bridge.list_windows(limit=20), list)
 
-            wins = bridge.list_windows(limit=20)
-            assert isinstance(wins, list) and len(wins) >= 1
+        shot = bridge.screenshot_desktop(tmp_path / "desktop.png")
+        assert shot["png_valid"] is True
+        assert shot["bytes"] > 1000
 
-            shot = bridge.screenshot_desktop(tmp_path / "desktop.png")
-            assert shot["png_valid"] is True
-            assert shot["bytes"] > 1000
+        # Pre-create the unique scratch file so Ctrl+S saves directly.
+        note_file.write_text("", encoding="utf-8")
+        launched = bridge.launch_app("notepad.exe", args=[str(note_file)])
+        pid = int(launched["pid"])
+        assert pid > 0
 
-            # Pre-create target file in authorized save dir and launch Notepad against it so Ctrl+S saves directly cleanly.
-            note_file = save_dir / "horus_note.txt"
-            note_file.write_text("", encoding="utf-8")
+        if fail_after_launch:
+            # Type unsaved content, then die mid-test: cleanup must discard only this tab.
+            bridge.type_text(pid, "HORUS_UNSAVED_THEN_FAIL")
+            raise RuntimeError("forced failure after launch")
 
-            launched = bridge.launch_app("notepad.exe", args=[str(note_file)])
-            pid = int(launched["pid"])
-            assert pid > 0
+        tree = bridge.inspect_accessibility_tree(pid, max_depth=3, max_nodes=60)
+        assert len(tree["nodes"]) >= 1
 
-            tree = bridge.inspect_accessibility_tree(pid, max_depth=3, max_nodes=60)
-            assert len(tree["nodes"]) >= 1
+        # Verify saving outside allowed_save_dir is blocked even for owned PID.
+        with pytest.raises(DesktopPolicyError):
+            bridge.save_document_text(pid, "../escape.txt")
 
-            # Verify saving outside allowed_save_dir is blocked even for owned PID.
-            with pytest.raises(DesktopPolicyError):
-                bridge.save_document_text(pid, "../escape.txt")
+        bridge.type_text(pid, "HORUS_S3_DESKTOP_LIVE_OK")
+        ui_txt = bridge.get_window_text(pid)
+        assert "HORUS_S3_DESKTOP_LIVE_OK" in str(ui_txt.get("text") or "")
 
-            bridge.type_text(pid, "HORUS_S3_DESKTOP_LIVE_OK")
-            ui_txt = bridge.get_window_text(pid)
-            assert "HORUS_S3_DESKTOP_LIVE_OK" in str(ui_txt.get("text") or "")
+        saved = bridge.save_document_text(pid, scratch_name)
+        assert saved["exists"] is True
+        assert "HORUS_S3_DESKTOP_LIVE_OK" in note_file.read_text(encoding="utf-8", errors="replace")
 
-            saved = bridge.save_document_text(pid, "horus_note.txt")
-            assert saved["exists"] is True
-            assert "HORUS_S3_DESKTOP_LIVE_OK" in note_file.read_text(encoding="utf-8", errors="replace")
-
-            # Shared Toolbox integration.
-            tb = Toolbox(tmp_path)
-            register_desktop_tools(tb, bridge)
-            assert "desktop_probe" in {s["function"]["name"] for s in tb.schemas()}
-
-            # Clean close + verify emergency_stop halts all subsequent RPCs.
-            bridge.close_launched_app(pid)
-            stop_res = bridge.emergency_stop()
-            assert stop_res["stopped"] is True
-            with pytest.raises(DesktopPolicyError):
-                bridge.probe_windows_host()
+        tb = Toolbox(tmp_path)
+        register_desktop_tools(tb, bridge)
+        assert "desktop_probe" in {s["function"]["name"] for s in tb.schemas()}
     finally:
-        shutil.rmtree(save_dir, ignore_errors=True)
+        # Cleanup runs while the bridge is still usable, BEFORE emergency stop.
+        # It closes only the tab/process this bridge launched and discards only its unsaved text.
+        try:
+            if pid is not None:
+                bridge.close_launched_app(pid)
+        finally:
+            stop_res = bridge.emergency_stop()
+            note_file.unlink(missing_ok=True)
+
+    assert stop_res["stopped"] is True
+    with pytest.raises(DesktopPolicyError):
+        bridge.probe_windows_host()
+
+    # Nothing of ours remains, no save prompt is left behind, and every unrelated tab survived untouched.
+    time.sleep(0.5)
+    after = _notepad_snapshot(tmp_path)
+    assert not any(t.startswith(scratch_name) for t in after["tabs"])
+    assert after["save_prompts"] == 0
+    assert not note_file.exists()
+    assert sorted(after["tabs"]) == sorted(before["tabs"]), (before["tabs"], after["tabs"])
+
+
+def test_s32_desktop_policy_and_live_uia_notepad(tmp_path: Path) -> None:
+    _run_notepad_scenario(tmp_path, fail_after_launch=False)
+
+
+def test_s32_notepad_cleanup_after_forced_failure(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="forced failure after launch"):
+        _run_notepad_scenario(tmp_path, fail_after_launch=True)

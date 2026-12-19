@@ -21,6 +21,7 @@ from horus.engines.vibe_adapter import MistralVibeEngine
 
 _ENGINE_FACTORIES: dict[str, type[EngineProvider]] = {
     "native_horus": NativeHorusEngine,
+    "antigravity": AntigravityEngine,
     "aider": AiderEngine,
     "opencode": OpenCodeEngine,
     "vibe": MistralVibeEngine,

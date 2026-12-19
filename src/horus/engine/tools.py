@@ -13,6 +13,7 @@ Security properties (documented, not claimed as complete isolation):
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import signal
 import subprocess
 import tempfile
 import textwrap
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -37,11 +39,17 @@ from horus.assimilated.vibe_shell_policy import (
     is_read_only_command,
     path_candidates,
 )
-from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
+from horus.security import (
+    SafePathError,
+    SafePathGuard,
+    is_forbidden_secret_name,
+    is_path_permitted,
+    normalize_rel_posix,
+)
 
 from .edits import AmbiguousEditError, apply_edit_to_content, build_edit_miss_hint
 from .transaction import EditTransaction, TransactionError
-from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, run_in_os_sandbox
+from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -58,10 +66,35 @@ DANGEROUS_PATTERNS = [
 _UNTRACKED_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__"})
 _ALLOWED_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TERM", "VIRTUAL_ENV")
 _REDIRECT_RE = re.compile(r"(?:^|[\s;|&])(?:\d*>>?|>{1,2}\|?)\s*(['\"]?)([^\s'\"|;&]+)\1")
+# Command and process substitution run a second command that no segment check sees.
+_SUBSTITUTION_RE = re.compile(r"\$\(|`|<\(|>\(")
+# Output that goes nowhere: what is left with a `>` in it may write a file (even `a.py>out`).
+_HARMLESS_REDIRECT_RE = re.compile(r"(?:&|\d*)>>?\s*/dev/null\b|\d*>&\d")
 
 
 class ToolError_(Exception):
     pass
+
+
+def command_reads_only(command: str) -> bool:
+    """True only when every part of a shell command just reads: no substitution, no output to a file,
+    and each `;`/`&&`/`|` segment is a read-only invocation. Anything unclear counts as writing."""
+    if not command.strip() or _SUBSTITUTION_RE.search(command) or ">" in _HARMLESS_REDIRECT_RE.sub("", command):
+        return False
+    for seg in _split_shell_segments(command):
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            return False
+        if tokens and not is_read_only_command(tokens):
+            return False
+    return True
+
+
+READ_ONLY_REFUSAL = (
+    "refused: this request is read-only (the operator asked a question, or asked for no file changes). "
+    "Answer from what you have read; the operator can ask for the change next."
+)
 
 
 def _python_syntax_note(path: Path, text: str) -> str:
@@ -237,24 +270,10 @@ def _refuse_truncating_overwrite(path: str, old: str, new: str) -> None:
         )
 
 
-def _normalize_rel_posix(raw_path: str) -> str:
-    norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
-    return "" if norm == "." else norm
-
-
-def _is_path_permitted(rel_posix: str, permitted: Sequence[str]) -> bool:
-    norm_rel = _normalize_rel_posix(rel_posix)
-    if not norm_rel:
-        return False
-    for raw_pat in permitted:
-        raw_str = str(raw_pat).strip().replace("\\", "/").lstrip("./")
-        if raw_str.endswith("/"):
-            prefix = raw_str.rstrip("/")
-            if norm_rel == prefix or norm_rel.startswith(prefix + "/"):
-                return True
-        elif norm_rel == _normalize_rel_posix(raw_str):
-            return True
-    return False
+# The verifier checks scope with the same functions (it once had its own copy, and the two
+# disagreed: this one stripped every leading dot, so a scope of `github/` let `.github/` through).
+_normalize_rel_posix = normalize_rel_posix
+_is_path_permitted = is_path_permitted
 
 
 class Toolbox:
@@ -268,8 +287,20 @@ class Toolbox:
         use_os_sandbox: bool = True,
         require_os_sandbox: bool = False,
         permitted_files: Sequence[str] | None = None,
+        read_only: bool = False,
+        question_runs_tests: bool = True,
+        restrictions: Any = None,
     ):
         self.root = Path(workspace).resolve()
+        # An operator-activated restrictions profile (HORUS-CFG-004). None: read the settings at each
+        # call, so a profile turned on mid-run applies at once. It only ever takes permissions away.
+        self._restrictions = restrictions
+        # The operator's own words can make a request read-only; nothing can make it less so.
+        self.read_only = bool(read_only)
+        self.question_runs_tests = bool(question_runs_tests)  # read-only only: may a test run help?
+        # repo-relative path -> sha256 of the bytes as the model last read them or HORUS last wrote them.
+        # A write to a file that has changed since then would overwrite an edit made outside this session.
+        self._seen: dict[str, str] = {}
         self._guard = SafePathGuard(self.root)
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
@@ -282,13 +313,10 @@ class Toolbox:
         self.last_sandbox_mode = "uninitialized"
         self._extra_schemas: list[dict[str, Any]] = []
         self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
-        self._initial_test_files: set[Path] = set()
-        for folder, subfolders, names in os.walk(self.root):
-            subfolders[:] = [d for d in subfolders if d not in _UNTRACKED_DIRS]
-            for name in names:
-                found = Path(folder, name)
-                if _is_test_path(found.relative_to(self.root).as_posix()):
-                    self._initial_test_files.add(found.resolve())
+        # The test files that existed before the first change, which the worker may not modify. Listed
+        # on first need (see _initial_test_files), not here: in a home folder this walk alone took
+        # half a minute, and a session that only reads, plans or chats never needs it.
+        self._initial_tests: set[Path] | None = None
         # Pre-resolve the interpreter once, deterministically, instead of retrying a
         # side-effectful command after a 127 (SYS: resolve executables before execution).
         self._python_exe = shutil.which("python3") or shutil.which("python") or "python3"
@@ -298,44 +326,56 @@ class Toolbox:
         self._mission_db = (os.environ.get("HORUS_MISSION_DB") or "").strip() or None
         self._mission_store = None
 
-    def _enforce_mission(self, op: str, *, detail: dict[str, Any] | None = None) -> None:
-        """Route a mutating op through horus.missions.capabilities.authorize_action.
+    def _enforce_mission(self, op: str, *, detail: dict[str, Any] | None = None,
+                         record_now: bool = False) -> Any:
+        """Authorize a mutating op and return a replay result when one exists.
 
         No mission configured -> legacy behavior unchanged. Configured ->
-        fail-closed: denial raises ToolError_ with the enforcement code.
+        fail-closed: denial raises ToolError_ with the enforcement code. A
+        replay is returned to the caller so it can skip the side effect.
+
+        Accounting: for file writes (record_now=False) the authorized request
+        is stashed and DONE is recorded by _record_mission() only after the
+        physical write succeeds — a refused or failed write never receives
+        DONE status. Command dispatch ops (record_now=True) keep the S11
+        record-at-dispatch contract. Shares the single boundary client with
+        EditTransaction.commit() (horus.missions.enforcement.MissionBoundary).
         """
         if not (self._mission_id and self._mission_db):
             return
-        import hashlib
-        import uuid
-
-        from horus.engine.bridge_receipts import jcs_dumps
-        from horus.missions.authorization import MissionStore
-        from horus.missions.capabilities import CAPABILITY_DENIED, ActionRequest, authorize_action
+        from horus.missions.capabilities import ActionResult
+        from horus.missions.enforcement import MissionBoundary, MissionDenied
 
         if self._mission_store is None:
-            self._mission_store = MissionStore(self._mission_db)
-        d = detail or {}
-        idem = hashlib.sha256(
-            jcs_dumps({"mission": self._mission_id, "op": op, "detail": d})
-        ).hexdigest()
-        repo = d.get("repo") or os.environ.get("HORUS_MISSION_REPO") or None
-        branch = d.get("branch") or os.environ.get("HORUS_MISSION_BRANCH") or None
-        req = ActionRequest(
-            mission_id=self._mission_id,
-            action_id=str(uuid.uuid4()),
-            idempotency_key=idem,
-            op=op,
-            repo=repo,
-            branch=branch,
-            device=None if repo else d.get("device", "node-beta"),
-            cost_usd=float(d.get("cost_usd", 0.0)),
-            detail=d,
-        )
-        res = authorize_action(self._mission_store, req)
-        if not res.allowed:
-            raise ToolError_(f"mission boundary denied op {op!r}: [{res.code}] {res.reason}")
-        self._mission_store.record_action(self._mission_id, req.action_id, op, idem, "DONE", {})
+            self._mission_store = MissionBoundary(self._mission_id, self._mission_db)
+        self._pending_mission_request = None
+        try:
+            outcome = self._mission_store.enforce(op, detail or {})
+        except MissionDenied as exc:
+            raise ToolError_(
+                f"mission boundary denied op {op!r}: [{exc.result.code}] {exc.result.reason}"
+            ) from exc
+        if isinstance(outcome, ActionResult):  # identical replay: skip effect
+            return outcome
+        if record_now:
+            self._mission_store.record_authorized(outcome)
+        else:
+            self._pending_mission_request = outcome
+        return None
+
+    def _record_mission(self, rel: str, op: str, detail: dict[str, Any]) -> None:
+        """Record DONE for an effectuated write, reusing the authorized
+        request stashed by _enforce_mission (byte-identical binding)."""
+        req = getattr(self, "_pending_mission_request", None)
+        self._pending_mission_request = None
+        if req is None or self._mission_store is None:
+            return
+        self._mission_store.record_authorized(req)
+
+    @staticmethod
+    def _replay_text(result: Any) -> str:
+        recorded = getattr(result, "recorded_result", None) or {}
+        return json.dumps(recorded, sort_keys=True)
 
     def _resolve_interpreters(self, command: str) -> str:
         """Rewrite bare `python` to the resolved absolute interpreter BEFORE execution."""
@@ -373,12 +413,30 @@ class Toolbox:
         except SafePathError as exc:
             raise ToolError_(str(exc)) from exc
 
+    def _initial_test_files(self) -> set[Path]:
+        """The test files that existed before this toolbox changed anything, listed once.
+
+        Every tool that can change a file reaches this before it changes anything (write_file and
+        the staged edits through _protected, run_command at its start, an added tool in dispatch),
+        so the list is the one a walk at construction would have made.
+        """
+        if self._initial_tests is None:
+            found_tests: set[Path] = set()
+            for folder, subfolders, names in os.walk(self.root):
+                subfolders[:] = [d for d in subfolders if d not in _UNTRACKED_DIRS]
+                for name in names:
+                    found = Path(folder, name)
+                    if _is_test_path(found.relative_to(self.root).as_posix()):
+                        found_tests.add(found.resolve())
+            self._initial_tests = found_tests
+        return self._initial_tests
+
     def _protected(self, rel: str, *, allow_create_new: bool = False, from_shell: bool = False) -> None:
         p = self._resolve(rel, allow_nonexistent=True)
         rel_posix = p.relative_to(self.root).as_posix()
         if not self.protect_tests:
             return
-        if p in self._initial_test_files:
+        if p in self._initial_test_files():
             raise ToolError_(f"modifying test files is not allowed: {rel!r}")
         if _is_test_path(rel_posix):
             if from_shell or (not allow_create_new and isinstance(self.allow_new_tests, bool) and not self.allow_new_tests):
@@ -398,11 +456,84 @@ class Toolbox:
                 f"creating test file {rel_posix!r} not in allowlisted new tests: {sorted(allowed)}"
             )
 
-    def _check_permitted(self, rel: str) -> None:
-        """Every tool that writes a file calls this first."""
-        self._enforce_mission("edit", detail={"path": rel})
-        if not self.permitted_files:
+    def remember(self, *paths: str | Path) -> None:
+        """Record files as the model now knows them: after it read them, or after HORUS wrote them."""
+        for raw in paths:
+            p = Path(raw) if Path(raw).is_absolute() else self.root / str(raw)
+            try:
+                key = p.resolve().relative_to(self.root).as_posix()
+            except (OSError, ValueError):
+                continue  # outside the repository: never written by the toolbox
+            try:
+                self._seen[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                self._seen.pop(key, None)  # gone: nothing left to protect
+
+    def _refuse_if_changed_outside(self, rel: str) -> None:
+        try:
+            p = self._resolve(rel, allow_nonexistent=True)
+            key = p.relative_to(self.root).as_posix()
+        except (ToolError_, ValueError):
+            return  # the path checks that follow give the real refusal
+        seen = self._seen.get(key)
+        if seen is None:
             return
+        try:
+            now: str | None = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            now = None
+        if now != seen:
+            what = "was deleted" if now is None else "changed"
+            raise ToolError_(
+                f"refused: {key!r} {what} since you last read it (an edit made outside this session). "
+                "Nothing was written. Read it again and make the change against the current text."
+            )
+
+    @property
+    def restrictions(self) -> Any:
+        if self._restrictions is not None:
+            return self._restrictions
+        from horus.configuration.enforcement import active_restrictions
+
+        return active_restrictions()
+
+    def _refuse_if_restricted(self, tool: str, rel: str | None = None, *, command: str | None = None,
+                              restrictions: Any = None) -> None:
+        """Refuse what the restrictions profile forbids; a link is judged by the file it reaches too."""
+        restrictions = restrictions if restrictions is not None else self.restrictions
+        if not restrictions.active:
+            return
+        paths: list[str | None] = [None]
+        if rel is not None:
+            paths = [self.canonicalize_path(rel)]
+            try:
+                reached = self._resolve(rel, allow_nonexistent=True).relative_to(self.root).as_posix()
+            except (ToolError_, ValueError):
+                reached = None
+            if reached and reached not in paths:
+                paths.append(reached)
+        for path in paths:
+            refusal = restrictions.refusal(tool=tool, path=path, command=command)
+            if refusal:
+                done = "run" if command is not None else ("read" if tool == "read_file" else "written")
+                raise ToolError_(f"{refusal}. Nothing was {done}.")
+
+    def _check_permitted(self, rel: str, *, detail: dict[str, Any] | None = None, tool: str = "edit") -> Any:
+        """Every tool that writes a file calls this first."""
+        if self.read_only:
+            raise ToolError_(f"{READ_ONLY_REFUSAL} Nothing was written to {rel!r}.")
+        self._refuse_if_changed_outside(rel)
+        try:
+            creates = not self._resolve(rel, allow_nonexistent=True).exists()
+        except ToolError_:
+            creates = False  # the path checks below give the real refusal
+        # Creating a file is the profile's write_file, whichever HORUS tool does it.
+        self._refuse_if_restricted("write_file" if creates else tool, rel)
+        request_detail = dict(detail or {})
+        request_detail["path"] = rel
+        replay = self._enforce_mission("edit", detail=request_detail)
+        if not self.permitted_files:
+            return replay
         p = self._resolve(rel, allow_nonexistent=True)
         rel_posix = p.relative_to(self.root).as_posix()
         if not _is_path_permitted(rel_posix, self.permitted_files):
@@ -410,6 +541,7 @@ class Toolbox:
                 f"Write blocked by permitted_files scope: {rel_posix!r} is outside "
                 f"permitted targets {sorted(self.permitted_files)}"
             )
+        return replay
 
     def _sanitized_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
@@ -447,6 +579,7 @@ class Toolbox:
         return "\n".join(files[:500]) or "(no files)"
 
     def read_file(self, path: str, offset: int = 0, limit: int = 400) -> str:
+        self._refuse_if_restricted("read_file", path)
         p = self._resolve(path, allow_nonexistent=False)
         if not p.is_file():
             raise ToolError_(f"not a file: {path!r}")
@@ -455,14 +588,23 @@ class Toolbox:
         end_line = offset + len(res.lines)
         start_disp = offset + 1 if res.lines else offset
         header = f"{path} [{total_desc} lines total, showing {start_disp}-{end_line}]"
+        self.remember(p)
         return header + "\n" + "\n".join(res.lines)
 
     def grep(self, pattern: str, path: str = ".") -> str:
+        if str(path).strip() in {"", ".*", "*", "**", "**/*", "./*", "./**"}:
+            path = "."  # local models often put a pattern where the folder belongs: search everywhere
         try:
             rx = re.compile(pattern)
         except re.error as exc:
             raise ToolError_(f"invalid regex {pattern!r}: {exc}") from exc
+        restrictions = self.restrictions
+        self._refuse_if_restricted("read_file", None if path in ("", ".") else path, restrictions=restrictions)
         base = self._resolve(path, allow_nonexistent=False)
+        if restrictions.active and base.is_dir() and base != self.root:
+            # "**/private/**" protects the folder itself: searching it is refused, not "no matches".
+            self._refuse_if_restricted("read_file", base.relative_to(self.root).as_posix() + "/",
+                                       restrictions=restrictions)
         hits: list[str] = []
         if base.is_file():
             paths = [base]
@@ -473,6 +615,10 @@ class Toolbox:
         for p in paths:
             if not p.is_file() or is_forbidden_secret_name(p.name):
                 continue
+            if restrictions.active and restrictions.refusal(
+                tool="read_file", path=p.relative_to(self.root).as_posix()
+            ):
+                continue  # a file the profile protects is never searched
             if p.suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and p.suffix:
                 continue
             try:
@@ -484,7 +630,18 @@ class Toolbox:
                     hits.append(f"{p.relative_to(self.root).as_posix()}:{i}: {line.strip()[:200]}")
                     if len(hits) >= 100:
                         return "\n".join(hits) + "\n...(truncated)"
-        return "\n".join(hits) or "(no matches)"
+        if hits:
+            return "\n".join(hits)
+        if base == self.root:
+            return "(no matches)"
+        # Nothing in the file or folder asked about: say where else it occurs, so "not here" is not
+        # mistaken for "nowhere" (seen live: a model searched one file and answered "HORUS does not ...").
+        elsewhere = [m.split(":", 1)[0] for m in self.grep(pattern, ".").splitlines() if ":" in m]
+        where = list(dict.fromkeys(elsewhere))[:5]
+        scope = base.relative_to(self.root).as_posix()
+        if not where:
+            return f"(no matches in {scope}, nor anywhere else in the repository)"
+        return f"(no matches in {scope}; elsewhere in the repository: {', '.join(where)})"
 
     def _checked_python(self, path: str, p: Path, old: str, new: str) -> None:
         """Refuse a change that breaks a Python file which parsed before."""
@@ -514,14 +671,21 @@ class Toolbox:
             "change the replacement block so it actually modifies the code."
         )
 
-    def _edit_target(self, path: str, *, create: bool) -> Path:
+    def _edit_target(self, path: str, *, create: bool, detail: dict[str, Any] | None = None) -> Any:
         self._protected(path, allow_create_new=create)
-        self._check_permitted(path)
+        replay = self._check_permitted(path, detail=detail, tool="write_file" if create else "edit")
+        self._last_edit_replayed = replay is not None
+        if replay is not None:
+            return replay
         return self._resolve(path, allow_nonexistent=True)
 
     def stage_edit(self, tx: EditTransaction, path: str, search: str, replace: str) -> str:
         """Validate one SEARCH/REPLACE and stage it in `tx`; nothing is written until `tx` commits."""
-        p = self._edit_target(path, create=not search.strip())
+        p = self._edit_target(
+            path, create=not search.strip(), detail={"search": search, "replace": replace}
+        )
+        if getattr(p, "replayed", False):
+            return self._replay_text(p)
         old = tx.read(p)
         content = old or ""
         if old is not None:
@@ -568,7 +732,9 @@ class Toolbox:
 
     def stage_udiff(self, tx: EditTransaction, path: str, hunk: list[str]) -> str:
         """Validate one unified-diff hunk and stage it in `tx`."""
-        p = self._edit_target(path, create=True)
+        p = self._edit_target(path, create=True, detail={"hunk": hunk})
+        if getattr(p, "replayed", False):
+            return self._replay_text(p)
         old = tx.read(p)
         try:
             new = apply_unified_diff_to_content(old, hunk)
@@ -585,7 +751,11 @@ class Toolbox:
     def stage_patch(self, tx: EditTransaction, action: PatchAction) -> str:
         """Validate one `*** Begin Patch` file action and stage it in `tx`."""
         path = action.path
-        p = self._edit_target(path, create=action.type is ActionType.ADD)
+        p = self._edit_target(
+            path, create=action.type is ActionType.ADD, detail={"action": asdict(action)}
+        )
+        if getattr(p, "replayed", False):
+            return self._replay_text(p)
         old = tx.read(p)
         if action.type is ActionType.ADD:
             if old is not None:
@@ -610,7 +780,9 @@ class Toolbox:
                 self._refuse_noop(path)
             tx.write(p, new)
             return f"patched {path} ({len(old)} -> {len(new)} chars)"
-        dest = self._edit_target(action.move_path, create=True)
+        dest = self._edit_target(action.move_path, create=True, detail={"action": asdict(action)})
+        if getattr(dest, "replayed", False):
+            return self._replay_text(dest)
         if tx.read(dest) is not None:
             raise ToolError_(f"patch failed for {path!r}: {action.move_path!r} already exists")
         tx.write(dest, new)
@@ -618,17 +790,29 @@ class Toolbox:
         return f"patched and moved {path} to {action.move_path} ({len(old)} -> {len(new)} chars)"
 
     def apply_edit(self, path: str, search: str, replace: str) -> str:
+        self._last_edit_replayed = False
         try:
-            tx = EditTransaction(self.root)
+            # The Toolbox authorizes per edit at stage time; the internal
+            # transaction therefore skips its own batch enforcement and the
+            # DONE record is made here, once, after the batch has landed —
+            # and never when the boundary returned an identical-request
+            # replay (the original run's DONE already covers it).
+            tx = EditTransaction(self.root, enforce_mission=False)
             message = self.stage_edit(tx, path, search, replace)
-            tx.commit()
+            self.remember(*tx.commit())
         except TransactionError as exc:
             raise ToolError_(f"edit failed for {path!r}: {exc}") from exc
+        if not self._last_edit_replayed:
+            self._record_mission(path, "edit", {"search": search, "replace": replace})
         return message
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path, allow_create_new=not overwrite)
-        self._check_permitted(path)
+        replay = self._check_permitted(
+            path, detail={"content": content, "overwrite": overwrite}, tool="write_file"
+        )
+        if replay is not None:
+            return self._replay_text(replay)
         p = self._resolve(path, allow_nonexistent=True)
         old = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
         if old is not None:
@@ -642,14 +826,16 @@ class Toolbox:
                 f"{error.lineno}: {error.msg}. Nothing was written. Fix the syntax and send the file again."
             )
         _atomic_write(p, content)
+        self.remember(p)
+        self._record_mission(path, "edit", {"content": content, "overwrite": overwrite})
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
-    def _run_shell_bounded(self, command: str, env: dict[str, str]) -> tuple[int, str]:
+    def _run_shell_bounded(self, command: str, env: dict[str, str], *, require_sandbox: bool = False) -> tuple[int, str]:
         if self.use_os_sandbox:
             ro_subs: list[Path] = []
             if self.protect_tests:
-                ro_subs.extend(sorted(self._initial_test_files))
+                ro_subs.extend(sorted(self._initial_test_files()))
             git_dir = self.root / ".git"
             if git_dir.exists():
                 ro_subs.append(git_dir)
@@ -662,7 +848,12 @@ class Toolbox:
                     env=env,
                     allow_network=False,
                     ro_subpaths=ro_subs,
-                    require_os_sandbox=self.require_os_sandbox,
+                    require_os_sandbox=self.require_os_sandbox or require_sandbox,
+                    # In a question: read-only mount wherever the sandbox exists; a test run needs it
+                    # (no bwrap on Termux: `ls` or `git status` still run, a test run is refused).
+                    workspace_read_only=self.read_only and (
+                        not command_reads_only(command) or bool(probe_bwrap_sandbox().get("available"))
+                    ),
                 )
             except SandboxUnavailableError as exc:
                 raise ToolError_(str(exc)) from exc
@@ -693,12 +884,50 @@ class Toolbox:
             raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}") from exc
         return proc.returncode, ((stdout or "") + (stderr or "")).strip()
 
+    def _refuse_if_command_writes(self, command: str) -> None:
+        """Read-only requests run only commands that read: listing, searching, git inspection, tests."""
+        if _SUBSTITUTION_RE.search(command):
+            raise ToolError_(f"{READ_ONLY_REFUSAL} Command substitution can run anything; run the inner command by itself.")
+        if ">" in _HARMLESS_REDIRECT_RE.sub("", command):
+            raise ToolError_(f"{READ_ONLY_REFUSAL} The command sends output to a file.")
+        for r_match in _REDIRECT_RE.finditer(command):
+            if r_match.group(2) != "/dev/null":
+                raise ToolError_(f"{READ_ONLY_REFUSAL} The command writes to {r_match.group(2)!r}.")
+        for seg in _split_shell_segments(command):
+            try:
+                tokens = shlex.split(seg)
+            except ValueError:
+                tokens = seg.split()
+            if tokens and not (is_read_only_command(tokens) or _is_test_runner_invocation(tokens)):
+                raise ToolError_(f"{READ_ONLY_REFUSAL} {seg.strip()!r} may change files.")
+
     def run_command(self, command: str) -> str:
+        if self.protect_tests and not self.read_only:
+            self._initial_test_files()  # before the command can create or change a test file
+        if self.read_only:
+            self._refuse_if_command_writes(command)
+            # A test run in a question is arbitrary code: it runs only in the OS sandbox, with the
+            # repository mounted read-only (seen live: a question ran the whole test suite).
+            if not command_reads_only(command) and not self.question_runs_tests:
+                raise ToolError_(f"{READ_ONLY_REFUSAL} This question is not about tests or a failure, so "
+                                 "running them will not answer it.")
+            if not command_reads_only(command) and not self.use_os_sandbox:
+                raise ToolError_(f"{READ_ONLY_REFUSAL} Running tests in a question needs the OS sandbox, which "
+                                 "keeps the files unchanged; it is off here.")
+        restrictions = self.restrictions
+        if restrictions.active:
+            self._refuse_if_restricted("bash", command=command, restrictions=restrictions)
+            # A restricted command runs only inside the OS sandbox: never a fallback to the host.
+            refusal = restrictions.refusal(tool="bash", containment=self.use_os_sandbox)
+            if refusal:
+                raise ToolError_(f"{refusal}. Nothing was run.")
         try:
             is_test = _is_test_runner_invocation(shlex.split(command))
         except ValueError:  # unbalanced quote; the shell will report it
             is_test = False
-        self._enforce_mission("test" if is_test else "build", detail={"command": command[:200]})
+        replay = self._enforce_mission("test" if is_test else "build", detail={"command": command}, record_now=True)
+        if replay is not None:
+            return self._replay_text(replay)
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
@@ -735,6 +964,8 @@ class Toolbox:
             for cand_path in path_candidates(tokens, inspect_positional_paths=True):
                 if is_forbidden_secret_name(cand_path):
                     raise ToolError_(f"command rejected by Vibe path policy (forbidden secret path): {cand_path!r}")
+                if restrictions.active and not cand_path.startswith("-"):
+                    self._refuse_if_restricted("bash", cand_path, command=command, restrictions=restrictions)
                 if cand_path in {".", ".."} or cand_path.startswith("-"):
                     continue
                 if not ro_cmd and not test_runner:
@@ -752,7 +983,7 @@ class Toolbox:
                 r"\1python3",
                 resolved_cmd,
             )
-        rc, out = self._run_shell_bounded(resolved_cmd, env)
+        rc, out = self._run_shell_bounded(resolved_cmd, env, require_sandbox=restrictions.active)
         return f"exit={rc}\n{out[-4000:]}"
 
     def run_check(self, command: str, timeout_s: int) -> tuple[int, str]:
@@ -917,6 +1148,8 @@ class Toolbox:
         if name == "run_command":
             return self.run_command(arguments["command"])
         if name in self._extra_handlers:
+            if self.protect_tests and not self.read_only:
+                self._initial_test_files()  # an added tool may change files: list the tests first
             return self._extra_handlers[name](arguments)
         raise ToolError_(f"unknown tool: {name!r}")
 

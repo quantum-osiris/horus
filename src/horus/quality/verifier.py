@@ -17,7 +17,7 @@ from typing import Any, Sequence
 from horus.engine.structured_tools import find_unreachable_in_source
 from horus.quality.test_engineer import audit_test_quality
 from horus.sandbox_os import run_in_os_sandbox
-from horus.security import is_forbidden_secret_name
+from horus.security import is_forbidden_secret_name, is_path_permitted, normalize_rel_posix
 from horus.verifier import _isolated_verifier_env, run_independent_verification
 
 _SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "dist"})
@@ -41,24 +41,9 @@ def discover_verification_tools() -> dict[str, dict[str, Any]]:
     return tools
 
 
-def _normalize_rel_posix(raw_path: str) -> str:
-    norm = Path(str(raw_path).strip().replace("\\", "/")).as_posix().lstrip("./")
-    return "" if norm == "." else norm
-
-
-def _is_path_permitted(rel_posix: str, permitted: Sequence[str]) -> bool:
-    norm_rel = _normalize_rel_posix(rel_posix)
-    if not norm_rel:
-        return False
-    for raw_pat in permitted:
-        raw_str = str(raw_pat).strip().replace("\\", "/").lstrip("./")
-        if raw_str.endswith("/"):
-            prefix = raw_str.rstrip("/")
-            if norm_rel == prefix or norm_rel.startswith(prefix + "/"):
-                return True
-        elif norm_rel == _normalize_rel_posix(raw_str):
-            return True
-    return False
+# One implementation for every scope check (the toolbox's, the verifier's, the acceptance manifest).
+_normalize_rel_posix = normalize_rel_posix
+_is_path_permitted = is_path_permitted
 
 
 def _detect_workspace_changed_files(ws: Path) -> list[str]:

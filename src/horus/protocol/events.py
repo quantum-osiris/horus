@@ -62,6 +62,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "session.started",
         "session.resumed",
         "session.reconcile_required",
+        "session.configuration",  # what the session started (or resumed) under: HORUS-CFG-006
+        "session.configuration_changed",
+    "request.effects",  # settings differ from the session's start; says what it keeps
         "session.closed",
         "message.submitted",
         "stream.delta",
@@ -407,6 +410,8 @@ class SessionEventJournal:
                 continue
             try:
                 obj = json.loads(stripped)
+                if isinstance(obj, dict) and obj.get("event_type") not in VALID_EVENT_TYPES:
+                    continue  # written by a newer HORUS: skip it rather than refuse the whole journal
                 ev = ProtocolEvent.from_dict(obj)
             except json.JSONDecodeError:
                 continue  # half a line from a killed writer, wherever later events left it

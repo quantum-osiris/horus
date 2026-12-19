@@ -10,3 +10,9 @@ upstream/*/
 dist/
 build/
 *.egg-info/
+
+# local-only files (never committed)
+.env.local
+*:Zone.Identifier
+vscode-app-*.log
+

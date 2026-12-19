@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
@@ -52,60 +53,125 @@ def _snapshot_hashes(byte_map: dict[str, bytes]) -> dict[str, str]:
     return {k: hashlib.sha256(v).hexdigest() for k, v in byte_map.items()}
 
 
-def index_repository(workspace: str | Path) -> dict[str, Any]:
-    """Deterministically index repository files, languages, and Python AST symbols."""
-    ws = Path(workspace).expanduser().resolve()
-    files: list[str] = []
-    languages: dict[str, int] = {}
-    python_symbols: dict[str, dict[str, Any]] = {}
+# Never project source: package caches, tool caches and key stores. A folder holding a
+# `pyvenv.cfg` is a virtualenv whatever it is called (`aider-venv`, `.env-py312`, ...).
+_INDEX_SKIP_DIRS = _SKIP_DIRS | {
+    ".cache", ".gradle", ".tox", ".nox", ".next", ".npm", ".yarn", ".mypy_cache", ".ruff_cache",
+    "site-packages", ".ssh", ".gnupg",
+}
+INDEX_MAX_FILES = 20_000
+INDEX_MAX_PYTHON_FILES = 4_000
+_INDEX_MAX_PY_BYTES = 1_000_000
 
+
+def _python_outline(fpath: Path, rel: str) -> dict[str, Any]:
+    """Top-level functions, classes and imports of one Python file."""
+    try:
+        if fpath.stat().st_size > _INDEX_MAX_PY_BYTES:
+            return {"functions": [], "classes": [], "imports": [], "too_large": True}
+        src = fpath.read_text(encoding="utf-8", errors="replace")
+        with warnings.catch_warnings():
+            # Python warns about odd escapes in the files it parses; in a console that is noise.
+            warnings.simplefilter("ignore")
+            tree = ast.parse(src, filename=rel)
+    except (OSError, SyntaxError, ValueError):
+        return {"functions": [], "classes": [], "imports": [], "syntax_error": True}
+    funcs: list[str] = []
+    classes: list[str] = []
+    imports: list[str] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs.append(node.name)
+        elif isinstance(node, ast.ClassDef):
+            classes.append(node.name)
+        elif isinstance(node, ast.Import):
+            imports.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imports.append(node.module)
+    return {"functions": funcs, "classes": classes, "imports": sorted(set(imports)), "lines": len(src.splitlines())}
+
+
+def not_a_project(workspace: str | Path) -> str:
+    """Why `workspace` is too broad to index, or "" when it is a folder that can be.
+
+    The home folder holds every project plus caches, SDKs and keys: indexing it is slow and
+    reads far more than any request needs.
+    """
+    ws = Path(workspace).expanduser().resolve()
+    if ws == Path.home().resolve():
+        return f"{ws} is your home folder, not a project. Run it from the project's folder."
+    if ws == Path(ws.anchor):
+        return f"{ws} is the top of the filesystem, not a project."
+    return ""
+
+
+def list_project_files(workspace: str | Path, *, max_files: int = INDEX_MAX_FILES) -> tuple[list[tuple[str, Path]], bool]:
+    """The project's own files as (relative path, path), in a fixed order, and whether the list was cut off.
+
+    Leaves out virtualenvs, caches, symlinks and secret-named files and folders.
+    """
+    ws = Path(workspace).expanduser().resolve()
+    found: list[tuple[str, Path]] = []
     for cur_root, dirs, fnames in os.walk(ws, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
+        root = Path(cur_root)
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if d not in _INDEX_SKIP_DIRS
+            and not is_forbidden_secret_name(d)
+            and not (root / d).is_symlink()
+            and not (root / d / "pyvenv.cfg").is_file()
+        )
         for fname in sorted(fnames):
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink():
+            fpath = root / fname
+            if fpath.is_symlink() or is_forbidden_secret_name(fname):
                 continue
             rel = _normalize_rel_posix(fpath.relative_to(ws).as_posix())
             if not rel:
                 continue
-            files.append(rel)
-            ext = fpath.suffix.lower()
-            lang = {
-                ".py": "python",
-                ".ts": "typescript",
-                ".tsx": "typescript",
-                ".js": "javascript",
-                ".jsx": "javascript",
-                ".rs": "rust",
-                ".toml": "toml",
-                ".json": "json",
-                ".md": "markdown",
-            }.get(ext, "other")
-            languages[lang] = languages.get(lang, 0) + 1
-            if ext == ".py":
-                try:
-                    src = fpath.read_text(encoding="utf-8", errors="replace")
-                    tree = ast.parse(src, filename=rel)
-                    funcs: list[str] = []
-                    classes: list[str] = []
-                    imports: list[str] = []
-                    for node in tree.body:
-                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            funcs.append(node.name)
-                        elif isinstance(node, ast.ClassDef):
-                            classes.append(node.name)
-                        elif isinstance(node, ast.Import):
-                            imports.extend(alias.name for alias in node.names)
-                        elif isinstance(node, ast.ImportFrom) and node.module:
-                            imports.append(node.module)
-                    python_symbols[rel] = {
-                        "functions": funcs,
-                        "classes": classes,
-                        "imports": sorted(set(imports)),
-                        "lines": len(src.splitlines()),
-                    }
-                except (OSError, SyntaxError):
-                    python_symbols[rel] = {"functions": [], "classes": [], "imports": [], "syntax_error": True}
+            if len(found) >= max_files:
+                return found, True
+            found.append((rel, fpath))
+    return found, False
+
+
+def index_repository(
+    workspace: str | Path,
+    *,
+    max_files: int = INDEX_MAX_FILES,
+    max_python_files: int = INDEX_MAX_PYTHON_FILES,
+) -> dict[str, Any]:
+    """Deterministically index repository files, languages, and Python AST symbols.
+
+    Stays inside the project: virtualenvs, caches and secret-named files are left out. A tree
+    larger than the limits is cut off at the same place every time and says so (`truncated`).
+    """
+    ws = Path(workspace).expanduser().resolve()
+    files: list[str] = []
+    languages: dict[str, int] = {}
+    python_symbols: dict[str, dict[str, Any]] = {}
+    listed, truncated = list_project_files(ws, max_files=max_files)
+
+    for rel, fpath in listed:
+        files.append(rel)
+        ext = fpath.suffix.lower()
+        lang = {
+            ".py": "python",
+            ".ts": "typescript",
+            ".tsx": "typescript",
+            ".js": "javascript",
+            ".jsx": "javascript",
+            ".rs": "rust",
+            ".toml": "toml",
+            ".json": "json",
+            ".md": "markdown",
+        }.get(ext, "other")
+        languages[lang] = languages.get(lang, 0) + 1
+        if ext == ".py":
+            if len(python_symbols) >= max_python_files:
+                truncated = True
+                continue
+            python_symbols[rel] = _python_outline(fpath, rel)
 
     primary_language = "python" if languages.get("python", 0) > 0 else (
         max((k for k in languages if k in {"typescript", "javascript", "rust"}), key=lambda k: languages[k], default="other")
@@ -117,13 +183,17 @@ def index_repository(workspace: str | Path) -> dict[str, Any]:
         "languages": languages,
         "primary_language": primary_language,
         "python_symbols": python_symbols,
+        "truncated": truncated,
     }
 
 
-def discover_dependencies(workspace: str | Path) -> dict[str, Any]:
-    """Discover declared dependencies and local Python module import graph."""
+def discover_dependencies(workspace: str | Path, *, idx: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Discover declared dependencies and local Python module import graph.
+
+    Pass `idx` from `index_repository` when you already have it, so the tree is read once.
+    """
     ws = Path(workspace).expanduser().resolve()
-    idx = index_repository(ws)
+    idx = idx if idx is not None else index_repository(ws)
     local_modules: set[str] = set()
     for rel in idx["files"]:
         if rel.endswith(".py"):
@@ -237,6 +307,82 @@ def extract_requirement_checklist(objective: str) -> list[dict[str, str]]:
     if not reqs and (objective or "").strip():
         reqs.append({"id": "R1", "text": (objective or "").strip().splitlines()[0]})
     return reqs
+
+
+# "Add a regression test", "write tests that would have caught this", "add a failing test" ...
+_TEST_REQUEST_RE = re.compile(
+    r"\bregression[- ]tests?\b"
+    r"|\b(?:add|write|create|author|include|provide|supply)\s+(?:(?:a|an|new|one|some|the|unit|pytest|failing|behavioral)\s+)*tests?\b"
+    r"|\btests?\s+that\s+(?:would\s+have\s+)?(?:caught|catch|catches|detect|detects|expose|exposes|reproduce|reproduces)\b",
+    re.IGNORECASE,
+)
+# ... unless the request is negated: "do not add tests", "without writing tests", "no new tests".
+_TEST_REFUSAL_RE = re.compile(
+    r"\b(?:do\s+not|don't|never|without)\s+(?:add|adding|write|writing|create|creating)\b[^.;\n]{0,30}?\btests?\b"
+    r"|\bno\s+(?:new\s+)?(?:regression\s+)?tests?\b",
+    re.IGNORECASE,
+)
+_TEST_FILE_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*(?:test_[\w-]+|[\w-]+_test)\.py)\b")
+_IDENT_CAMEL_RE = re.compile(r"\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b")
+_IDENT_SNAKE_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`|\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b")
+_SLUG_STOPWORDS = frozenset(
+    "a an and any are as be been but by can each every for from has have in into is it its must "
+    "never no not of on only or should so such than that the their then there these this those to "
+    "was were what when where which while who will with would add write create test tests regression "
+    "make sure ensure fix repair caught catch being wrong bug bugs issue problem behavior behaviour "
+    "properly correctly correct work works again first then also just please".split()
+)
+
+
+def objective_requests_regression_test(objective: str) -> bool:
+    """True when the objective asks for a new test, and does not say not to add one."""
+    text = objective or ""
+    refused = [m.span() for m in _TEST_REFUSAL_RE.finditer(text)]
+    return any(
+        not any(a <= m.start() < b or a < m.end() <= b for a, b in refused) for m in _TEST_REQUEST_RE.finditer(text)
+    )
+
+
+def requested_regression_tests(
+    objective: str, workspace: str | Path, *, original: Any = None
+) -> list[str]:
+    """Test files a repair must add because the objective asks for a regression test.
+
+    Uses the test file the objective names; otherwise picks a new file in the repository's test
+    folder, named after the first code identifier in the objective. Returns [] when no test was asked for.
+    `original` (path -> bytes, as the files were when the request first started) makes the name
+    stable across a resume: a test file the interrupted run already wrote is the same requirement.
+    """
+    if not objective_requests_regression_test(objective):
+        return []
+    ws = Path(workspace).expanduser().resolve()
+    named: list[str] = []
+    for m in _TEST_FILE_RE.finditer(objective):
+        rel = _normalize_rel_posix(m.group(1))
+        if rel and not rel.startswith("../") and (ws / rel).resolve().is_relative_to(ws) and rel not in named:
+            named.append(rel)
+    if named:
+        return named
+    folder = next((d for d in ("tests", "test") if (ws / d).is_dir()), "tests")
+    camel = _IDENT_CAMEL_RE.search(objective)
+    snake = _IDENT_SNAKE_RE.search(objective)
+    if camel:
+        slug = re.sub(r"(?<!^)(?=[A-Z])", "_", camel.group(0)).lower()
+    elif snake:
+        slug = (snake.group(1) or snake.group(2)).lower()
+    else:
+        words = [w for w in re.findall(r"[a-z]{4,}", objective.lower()) if w not in _SLUG_STOPWORDS]
+        slug = "_".join(words[:2]) or "change"
+    slug = re.sub(r"[^a-z0-9_]+", "_", slug).strip("_")[:40] or "change"
+    def exists(rel: str) -> bool:
+        return rel in original if original is not None else (ws / rel).exists()
+
+    rel = f"{folder}/test_{slug}_regression.py"
+    n = 2
+    while exists(rel):
+        rel = f"{folder}/test_{slug}_regression_{n}.py"
+        n += 1
+    return [rel]
 
 
 def find_duplicate_top_level_imports(source: str) -> list[str]:
