@@ -22,6 +22,8 @@ import hashlib
 import json
 import re
 import time
+
+from horus.missions.enforcement import MissionBoundary, MissionDenied
 import uuid
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -151,9 +153,35 @@ class EditTransaction:
             ) from exc
 
     def commit(self) -> list[str]:
-        """Write every staged change; returns the repo-relative paths that changed."""
+        """Write every staged change; returns the repo-relative paths that changed.
+
+        S11: when a mission is configured (HORUS_MISSION_ID + HORUS_MISSION_DB),
+        the whole batch passes the single authorization boundary before any
+        byte is written. A denial raises TransactionError and nothing is
+        written; an identical replay of a previously recorded batch skips the
+        write entirely. Without a mission the legacy behavior is unchanged.
+        """
         pending = {p: self._render(p) for p in self._staged}
         pending = {p: data for p, data in pending.items() if data != self._sources[p].data}
+        boundary = MissionBoundary.from_env()
+        if boundary is not None and pending:
+            detail = {
+                "paths": sorted(self.rel(p) for p in pending),
+                "content_sha256": {
+                    self.rel(p): (hashlib.sha256(data).hexdigest() if data is not None else None)
+                    for p, data in pending.items()
+                },
+            }
+            try:
+                replay = boundary.enforce("edit", detail)
+            except MissionDenied as exc:
+                raise TransactionError(
+                    f"mission boundary denied this edit batch: [{exc.result.code}] "
+                    f"{exc.result.reason}. Nothing was written."
+                ) from exc
+            if replay is not None:
+                # Identical batch already effectuated: no second write.
+                return []
         for path in pending:
             if _read_bytes(path) != self._sources[path].data:
                 raise TransactionError(

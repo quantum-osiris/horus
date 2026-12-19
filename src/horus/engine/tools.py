@@ -305,42 +305,22 @@ class Toolbox:
         No mission configured -> legacy behavior unchanged. Configured ->
         fail-closed: denial raises ToolError_ with the enforcement code. A
         replay is returned to the caller so it can skip the side effect.
+        Shares the single boundary client with EditTransaction.commit()
+        (horus.missions.enforcement.MissionBoundary): one derivation, one
+        store, one ledger.
         """
         if not (self._mission_id and self._mission_db):
             return
-        import hashlib
-        import uuid
-
-        from horus.engine.bridge_receipts import jcs_dumps
-        from horus.missions.authorization import MissionStore
-        from horus.missions.capabilities import CAPABILITY_DENIED, ActionRequest, authorize_action
+        from horus.missions.enforcement import MissionBoundary, MissionDenied
 
         if self._mission_store is None:
-            self._mission_store = MissionStore(self._mission_db)
-        d = detail or {}
-        idem = hashlib.sha256(
-            jcs_dumps({"mission": self._mission_id, "op": op, "detail": d})
-        ).hexdigest()
-        repo = d.get("repo") or os.environ.get("HORUS_MISSION_REPO") or None
-        branch = d.get("branch") or os.environ.get("HORUS_MISSION_BRANCH") or None
-        req = ActionRequest(
-            mission_id=self._mission_id,
-            action_id=str(uuid.uuid4()),
-            idempotency_key=idem,
-            op=op,
-            repo=repo,
-            branch=branch,
-            device=None if repo else d.get("device", "node-beta"),
-            cost_usd=float(d.get("cost_usd", 0.0)),
-            detail=d,
-        )
-        res = authorize_action(self._mission_store, req)
-        if not res.allowed:
-            raise ToolError_(f"mission boundary denied op {op!r}: [{res.code}] {res.reason}")
-        if res.replayed:
-            return res
-        self._mission_store.record_action(self._mission_id, req.action_id, op, idem, "DONE", {}, request=req)
-        return None
+            self._mission_store = MissionBoundary(self._mission_id, self._mission_db)
+        try:
+            return self._mission_store.enforce(op, detail or {})
+        except MissionDenied as exc:
+            raise ToolError_(
+                f"mission boundary denied op {op!r}: [{exc.result.code}] {exc.result.reason}"
+            ) from exc
 
     @staticmethod
     def _replay_text(result: Any) -> str:
