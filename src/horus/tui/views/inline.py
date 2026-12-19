@@ -68,7 +68,7 @@ def render_remote_activity(controller: HorusRuntimeController, profile: RenderPr
             add(f"[other device] {p.get('text', '')}", "gold_accent")
         elif ev.event_type == "stream.completed":
             add(p.get("content"))
-        elif ev.event_type == "task.updated":
+        elif ev.event_type == "task.updated" and (ev.task_id or p.get("task_id")):
             add(f"[task {p.get('task_id')}] {p.get('status')}", "fg_muted")
         elif ev.event_type == "execution.cancelled":
             add("[other device] cancelled the work", "state_amber")

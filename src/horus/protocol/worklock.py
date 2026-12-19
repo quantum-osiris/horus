@@ -19,6 +19,28 @@ except ImportError:  # no advisory locks on native Windows, where HORUS runs und
     fcntl = None  # type: ignore[assignment]
 
 
+def _lock_path(repo: str | Path) -> Path:
+    name = hashlib.sha256(str(Path(repo).resolve()).encode()).hexdigest()[:24]
+    return get_horus_home() / "locks" / f"{name}.lock"
+
+
+def repo_work_held(repo: str | Path) -> bool:
+    """True when some process holds `repo`'s work lock right now.
+
+    Reads /proc/locks instead of trying the lock, because a probe that took the lock, even for a
+    moment, could make a job starting at that instant report the repository as busy.
+    """
+    if fcntl is None:
+        return False
+    try:
+        st = os.stat(_lock_path(repo))
+        table = Path("/proc/locks").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    key = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+    return any(key in line.split() and "->" not in line for line in table.splitlines())
+
+
 @contextmanager
 def repo_work_lock(repo: str | Path) -> Iterator[bool]:
     """Yield True when this process may change `repo`, False when other HORUS work holds it.
@@ -28,10 +50,9 @@ def repo_work_lock(repo: str | Path) -> Iterator[bool]:
     if fcntl is None:
         yield True
         return
-    locks = get_horus_home() / "locks"
-    locks.mkdir(mode=0o700, parents=True, exist_ok=True)
-    name = hashlib.sha256(str(Path(repo).resolve()).encode()).hexdigest()[:24]
-    fd = os.open(locks / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    path = _lock_path(repo)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

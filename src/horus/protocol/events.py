@@ -407,6 +407,8 @@ class SessionEventJournal:
                 continue
             try:
                 obj = json.loads(stripped)
+                if isinstance(obj, dict) and obj.get("event_type") not in VALID_EVENT_TYPES:
+                    continue  # written by a newer HORUS: skip it rather than refuse the whole journal
                 ev = ProtocolEvent.from_dict(obj)
             except json.JSONDecodeError:
                 continue  # half a line from a killed writer, wherever later events left it

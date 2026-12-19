@@ -157,6 +157,8 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 return service.submit(sid, body)
             case ("POST", sid, "cancel"):
                 return service.cancel(sid)
+            case ("POST", sid, "resume"):
+                return service.resume(sid, body)
         raise SessionError(404, "UNKNOWN_ENDPOINT", "Unknown session endpoint.")
 
     def do_GET(self) -> None:  # noqa: N802
@@ -532,12 +534,27 @@ def run_server(
         repos=repos,
     )
     bound_host, bound_port = server.server_address[:2]
+    if server.sessions is not None:
+        for item in server.sessions.recover_interrupted():
+            print(f"Recorded as interrupted (resume available): {item['session_id']} {item['text'][:80]!r}", flush=True)
     print(f"HORUS loopback server listening on http://{bound_host}:{bound_port}", flush=True)
+
+    import signal
+    import threading
+
+    def _stop(_sig: int, _frame: Any) -> None:  # systemd stop / kill: shut down like Ctrl-C
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, _stop) if threading.current_thread() is threading.main_thread() else None
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        # Workers get SIGINT first, so each records its own cancellation before it exits.
         if server.sessions is not None:
             server.sessions.close()
         server.server_close()
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+        print("HORUS loopback server stopped", flush=True)

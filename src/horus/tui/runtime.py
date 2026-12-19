@@ -155,12 +155,13 @@ class HorusRuntimeController:
         session_id: str | None = None,
         resume_last: bool = False,
         host: str | None = None,
-        num_ctx: int = 16384,
+        num_ctx: int | None = None,
         temperature: float = 0.1,
         num_predict: int = 2048,
         use_os_sandbox: bool = True,
         client: OllamaChat | None = None,
         chat_fn: Callable[..., dict[str, Any]] | None = None,
+        task_timeout_s: int = 180,
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
@@ -179,7 +180,7 @@ class HorusRuntimeController:
         self.model = model
         self.engine_id = engine_id
         self.mode = mode
-        self.num_ctx = int(num_ctx)
+        self.num_ctx = int(num_ctx or 16384)  # 0/None: the model's measured profile, set once the session is open
         self.temperature = float(temperature)
         self.num_predict = int(num_predict)
         self.use_os_sandbox = bool(use_os_sandbox)
@@ -198,7 +199,11 @@ class HorusRuntimeController:
         self.compact_max_chars = 28000
         self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
         self._link: Any = None
+        self.task_timeout_s = int(task_timeout_s)
         self._open_session(session_id, resume_last=resume_last)
+        if not num_ctx:  # follow the (possibly resumed) model's measured context window
+            self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or 16384)
+            self.state.num_ctx = self.num_ctx
 
     def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
         substrate_label, self.node_id = _detect_substrate_label()
@@ -647,12 +652,29 @@ class HorusRuntimeController:
         )
         return {"ok": rc == 0, "returncode": rc, "duration_ms": dur_ms, "output": combined}
 
-    def _submitted(self, text: str, kind: str, request_id: str | None) -> None:
+    def _submitted(self, text: str, kind: str, request_id: str | None, **extra: Any) -> None:
         self.journal.emit(
             "message.submitted",
             producer="horus.runtime",
             correlation_id=request_id or "",
-            payload={"text": sanitize_terminal_output(text, allow_sgr=False, redact=True), "kind": kind},
+            payload={"text": sanitize_terminal_output(text, allow_sgr=False, redact=True), "kind": kind, **extra},
+            execution_node=self.node_id,
+        )
+
+    def _completed(self, request_id: str, kind: str, res: dict[str, Any]) -> None:
+        """Mark the end of a request in the journal, so a restarted service can tell finished work
+        from work whose process died (which it reports as interrupted and lets the operator resume).
+
+        Uses the existing `task.updated` event (no task_id, so task lists ignore it) so that older
+        HORUS builds can still read journals written by this one.
+        """
+        ok = res.get("outcome") == "VERIFIED_SUCCESS" if kind == "task" else bool(res.get("ok"))
+        outcome = str(res.get("outcome") or res.get("code") or ("OK" if ok else "ERROR"))
+        self.journal.emit(
+            "task.updated",
+            producer="horus.runtime",
+            correlation_id=request_id,
+            payload={"request_id": request_id, "kind": kind, "status": "done" if ok else "failed", "ok": ok, "outcome": outcome},
             execution_node=self.node_id,
         )
 
@@ -679,10 +701,13 @@ class HorusRuntimeController:
         on_delta: Callable[[str], None] | None = None,
         request_id: str | None = None,
     ) -> dict[str, Any]:
+        request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
-            return self._run_conversational_objective(raw_objective, on_delta=on_delta, request_id=request_id)
+            res = self._run_conversational_objective(raw_objective, on_delta=on_delta, request_id=request_id)
+            self._completed(request_id, "chat", res)
+            return res
 
     def _run_conversational_objective(
         self,
@@ -884,12 +909,16 @@ class HorusRuntimeController:
     def dispatch_procedure_work(
         self, objective: str, *, acceptance_tests: Sequence[str] = (), request_id: str | None = None
     ) -> dict[str, Any]:
+        request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
-            self._submitted(objective, "task", request_id)
+            extra = {"acceptance_tests": [str(t) for t in acceptance_tests]} if acceptance_tests else {}
+            self._submitted(objective, "task", request_id, **extra)
             self._sync_session_row(last_objective=objective)
-            return self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
+            res = self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
+            self._completed(request_id, "task", res)
+            return res
 
     def _dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str]) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
@@ -915,7 +944,7 @@ class HorusRuntimeController:
             preferred_engine=self.engine_id,
             preferred_model=self.model,
             policy="single" if self.engine_id != "native_horus" else "heterogeneous",
-            timeout_s=180,
+            timeout_s=self.task_timeout_s,
             use_os_sandbox=self.use_os_sandbox,
             conn=self.conn,
             acceptance_tests=acceptance_tests,
