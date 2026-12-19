@@ -54,7 +54,7 @@ class HorusHTTPServer(ThreadingHTTPServer):
         RequestHandlerClass: type[BaseHTTPRequestHandler],
         *,
         db_path: Path | str,
-        allow_gpu_contend: bool = False,
+        allow_gpu_contend: bool | None = None,
         ollama_provider: OllamaInferenceProvider | None = None,
         litert_provider: LiteRTLMProvider | None = None,
         sessions: SessionService | None = None,
@@ -430,7 +430,9 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 model = body.get("model")
                 system_prompt = body.get("system_prompt")
                 with_memory = bool(body.get("with_memory", False))
-                allow_gpu_contend = bool(body.get("allow_gpu_contend", srv.allow_gpu_contend))
+                raw_contend = body.get("allow_gpu_contend", srv.allow_gpu_contend)
+                # None leaves the decision to HORUS_ALLOW_GPU_CONTEND in OllamaInferenceProvider.
+                allow_gpu_contend = None if raw_contend is None else bool(raw_contend)
                 temperature = float(body.get("temperature", 0.0))
                 max_tokens = int(body.get("max_tokens", 512))
 
@@ -491,7 +493,7 @@ def create_server(
     host: str = DEFAULT_SERVE_HOST,
     port: int = DEFAULT_SERVE_PORT,
     db_path: str | Path | None = None,
-    allow_gpu_contend: bool = False,
+    allow_gpu_contend: bool | None = None,
     ollama_provider: OllamaInferenceProvider | None = None,
     litert_provider: LiteRTLMProvider | None = None,
     repos: Sequence[str | Path] = (),
@@ -518,7 +520,7 @@ def run_server(
     host: str = DEFAULT_SERVE_HOST,
     port: int = DEFAULT_SERVE_PORT,
     db_path: str | Path | None = None,
-    allow_gpu_contend: bool = False,
+    allow_gpu_contend: bool | None = None,
     repos: Sequence[str | Path] = (),
 ) -> None:
     """Start horus serve and block until interrupted."""

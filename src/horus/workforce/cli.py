@@ -504,7 +504,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Operator-asserted normalized score in [0.0, 1.0] (recorded as unverified)",
     )
     p_ass.add_argument("--passed", nargs="?", const=True, default=None, help="Assessment pass boolean")
-    p_ass.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_ass.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow Ollama GPU contention")
     p_ass.add_argument("--db", default=None, help="Path to SQLite database")
     p_ass.add_argument("--json", action="store_true", help="Emit JSON output")
     p_ass.set_defaults(func=_cmd_assess)
@@ -542,7 +542,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         help="Label --code-dir files as test fixtures (fixture_driven; never credential-eligible)",
     )
     p_edu.add_argument("--bundle-root", default=None, help="Optional compiled bundle directory")
-    p_edu.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_edu.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow Ollama GPU contention")
     p_edu.add_argument("--db", default=None, help="Path to SQLite database")
     p_edu.add_argument("--json", action="store_true", help="Emit JSON output")
     p_edu.set_defaults(func=_cmd_educate)
@@ -564,7 +564,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
         action="store_true",
         help="Label --submission-dir files as test fixtures (fixture_driven; never credential-eligible)",
     )
-    p_exm.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_exm.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow Ollama GPU contention")
     p_exm.add_argument("--db", default=None, help="Path to SQLite database")
     p_exm.add_argument("--json", action="store_true", help="Emit JSON output")
     p_exm.set_defaults(func=_cmd_examine)

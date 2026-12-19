@@ -419,7 +419,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_doc = subparsers.add_parser("doctor", help="Inspect runtime, SQLite FTS5, and providers")
     p_doc.add_argument("--db", default=None, help="Path to SQLite database")
-    p_doc.add_argument("--allow-gpu-contend", action="store_true", help="Check Ollama allowing GPU contention")
+    p_doc.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Check Ollama allowing GPU contention")
     p_doc.add_argument("--json", action="store_true", help="Emit JSON diagnostic report")
     p_doc.set_defaults(func=_cmd_doctor)
 
@@ -433,7 +433,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_infer.add_argument("--model", default=None, help="Target model identifier")
     p_infer.add_argument("--system", default=None, help="Optional system prompt")
     p_infer.add_argument("--prompt", required=True, help="Prompt text")
-    p_infer.add_argument("--allow-gpu-contend", action="store_true", help="Allow contending with active Ollama VRAM model")
+    p_infer.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow contending with active Ollama VRAM model")
     p_infer.add_argument("--with-memory", action="store_true", help="Inject pre-work institutional memory")
     p_infer.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature")
     p_infer.add_argument("--max-tokens", type=int, default=512, help="Maximum generated tokens")
@@ -451,7 +451,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Let clients that hold HORUS_HOME/serve.token run engineering sessions in this repository (repeatable)",
     )
-    p_serve.add_argument("--allow-gpu-contend", action="store_true", help="Allow Ollama GPU contention")
+    p_serve.add_argument("--allow-gpu-contend", action="store_true", default=None, help="Allow Ollama GPU contention")
     p_serve.set_defaults(func=_cmd_serve)
 
     p_phys = subparsers.add_parser("physics", help="Classical GF(2) QEC & CODATA physical bound verification")

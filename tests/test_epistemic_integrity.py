@@ -275,6 +275,8 @@ def test_6_historical_invalid_credentials_detected_blocked_and_remediated(tmp_pa
             latency_ms=1,
             metadata={},
         )
+        # Legacy databases hold such rows from before the attestation triggers existed.
+        conn.execute("DROP TRIGGER trg_exam_attempt_live_attestation_insert")
         conn.execute(
             "INSERT INTO thoth_exam_attempts VALUES ('att_leg', ?, ?, 1.0, 1, 'live_inference', 0, ?, '{}', ?)",
             (exam_id, agent.agent_id, unattested_rid, ts),
@@ -303,6 +305,7 @@ def test_6_historical_invalid_credentials_detected_blocked_and_remediated(tmp_pa
             (agent.agent_id, pos.position_id, ts),
         )
         conn.commit()
+        init_db(db_path)  # upgrade path reinstalls the attestation trigger over the legacy rows
 
         # 1. Runtime gates block new hires and block assigning the legacy invalid hire.
         with pytest.raises(FixtureCredentialBlockedError):
