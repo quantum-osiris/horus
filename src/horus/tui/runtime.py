@@ -431,6 +431,13 @@ class HorusRuntimeController:
         self.state.reconcile_required = False
         self.state.acceptance_state = AcceptanceState.PROPOSED
         self._sync_session_row()
+        # Persist the accepted baseline: otherwise the next process resumes against the stale one
+        # and demands reconciliation again, forever.
+        self.conn.execute(
+            "UPDATE tui_engineering_sessions SET baseline_tree_sha256 = ? WHERE session_id = ?",
+            (cur_sha, self.state.session_id),
+        )
+        self.conn.commit()
         return cur_sha
 
     def switch_model(self, model_name: str) -> dict[str, Any]:
@@ -692,6 +699,8 @@ class HorusRuntimeController:
 
         self._cancel_event.clear()
         self._submitted(raw_objective, "chat", request_id)
+        # Record the objective NOW so an interrupted or crashed run can be resumed with `/resume`.
+        self._sync_session_row(last_objective=raw_objective)
         ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
         self.journal.emit(
             "checkpoint.created",
@@ -879,6 +888,7 @@ class HorusRuntimeController:
             if not free:
                 return self._busy(request_id)
             self._submitted(objective, "task", request_id)
+            self._sync_session_row(last_objective=objective)
             return self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests)
 
     def _dispatch_procedure_work(self, objective: str, *, acceptance_tests: Sequence[str]) -> dict[str, Any]:

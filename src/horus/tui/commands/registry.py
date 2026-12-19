@@ -654,7 +654,26 @@ def execute_slash_command(
 
     if cmd == "/resume":
         if not arg:
-            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/resume <session_id>` (see `/sessions`)")
+            # Bare `/resume`: carry on with this session's own last objective, exactly as recorded.
+            # (Typing a vague "resume" as a new message would overwrite the objective with that text.)
+            row = controller.conn.execute(
+                "SELECT last_objective, acceptance_state FROM tui_engineering_sessions WHERE session_id = ?",
+                (controller.state.session_id,),
+            ).fetchone()
+            last = str(row["last_objective"] or "").strip() if row is not None else ""
+            if not last:
+                return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="This session has no recorded objective to resume. Usage: `/resume <session_id>` (see `/sessions`)")
+            if str(row["acceptance_state"]) == "VERIFIED_SUCCESS":
+                return CommandResult(command=cmd, ok=True, text=f"Nothing to resume: the last objective was already verified.\nObjective: {last}")
+            res = controller.run_conversational_objective(last)
+            body = str(res.get("content") or res.get("error") or "")
+            return CommandResult(
+                command=cmd,
+                ok=bool(res.get("ok")),
+                code="OK" if res.get("ok") else "ERROR",
+                text=f"Resumed objective: {last}\n{body}",
+                data={"objective": last},
+            )
         row = controller.conn.execute(
             "SELECT * FROM tui_engineering_sessions WHERE session_id = ?",
             (arg.strip(),),

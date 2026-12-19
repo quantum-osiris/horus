@@ -67,6 +67,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class HorusWin32 {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
@@ -102,6 +103,41 @@ function Walk-UiaTree($elem, [int]$depth, [int]$maxDepth, [int]$maxNodes, [Syste
             Walk-UiaTree $c ($depth + 1) $maxDepth $maxNodes $acc
         }
     } catch {}
+}
+
+function Find-DocTabs([string]$procName, [string]$docTitle) {
+    # Tabbed Notepad hosts documents of many unrelated sessions in shared processes.
+    # A document is identified ONLY by its exact (unique) tab name: "<title>. Unmodified." / "<title>. Modified."
+    $hits = @()
+    $pids = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    if ($pids.Count -eq 0 -or -not $docTitle) { return $hits }
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $tabCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)
+    foreach ($procId in $pids) {
+        $pc = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $procId)
+        foreach ($w in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $pc)) {
+            foreach ($t in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tabCond)) {
+                $n = [string]$t.Current.Name
+                if ($n -eq ($docTitle + '. Unmodified.') -or $n -eq ($docTitle + '. Modified.')) {
+                    $hits += ,@{ tab = $t; win = $w; pid = $procId; modified = $n.EndsWith('. Modified.') }
+                }
+            }
+        }
+    }
+    return $hits
+}
+
+function Use-DocWindow($p, $req) {
+    # Select the caller's own document tab (if one is bound) and return the window handle to drive.
+    if ($req.doc_title) {
+        $m = @(Find-DocTabs ([string]$req.process_name) ([string]$req.doc_title))
+        if ($m.Count -ne 1) { throw "doc_tab_not_unique_or_missing:$($m.Count)" }
+        $sel = $m[0].tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        $sel.Select()
+        Start-Sleep -Milliseconds 120
+        return [IntPtr][int64]$m[0].win.Current.NativeWindowHandle
+    }
+    return $p.MainWindowHandle
 }
 
 function Find-TargetProcess([int]$targetPid) {
@@ -167,12 +203,20 @@ while ($true) {
             $exe = [string]$req.executable
             $argList = @($req.args)
             $beforeIds = @(Get-Process | Where-Object { $_.ProcessName -match ([System.IO.Path]::GetFileNameWithoutExtension($exe)) } | ForEach-Object { $_.Id })
+            $docTitle = ''
+            if ($argList.Count -gt 0) { $docTitle = [System.IO.Path]::GetFileName([string]$argList[$argList.Count - 1]) }
+            $procBase = [System.IO.Path]::GetFileNameWithoutExtension($exe)
+            if ($docTitle -and (@(Find-DocTabs $procBase $docTitle)).Count -gt 0) {
+                Write-Output (@{ok=$false; error="document already open: $docTitle (refusing to adopt a tab not created by this launch)"} | ConvertTo-Json -Compress)
+                continue
+            }
             if ($argList.Count -gt 0) {
                 $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru
             } else {
                 $p = Start-Process -FilePath $exe -PassThru
             }
             $winProc = $null
+            $sharedWin = $null
             $deadline = (Get-Date).AddSeconds(12)
             while ((Get-Date) -lt $deadline) {
                 Start-Sleep -Milliseconds 150
@@ -181,14 +225,26 @@ while ($true) {
                 $base = [System.IO.Path]::GetFileNameWithoutExtension($exe)
                 $fresh = Get-Process -Name $base -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and ($beforeIds -notcontains $_.Id) } | Select-Object -First 1
                 if ($fresh) { $winProc = $fresh; break }
+                if ($docTitle) {
+                    # Tabbed host: the file opened as a new tab inside an already-running (user-owned) process.
+                    $m = @(Find-DocTabs $base $docTitle)
+                    if ($m.Count -eq 1) {
+                        $sharedWin = $m[0].win
+                        $winProc = Get-Process -Id $m[0].pid -ErrorAction SilentlyContinue
+                        if ($winProc) { break }
+                    }
+                }
             }
             if ($null -eq $winProc) {
                 try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
                 Write-Output (@{ok=$false; error="Timed out waiting for launched application window ($exe)"} | ConvertTo-Json -Compress)
             } else {
+                $isShared = ($null -ne $sharedWin) -or ($beforeIds -contains $winProc.Id)
+                $outHwnd = $winProc.MainWindowHandle.ToInt64()
+                if ($null -ne $sharedWin) { $outHwnd = [int64]$sharedWin.Current.NativeWindowHandle }
                 Write-Output (@{
                     ok=$true; pid=$winProc.Id; spawned_pid=$p.Id; process_name=$winProc.ProcessName;
-                    title=$winProc.MainWindowTitle; hwnd=$winProc.MainWindowHandle.ToInt64()
+                    title=$winProc.MainWindowTitle; hwnd=$outHwnd; shared=$isShared; doc_title=$docTitle
                 } | ConvertTo-Json -Compress)
             }
         } elseif ($op -eq 'inspect_tree') {
@@ -198,7 +254,7 @@ while ($true) {
                 Write-Output (@{ok=$false; error="Window not found for pid=$tpid"} | ConvertTo-Json -Compress)
                 continue
             }
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle((Use-DocWindow $p $req))
             $nodes = New-Object System.Collections.ArrayList
             Walk-UiaTree $root 0 ([int]$req.max_depth) ([int]$req.max_nodes) $nodes
             Write-Output (@{
@@ -212,10 +268,10 @@ while ($true) {
                 Write-Output (@{ok=$false; error="Window not found for pid=$tpid"} | ConvertTo-Json -Compress)
                 continue
             }
-            [void][HorusWin32]::ShowWindowAsync($p.MainWindowHandle, 9)
-            [void][HorusWin32]::SetForegroundWindow($p.MainWindowHandle)
+            [void][HorusWin32]::ShowWindowAsync((Use-DocWindow $p $req), 9)
+            [void][HorusWin32]::SetForegroundWindow((Use-DocWindow $p $req))
             Start-Sleep -Milliseconds 150
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle((Use-DocWindow $p $req))
             $docCond = New-Object System.Windows.Automation.OrCondition(
                 (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)),
                 (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
@@ -243,7 +299,7 @@ while ($true) {
                 Write-Output (@{ok=$false; error="Window not found for pid=$tpid"} | ConvertTo-Json -Compress)
                 continue
             }
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle((Use-DocWindow $p $req))
             $docCond = New-Object System.Windows.Automation.OrCondition(
                 (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)),
                 (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
@@ -266,7 +322,7 @@ while ($true) {
                 Write-Output (@{ok=$false; error="Window not found for pid=$tpid"} | ConvertTo-Json -Compress)
                 continue
             }
-            [void][HorusWin32]::SetForegroundWindow($p.MainWindowHandle)
+            [void][HorusWin32]::SetForegroundWindow((Use-DocWindow $p $req))
             Start-Sleep -Milliseconds 120
             [System.Windows.Forms.SendKeys]::SendWait([string]$req.keys)
             Start-Sleep -Milliseconds 200
@@ -279,11 +335,11 @@ while ($true) {
                 Write-Output (@{ok=$false; error="Window not found for pid=$tpid"} | ConvertTo-Json -Compress)
                 continue
             }
-            [void][HorusWin32]::SetForegroundWindow($p.MainWindowHandle)
+            [void][HorusWin32]::SetForegroundWindow((Use-DocWindow $p $req))
             Start-Sleep -Milliseconds 150
             [System.Windows.Forms.SendKeys]::SendWait('^s')
             Start-Sleep -Milliseconds 900
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle((Use-DocWindow $p $req))
             $dlg = $root.FindFirst(
                 [System.Windows.Automation.TreeScope]::Children,
                 (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770'))
@@ -306,6 +362,47 @@ while ($true) {
                 Start-Sleep -Milliseconds 300
             }
             Write-Output (@{ok=$true; pid=$p.Id; dialog_used=$dialogUsed; dest_win=$destWin} | ConvertTo-Json -Compress)
+        } elseif ($op -eq 'close_doc') {
+            # Close exactly one document tab (matched by its exact unique name); never kills a process.
+            $m = @(Find-DocTabs ([string]$req.process_name) ([string]$req.doc_title))
+            if ($m.Count -eq 0) {
+                Write-Output (@{ok=$true; closed=$false; reason='absent'} | ConvertTo-Json -Compress)
+                continue
+            }
+            if ($m.Count -gt 1) {
+                Write-Output (@{ok=$false; error="doc_tab_not_unique:$($m.Count)"} | ConvertTo-Json -Compress)
+                continue
+            }
+            $win = $m[0].win
+            $hwnd = [IntPtr][int64]$win.Current.NativeWindowHandle
+            $sel = $m[0].tab.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+            $sel.Select()
+            [void][HorusWin32]::ShowWindowAsync($hwnd, 9)
+            [void][HorusWin32]::SetForegroundWindow($hwnd)
+            Start-Sleep -Milliseconds 250
+            if (-not $sel.Current.IsSelected -or [HorusWin32]::GetForegroundWindow() -ne $hwnd) {
+                Write-Output (@{ok=$false; error='doc_tab_not_foreground_refusing_keystroke'} | ConvertTo-Json -Compress)
+                continue
+            }
+            [System.Windows.Forms.SendKeys]::SendWait('^w')
+            $discarded = $false
+            $btnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, "Don't save")
+            $deadline = (Get-Date).AddSeconds(4)
+            while ((Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 200
+                if (@(Find-DocTabs ([string]$req.process_name) ([string]$req.doc_title)).Count -eq 0) { break }
+                $btn = $win.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+                if ($btn -and [bool]$req.discard) {
+                    $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $discarded = $true
+                }
+            }
+            $left = @(Find-DocTabs ([string]$req.process_name) ([string]$req.doc_title)).Count
+            if ($left -ne 0) {
+                Write-Output (@{ok=$false; error="doc_tab_still_open"} | ConvertTo-Json -Compress)
+            } else {
+                Write-Output (@{ok=$true; closed=$true; discarded_unsaved=$discarded} | ConvertTo-Json -Compress)
+            }
         } elseif ($op -eq 'close_pid') {
             $tpid = [int]$req.pid
             Stop-Process -Id $tpid -Force -ErrorAction SilentlyContinue
@@ -331,7 +428,9 @@ class WindowsDesktopBridge:
         self._token = secrets.token_hex(32)
         self._proc: subprocess.Popen[str] | None = None
         self._script_path: Path | None = None
-        self._launched_pids: dict[int, str] = {}
+        self._launched_pids: dict[int, str] = {}  # processes THIS bridge created (killable)
+        self._docs: dict[int, dict[str, Any]] = {}  # pid -> bound document tab (hwnd/title/process)
+        self._owned_shared: dict[int, str] = {}  # shared (user) processes holding one of OUR tabs; control-only
         self._stopped: bool = False
         self._actions: int = 0
 
@@ -443,19 +542,53 @@ class WindowsDesktopBridge:
         res = self._rpc("launch", executable=executable, args=win_args)
         pid = int(res["pid"])
         proc_name = str(res.get("process_name") or base)
-        self._launched_pids[pid] = proc_name
-        spawned_pid = res.get("spawned_pid")
-        if spawned_pid and int(spawned_pid) != pid:
-            self._launched_pids[int(spawned_pid)] = proc_name
+        shared = bool(res.get("shared"))
+        doc_title = str(res.get("doc_title") or "")
+        if shared:
+            # The document lives in a pre-existing process we do not own: never kill it.
+            self._docs[pid] = {"hwnd": res.get("hwnd"), "doc_title": doc_title, "process_name": proc_name, "shared": True}
+            self._owned_shared[pid] = proc_name
+        else:
+            self._launched_pids[pid] = proc_name
+            spawned_pid = res.get("spawned_pid")
+            if spawned_pid and int(spawned_pid) != pid:
+                self._launched_pids[int(spawned_pid)] = proc_name
+            if doc_title:
+                self._docs[pid] = {"hwnd": res.get("hwnd"), "doc_title": doc_title, "process_name": proc_name, "shared": False}
         return {
             "pid": pid,
             "process_name": proc_name,
             "title": res.get("title"),
             "hwnd": res.get("hwnd"),
+            "shared": shared,
+            "doc_title": doc_title,
         }
 
+    def _doc_ctx(self, pid: int) -> dict[str, Any]:
+        d = self._docs.get(int(pid))
+        if not d:
+            return {}
+        return {"doc_title": d["doc_title"], "process_name": d["process_name"], "hwnd": d.get("hwnd")}
+
+    def close_document(self, pid: int, *, discard: bool = True) -> dict[str, Any]:
+        """Close only the document tab this bridge launched (never a process it does not own)."""
+        pid = int(pid)
+        self._require_allowed_pid(pid, require_owned=True)
+        d = self._docs.get(pid)
+        if not d:
+            raise DesktopPolicyError(f"PID {pid} has no bridge-launched document to close")
+        res = self._rpc(
+            "close_doc",
+            doc_title=d["doc_title"],
+            process_name=d["process_name"],
+            discard=bool(discard),
+        )
+        self._docs.pop(pid, None)
+        res.pop("ok", None)
+        return res
+
     def _require_allowed_pid(self, pid: int, *, require_owned: bool = False) -> None:
-        if pid in self._launched_pids:
+        if pid in self._launched_pids or pid in self._owned_shared:
             return
         if require_owned:
             raise DesktopPolicyError(
@@ -481,25 +614,25 @@ class WindowsDesktopBridge:
         max_nodes: int = 80,
     ) -> dict[str, Any]:
         self._require_allowed_pid(int(pid), require_owned=False)
-        res = self._rpc("inspect_tree", pid=int(pid), max_depth=int(max_depth), max_nodes=int(max_nodes))
+        res = self._rpc("inspect_tree", pid=int(pid), max_depth=int(max_depth), max_nodes=int(max_nodes), **self._doc_ctx(pid))
         res.pop("ok", None)
         return res
 
     def type_text(self, pid: int, text: str) -> dict[str, Any]:
         self._require_allowed_pid(int(pid), require_owned=True)
-        res = self._rpc("type_text", pid=int(pid), raw_text=text, escaped_keys=_escape_sendkeys(text))
+        res = self._rpc("type_text", pid=int(pid), raw_text=text, escaped_keys=_escape_sendkeys(text), **self._doc_ctx(pid))
         res.pop("ok", None)
         return res
 
     def get_window_text(self, pid: int) -> dict[str, Any]:
         self._require_allowed_pid(int(pid), require_owned=True)
-        res = self._rpc("get_text", pid=int(pid))
+        res = self._rpc("get_text", pid=int(pid), **self._doc_ctx(pid))
         res.pop("ok", None)
         return res
 
     def send_keys(self, pid: int, keys: str) -> dict[str, Any]:
         self._require_allowed_pid(int(pid), require_owned=True)
-        res = self._rpc("send_keys", pid=int(pid), keys=keys)
+        res = self._rpc("send_keys", pid=int(pid), keys=keys, **self._doc_ctx(pid))
         res.pop("ok", None)
         return res
 
@@ -519,6 +652,7 @@ class WindowsDesktopBridge:
             pid=int(pid),
             dest_win=dest_win,
             escaped_dest=_escape_sendkeys(dest_win),
+            **self._doc_ctx(pid),
         )
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline and not dest.is_file():
@@ -531,6 +665,17 @@ class WindowsDesktopBridge:
 
     def close_launched_app(self, pid: int) -> dict[str, Any]:
         self._require_allowed_pid(int(pid), require_owned=True)
+        if int(pid) in self._owned_shared:
+            # Tab inside a process we do not own (e.g. the user's Notepad): close that tab only.
+            res = self.close_document(int(pid), discard=True)
+            self._owned_shared.pop(int(pid), None)
+            res["shared"] = True
+            return res
+        if int(pid) in self._docs:
+            try:
+                self.close_document(int(pid), discard=True)
+            except DesktopBridgeError:
+                pass
         target_proc = self._launched_pids.get(int(pid), "").lower()
         res = self._rpc("close_pid", pid=int(pid))
         self._launched_pids.pop(int(pid), None)
@@ -570,6 +715,28 @@ class WindowsDesktopBridge:
         return {"stopped": True, "killed_pids": killed}
 
     def close(self) -> None:
+        # Best-effort teardown: drop any document tab we still own (never kill a process we do not own).
+        if self._docs and self._proc is not None and self._proc.poll() is None:
+            for pid, d in list(self._docs.items()):
+                try:
+                    self._proc.stdin.write(  # type: ignore[union-attr]
+                        json.dumps(
+                            {
+                                "token": self._token,
+                                "op": "close_doc",
+                                "doc_title": d["doc_title"],
+                                "process_name": d["process_name"],
+                                "discard": True,
+                            }
+                        )
+                        + "\n"
+                    )
+                    self._proc.stdin.flush()  # type: ignore[union-attr]
+                    self._proc.stdout.readline()  # type: ignore[union-attr]
+                except Exception:
+                    pass
+            self._docs.clear()
+            self._owned_shared.clear()
         if self._launched_pids and self._proc is not None and self._proc.poll() is None:
             for pid in list(self._launched_pids):
                 try:

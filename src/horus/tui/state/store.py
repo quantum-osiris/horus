@@ -96,6 +96,13 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
             "system",
             f"Repository baseline changed ({p.get('expected_sha', '')[:10]} -> {p.get('observed_sha', '')[:10]}). Reconciliation required before mutating source.",
         )
+    elif et == "checkpoint.created" and p.get("tree_sha256"):
+        # An operator `/checkpoint` accepts the workspace as it is. Replaying the journal must not
+        # resurrect an earlier `session.reconcile_required` once it has been accepted.
+        state.baseline_tree_sha256 = str(p["tree_sha256"])
+        if state.reconcile_required:
+            state.reconcile_required = False
+            state.acceptance_state = AcceptanceState.PROPOSED
     elif et == "message.submitted":
         state.append_scrollback("operator", str(p.get("text") or ""))
     elif et == "stream.delta":

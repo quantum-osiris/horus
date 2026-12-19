@@ -342,6 +342,17 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
             res = ctrl.dispatch_procedure_work(objective, acceptance_tests=accept_with)
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
+        if objective.strip().startswith("/"):
+            # Text mode must honour `/command` exactly like `--json` and the console do; otherwise
+            # recovery commands such as `/checkpoint` are unreachable behind the guard they clear.
+            from horus.tui.commands.registry import execute_slash_command
+            from horus.tui.rendering.theme import detect_render_profile
+
+            cres = execute_slash_command(
+                objective.strip(), ctrl, detect_render_profile(force_plain=True), transport_provenance="typed"
+            )
+            print(cres.text)
+            return 0 if cres.ok else 1
         res = ctrl.run_conversational_objective(objective)
         if res.get("ok"):
             print(res.get("content", ""))
