@@ -296,8 +296,12 @@ class Toolbox:
         require_os_sandbox: bool = False,
         permitted_files: Sequence[str] | None = None,
         read_only: bool = False,
+        restrictions: Any = None,
     ):
         self.root = Path(workspace).resolve()
+        # An operator-activated restrictions profile (HORUS-CFG-004). None: read the settings at each
+        # call, so a profile turned on mid-run applies at once. It only ever takes permissions away.
+        self._restrictions = restrictions
         # The operator's own words can make a request read-only; nothing can make it less so.
         self.read_only = bool(read_only)
         # repo-relative path -> sha256 of the bytes as the model last read them or HORUS last wrote them.
@@ -476,11 +480,46 @@ class Toolbox:
                 "Nothing was written. Read it again and make the change against the current text."
             )
 
-    def _check_permitted(self, rel: str, *, detail: dict[str, Any] | None = None) -> Any:
+    @property
+    def restrictions(self) -> Any:
+        if self._restrictions is not None:
+            return self._restrictions
+        from horus.configuration.enforcement import active_restrictions
+
+        return active_restrictions()
+
+    def _refuse_if_restricted(self, tool: str, rel: str | None = None, *, command: str | None = None,
+                              restrictions: Any = None) -> None:
+        """Refuse what the restrictions profile forbids; a link is judged by the file it reaches too."""
+        restrictions = restrictions if restrictions is not None else self.restrictions
+        if not restrictions.active:
+            return
+        paths: list[str | None] = [None]
+        if rel is not None:
+            paths = [self.canonicalize_path(rel)]
+            try:
+                reached = self._resolve(rel, allow_nonexistent=True).relative_to(self.root).as_posix()
+            except (ToolError_, ValueError):
+                reached = None
+            if reached and reached not in paths:
+                paths.append(reached)
+        for path in paths:
+            refusal = restrictions.refusal(tool=tool, path=path, command=command)
+            if refusal:
+                done = "run" if command is not None else ("read" if tool == "read_file" else "written")
+                raise ToolError_(f"{refusal}. Nothing was {done}.")
+
+    def _check_permitted(self, rel: str, *, detail: dict[str, Any] | None = None, tool: str = "edit") -> Any:
         """Every tool that writes a file calls this first."""
         if self.read_only:
             raise ToolError_(f"{READ_ONLY_REFUSAL} Nothing was written to {rel!r}.")
         self._refuse_if_changed_outside(rel)
+        try:
+            creates = not self._resolve(rel, allow_nonexistent=True).exists()
+        except ToolError_:
+            creates = False  # the path checks below give the real refusal
+        # Creating a file is the profile's write_file, whichever HORUS tool does it.
+        self._refuse_if_restricted("write_file" if creates else tool, rel)
         request_detail = dict(detail or {})
         request_detail["path"] = rel
         replay = self._enforce_mission("edit", detail=request_detail)
@@ -531,6 +570,7 @@ class Toolbox:
         return "\n".join(files[:500]) or "(no files)"
 
     def read_file(self, path: str, offset: int = 0, limit: int = 400) -> str:
+        self._refuse_if_restricted("read_file", path)
         p = self._resolve(path, allow_nonexistent=False)
         if not p.is_file():
             raise ToolError_(f"not a file: {path!r}")
@@ -543,11 +583,19 @@ class Toolbox:
         return header + "\n" + "\n".join(res.lines)
 
     def grep(self, pattern: str, path: str = ".") -> str:
+        if str(path).strip() in {"", ".*", "*", "**", "**/*", "./*", "./**"}:
+            path = "."  # local models often put a pattern where the folder belongs: search everywhere
         try:
             rx = re.compile(pattern)
         except re.error as exc:
             raise ToolError_(f"invalid regex {pattern!r}: {exc}") from exc
+        restrictions = self.restrictions
+        self._refuse_if_restricted("read_file", None if path in ("", ".") else path, restrictions=restrictions)
         base = self._resolve(path, allow_nonexistent=False)
+        if restrictions.active and base.is_dir() and base != self.root:
+            # "**/private/**" protects the folder itself: searching it is refused, not "no matches".
+            self._refuse_if_restricted("read_file", base.relative_to(self.root).as_posix() + "/",
+                                       restrictions=restrictions)
         hits: list[str] = []
         if base.is_file():
             paths = [base]
@@ -558,6 +606,10 @@ class Toolbox:
         for p in paths:
             if not p.is_file() or is_forbidden_secret_name(p.name):
                 continue
+            if restrictions.active and restrictions.refusal(
+                tool="read_file", path=p.relative_to(self.root).as_posix()
+            ):
+                continue  # a file the profile protects is never searched
             if p.suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and p.suffix:
                 continue
             try:
@@ -569,7 +621,18 @@ class Toolbox:
                     hits.append(f"{p.relative_to(self.root).as_posix()}:{i}: {line.strip()[:200]}")
                     if len(hits) >= 100:
                         return "\n".join(hits) + "\n...(truncated)"
-        return "\n".join(hits) or "(no matches)"
+        if hits:
+            return "\n".join(hits)
+        if base == self.root:
+            return "(no matches)"
+        # Nothing in the file or folder asked about: say where else it occurs, so "not here" is not
+        # mistaken for "nowhere" (seen live: a model searched one file and answered "HORUS does not ...").
+        elsewhere = [m.split(":", 1)[0] for m in self.grep(pattern, ".").splitlines() if ":" in m]
+        where = list(dict.fromkeys(elsewhere))[:5]
+        scope = base.relative_to(self.root).as_posix()
+        if not where:
+            return f"(no matches in {scope}, nor anywhere else in the repository)"
+        return f"(no matches in {scope}; elsewhere in the repository: {', '.join(where)})"
 
     def _checked_python(self, path: str, p: Path, old: str, new: str) -> None:
         """Refuse a change that breaks a Python file which parsed before."""
@@ -601,7 +664,7 @@ class Toolbox:
 
     def _edit_target(self, path: str, *, create: bool, detail: dict[str, Any] | None = None) -> Any:
         self._protected(path, allow_create_new=create)
-        replay = self._check_permitted(path, detail=detail)
+        replay = self._check_permitted(path, detail=detail, tool="write_file" if create else "edit")
         self._last_edit_replayed = replay is not None
         if replay is not None:
             return replay
@@ -737,7 +800,7 @@ class Toolbox:
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path, allow_create_new=not overwrite)
         replay = self._check_permitted(
-            path, detail={"content": content, "overwrite": overwrite}
+            path, detail={"content": content, "overwrite": overwrite}, tool="write_file"
         )
         if replay is not None:
             return self._replay_text(replay)
@@ -759,7 +822,7 @@ class Toolbox:
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
-    def _run_shell_bounded(self, command: str, env: dict[str, str]) -> tuple[int, str]:
+    def _run_shell_bounded(self, command: str, env: dict[str, str], *, require_sandbox: bool = False) -> tuple[int, str]:
         if self.use_os_sandbox:
             ro_subs: list[Path] = []
             if self.protect_tests:
@@ -776,7 +839,7 @@ class Toolbox:
                     env=env,
                     allow_network=False,
                     ro_subpaths=ro_subs,
-                    require_os_sandbox=self.require_os_sandbox,
+                    require_os_sandbox=self.require_os_sandbox or require_sandbox,
                 )
             except SandboxUnavailableError as exc:
                 raise ToolError_(str(exc)) from exc
@@ -827,6 +890,13 @@ class Toolbox:
     def run_command(self, command: str) -> str:
         if self.read_only:
             self._refuse_if_command_writes(command)
+        restrictions = self.restrictions
+        if restrictions.active:
+            self._refuse_if_restricted("bash", command=command, restrictions=restrictions)
+            # A restricted command runs only inside the OS sandbox: never a fallback to the host.
+            refusal = restrictions.refusal(tool="bash", containment=self.use_os_sandbox)
+            if refusal:
+                raise ToolError_(f"{refusal}. Nothing was run.")
         try:
             is_test = _is_test_runner_invocation(shlex.split(command))
         except ValueError:  # unbalanced quote; the shell will report it
@@ -870,6 +940,8 @@ class Toolbox:
             for cand_path in path_candidates(tokens, inspect_positional_paths=True):
                 if is_forbidden_secret_name(cand_path):
                     raise ToolError_(f"command rejected by Vibe path policy (forbidden secret path): {cand_path!r}")
+                if restrictions.active and not cand_path.startswith("-"):
+                    self._refuse_if_restricted("bash", cand_path, command=command, restrictions=restrictions)
                 if cand_path in {".", ".."} or cand_path.startswith("-"):
                     continue
                 if not ro_cmd and not test_runner:
@@ -887,7 +959,7 @@ class Toolbox:
                 r"\1python3",
                 resolved_cmd,
             )
-        rc, out = self._run_shell_bounded(resolved_cmd, env)
+        rc, out = self._run_shell_bounded(resolved_cmd, env, require_sandbox=restrictions.active)
         return f"exit={rc}\n{out[-4000:]}"
 
     def run_check(self, command: str, timeout_s: int) -> tuple[int, str]:

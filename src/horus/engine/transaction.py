@@ -167,6 +167,18 @@ class EditTransaction:
         """
         pending = {p: self._render(p) for p in self._staged}
         pending = {p: data for p, data in pending.items() if data != self._sources[p].data}
+        if pending:  # the operator's restrictions profile (HORUS-CFG-004) applies with or without a mission
+            from horus.configuration.enforcement import active_restrictions
+
+            restrictions = active_restrictions()
+            if restrictions.active:
+                for path, data in pending.items():
+                    creates_or_deletes = data is None or self._sources[path].data is None
+                    refusal = restrictions.refusal(
+                        tool="write_file" if creates_or_deletes else "edit", path=self.rel(path)
+                    )
+                    if refusal:
+                        raise TransactionError(f"{refusal}. Nothing was written.")
         boundary = MissionBoundary.from_env() if self.enforce_mission else None
         authorized: Any = None
         if boundary is not None and pending:

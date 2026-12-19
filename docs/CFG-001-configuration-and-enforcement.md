@@ -51,13 +51,60 @@ above runs under the local protections only: OS sandbox for commands (bubblewrap
 protected tests, permitted-file scope, secret-path refusal, the shell denylist, transactional
 writes and the post-task guard. This is the "routine engineering is authorized" mode.
 
-## Gaps for CFG-004 (#35)
+## CFG-004 (#35): restrictions profile, now enforced (2026-12-19)
 
-1. `ConfigurationPolicy` (`src/horus/configuration/policy.py:112`) is implemented and tested but no
-   tool path calls it, so profile restrictions (sensitive paths, command allowlist, deny) apply
-   nowhere yet. Composition point: the same two Toolbox hooks (`_check_permitted`, `run_command`).
-2. External engines cannot be authorized write by write (they are separate programs). Under a
-   mission they run only when the manifest's `allowed_engines` names them, so the operator decides;
-   the post-run guard is the remaining check.
-3. Whether everyday sessions should run under an implicit per-repository mission is an operator
-   decision (it would change the console's behavior); not decided here.
+Turning a profile on is one operator step: `horus config set security.restrictions_profile <file>`
+(user-level only; a repository's `.horus/config.toml` cannot set or clear it). Nothing else activates
+one, so `horus-vibe.toml` stays inactive. `src/horus/configuration/enforcement.py` loads it with the
+strict validator and every check is deny-only (`ConfigurationPolicy`); when a mission is active,
+`authorize_action` still decides after these checks pass.
+
+| Path | Check | Profile tool |
+|---|---|---|
+| `read_file`, `grep` (files skipped, protected folder refused) | path, and the file a link reaches | `read_file` |
+| `write_file`; any tool that creates a file | path + tool permission | `write_file` |
+| `apply_edit`, SEARCH/REPLACE, diffs, patches, structured edits | path + tool permission | `edit` |
+| `run_command` | tool permission, allowlist, sensitive commands, no chaining or substitution, named paths; OS sandbox required (no host fallback), network off | `bash` |
+| `EditTransaction.commit` (PQE, procedure engines) | every staged path, before any byte is written | `edit` / `write_file` |
+| Job cards (`job/run.py`) | read, run and write actions, even when on the approved card | as above |
+| External engines | refused (BLOCKED) while a profile is in force: their own tool calls cannot be checked one by one | — |
+
+Fail closed: a profile that cannot be read or fails validation (including
+`bypass_tool_permissions = true`) refuses every file and command tool until it is fixed or turned off.
+Never honored, whatever the profile says: `allow`/`ask` grant nothing; `outside_workdir` (HORUS never
+leaves the repository); web tools (none exist, commands run with the network off);
+`utility_models.smart_approve` (a model never approves an action). `horus config validate` and
+`/context` print what is restricted. Operator `!commands` in the console stay under the operator's own
+approval prompt and are not profile tools.
+
+Found and fixed on the way: `**/x` patterns did not match a file at the repository's top level
+(`**/.env` missed `.env`), so a profile's sensitive patterns could miss top-level files.
+
+Adversarial tests (`tests/test_restrictions_profile.py`, 15): profile off by default even with the
+file present; every write path, creation as `write_file`, a refused batch writing nothing; protected
+files for read, write, grep; a link inside the repository reaching a protected file; commands outside
+the allowlist, sensitive, chained, substituted or naming protected paths never reach the shell; no host
+fallback when the sandbox is missing; a real connection attempt from the sandbox fails (network off) and
+no web tools appear; unreadable, malformed and bypass profiles block tools; `allow` never widens test
+protection, workspace confinement or `permitted_files`; a repository cannot clear the setting; a revoked
+mission still denies under a permissive profile; a recorded write cannot be replayed past a new
+restriction; external engines blocked; job cards checked.
+
+Still open (operator decision, not decided here): whether everyday sessions should run under an
+implicit per-repository mission. It would change the console's behavior.
+
+## CFG-006 (#37): each session records its configuration
+
+New and resumed sessions (console, `horus run`, service, browser) store what they run under in
+`tui_engineering_sessions.configuration` (column added to older databases; their rows stay readable):
+settings digest, model, provider, inference host (credentials and query removed), context window,
+temperature, output limit, mission ID, HORUS source revision, and the restrictions in force (tool
+names, permissions and patterns only). Each resume appends a `session.configuration` event.
+
+A resumed session never runs under looser restrictions than it started with: the recorded ones stay
+in force alongside the current ones until a new session starts. Stricter settings apply at once. A
+`session.configuration_changed` notice says what changed since the session last ran (each setting by
+name, a widening against the start, a profile that can no longer be used), once: the service runs every
+browser request as a resume, so later requests do not repeat it. Putting a profile back as the session
+started needs no notice. Tests: `tests/test_session_configuration.py` (restart, loosen then roll back,
+turned off, stricter, broken mid-session, edited in place, announced once, old records, secrets).

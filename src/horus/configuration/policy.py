@@ -103,10 +103,13 @@ def _path_matches_pattern(path: str, pattern: str) -> bool:
     parts = p.parts
     for i in range(len(parts)):
         candidates.add("/".join(parts[i:]))
-    for c in candidates:
-        if fnmatch.fnmatchcase(c, pattern):
-            return True
-    return False
+    # A leading "**/" means "in any folder, including the top one": fnmatch's "*" needs the "/".
+    patterns = {pattern}
+    bare = pattern
+    while bare.startswith("**/"):
+        bare = bare[3:]
+        patterns.add(bare)
+    return any(fnmatch.fnmatchcase(c, pat) for c in candidates for pat in patterns if pat)
 
 
 class ConfigurationPolicy:
@@ -122,6 +125,18 @@ class ConfigurationPolicy:
         self._config = config
         self._tools = config.tool_permissions
         self._containment_ops = frozenset(containment_required_for)
+
+    @classmethod
+    def from_tool_permissions(cls, tools: dict[str, ToolPermissionDef]) -> "ConfigurationPolicy":
+        """A policy from tool permissions alone (a session's recorded restrictions, CFG-006)."""
+        policy = cls.__new__(cls)
+        policy._config = None
+        policy._tools = dict(tools)
+        policy._containment_ops = MUTATING_OPS
+        return policy
+
+    def tool_permissions(self) -> dict[str, ToolPermissionDef]:
+        return dict(self._tools)
 
     # -- pure restriction checks (never grant) ------------------------------
     def tool_restriction(self, tool: str) -> ActionResult | None:

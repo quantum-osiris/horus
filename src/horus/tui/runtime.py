@@ -174,6 +174,9 @@ class HorusRuntimeController:
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
+        columns = {str(row[1]) for row in self.conn.execute("PRAGMA table_info(tui_engineering_sessions)")}
+        if "configuration" not in columns:  # older databases gain the column; their rows read as NULL
+            self.conn.execute("ALTER TABLE tui_engineering_sessions ADD COLUMN configuration TEXT")
         self.conn.commit()
 
         self.provider = provider
@@ -255,6 +258,8 @@ class HorusRuntimeController:
             reduce_event(self.state, old_ev)
         self.journal.subscribe(self._on_event)
 
+        identity, recorded_identity, config_notice = self._session_configuration(resumed_row)
+
         self.loop_session = Session(sess_dir / f"{sid}.engine.jsonl", task="tui-session", model=self.model)
         self.toolbox = Toolbox(
             self.repo,
@@ -280,6 +285,19 @@ class HorusRuntimeController:
                 },
                 execution_node=self.node_id,
             )
+            self.journal.emit(
+                "session.configuration",
+                producer="horus.runtime",
+                payload={"started_with": recorded_identity, "resumed_with": identity},
+                execution_node=self.node_id,
+            )
+            if config_notice:
+                self.journal.emit(
+                    "session.configuration_changed",
+                    producer="horus.runtime",
+                    payload=config_notice,
+                    execution_node=self.node_id,
+                )
             if recorded_sha and recorded_sha != cur_tree_sha:
                 self.journal.emit(
                     "session.reconcile_required",
@@ -295,8 +313,8 @@ class HorusRuntimeController:
                     session_id, workspace_path, repo_branch, baseline_tree_sha256,
                     latest_tree_sha256, provider, model, engine_id, mode, journal_path,
                     last_objective, acceptance_state, verification_receipt_id,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?)
+                    created_at, updated_at, configuration
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -311,9 +329,16 @@ class HorusRuntimeController:
                     str(jpath),
                     now,
                     now,
+                    json.dumps(identity, sort_keys=True),
                 ),
             )
             self.conn.commit()
+            self.journal.emit(
+                "session.configuration",
+                producer="horus.runtime",
+                payload={"started_with": identity},
+                execution_node=self.node_id,
+            )
             self.journal.emit(
                 "session.started",
                 producer="horus.runtime",
@@ -328,6 +353,91 @@ class HorusRuntimeController:
                 },
                 execution_node=self.node_id,
             )
+
+    def _session_configuration(
+        self, resumed_row: sqlite3.Row | None
+    ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
+        """Record what this session runs under, and keep the restrictions it started with (HORUS-CFG-006).
+
+        A resumed session never runs under looser restrictions than it started with: the recorded
+        ones stay in force alongside the current ones until a new session starts, and the change
+        is reported. Returns (identity now, identity recorded at the start, notice or None).
+        """
+        from horus.configuration.enforcement import (
+            current_restrictions, expansions, restrictions_from_snapshot, set_session_floor, snapshot_digest,
+        )
+        from horus.configuration.session import identity_differences, runtime_identity
+        from horus.configuration.settings import load_settings
+
+        settings = load_settings(self.repo)
+        current = current_restrictions(settings)
+        identity = runtime_identity(
+            settings=settings, restrictions=current, model=self.model, provider=self.provider,
+            host=self.host or getattr(self.client, "base_url", None), context_tokens=self.num_ctx,
+            temperature=self.temperature, max_output_tokens=self.num_predict,
+            mission_id=(os.environ.get("HORUS_MISSION_ID") or "").strip() or None,
+        )
+        if resumed_row is None:
+            tools = current.snapshot
+            set_session_floor(restrictions_from_snapshot(
+                tools, f"this session's start ({current.profile})") if tools else None)
+            return identity, identity, None
+        recorded: dict[str, Any] | None = None
+        raw = resumed_row["configuration"] if "configuration" in resumed_row.keys() else None
+        if raw:
+            try:
+                parsed = json.loads(str(raw))
+                recorded = parsed if isinstance(parsed, dict) else None
+            except ValueError:
+                recorded = None
+        recorded_restr = (recorded or {}).get("restrictions") or {}
+        recorded_tools = recorded_restr.get("tools") if isinstance(recorded_restr, dict) else None
+        floor = None
+        if isinstance(recorded_tools, dict) and recorded_tools:
+            floor = restrictions_from_snapshot(
+                recorded_tools,
+                f"this session's start ({recorded_restr.get('profile')}, {(recorded or {}).get('recorded_at')})",
+            )
+        set_session_floor(floor)
+        if recorded is None:
+            return identity, None, {
+                "message": "This session was recorded before HORUS kept each session's configuration; "
+                           "it runs under the current settings.",
+                "widened": [], "differences": [], "kept_earlier_restrictions": False,
+            }
+        # The floor comes from the start; the notice compares with the last run, so a change is said once,
+        # not again on every later request (the service runs each request as a resume).
+        last = self.state.last_configuration if isinstance(self.state.last_configuration, dict) else recorded
+        last_restr = last.get("restrictions") or {}
+        last_tools = last_restr.get("tools") if isinstance(last_restr, dict) else None
+        last_tools = last_tools if isinstance(last_tools, dict) else None
+        last_usable = not isinstance(last_restr, dict) or last_restr.get("usable", True) is not False
+        start_tools = recorded_tools if isinstance(recorded_tools, dict) else None
+        widened = [] if current.error else expansions(start_tools, current.snapshot)
+        restrictions_changed = (snapshot_digest(last_tools) != snapshot_digest(current.snapshot)
+                                or last_usable == bool(current.error))
+        back_to_start = not current.error and snapshot_digest(start_tools) == snapshot_digest(current.snapshot)
+        report_restrictions = restrictions_changed and not back_to_start  # a rollback needs no notice
+        differences = identity_differences(last, identity)
+        if not (differences or report_restrictions):
+            return identity, recorded, None
+        parts = []
+        if report_restrictions and current.error:
+            parts.append(f"The restrictions profile cannot be used now: {current.error}.")
+        elif report_restrictions and widened:
+            parts.append("Your restrictions allow more than when this session started (" + "; ".join(widened)
+                         + "). This session keeps the restrictions it started with; start a new session "
+                         "to work under the current ones.")
+        elif report_restrictions:
+            parts.append("Your restrictions changed since this session last ran; "
+                         + ("it keeps both the old and the new ones." if floor is not None else "they apply now."))
+        if differences:
+            parts.append("Settings changed since this session last ran: " + "; ".join(differences) + ".")
+        message = " ".join(parts)
+        return identity, recorded, {
+            "message": message, "widened": widened, "differences": differences,
+            "kept_earlier_restrictions": floor is not None,
+        }
 
     def _on_event(self, ev: ProtocolEvent) -> None:
         reduce_event(self.state, ev)
@@ -401,6 +511,9 @@ class HorusRuntimeController:
         self.conn.commit()
 
     def close(self) -> None:
+        from horus.configuration.enforcement import set_session_floor
+
+        set_session_floor(None)  # the session's own restrictions end with it
         self.stop_link()
         try:
             self._sync_session_row()
@@ -719,7 +832,9 @@ class HorusRuntimeController:
         request_id: str | None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
-        if self.state.reconcile_required:
+        # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
+        # are now. Anything that may write still waits, because the change may be the operator's own edit.
+        if self.state.reconcile_required and not (forbids_changes(raw_objective) or only_asks(raw_objective)):
             msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
             self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
             return {"ok": False, "error": msg}
@@ -785,6 +900,9 @@ class HorusRuntimeController:
         facts = prompt_block(self)  # empty when the session already has these facts
         if facts:
             expanded_obj = f"{facts}\n\n{expanded_obj}"
+        if self.state.reconcile_required:  # only a read-only request gets here (see above)
+            expanded_obj = ("Files in this repository changed since this session last saw them. Read them again; "
+                            "do not rely on earlier messages for their contents.\n\n" + expanded_obj)
 
         exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
         mem_ctx = "\n".join(

@@ -38,6 +38,7 @@ class TuiState:
     repo_branch: str = ""
     baseline_tree_sha256: str = ""
     reconcile_required: bool = False
+    last_configuration: dict[str, Any] | None = None  # what the session last ran under (HORUS-CFG-006)
     substrate: str = "Node Beta · WSL2"
     provider: str = "ollama"
     model: str = "qwen25c-7b-16k:latest"
@@ -89,6 +90,10 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         state.engine_id = str(p.get("engine_id") or state.engine_id)
         state.provider = str(p.get("provider") or state.provider)
         state.substrate = str(p.get("substrate") or state.substrate)
+    elif et == "session.configuration":
+        state.last_configuration = p.get("resumed_with") or p.get("started_with") or state.last_configuration
+    elif et == "session.configuration_changed":
+        state.append_scrollback("system", str(p.get("message") or "Settings changed since this session started."))
     elif et == "session.reconcile_required":
         state.reconcile_required = True
         state.acceptance_state = AcceptanceState.BLOCKED

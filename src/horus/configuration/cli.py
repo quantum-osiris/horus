@@ -153,15 +153,29 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     model = settings.get("models.default")
     if installed is not None and model not in installed:
         problems.append(f"models.default {model} is not installed in Ollama (HORUS never downloads models).")
+    from horus.configuration.enforcement import current_restrictions, describe
+
+    restrictions = current_restrictions(settings)
+    if restrictions.error:
+        problems.append(restrictions.error)
+    report = describe(restrictions)
     if getattr(args, "json", False):
-        print(json.dumps({"ok": not problems, "problems": problems, "ollama_reachable": installed is not None, "digest": settings.digest()}, indent=2))
-    elif problems:
+        print(json.dumps({
+            "ok": not problems, "problems": problems, "ollama_reachable": installed is not None,
+            "digest": settings.digest(),
+            "restrictions": {"profile": restrictions.profile, "profile_sha256": restrictions.digest,
+                             "usable": restrictions.error is None, "report": report},
+        }, indent=2))
+        return 1 if problems else 0
+    if problems:
         print("Settings have problems:")
         for problem in problems:
             print(f"  - {problem}")
     else:
         reach = "reachable" if installed is not None else "not reachable (model not checked)"
         print(f"Settings are valid. Ollama is {reach}. Digest {settings.digest()[:16]}.")
+    if restrictions.active and not restrictions.error:
+        print("\n".join(report))
     return 1 if problems else 0
 
 

@@ -22,6 +22,7 @@ import functools
 import os
 import re
 import signal
+import threading
 import sys
 import unicodedata
 from typing import Any
@@ -287,6 +288,13 @@ class TerminalStateGuard:
         self._entered_alt = False
         self._prev_sigint: Any = None
         self._prev_sigterm: Any = None
+        self._prev_handlers: dict[int, Any] = {}
+
+    @staticmethod
+    def _on_terminate(signum: int, _frame: Any) -> None:
+        # SIGTERM/SIGHUP would end Python on the spot, leaving the terminal raw with echo off.
+        # Exiting through SystemExit runs every `finally` and `restore()` on the way out.
+        raise SystemExit(128 + signum)
 
     def enter(self) -> None:
         if self._active:
@@ -304,6 +312,15 @@ class TerminalStateGuard:
 
         self._active = True
         atexit.register(self.restore)
+        if self._stdin_fd is not None and threading.current_thread() is threading.main_thread():
+            for name in ("SIGTERM", "SIGHUP"):  # a `kill`, a closed Termux session, a service stop
+                sig = getattr(signal, name, None)
+                if sig is None:
+                    continue
+                try:
+                    self._prev_handlers[sig] = signal.signal(sig, self._on_terminate)
+                except (ValueError, OSError):
+                    pass
 
         if self._stdout_fd is not None:
             init_seq = ""
@@ -338,6 +355,12 @@ class TerminalStateGuard:
         if not self._active:
             return
         self._active = False
+        for sig, previous in self._prev_handlers.items():
+            try:
+                signal.signal(sig, previous)
+            except (ValueError, OSError, TypeError):
+                pass
+        self._prev_handlers.clear()
         if self._stdin_fd is not None and termios is not None and self._saved_termios is not None:
             try:
                 termios.tcsetattr(self._stdin_fd, termios.TCSADRAIN, self._saved_termios)

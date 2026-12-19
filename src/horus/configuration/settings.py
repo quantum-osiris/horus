@@ -39,7 +39,7 @@ PROJECT_DIR = ".horus"
 PROJECT_FILE = "config.toml"
 PROFILES_DIR = "profiles"
 
-CATEGORIES = ("General", "Appearance", "Models", "Engineering", "Research", "Service")
+CATEGORIES = ("General", "Appearance", "Models", "Engineering", "Security", "Research", "Service")
 THEMES = ("horus-dark", "horus-light", "high-contrast", "oled-black", "gruvbox")
 ACCENTS = ("gold", "blue", "green", "violet", "cyan")
 ENGINES = ("native_horus", "aider", "opencode", "vibe", "pi", "codex", "antigravity", "goose")
@@ -166,6 +166,14 @@ _REGISTRY: tuple[Setting, ...] = (
         "ide.mode", "enum", "dev", "Service",
         "Run the web IDE as a development server (dev) or from a production build (start).",
         "horus.service:ServicePlan", choices=("dev", "start"), applies="service restart",
+    ),
+    Setting(
+        "security.restrictions_profile", "path", "", "Security",
+        "A Vibe-format profile whose tool restrictions HORUS enforces on its own tools: denied tools, "
+        "command allowlists, sensitive commands and files (empty: none). It only takes permissions away; "
+        "a profile that cannot be read or validated blocks file and command tools until it is fixed.",
+        "horus.configuration.enforcement:current_restrictions",
+        applies="next tool call",
     ),
     Setting(
         "research.dnalang_env", "path", "", "Research",

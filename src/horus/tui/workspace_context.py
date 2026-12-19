@@ -152,6 +152,9 @@ def snapshot(controller: Any, *, full: bool = False) -> dict[str, Any]:
     last = getattr(controller, "_last_shell", None)
     if last:
         snap["last_command"] = {k: last[k] for k in ("command", "returncode", "at")}
+    from horus.configuration.enforcement import active_restrictions, describe
+
+    snap["restrictions"] = describe(active_restrictions())
     if full:
         snap["tools"] = {t: bool(shutil.which(t)) for t in TOOLS}
         snap["services"] = _services()
@@ -201,4 +204,5 @@ def render(snap: dict[str, Any]) -> list[str]:
     if "experiments" in snap:
         e = snap["experiments"]
         lines.append(f"Experiments: {e['count']} saved" + (f" · latest {e['latest']}" if e["latest"] else ""))
+    lines.extend(snap.get("restrictions") or [])
     return lines

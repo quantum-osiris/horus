@@ -171,3 +171,73 @@ def test_a_chat_that_ends_without_an_answer_is_not_recorded_as_finished(tmp_path
     ends = [json.loads(line) for line in Path(journal).read_text(encoding="utf-8").splitlines()]
     ends = [e["payload"] for e in ends if e["event_type"] == "task.updated" and e["payload"].get("request_id") == "r1"]
     assert ends and (ends[-1]["status"], ends[-1]["outcome"]) == ("failed", "NO_ANSWER")
+
+
+def test_a_question_that_loops_on_one_read_still_gets_an_answer(tmp_path: Path) -> None:
+    """Found live through the browser API: asked why HORUS uses bubblewrap, qwen25c-7b read
+    src/horus/tui/runtime.py five times and HORUS stopped it with no answer at all."""
+    repo = _repo(tmp_path)
+    offered_tools: list[int] = []
+    nudges: list[str] = []
+
+    def chat(**kw):
+        offered_tools.append(len(kw.get("tools") or []))
+        nudges.extend(str(m["content"]) for m in kw["messages"][-1:] if m.get("role") == "user")
+        if not kw.get("tools"):  # tools withdrawn: the model answers from what it read
+            return {"content": "app.py sets X to 1."}
+        return _call("read_file", path="app.py")  # the same read, over and over
+
+    ctrl = runtime.HorusRuntimeController(repo=str(repo), mode="headless", db_path=str(tmp_path / "s.db"), chat_fn=chat)
+    try:
+        res = ctrl.run_conversational_objective("What does app.py set X to?")
+    finally:
+        ctrl.close()
+    assert res["ok"] and res["content"] == "app.py sets X to 1."
+    assert offered_tools[-1] == 0 and min(offered_tools[:-1]) > 0, "the answer was asked for before tools ran out"
+    assert any("Answer the question now" in n for n in nudges), "a question was nudged toward making an edit"
+    assert not any("make the edit" in n for n in nudges)
+
+
+def test_grep_reads_a_pattern_in_the_folder_argument_as_everywhere(tmp_path: Path) -> None:
+    from horus.engine.tools import Toolbox
+
+    repo = _repo(tmp_path)
+    assert "app.py:1: X = 1" in Toolbox(repo, use_os_sandbox=False).grep("X = ", ".*")
+
+
+def test_a_question_does_not_wait_for_reconciliation_but_a_change_does(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    first = runtime.HorusRuntimeController(repo=str(repo), mode="headless", db_path=str(tmp_path / "s.db"),
+                                           chat_fn=lambda **_: {"content": "ok"})
+    sid = first.state.session_id
+    first.close()
+    (repo / "app.py").write_text("X = 2\n", encoding="utf-8")  # an edit made outside the session
+    prompts: list[str] = []
+
+    def chat(**kw):
+        prompts.append(str(kw["messages"][-1]["content"]))
+        return {"content": "app.py sets X to 2."}
+
+    resumed = runtime.HorusRuntimeController(repo=str(repo), mode="headless", db_path=str(tmp_path / "s.db"),
+                                             session_id=sid, chat_fn=chat)
+    try:
+        assert resumed.state.reconcile_required
+        asked = resumed.run_conversational_objective("What does app.py set X to?")
+        assert asked["ok"] and asked["content"] == "app.py sets X to 2."
+        assert "changed since this session last saw them" in prompts[-1]
+        change = resumed.run_conversational_objective("Set X to 3 in app.py.")
+        assert not change["ok"] and "checkpoint" in change["error"]
+    finally:
+        resumed.close()
+    assert (repo / "app.py").read_text() == "X = 2\n"
+
+
+def test_a_search_that_finds_nothing_in_one_file_says_where_else_it_occurs(tmp_path: Path) -> None:
+    from horus.engine.tools import Toolbox
+
+    repo = _repo(tmp_path)
+    (repo / "sandbox.py").write_text("BWRAP = 'bubblewrap'\n", encoding="utf-8")
+    box = Toolbox(repo, use_os_sandbox=False)
+    assert box.grep("bubblewrap", "app.py") == "(no matches in app.py; elsewhere in the repository: sandbox.py)"
+    assert box.grep("nothing-like-this", "app.py") == "(no matches in app.py, nor anywhere else in the repository)"
+    assert box.grep("nothing-like-this") == "(no matches)"
