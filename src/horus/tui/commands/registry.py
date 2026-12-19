@@ -780,7 +780,14 @@ def execute_slash_command(
                 return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="This session has no recorded objective to resume. Usage: `/resume <session_id>` (see `/sessions`)")
             if str(row["acceptance_state"]) == "VERIFIED_SUCCESS":
                 return CommandResult(command=cmd, ok=True, text=f"Nothing to resume: the last objective was already verified.\nObjective: {last}")
-            res = controller.run_conversational_objective(last)
+            from horus.sessions import last_request
+
+            # Unfinished: say what its interrupted attempt already changed, instead of a blind rerun.
+            open_req = last_request(controller.journal.load_durable_events())
+            resumes = None
+            if open_req and open_req["state"] not in ("finished", "finished_unrecorded"):
+                resumes = open_req["resumes"] or open_req["request_id"] or None
+            res = controller.run_conversational_objective(last, resumes=resumes)
             body = str(res.get("content") or res.get("error") or "")
             return CommandResult(
                 command=cmd,

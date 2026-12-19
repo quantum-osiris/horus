@@ -90,6 +90,8 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         state.engine_id = str(p.get("engine_id") or state.engine_id)
         state.provider = str(p.get("provider") or state.provider)
         state.substrate = str(p.get("substrate") or state.substrate)
+    elif et == "request.effects":
+        state.append_scrollback("system", str(p.get("message") or ""))
     elif et == "session.configuration":
         state.last_configuration = p.get("resumed_with") or p.get("started_with") or state.last_configuration
     elif et == "session.configuration_changed":

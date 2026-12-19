@@ -82,6 +82,20 @@ _ASKS_FOR_CHANGE = re.compile(
 )
 
 
+# "Why does test_parse fail?", "Do the tests pass?", "What broke CI?": running tests can answer these.
+# "What does this repository contain?" cannot (seen live: a local model ran the whole suite twice).
+_ABOUT_TESTS = re.compile(
+    r"\b(?:tests?|testing|pytest|unittest|fail(?:s|ed|ing|ure|ures)?|pass(?:es|ed|ing)?|errors?|"
+    r"exceptions?|tracebacks?|crash(?:es|ed|ing)?|broke|broken|breaks?|regressions?|ci|build)\b|test_\w+",
+    re.I,
+)
+
+
+def asks_about_tests(text: str) -> bool:
+    """True when running tests can help answer the request (a question about tests or a failure)."""
+    return bool(_ABOUT_TESTS.search(str(text or "")))
+
+
 def only_asks(text: str) -> bool:
     """True when every sentence asks a question or for information and none asks for a change."""
     body = str(text or "").strip()

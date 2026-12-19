@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import sqlite3
@@ -43,7 +44,7 @@ from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
-from horus.tui.intent import forbids_changes, only_asks, is_coding_request
+from horus.tui.intent import asks_about_tests, forbids_changes, only_asks, is_coding_request
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -353,6 +354,69 @@ class HorusRuntimeController:
                 },
                 execution_node=self.node_id,
             )
+
+    def _asked_before(self, text: str) -> bool:
+        """Whether the operator already asked this, in other spacing or case, earlier in the session."""
+
+        def key(t: str) -> str:
+            return " ".join(re.findall(r"[a-z0-9_./-]+", t.lower()))
+
+        wanted = key(text)
+        return bool(wanted) and any(
+            key(str(item.get("text") or "")) == wanted for item in self.state.scrollback if item.get("role") == "operator"
+        )
+
+    def _report_resumed_effects(self, origin: str, request_id: str) -> tuple[str, Any]:
+        """Say what changed since the interrupted request `origin` first started, from the files.
+
+        Shown to the operator (a `request.effects` event) and returned as a note for the model, with
+        the original files (None when HORUS has no record of them).
+        """
+        from horus.quality.originals import load_request_original
+
+        original = load_request_original(origin)
+        changes: list[dict[str, str]] = []
+        if original is None:
+            message = ("This continues an interrupted request, but HORUS has no record of the files when it first "
+                       "started (an older HORUS, or more than 14 days ago), so it cannot tell what changed since.")
+            note = ("This continues a request that stopped before it finished. HORUS cannot tell what the interrupted "
+                    "attempt already changed. Read the files involved before changing them, do not redo work that is "
+                    "already there, and do not undo changes you did not make.")
+        else:
+            for rel in original.changed_since(self.repo):
+                if Path(rel).name.startswith(".horus_"):
+                    continue
+                path = self.repo / rel
+                now = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+                try:
+                    before: bytes | None = original[rel]
+                except KeyError:
+                    before = None
+                if before != now:
+                    changes.append({"path": rel, "change": "created" if before is None
+                                    else "deleted" if now is None else "changed"})
+            listed = ", ".join(f"{c['path']} ({c['change']})" for c in changes[:20])
+            if len(changes) > 20:
+                listed += f", and {len(changes) - 20} more"
+            if changes:
+                message = (f"This continues an interrupted request. Since it first started: {listed}. "
+                           "Some of this may be your own edits.")
+                note = (f"This continues a request that stopped before it finished. Since it first started, these "
+                        f"files changed: {listed}. Some of that is probably its own earlier work and some may be the "
+                        "operator's edits. Read those files first, do not redo what is already done, and do not undo "
+                        "changes you did not make. Then finish what remains.")
+            else:
+                message = "This continues an interrupted request; no file has changed since it first started."
+                note = ("This continues a request that stopped before it finished; no file has changed since it "
+                        "first started, so start from the beginning.")
+        self.journal.emit(
+            "request.effects",
+            producer="horus.runtime",
+            correlation_id=request_id,
+            payload={"resumes": origin, "known": original is not None, "changes": changes, "message": message},
+            execution_node=self.node_id,
+        )
+        return note, original
 
     def _session_configuration(
         self, resumed_row: sqlite3.Row | None
@@ -815,13 +879,22 @@ class HorusRuntimeController:
         *,
         on_delta: Callable[[str], None] | None = None,
         request_id: str | None = None,
+        resumes: str | None = None,
     ) -> dict[str, Any]:
+        """Run one chat request. `resumes` names the interrupted request this one continues: HORUS
+        compares the files with how they were when that request first started and says what changed."""
+        from horus.quality.originals import discard_request_original
+
         request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
-            res = self._run_conversational_objective(raw_objective, on_delta=on_delta, request_id=request_id)
+            res = self._run_conversational_objective(
+                raw_objective, on_delta=on_delta, request_id=request_id, resumes=resumes
+            )
             self._completed(request_id, "chat", res)
+            if res.get("ok"):
+                discard_request_original(resumes or request_id, request_id)  # nothing left to resume
             return res
 
     def _run_conversational_objective(
@@ -830,19 +903,34 @@ class HorusRuntimeController:
         *,
         on_delta: Callable[[str], None] | None,
         request_id: str | None,
+        resumes: str | None = None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
+        read_only_request = forbids_changes(raw_objective) or only_asks(raw_objective)
+        asked_before = read_only_request and self._asked_before(raw_objective)  # before it is recorded
         # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
         # are now. Anything that may write still waits, because the change may be the operator's own edit.
-        if self.state.reconcile_required and not (forbids_changes(raw_objective) or only_asks(raw_objective)):
+        if self.state.reconcile_required and not read_only_request:
             msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
             self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
             return {"ok": False, "error": msg}
 
         self._cancel_event.clear()
-        self._submitted(raw_objective, "chat", request_id)
+        self._submitted(raw_objective, "chat", request_id, **({"resumes": resumes} if resumes else {}))
         # Record the objective NOW so an interrupted or crashed run can be resumed with `/resume`.
         self._sync_session_row(last_objective=raw_objective)
+        # A request that may change files keeps how the repository looked when it first started, so a
+        # resume can say what the interrupted attempt already did (the worker's checkpoints die with it).
+        resume_note, original = "", None
+        if resumes and not read_only_request:
+            resume_note, original = self._report_resumed_effects(resumes, request_id or "")
+        elif not read_only_request and request_id:
+            from horus.quality.originals import record_request_original
+
+            try:
+                record_request_original(self.repo, request_id)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # a resume then says it cannot tell what changed
         ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
         self.journal.emit(
             "checkpoint.created",
@@ -891,9 +979,12 @@ class HorusRuntimeController:
 
         # "Do not change any files", or only a question ("why did this build fail?"): the request runs
         # with every file-changing tool refused. The operator asks for the change in the next request.
-        read_only = forbids_changes(raw_objective) or only_asks(raw_objective)
+        read_only = read_only_request
+        if resume_note:
+            expanded_obj = f"{resume_note}\n\n{expanded_obj}"
         if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
-            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked)
+            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked,
+                                       original_files=original)
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
             self._task_note = ""
@@ -910,13 +1001,20 @@ class HorusRuntimeController:
             for h in exp_hits
         )
 
+        # A question asked again is answered on a fresh context, as in a new session; only the question
+        # and its new answer join the session's history. Seen live: with its earlier wrong reply in the
+        # history, a local model repeated it 4 times out of 4, even after reading the right file.
+        fresh = None
+        if asked_before:
+            fresh = Session(self.loop_session.path.with_name(f"{self.loop_session.path.stem}.reask-{uuid.uuid4().hex[:8]}.jsonl"),
+                            task="question asked again", model=self.model)
         try:
             msgs, stats = run_loop(
                 repo=self.repo,
                 objective=expanded_obj,
                 model=self.model,
                 client=self.client,
-                session=self.loop_session,
+                session=fresh or self.loop_session,
                 max_turns=14,
                 num_ctx=self.num_ctx,
                 temperature=self.temperature,
@@ -932,11 +1030,18 @@ class HorusRuntimeController:
                 on_token=_handle_token if on_delta is not None else None,
                 on_event=_handle_loop_event,
                 read_only=read_only,
+                question_runs_tests=not read_only or asks_about_tests(raw_objective),
             )
             if stats.llm_errors >= 3:  # the loop gave up on the model
                 failures = [e for e in stats.errors if e.startswith("llm_error: ")]
                 raise OllamaChatError(failures[-1].removeprefix("llm_error: "))
+        except KeyboardInterrupt:  # stopped by the operator: no temporary context left behind
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
+            raise
         except OllamaChatError as exc:
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
             err_s = sanitize_terminal_output(str(exc))
             self.journal.emit(
                 "error.structured",
@@ -951,6 +1056,10 @@ class HorusRuntimeController:
             answer = str(msgs[-1].get("content") or "")
         else:  # the last message is a tool result or an instruction, not something the model said
             answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
+        if fresh is not None:  # the fresh run's question and answer, so a follow-up question has them
+            self.loop_session.event("user_message", content=expanded_obj)
+            self.loop_session.event("llm_turn", content=answer, tool_calls=[])
+            fresh.path.unlink(missing_ok=True)
         final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
         # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
         self.journal.emit(
@@ -992,9 +1101,13 @@ class HorusRuntimeController:
         on_loop_event: Callable[[dict[str, Any]], None],
         attached: list[str],
         blocked: list[str],
+        *,
+        original_files: Any = None,
     ) -> dict[str, Any]:
-        """A chat message that asks for a change: one worker, checked and repaired by the procedure."""
+        """A chat message that asks for a change: one worker, checked and repaired by the procedure.
+        A resumed one is judged against the files as they were when it first started (`original_files`)."""
         res = orchestrate_engineering_task(
+            original_files=original_files,
             workspace=self.repo,
             task_id=f"task_{uuid.uuid4().hex[:8]}",
             objective=objective,

@@ -87,7 +87,9 @@ def run_headless_json(
         return 0 if ok else 1
 
     # Asking for deltas is what makes the model stream; the journal subscriber prints them.
-    conv_res = controller.run_conversational_objective(text, on_delta=lambda _d: None, request_id=request_id)
+    conv_res = controller.run_conversational_objective(
+        text, on_delta=lambda _d: None, request_id=request_id, resumes=resumes
+    )
     ok = bool(conv_res.get("ok"))
     summary = {
         "schema_version": PROTOCOL_SCHEMA_VERSION,

@@ -63,7 +63,8 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "session.resumed",
         "session.reconcile_required",
         "session.configuration",  # what the session started (or resumed) under: HORUS-CFG-006
-        "session.configuration_changed",  # settings differ from the session's start; says what it keeps
+        "session.configuration_changed",
+    "request.effects",  # settings differ from the session's start; says what it keeps
         "session.closed",
         "message.submitted",
         "stream.delta",

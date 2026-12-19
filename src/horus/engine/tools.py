@@ -43,7 +43,7 @@ from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_nam
 
 from .edits import AmbiguousEditError, apply_edit_to_content, build_edit_miss_hint
 from .transaction import EditTransaction, TransactionError
-from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, run_in_os_sandbox
+from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -296,6 +296,7 @@ class Toolbox:
         require_os_sandbox: bool = False,
         permitted_files: Sequence[str] | None = None,
         read_only: bool = False,
+        question_runs_tests: bool = True,
         restrictions: Any = None,
     ):
         self.root = Path(workspace).resolve()
@@ -304,6 +305,7 @@ class Toolbox:
         self._restrictions = restrictions
         # The operator's own words can make a request read-only; nothing can make it less so.
         self.read_only = bool(read_only)
+        self.question_runs_tests = bool(question_runs_tests)  # read-only only: may a test run help?
         # repo-relative path -> sha256 of the bytes as the model last read them or HORUS last wrote them.
         # A write to a file that has changed since then would overwrite an edit made outside this session.
         self._seen: dict[str, str] = {}
@@ -840,6 +842,11 @@ class Toolbox:
                     allow_network=False,
                     ro_subpaths=ro_subs,
                     require_os_sandbox=self.require_os_sandbox or require_sandbox,
+                    # In a question: read-only mount wherever the sandbox exists; a test run needs it
+                    # (no bwrap on Termux: `ls` or `git status` still run, a test run is refused).
+                    workspace_read_only=self.read_only and (
+                        not command_reads_only(command) or bool(probe_bwrap_sandbox().get("available"))
+                    ),
                 )
             except SandboxUnavailableError as exc:
                 raise ToolError_(str(exc)) from exc
@@ -890,6 +897,14 @@ class Toolbox:
     def run_command(self, command: str) -> str:
         if self.read_only:
             self._refuse_if_command_writes(command)
+            # A test run in a question is arbitrary code: it runs only in the OS sandbox, with the
+            # repository mounted read-only (seen live: a question ran the whole test suite).
+            if not command_reads_only(command) and not self.question_runs_tests:
+                raise ToolError_(f"{READ_ONLY_REFUSAL} This question is not about tests or a failure, so "
+                                 "running them will not answer it.")
+            if not command_reads_only(command) and not self.use_os_sandbox:
+                raise ToolError_(f"{READ_ONLY_REFUSAL} Running tests in a question needs the OS sandbox, which "
+                                 "keeps the files unchanged; it is off here.")
         restrictions = self.restrictions
         if restrictions.active:
             self._refuse_if_restricted("bash", command=command, restrictions=restrictions)

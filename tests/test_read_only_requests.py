@@ -241,3 +241,94 @@ def test_a_search_that_finds_nothing_in_one_file_says_where_else_it_occurs(tmp_p
     assert box.grep("bubblewrap", "app.py") == "(no matches in app.py; elsewhere in the repository: sandbox.py)"
     assert box.grep("nothing-like-this", "app.py") == "(no matches in app.py, nor anywhere else in the repository)"
     assert box.grep("nothing-like-this") == "(no matches)"
+
+
+def test_a_test_run_in_a_question_cannot_change_files(tmp_path: Path) -> None:
+    """Seen live (2026-12-19): asked "what does this repository contain? Do not change any files",
+    the model ran the whole test suite. Test runs stay allowed in a question (to answer "why does this
+    test fail?"), but they run in the OS sandbox with the repository mounted read-only."""
+    import sys
+
+    from horus.sandbox_os import probe_bwrap_sandbox
+
+    if not probe_bwrap_sandbox().get("available"):
+        pytest.skip("needs the bwrap OS sandbox")
+    repo = _repo(tmp_path)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_w.py").write_text(
+        "from pathlib import Path\n\n\ndef test_w():\n"
+        "    Path(__file__).resolve().parent.parent.joinpath('written.txt').write_text('x')\n",
+        encoding="utf-8",
+    )
+    run = f"{sys.executable} -m pytest -q -p no:cacheprovider tests/test_w.py"
+    out = Toolbox(repo, use_os_sandbox=True, read_only=True).run_command(run)
+    assert out.startswith("exit=1") and "Read-only file system" in out, out
+    assert not (repo / "written.txt").exists()
+    assert "exit=0" in Toolbox(repo, use_os_sandbox=True, read_only=True).run_command("ls")
+    # The same run when changes are allowed writes the file: the read-only mount is what stopped it.
+    assert Toolbox(repo, use_os_sandbox=True).run_command(run).startswith("exit=0")
+    assert (repo / "written.txt").exists()
+
+
+def test_a_test_run_in_a_question_needs_the_sandbox(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    box = Toolbox(repo, use_os_sandbox=False, read_only=True)
+    with pytest.raises(ToolError_, match="read-only.*OS sandbox"):
+        box.run_command("python3 -m pytest -q")
+    assert "exit=0" in box.run_command("ls")  # a command that only reads still runs
+
+
+def test_without_bwrap_a_question_still_reads_but_runs_no_tests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Termux on the Fold has no bwrap: `ls` in a question still runs, a test run is refused."""
+    import horus.sandbox_os as sandbox_os
+
+    monkeypatch.setattr(sandbox_os, "_BWRAP_PROBE_CACHE", {"available": False, "reason": "no bwrap (test)"})
+    repo = _repo(tmp_path)
+    box = Toolbox(repo, use_os_sandbox=True, read_only=True)
+    assert "exit=0" in box.run_command("ls")
+    with pytest.raises(ToolError_, match="OS sandbox required but unavailable"):
+        box.run_command("python3 -m pytest -q")
+
+
+@pytest.mark.parametrize("text,about", [
+    ("Why does test_parse fail?", True),
+    ("Do the tests pass?", True),
+    ("What broke CI yesterday?", True),
+    ("Explain this traceback.", True),
+    ("Reply with one short sentence about what this repository contains. Do not change any files.", False),
+    ("Where is run_in_os_sandbox defined?", False),
+    ("Why does HORUS run shell commands inside bubblewrap?", False),
+])
+def test_only_a_question_about_tests_or_failures_runs_tests(text: str, about: bool) -> None:
+    from horus.tui.intent import asks_about_tests
+
+    assert asks_about_tests(text) is about
+
+
+def test_a_question_not_about_tests_gets_no_test_run(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    box = Toolbox(repo, use_os_sandbox=False, read_only=True, question_runs_tests=False)
+    with pytest.raises(ToolError_, match="not about tests"):
+        box.run_command("python3 -m pytest -q")
+    assert "exit=0" in box.run_command("ls")
+
+
+def test_the_console_tells_the_loop_whether_a_question_may_run_tests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[bool, bool]] = []
+    real = runtime.run_loop
+
+    def spy(**kw):
+        seen.append((kw["read_only"], kw["question_runs_tests"]))
+        return real(**kw)
+
+    monkeypatch.setattr(runtime, "run_loop", spy)
+    repo = _repo(tmp_path)
+    ctrl = runtime.HorusRuntimeController(repo=str(repo), mode="headless", db_path=str(tmp_path / "s.db"),
+                                          chat_fn=lambda **_: {"content": "ok"})
+    try:
+        ctrl.run_conversational_objective("What does this repository contain?")
+        ctrl.run_conversational_objective("Why does test_x fail?")
+        ctrl.run_conversational_objective("Set X to 2 in app.py.")
+    finally:
+        ctrl.close()
+    assert seen == [(True, False), (True, True), (False, True)]
