@@ -80,19 +80,18 @@ class MissionBoundary:
         """Authorize a mutating op. Raises nothing; the caller maps denials."""
         return authorize_action(self.store, self.build_request(op, detail))
 
-    def record(self, req: ActionRequest) -> None:
-        """Record an authorized, effectuated action (DONE)."""
-        self.store.record_action(
-            self.mission_id, req.action_id, req.op, req.idempotency_key,
-            "DONE", {}, request=req,
-        )
+    def enforce(self, op: str, detail: dict[str, Any]) -> "ActionRequest | ActionResult":
+        """Authorize a mutating op and return the handle for the effect path.
 
-    def enforce(self, op: str, detail: dict[str, Any]) -> ActionResult | None:
-        """Authorize + record. Returns the replay result, or None.
-
-        Raises :class:`MissionDenied` on denial (nothing is recorded).
-        A replay result means the identical request already ran: the caller
-        must skip the effect (no second write).
+        * denial -> raises :class:`MissionDenied` (nothing recorded, ever)
+        * replay -> returns the :class:`ActionResult` (replayed=True): the
+          caller must skip the effect and record nothing — the original
+          run's DONE already covers it.
+        * fresh allow -> returns the authorized :class:`ActionRequest`:
+          the caller performs the physical effect and then calls
+          :meth:`record_authorized` with that exact request, so the DONE
+          row's request binding matches byte-for-byte. A refused or failed
+          write therefore never receives DONE status.
         """
         req = self.build_request(op, detail)
         res = authorize_action(self.store, req)
@@ -100,5 +99,12 @@ class MissionBoundary:
             raise MissionDenied(res)
         if res.replayed:
             return res
-        self.record(req)
-        return None
+        return req
+
+    def record_authorized(self, req: ActionRequest) -> None:
+        """Record DONE for an effectuated action, reusing the authorized
+        request (identical binding; no second idempotency binding)."""
+        self.store.record_action(
+            self.mission_id, req.action_id, req.op, req.idempotency_key,
+            "DONE", {}, request=req,
+        )

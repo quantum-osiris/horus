@@ -299,28 +299,51 @@ class Toolbox:
         self._mission_db = (os.environ.get("HORUS_MISSION_DB") or "").strip() or None
         self._mission_store = None
 
-    def _enforce_mission(self, op: str, *, detail: dict[str, Any] | None = None) -> Any:
+    def _enforce_mission(self, op: str, *, detail: dict[str, Any] | None = None,
+                         record_now: bool = False) -> Any:
         """Authorize a mutating op and return a replay result when one exists.
 
         No mission configured -> legacy behavior unchanged. Configured ->
         fail-closed: denial raises ToolError_ with the enforcement code. A
         replay is returned to the caller so it can skip the side effect.
-        Shares the single boundary client with EditTransaction.commit()
-        (horus.missions.enforcement.MissionBoundary): one derivation, one
-        store, one ledger.
+
+        Accounting: for file writes (record_now=False) the authorized request
+        is stashed and DONE is recorded by _record_mission() only after the
+        physical write succeeds — a refused or failed write never receives
+        DONE status. Command dispatch ops (record_now=True) keep the S11
+        record-at-dispatch contract. Shares the single boundary client with
+        EditTransaction.commit() (horus.missions.enforcement.MissionBoundary).
         """
         if not (self._mission_id and self._mission_db):
             return
+        from horus.missions.capabilities import ActionResult
         from horus.missions.enforcement import MissionBoundary, MissionDenied
 
         if self._mission_store is None:
             self._mission_store = MissionBoundary(self._mission_id, self._mission_db)
+        self._pending_mission_request = None
         try:
-            return self._mission_store.enforce(op, detail or {})
+            outcome = self._mission_store.enforce(op, detail or {})
         except MissionDenied as exc:
             raise ToolError_(
                 f"mission boundary denied op {op!r}: [{exc.result.code}] {exc.result.reason}"
             ) from exc
+        if isinstance(outcome, ActionResult):  # identical replay: skip effect
+            return outcome
+        if record_now:
+            self._mission_store.record_authorized(outcome)
+        else:
+            self._pending_mission_request = outcome
+        return None
+
+    def _record_mission(self, rel: str, op: str, detail: dict[str, Any]) -> None:
+        """Record DONE for an effectuated write, reusing the authorized
+        request stashed by _enforce_mission (byte-identical binding)."""
+        req = getattr(self, "_pending_mission_request", None)
+        self._pending_mission_request = None
+        if req is None or self._mission_store is None:
+            return
+        self._mission_store.record_authorized(req)
 
     @staticmethod
     def _replay_text(result: Any) -> str:
@@ -510,6 +533,7 @@ class Toolbox:
     def _edit_target(self, path: str, *, create: bool, detail: dict[str, Any] | None = None) -> Any:
         self._protected(path, allow_create_new=create)
         replay = self._check_permitted(path, detail=detail)
+        self._last_edit_replayed = replay is not None
         if replay is not None:
             return replay
         return self._resolve(path, allow_nonexistent=True)
@@ -625,12 +649,20 @@ class Toolbox:
         return f"patched and moved {path} to {action.move_path} ({len(old)} -> {len(new)} chars)"
 
     def apply_edit(self, path: str, search: str, replace: str) -> str:
+        self._last_edit_replayed = False
         try:
-            tx = EditTransaction(self.root)
+            # The Toolbox authorizes per edit at stage time; the internal
+            # transaction therefore skips its own batch enforcement and the
+            # DONE record is made here, once, after the batch has landed —
+            # and never when the boundary returned an identical-request
+            # replay (the original run's DONE already covers it).
+            tx = EditTransaction(self.root, enforce_mission=False)
             message = self.stage_edit(tx, path, search, replace)
             tx.commit()
         except TransactionError as exc:
             raise ToolError_(f"edit failed for {path!r}: {exc}") from exc
+        if not self._last_edit_replayed:
+            self._record_mission(path, "edit", {"search": search, "replace": replace})
         return message
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
@@ -653,6 +685,7 @@ class Toolbox:
                 f"{error.lineno}: {error.msg}. Nothing was written. Fix the syntax and send the file again."
             )
         _atomic_write(p, content)
+        self._record_mission(path, "edit", {"content": content, "overwrite": overwrite})
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
@@ -709,7 +742,7 @@ class Toolbox:
             is_test = _is_test_runner_invocation(shlex.split(command))
         except ValueError:  # unbalanced quote; the shell will report it
             is_test = False
-        replay = self._enforce_mission("test" if is_test else "build", detail={"command": command})
+        replay = self._enforce_mission("test" if is_test else "build", detail={"command": command}, record_now=True)
         if replay is not None:
             return self._replay_text(replay)
         for pat in DANGEROUS_PATTERNS:

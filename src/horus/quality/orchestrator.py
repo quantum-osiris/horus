@@ -2205,6 +2205,8 @@ def orchestrate_engineering_task(
             ),
         )
 
+        # A retry gets its own evidence and operator guidance.
+        verification_note = ""
         # Static Analysis + Deterministic Verification (pytest in bwrap + VerificationReceipt)
         static_rep = run_static_analysis_procedure(
             ws,
@@ -2451,9 +2453,16 @@ def orchestrate_engineering_task(
                 "wall_s": res.wall_s,
                 "changed_files": clean_changed,
                 "work_orders": [asdict(wo)],
-                "grade": {"passed": False, "required_tests_present": not bool(val_after["missing_required_tests"])},
+                "grade": {
+                    "passed": False,
+                    "required_tests_present": not bool(val_after["missing_required_tests"]),
+                    "baseline_returncode": baseline["returncode"],
+                    "receipt": rcpt_dict,
+                },
             }
         )
+        if diag_mech is CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE and not verification_note:
+            verification_note = diag_sum
         ledger.prior_failures.append(
             {
                 "attempt": attempt,

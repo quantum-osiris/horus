@@ -94,10 +94,14 @@ def restore_line_endings(raw_old: str, new_text: str, newline: str) -> str:
 class EditTransaction:
     """Stage edits to files under `root`, then write all of them or none."""
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, enforce_mission: bool = True) -> None:
         self.root = Path(root).resolve()
         self._sources: dict[Path, _Source] = {}
         self._staged: dict[Path, str | None] = {}
+        # Toolbox-managed transactions already authorize per edit before
+        # staging; only free-standing transactions (procedure engines)
+        # enforce at the commit effect point.
+        self.enforce_mission = bool(enforce_mission)
 
     def _source(self, path: Path) -> _Source:
         if path not in self._sources:
@@ -163,7 +167,8 @@ class EditTransaction:
         """
         pending = {p: self._render(p) for p in self._staged}
         pending = {p: data for p, data in pending.items() if data != self._sources[p].data}
-        boundary = MissionBoundary.from_env()
+        boundary = MissionBoundary.from_env() if self.enforce_mission else None
+        authorized: Any = None
         if boundary is not None and pending:
             detail = {
                 "paths": sorted(self.rel(p) for p in pending),
@@ -173,15 +178,18 @@ class EditTransaction:
                 },
             }
             try:
-                replay = boundary.enforce("edit", detail)
+                outcome = boundary.enforce("edit", detail)
             except MissionDenied as exc:
                 raise TransactionError(
                     f"mission boundary denied this edit batch: [{exc.result.code}] "
                     f"{exc.result.reason}. Nothing was written."
                 ) from exc
-            if replay is not None:
+            from horus.missions.capabilities import ActionResult as _AR
+
+            if isinstance(outcome, _AR) and outcome.replayed:
                 # Identical batch already effectuated: no second write.
                 return []
+            authorized = outcome
         for path in pending:
             if _read_bytes(path) != self._sources[path].data:
                 raise TransactionError(
@@ -211,6 +219,11 @@ class EditTransaction:
             raise TransactionError(f"write failed, every file was restored: {exc}") from exc
         if manifest is not None:
             manifest.unlink(missing_ok=True)
+        if boundary is not None and authorized is not None:
+            # The batch physically landed: DONE is recorded only now, reusing
+            # the authorized request. A denied or failed batch raised before
+            # reaching this line and left no record.
+            boundary.record_authorized(authorized)
         return [self.rel(p) for p in pending]
 
     def _restore(self, paths: list[Path]) -> list[Path]:

@@ -883,6 +883,38 @@ def localize_pytest_failures(pytest_output: str) -> list[dict[str, Any]]:
     return failures
 
 
+def _pytest_evidence_gap(grade: dict[str, Any]) -> tuple[str, str] | None:
+    """Report observed runner failures without inferring who caused them."""
+    receipt = grade.get("receipt") or {}
+    if grade.get("passed") or receipt.get("protected_test_tampered") or receipt.get("timed_out"):
+        return None
+    kind = receipt.get("outcome_class")
+    rc = receipt.get("returncode")
+    if kind == "zero_tests_collected":
+        # This outcome also covers failed required-test checks after a passing main suite.
+        collected = receipt.get("collected_tests")
+        if rc == 5 and collected == 0:
+            baseline = " The baseline also returned exit code 5." if grade.get("baseline_returncode") == 5 else ""
+            return "DIAG-PYTEST-NO-TESTS", (
+                f"pytest collected no repository tests.{baseline} Add or restore a protected regression "
+                "test under tests/ and check python3 -m pytest --collect-only -q from the repository "
+                "root. External --accept-with tests run separately."
+            )
+        if rc in (0, 5) and receipt.get("passed_tests") == 0 and isinstance(collected, int) and collected > 0:
+            return "DIAG-PYTEST-NO-PASSES", (
+                "pytest collected tests but none passed. Check skips, filters and expected failures with "
+                "python3 -m pytest -ra and ensure a relevant regression test runs."
+            )
+    if kind == "collection_error" and rc == 2:
+        return "DIAG-PYTEST-COLLECTION", (
+            "pytest stopped during collection or was interrupted. Check the first error and run "
+            "python3 -m pytest --collect-only -q from the repository root."
+        )
+    if kind == "command_nonzero_error" and rc == 4:
+        return "DIAG-PYTEST-USAGE", "Check pytest arguments, test paths and configuration in the repository."
+    return None
+
+
 def diagnose_execution_row(
     row: dict[str, Any],
     session_events: Sequence[dict[str, Any]] = (),
@@ -1001,6 +1033,12 @@ def diagnose_execution_row(
             "DIAG-DISP-STARVED-ESCALATION",
             f"Dispatcher escalated to `{starv.get('escalated_engine') or 'aider'}` with {starv.get('remaining_s_before_last')}s remaining, timing out and polluting workspace ({pollution[:3]}).",
         )
+
+    # A collection traceback can itself mention NameError. Prefer the verifier's structured evidence.
+    gap = _pytest_evidence_gap(grade)
+    if gap and outcome != "EXECUTION_TIMEOUT":
+        code, note = gap
+        return CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE, [], code, note
 
     # Check zero-diff repetition loops & incorrect source mutations / model reasoning
     turn_sigs = [
