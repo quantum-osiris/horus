@@ -14,7 +14,7 @@ import pytest
 from horus import link
 from horus.link.cli import _run
 from horus.link.usb import UsbTunnel, ready_devices, reverse
-from horus.service import ServiceError, ServicePlan
+from horus.service import ServiceError, ServicePlan, _print_status
 from tests.test_link import server  # noqa: F401 - fixture
 from tests.test_sessions import repo  # noqa: F401 - fixture
 
@@ -141,3 +141,14 @@ def test_the_phone_link_runs_only_when_turned_on(repo: Path, isolated_horus_env:
     assert [u.name for u in plan.units()] == ["horus", "horus-link"]
     with pytest.raises(ServiceError, match="link.usb_ports"):
         ServicePlan.from_settings(load_settings(flags={**flags, "link.usb_ports": "adb"}, environ={}))
+
+
+def test_status_shows_the_phone_link_next_to_the_web_ide(capsys) -> None:
+    _print_status({
+        "horus": {"healthy": True, "port": 8775},
+        "link": {"healthy": True, "port": 8777, "devices": 1},
+        "ide": {"healthy": True, "linked": True, "port": 3000},
+    })
+    out = capsys.readouterr().out
+    assert "Phone link" in out and "port 8777" in out and "1 paired device" in out
+    assert "linked to HORUS" in out

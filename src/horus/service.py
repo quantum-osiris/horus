@@ -729,8 +729,8 @@ def _print_status(report: dict[str, Any]) -> None:
             print(f"Phone link     {_dot(False)} {phone.get('reason', 'down')}")
     if ide is not None:
         if ide.get("healthy"):
-            link = "linked to HORUS" if ide.get("linked") else f"NOT linked: {ide.get('reason')}"
-            print(f"Web IDE        {_dot(ide.get('linked'))} running  http://127.0.0.1:{ide.get('port', '')}  {link}")
+            linked = "linked to HORUS" if ide.get("linked") else f"NOT linked: {ide.get('reason')}"
+            print(f"Web IDE        {_dot(ide.get('linked'))} running  http://127.0.0.1:{ide.get('port', '')}  {linked}")
         else:
             print(f"Web IDE        {_dot(None if ide.get('reason') == 'not running' else False)} {ide.get('reason', 'down')}")
 
