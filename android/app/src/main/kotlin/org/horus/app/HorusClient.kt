@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.util.UUID
 
@@ -17,15 +18,19 @@ class HorusClient(private val context: Context, @Volatile private var endpoint: 
         send(path, body)
     } catch (e: ConnectException) {
         retry(path, body, e)
+    } catch (e: NoRouteToHostException) {
+        retry(path, body, e)
     } catch (e: SocketTimeoutException) {
         retry(path, body, e)
     }
 
-    /** The PC's address changes with the network; find it again by its certificate. */
+    /** The PC's address changes with the network and the cable; find it again by its certificate. */
     private fun retry(path: String, body: JSONObject?, cause: IOException): JSONObject {
         // A POST that timed out may have arrived. Sending it again could start the work twice.
-        if (!endpoint.paired || (body != null && cause !is ConnectException)) throw cause
-        endpoint = rediscover(endpoint)?.also { it.save(context) } ?: throw IOException("Cannot find your PC on this network")
+        val neverSent = cause is ConnectException || cause is NoRouteToHostException
+        if (!endpoint.paired || (body != null && !neverSent)) throw cause
+        endpoint = rediscover(endpoint)?.also { it.save(context) }
+            ?: throw IOException("Cannot reach your PC. Is HORUS running there, with this phone plugged in or on its Wi-Fi?")
         return send(path, body)
     }
 
