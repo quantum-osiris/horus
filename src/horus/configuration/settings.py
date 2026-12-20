@@ -153,6 +153,21 @@ _REGISTRY: tuple[Setting, ...] = (
         "horus.service:ServicePlan", applies="service restart",
     ),
     Setting(
+        "link.enabled", "bool", False, "Service",
+        "Whether `horus up` also serves your paired phone over the encrypted link.",
+        "horus.service:ServicePlan", applies="service restart",
+    ),
+    Setting(
+        "link.usb", "bool", True, "Service",
+        "Keep the phone link open over the USB cable, using the adb server already running.",
+        "horus.service:ServicePlan", applies="service restart",
+    ),
+    Setting(
+        "link.usb_ports", "str", "", "Service",
+        "Other local ports a plugged-in phone may reach, comma separated (only services that authenticate).",
+        "horus.service:ServicePlan", applies="service restart",
+    ),
+    Setting(
         "ide.path", "path", "", "Service",
         "Quantum Agent Lab checkout that `horus up` starts (empty: do not start the web IDE).",
         "horus.service:ServicePlan", applies="service restart",

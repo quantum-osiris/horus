@@ -29,10 +29,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from horus import link
 from horus.config import get_horus_home
 
 HORUS_UNIT = "horus"
 IDE_UNIT = "horus-ide"
+LINK_UNIT = "horus-link"
 STOP_TIMEOUT_S = 20
 HEALTH_TIMEOUT_S = 60.0
 _SYSTEMD_UNIT_DIR = Path("~/.config/systemd/user").expanduser()
@@ -64,6 +66,10 @@ class ServicePlan:
     ide_path: str = ""
     ide_port: int = 3000
     ide_mode: str = "dev"
+    phone: bool = False  # also run the phone link
+    usb: bool = True
+    usb_ports: tuple[int, ...] = ()
+    link_port: int = link.LINK_PORT
     path_env: str = field(default_factory=lambda: os.environ.get("PATH", "/usr/bin:/bin"))
 
     @classmethod
@@ -74,6 +80,7 @@ class ServicePlan:
         repos: list[str] | None = None,
         ide_path: str | None = None,
         no_ide: bool = False,
+        phone: bool | None = None,
     ) -> ServicePlan:
         chosen = [str(Path(r).expanduser().resolve()) for r in (repos or [])] or list(settings.get("service.repos"))
         if not chosen:
@@ -95,6 +102,9 @@ class ServicePlan:
             ide_path=ide,
             ide_port=int(settings.get("ide.port")),
             ide_mode=str(settings.get("ide.mode")),
+            phone=bool(settings.get("link.enabled")) if phone is None else phone,
+            usb=bool(settings.get("link.usb")),
+            usb_ports=_usb_ports(str(settings.get("link.usb_ports"))),
         )
 
     def horus_unit(self) -> Unit:
@@ -133,8 +143,35 @@ class ServicePlan:
             health_path="/api/horus/sessions",
         )
 
+    def link_unit(self) -> Unit | None:
+        if not self.phone:
+            return None
+        argv = [self.python, "-m", "horus", "link", "--port", str(self.link_port)]
+        for repo in self.repos:
+            argv += ["--repo", repo]
+        if self.usb:
+            argv.append("--usb")
+        for port in self.usb_ports if self.usb else ():
+            argv += ["--usb-port", str(port)]
+        return Unit(
+            name=LINK_UNIT,
+            description="HORUS phone link (your paired phone, over TLS and the USB cable)",
+            argv=tuple(argv),
+            cwd=self.repos[0],
+            env={"HORUS_HOME": str(self.horus_home), "PYTHONUNBUFFERED": "1"},
+            port=self.link_port,
+            health_path="",
+        )
+
     def units(self) -> list[Unit]:
-        return [u for u in (self.horus_unit(), self.ide_unit()) if u is not None]
+        return [u for u in (self.horus_unit(), self.link_unit(), self.ide_unit()) if u is not None]
+
+
+def _usb_ports(text: str) -> tuple[int, ...]:
+    words = text.replace(",", " ").split()
+    if not all(w.isdigit() and 1024 <= int(w) <= 65535 for w in words):
+        raise ServiceError(f"link.usb_ports must be port numbers (1024-65535), such as 8790; got {text!r}")
+    return tuple(int(w) for w in words)
 
 
 # -- health
@@ -201,14 +238,24 @@ def check_ide(port: int, *, timeout: float = 10.0) -> dict[str, Any]:
     return {"healthy": True, "linked": False, "reason": str(reason)}
 
 
+def check_link(port: int) -> dict[str, Any]:
+    """Is this PC's phone link the thing answering, and how many phones are paired?"""
+    if not link.serving(port):
+        return {"healthy": False, "reason": "not answering"}
+    return {"healthy": True, "devices": len(link.devices())}
+
+
 def wait_healthy(plan: ServicePlan, *, timeout_s: float = HEALTH_TIMEOUT_S) -> dict[str, Any]:
     """Poll until every unit answers (and the IDE reaches HORUS) or the time runs out."""
     deadline = time.monotonic() + timeout_s
     while True:
         report = {"horus": check_horus(plan.port, plan.horus_home)}
+        if plan.phone:
+            report["link"] = check_link(plan.link_port)
         if plan.ide_path:
             report["ide"] = check_ide(plan.ide_port)
-        done = report["horus"]["healthy"] and (not plan.ide_path or report["ide"].get("linked"))
+        done = (report["horus"]["healthy"] and (not plan.phone or report["link"]["healthy"])
+                and (not plan.ide_path or report["ide"].get("linked")))
         if done or time.monotonic() >= deadline:
             report["ok"] = bool(done)
             return report
@@ -285,6 +332,9 @@ def _owned_by_unit(pid: int, unit: Unit) -> bool:
     if unit.name == HORUS_UNIT:
         cmd = _cmdline(pid)
         return "horus" in cmd and " serve" in f" {cmd}"
+    if unit.name == LINK_UNIT:
+        cmd = _cmdline(pid)
+        return "horus" in cmd and " link " in f" {cmd} "
     return _cwd(pid) == unit.cwd and ("next" in _cmdline(pid))
 
 
@@ -556,6 +606,9 @@ def up(
         if enable:
             backend.enable(unit.name, True)
         backend.start(unit, changed=changed)
+    if not plan.phone and backend.installed(LINK_UNIT):
+        backend.enable(LINK_UNIT, False)  # it serves a phone: off means off at the next login too
+        backend.stop(LINK_UNIT)
     if not plan.ide_path and backend.installed(IDE_UNIT):
         backend.stop(IDE_UNIT)  # the operator turned the web IDE off
     report = wait_healthy(plan, timeout_s=timeout_s)
@@ -568,7 +621,7 @@ def down(*, backend: SystemdBackend | ProcessBackend | None = None, disable: boo
     """Stop the IDE first (it is a client), then HORUS. Returns the units stopped."""
     backend = backend or choose_backend()
     stopped = []
-    for name in (IDE_UNIT, HORUS_UNIT):
+    for name in (IDE_UNIT, LINK_UNIT, HORUS_UNIT):
         if backend.installed(name):
             if disable:
                 backend.enable(name, False)
@@ -586,7 +639,10 @@ def status(settings: Any, *, backend: SystemdBackend | ProcessBackend | None = N
     for name, unit_port, checker in (
         (HORUS_UNIT, port, lambda: check_horus(port)),
         (IDE_UNIT, ide_port, lambda: check_ide(ide_port)),
+        (LINK_UNIT, link.LINK_PORT, lambda: check_link(link.LINK_PORT)),
     ):
+        if name == LINK_UNIT and not (settings.get("link.enabled") or backend.installed(name)):
+            continue
         managed = backend.is_active(name)
         listeners = listening_pids(unit_port)
         entry: dict[str, Any] = {
@@ -611,6 +667,7 @@ def _plan_from_args(args: argparse.Namespace, settings: Any) -> ServicePlan:
         repos=list(getattr(args, "repo", None) or []),
         ide_path=getattr(args, "ide", None),
         no_ide=bool(getattr(args, "no_ide", False)),
+        phone=getattr(args, "phone", None),
     )
 
 
@@ -625,6 +682,8 @@ def _remember(args: argparse.Namespace, plan: ServicePlan) -> None:
         changes["ide.path"] = plan.ide_path
     if getattr(args, "no_ide", False):
         changes["ide.path"] = ""
+    if getattr(args, "phone", None) is not None:
+        changes["link.enabled"] = plan.phone
     if changes:
         update_settings(changes)
 
@@ -636,6 +695,7 @@ def _dot(ok: bool | None) -> str:
 def _print_status(report: dict[str, Any]) -> None:
     h = report.get(HORUS_UNIT) or report.get("horus") or {}
     ide = report.get(IDE_UNIT) or report.get("ide")
+    phone = report.get(LINK_UNIT) or report.get("link")
     line = f"HORUS service  {_dot(h.get('healthy'))} "
     line += f"{'running' if h.get('healthy') else h.get('reason', 'down')}  http://127.0.0.1:{h.get('port', '')}"
     if h.get("pid"):
@@ -661,10 +721,16 @@ def _print_status(report: dict[str, Any]) -> None:
             print(f"  ollama       reachable; {installed}; loaded: {loaded} (busy: {ollama.get('reason') or 'unavailable'})")
         else:
             print(f"  ollama       NOT reachable: {ollama.get('reason') or 'no answer'}")
+    if phone is not None:
+        if phone.get("healthy"):
+            print(f"Phone link     ● running  port {phone.get('port', link.LINK_PORT)}  "
+                  f"({phone.get('devices', 0)} paired device(s))")
+        else:
+            print(f"Phone link     {_dot(False)} {phone.get('reason', 'down')}")
     if ide is not None:
         if ide.get("healthy"):
-            link = "linked to HORUS" if ide.get("linked") else f"NOT linked: {ide.get('reason')}"
-            print(f"Web IDE        {_dot(ide.get('linked'))} running  http://127.0.0.1:{ide.get('port', '')}  {link}")
+            linked = "linked to HORUS" if ide.get("linked") else f"NOT linked: {ide.get('reason')}"
+            print(f"Web IDE        {_dot(ide.get('linked'))} running  http://127.0.0.1:{ide.get('port', '')}  {linked}")
         else:
             print(f"Web IDE        {_dot(None if ide.get('reason') == 'not running' else False)} {ide.get('reason', 'down')}")
 
@@ -686,6 +752,8 @@ def _cmd_up(args: argparse.Namespace) -> int:
     for name, pids in report["replaced"].items():
         print(f"Stopped the earlier {name} (pid {', '.join(map(str, pids))}) and started the managed one.")
     full = {HORUS_UNIT: {**report["horus"], "port": plan.port, "managed": True}}
+    if plan.phone:
+        full[LINK_UNIT] = {**report["link"], "port": plan.link_port}
     if plan.ide_path:
         full[IDE_UNIT] = {**report["ide"], "port": plan.ide_port}
     _print_status(full)
@@ -721,7 +789,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 def _cmd_service(args: argparse.Namespace) -> int:
     backend = choose_backend()
-    name = IDE_UNIT if getattr(args, "ide", False) else HORUS_UNIT
+    name = IDE_UNIT if getattr(args, "ide", False) else LINK_UNIT if getattr(args, "link", False) else HORUS_UNIT
     try:
         if args.service_cmd == "logs":
             sys.stdout.write(backend.logs(name, int(args.lines)) + "\n")
@@ -729,16 +797,16 @@ def _cmd_service(args: argparse.Namespace) -> int:
             backend.restart(name)
             print(f"Restarted {name}.")
         elif args.service_cmd == "uninstall":
-            for unit_name in (IDE_UNIT, HORUS_UNIT):
+            for unit_name in (IDE_UNIT, LINK_UNIT, HORUS_UNIT):
                 backend.uninstall(unit_name)
             print("Removed the HORUS units. Your sessions and settings are untouched.")
         elif args.service_cmd == "unit":
             from horus.configuration.settings import load_settings
 
             plan = _plan_from_args(args, load_settings())
-            unit = plan.ide_unit() if getattr(args, "ide", False) else plan.horus_unit()
+            unit = {IDE_UNIT: plan.ide_unit, LINK_UNIT: plan.link_unit, HORUS_UNIT: plan.horus_unit}[name]()
             if unit is None:
-                print("The web IDE is not configured (ide.path is empty).", file=sys.stderr)
+                print("That service is off (ide.path is empty, or link.enabled is false).", file=sys.stderr)
                 return 2
             sys.stdout.write(render_unit_file(unit))
     except ServiceError as exc:
@@ -752,6 +820,8 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     p.add_argument("--repo", action="append", default=[], help="Repository sessions may use (repeatable; remembered)")
     p.add_argument("--ide", default=None, help="Quantum Agent Lab checkout to start (remembered as ide.path)")
     p.add_argument("--no-ide", action="store_true", help="Do not run the web IDE (remembered)")
+    p.add_argument("--phone", action=argparse.BooleanOptionalAction, default=None,
+                   help="Serve your paired phone too (remembered as link.enabled)")
     p.add_argument("--replace", action="store_true", help="Stop an earlier, unmanaged copy holding the port")
     p.add_argument("--no-enable", action="store_true", help="Do not start automatically at login")
     p.add_argument("--wait", default=str(HEALTH_TIMEOUT_S), help="Seconds to wait for health (default 60)")
@@ -770,13 +840,16 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
     sub = p.add_subparsers(dest="service_cmd", required=True)
     s = sub.add_parser("logs", help="Recent service log lines")
     s.add_argument("--ide", action="store_true", help="The web IDE's log instead")
+    s.add_argument("--link", action="store_true", help="The phone link's log instead")
     s.add_argument("-n", "--lines", default="60")
     s.set_defaults(func=_cmd_service)
     s = sub.add_parser("restart", help="Restart the service (sessions resume afterwards)")
     s.add_argument("--ide", action="store_true")
+    s.add_argument("--link", action="store_true")
     s.set_defaults(func=_cmd_service)
     s = sub.add_parser("unit", help="Print the systemd unit `horus up` would install")
     s.add_argument("--ide", action="store_true")
+    s.add_argument("--link", action="store_true")
     s.add_argument("--repo", action="append", default=[])
     s.set_defaults(func=_cmd_service, no_ide=False)
     s = sub.add_parser("uninstall", help="Stop and remove the units (keeps sessions and settings)")

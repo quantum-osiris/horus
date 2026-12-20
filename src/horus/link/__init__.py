@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import secrets
+import socket
 import ssl
 import subprocess
 import threading
@@ -233,6 +234,18 @@ class LinkServer(HorusHTTPServer):
         self.server_close()
         if self.sessions is not None:
             self.sessions.close()
+
+
+def serving(port: int = LINK_PORT, timeout: float = 3.0) -> bool:
+    """Is this PC's phone link what answers on `port`? Only our certificate counts."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # checked by fingerprint below
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout) as raw, context.wrap_socket(raw) as tls:
+            presented = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+    except OSError:
+        return False
+    return presented == certificate()[2]
 
 
 def pc_addresses() -> list[str]:

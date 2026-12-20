@@ -27,4 +27,12 @@ The connection is TLS with a certificate the phone pins. Each phone has its own 
 only sessions and inference. `/pair list` and `/pair remove <id>` manage devices.
 
 With the phone plugged into the PC, a paired app also works over the cable, without Wi-Fi or the
-Windows forward: run `horus link`, then `adb reverse tcp:8776 tcp:8777`.
+Windows forward.
+
+To have that happen by itself, run `horus up --phone` once. The link then starts with HORUS as
+`horus-link.service`, and it opens the cable tunnel (`adb reverse`) again whenever you plug the phone
+in. It uses the adb server already running on the PC and never starts one. `horus up --no-phone`
+turns it off. To let the phone reach other local services through the cable as well, list their
+ports: `horus config set link.usb_ports 8790`. Only list services that check who is calling.
+
+By hand: run `horus link --usb`.

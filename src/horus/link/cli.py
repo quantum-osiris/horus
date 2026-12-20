@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import sys
 
 from horus import link
+from horus.link.usb import UsbTunnel
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -22,11 +24,16 @@ def _run(args: argparse.Namespace) -> int:
     try:
         server = link.LinkServer(args.repo or ["."], port=args.port)
     except OSError as exc:
+        if args.pair and exc.errno == errno.EADDRINUSE and link.serving(args.port):
+            print(link.pairing_text())  # the link already running reads the code from its file
+            return 0
         print(f"Cannot serve port {args.port}: {exc}", file=sys.stderr)
         return 1
-    if args.pair or not link.devices():
+    if args.pair or (not link.devices() and sys.stdout.isatty()):  # a service has no one to show a code to
         print(link.pairing_text())
     print(f"HORUS link ready on port {args.port}. Ctrl+C stops it.", flush=True)
+    if args.usb or args.usb_port:
+        UsbTunnel({link.PHONE_PORT: args.port, **{p: p for p in args.usb_port or []}}).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -45,4 +52,7 @@ def register_cli(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--pair", action="store_true", help="Show a new pairing code")
     p.add_argument("--list", action="store_true", help="List paired devices")
     p.add_argument("--unpair", metavar="ID", help="Remove a paired device")
+    p.add_argument("--usb", action="store_true", help="Also reach a plugged-in phone over its USB cable")
+    p.add_argument("--usb-port", type=int, action="append", metavar="PORT",
+                   help="Another local port the plugged-in phone may reach (repeatable; implies --usb)")
     p.set_defaults(func=_run)
