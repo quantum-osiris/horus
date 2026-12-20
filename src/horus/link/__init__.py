@@ -31,7 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from horus.config import get_horus_home
-from horus.db import resolve_db_path
+from horus.db import init_db, resolve_db_path
 from horus.server import HorusHTTPServer, HorusRequestHandler
 from horus.sessions import SessionError, SessionService
 
@@ -172,7 +172,28 @@ class LinkHandler(HorusRequestHandler):
 
     def _admit(self, method: str) -> bool:
         path = urlsplit(self.path).path
-        allowed = path == "/api/sessions" or path.startswith("/api/sessions/") or (method == "POST" and path == "/api/infer")
+        allowed_get = path in (
+            "/api/sessions",
+            "/api/brief",
+            "/api/models",
+            "/api/missions",
+            "/api/repos/tree",
+            "/api/repos/file",
+            "/api/research/experiments",
+            "/api/workforce/overview",
+        ) or path.startswith("/api/sessions/")
+        allowed_post = path in (
+            "/api/sessions",
+            "/api/infer",
+            "/api/dual-infer",
+            "/api/brief/summarize",
+            "/api/brief/notes",
+            "/api/missions/promote",
+            "/api/research/circuit",
+            "/api/research/simulate",
+            "/api/research/rerun",
+        ) or path.startswith("/api/sessions/")
+        allowed = (method == "GET" and allowed_get) or (method == "POST" and allowed_post)
         if not (allowed and device_allowed(self.headers.get("Authorization"))):
             self._discard_body()
         if not allowed:
@@ -213,6 +234,7 @@ class LinkServer(HorusHTTPServer):
         self._tls.minimum_version = ssl.TLSVersion.TLSv1_2
         self._tls.load_cert_chain(cert, key)
         db = resolve_db_path(db_path)
+        init_db(db)
         super().__init__((host, port), LinkHandler, db_path=db,
                          sessions=SessionService(repos, db_path=db))
 

@@ -3,30 +3,51 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Reach the paired PC on Wi-Fi or this phone's hotspot (Android 17). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
-    <!-- Start the HORUS server in Termux. The user grants this in system settings. -->
+    <!-- Start or attach HORUS sessions in Termux. User grants in system settings. -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
-    <queries><package android:name="com.termux" /></queries>
+    <!-- Explicit user-triggered ISIS voice dictation (never listens in background). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Optional ongoing live mission status pill (One UI Now Bar / lock screen). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <package android:name="com.termux" />
+        <package android:name="org.horus.keyboard" />
+        <package android:name="org.osiris.android" />
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <permission android:name="org.horus.permission.ASK" android:protectionLevel="signature" />
+
     <application
         android:allowBackup="false"
         android:label="HORUS"
         android:networkSecurityConfig="@xml/network"
         android:theme="@android:style/Theme.Material.NoActionBar">
-        <!-- Ask HORUS / Fix text from the HORUS keyboard. Same signing key only. -->
+
+        <!-- Signature-gated bridge so org.horus.keyboard stays 100% network-free. -->
         <provider
             android:name=".AskProvider"
             android:authorities="org.horus.app.ask"
             android:exported="true"
             android:permission="org.horus.permission.ASK" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- "HORUS" in the menu over selected text, and in the share sheet. Fills the draft; never sends. -->
+            <!-- "HORUS" in selected-text context menu & share sheet; stages draft, never auto-executes. -->
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -37,6 +58,52 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Deep-link entrypoint from NEXUS keyboard, DreamService, Widget, and Quick Settings Tile. -->
+            <intent-filter>
+                <action android:name="org.horus.app.ACTION_INGEST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+
+        <!-- Phase C: Native Android DreamService (Settings -> Display -> Screen saver). -->
+        <service
+            android:name=".HorusAmbientDreamService"
+            android:exported="true"
+            android:label="HORUS Ambient Engineering"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.dream"
+                android:resource="@xml/horus_dream" />
+        </service>
+
+        <!-- Phase C/D: Home-screen & Lock-screen AppWidget for HORUS Daily Brief. -->
+        <receiver
+            android:name=".HorusBriefWidgetProvider"
+            android:exported="true"
+            android:label="HORUS Daily Brief">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.horus.app.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/horus_brief_widget_info" />
+        </receiver>
+
+        <!-- Phase C: Android Quick Settings Tile for 1-tap HORUS Brief / ISIS Voice. -->
+        <service
+            android:name=".HorusQuickTileService"
+            android:exported="true"
+            android:icon="@android:drawable/ic_dialog_info"
+            android:label="HORUS Workstation"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

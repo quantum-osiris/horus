@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="org.horus.permission.ASK" />
-    <queries><provider android:authorities="org.horus.app.ask" /></queries>
+    <queries>
+        <provider android:authorities="org.horus.app.ask" />
+        <package android:name="org.horus.app" />
+    </queries>
     <application>
         <activity
             android:name="org.osiris.android.keyboard.ime.KeyboardSettingsBridgeActivity"

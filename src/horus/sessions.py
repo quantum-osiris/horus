@@ -272,8 +272,14 @@ class SessionService:
         request_id = str(body.get("request_id") or uuid.uuid4().hex)
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_CHARS:
             raise SessionError(400, "INVALID_TEXT", f"'text' must be 1 to {MAX_MESSAGE_CHARS} characters.")
+        stripped = text.strip() if isinstance(text, str) else ""
+        if stripped == "/checkpoint" or stripped.startswith("/checkpoint "):
+            label = stripped[len("/checkpoint") :].strip()
+            return {"request_id": request_id, "duplicate": False, **self.checkpoint(session_id, {"label": label})}
+        if stripped == "/resume":
+            return self.resume(session_id, {"request_id": request_id, "accept_current_files": True})
         if text.lstrip().startswith(("/", "!")):
-            raise SessionError(400, "COMMAND_REFUSED", "Console commands are not accepted here; send plain text.")
+            raise SessionError(400, "COMMAND_REFUSED", "Console commands are not accepted here; send plain text (or use /checkpoint and /resume).")
         if kind not in ("chat", "task"):
             raise SessionError(400, "INVALID_KIND", "'kind' must be 'chat' or 'task'.")
         tests = body.get("acceptance_tests") or []
@@ -283,6 +289,36 @@ class SessionService:
             raise SessionError(400, "INVALID_TESTS", "Acceptance tests need kind 'task'.")
 
         return self._spawn(session_id, row, text, kind=kind, request_id=request_id, tests=tests)
+
+    def checkpoint(self, session_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Accept outside working-tree edits as the new baseline for this session (`/checkpoint`)."""
+        row = self._row(session_id)
+        if self._running(session_id):
+            raise SessionError(409, "BUSY", "This session is still working. Cancel it or wait before checkpointing.")
+        raw_label = str((body or {}).get("label") or "").strip()
+        safe_label = "".join(c for c in raw_label if c.isalnum() or c in ("-", "_", " "))[:48].strip()
+        cmd_text = f"/checkpoint {safe_label}".strip()
+        argv = [
+            sys.executable, "-m", "horus", "run", "--json",
+            "--repo", row["workspace_path"], "--session", session_id,
+        ]
+        if self.db_path is not None:
+            argv += ["--db", str(self.db_path)]
+        argv.append(cmd_text)
+        proc = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=self.worker_env,
+            cwd=row["workspace_path"],
+            timeout=25,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()[-400:] or f"exit {proc.returncode}"
+            raise SessionError(409, "CHECKPOINT_FAILED", f"Could not checkpoint session: {detail}")
+        return {"ok": True, "checkpointed": True, "session_id": session_id, "label": safe_label}
 
     def _spawn(
         self,

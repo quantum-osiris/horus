@@ -184,27 +184,52 @@ def bind_task_requirements(
     task_id: str,
     requirements: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Bind structured R1..Rn requirements to a scheduled task."""
-    ts = utc_now_iso()
+    """Bind structured R1..Rn requirements to a scheduled task (HA-01 evidence-freeze enforced)."""
+    validated: list[tuple[str, str, int]] = []
+    seen_keys: set[str] = set()
     for item in requirements:
+        if not isinstance(item, dict):
+            raise ValueError(f"Invalid requirement entry: {item!r}")
         req_key = str(item.get("id") or item.get("req_key") or "").strip()
         behavior = str(item.get("behavior") or "").strip()
-        if not req_key or not behavior:
-            raise ValueError(f"Invalid requirement entry: {item!r}")
+        if not req_key or not behavior or req_key in seen_keys:
+            raise ValueError(f"Invalid or duplicate requirement entry: {item!r}")
+        seen_keys.add(req_key)
         mandatory = 1 if item.get("mandatory", True) else 0
-        conn.execute(
-            """
-            INSERT INTO eqd_requirements (
-                req_id, task_id, req_key, behavior, mandatory, status, evidence_receipt_id, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?)
-            ON CONFLICT(task_id, req_key) DO UPDATE SET
-                behavior = excluded.behavior,
-                mandatory = excluded.mandatory,
-                updated_at = excluded.updated_at
-            """,
-            (f"eqdr_{uuid.uuid4().hex[:12]}", task_id, req_key, behavior, mandatory, ts),
-        )
-    conn.commit()
+        validated.append((req_key, behavior, mandatory))
+
+    ts = utc_now_iso()
+    with conn:
+        for req_key, behavior, mandatory in validated:
+            conn.execute(
+                """
+                INSERT INTO eqd_requirements (
+                    req_id, task_id, req_key, behavior, mandatory, status, evidence_receipt_id, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?)
+                ON CONFLICT(task_id, req_key) DO UPDATE SET
+                    status = CASE
+                        WHEN eqd_requirements.behavior = excluded.behavior
+                         AND eqd_requirements.mandatory = excluded.mandatory
+                        THEN eqd_requirements.status
+                        ELSE 'pending'
+                    END,
+                    evidence_receipt_id = CASE
+                        WHEN eqd_requirements.behavior = excluded.behavior
+                         AND eqd_requirements.mandatory = excluded.mandatory
+                        THEN eqd_requirements.evidence_receipt_id
+                        ELSE NULL
+                    END,
+                    behavior = excluded.behavior,
+                    mandatory = excluded.mandatory,
+                    updated_at = CASE
+                        WHEN eqd_requirements.behavior = excluded.behavior
+                         AND eqd_requirements.mandatory = excluded.mandatory
+                        THEN eqd_requirements.updated_at
+                        ELSE excluded.updated_at
+                    END
+                """,
+                (f"eqdr_{uuid.uuid4().hex[:12]}", task_id, req_key, behavior, mandatory, ts),
+            )
     return get_task_requirements(conn, task_id)
 
 

@@ -4,51 +4,146 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.net.Uri
 import android.os.Bundle
-import org.json.JSONObject
+import org.osiris.android.sdk.HorusRuntimeSdk
+import org.osiris.android.sdk.WorkloadCapability
+import org.osiris.android.sdk.arr
+import org.osiris.android.sdk.bool
+import org.osiris.android.sdk.int
+import org.osiris.android.sdk.obj
+import org.osiris.android.sdk.str
 import java.net.ConnectException
 
 /**
- * Lets the HORUS keyboard, which has no network access, ask the local server.
- * The manifest admits only apps signed with this app's key. The token stays here.
+ * Signature-protected ContentProvider (`content://org.horus.app.ask`) for `org.horus.keyboard`.
+ *
+ * Supports Phase E keyboard actions:
+ * - `fix` (Enhance): polishes prose, code, prompts, or commands while preserving intent.
+ * - `advance` (Advance): recursive technical objective analysis, constraints & acceptance gates.
+ * - `ask` (Ask HORUS): concise engineering answer.
+ * - `task` (Task): promotes selected text directly into a persistent HORUS mission (queues offline if disconnected).
+ * - `research` (Research): structures text into a falsifiable hypothesis & reproducible DNA-Lang experiment plan.
+ * - `context` (Context): summarizes live Alpha/Beta nodes, active repo, sessions, and sprint focus.
  */
 class AskProvider : ContentProvider() {
+
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
-        val text = arg.orEmpty().take(4000)
-        val system = when (method) {
-            "ask" -> "Answer briefly and plainly. Reply with the answer only."
-            "fix" -> "Correct spelling, grammar and punctuation. Keep the meaning, tone, code and commands. Reply with the corrected text only."
-            else -> return reply(error = "Unknown request")
+        val ctx = requireNotNull(context)
+        val coord = HorusWorkstationCoordinator(ctx)
+        val text = arg.orEmpty().take(4000).trim()
+        val iteration = extras?.getInt("iteration", 1) ?: 1
+
+        if (method == "context") {
+            return handleContext(coord)
         }
-        val endpoint = Endpoint.load(requireNotNull(context))
-            ?: return reply(error = "Open the HORUS app and connect first")
+        if (text.isBlank()) {
+            return reply(error = "Type or select text first")
+        }
+        if (method == "task") {
+            return handleTaskPromotion(coord, text)
+        }
+
+        val systemPrompt = when (method) {
+            "ask" ->
+                "Answer concisely and accurately for an engineer. Reply with the answer only."
+            "fix" ->
+                "Refine spelling, grammar, clarity, code, or shell commands while strictly preserving intent, identifiers, and technical meaning. Reply with the refined text only."
+            "advance" ->
+                "Recursively advance this technical objective (Pass $iteration): tighten architectural scope, explicit constraints, edge cases, and verifiable acceptance criteria. Reply with the refined specification only."
+            "research" ->
+                "Transform this text into a concise, falsifiable scientific research objective with hypothesis, control/simulation parameters (CLASSICAL_SIMULATION), and measurable acceptance metric. Reply with the structured proposal only."
+            else -> return reply(error = "Unknown keyboard action: $method")
+        }
+
+        val (sdk, decision) = coord.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
         return try {
-            val http = endpoint.open("/api/infer")
-            http.readTimeout = 120_000
-            http.requestMethod = "POST"
-            http.doOutput = true
-            http.setRequestProperty("Content-Type", "application/json")
-            val body = JSONObject().put("prompt", text).put("system_prompt", system).put("max_tokens", 400)
-            http.outputStream.use { it.write(body.toString().toByteArray()) }
-            val ok = http.responseCode in 200..299
-            val raw = (if (ok) http.inputStream else http.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            val json = if (raw.startsWith("{")) JSONObject(raw) else JSONObject()
-            http.disconnect()
-            when {
-                !ok -> reply(error = json.optString("error", "HORUS answered HTTP ${http.responseCode}"))
-                // A fixture is a canned stand-in, not a model's answer.
-                json.optBoolean("is_fixture") -> reply(error = "No model is running for HORUS")
-                json.optString("text").isBlank() -> reply(error = "The model returned nothing")
-                else -> reply(text = json.getString("text").trim())
+            if (sdk != null) {
+                val res = sdk.infer(
+                    prompt = text,
+                    systemPrompt = systemPrompt,
+                    model = coord.prefs.primaryModel,
+                    maxTokens = 520,
+                )
+                when {
+                    res.bool("is_fixture") -> reply(error = "No local Ollama model is active on HORUS")
+                    res.str("text").isBlank() -> reply(error = "Local model returned an empty response")
+                    else -> reply(text = res.str("text").trim())
+                }
+            } else if (decision.useDirectLocalOllama) {
+                val out = HorusRuntimeSdk.localAlphaOllamaGenerate(
+                    prompt = text,
+                    systemPrompt = systemPrompt,
+                    model = coord.prefs.primaryModel,
+                )
+                if (out.isBlank()) reply(error = "Local Termux Ollama returned nothing") else reply(text = out)
+            } else {
+                reply(error = decision.reason)
             }
         } catch (e: ConnectException) {
-            reply(error = if (endpoint.paired) "Cannot reach your PC. Open the HORUS app once." else "HORUS is not running on this phone")
+            reply(error = "Cannot reach local HORUS or Termux Ollama. Open HORUS to connect.")
         } catch (e: Exception) {
             reply(error = e.message ?: e.javaClass.simpleName)
         }
     }
 
-    private fun reply(text: String? = null, error: String? = null) =
-        Bundle().apply { putString("text", text); putString("error", error) }
+    private fun handleTaskPromotion(coord: HorusWorkstationCoordinator, text: String): Bundle {
+        val title = text.lineSequence().firstOrNull()?.take(72)?.ifBlank { "NEXUS Keyboard Mission" } ?: "NEXUS Keyboard Mission"
+        val (sdk, _) = coord.sdkFor(WorkloadCapability.REPOSITORY_ENGINEERING)
+        if (sdk != null) {
+            val created = runCatching {
+                sdk.promoteMission(
+                    title = title,
+                    objective = text,
+                    kind = "engineering",
+                    sourceSurface = "nexus_keyboard",
+                    executeNow = false,
+                )
+            }
+            created.getOrNull()?.let { res ->
+                val mid = res.str("mission_id").ifBlank { res.str("task_id") }
+                return reply(
+                    text = "Mission $mid created in HORUS: $title",
+                    missionId = mid,
+                )
+            }
+        }
+        val draft = coord.prefs.enqueueOfflineDraft(
+            title = title,
+            objective = text,
+            kind = "engineering",
+            sourceSurface = "nexus_keyboard_offline",
+        )
+        return reply(
+            text = "Queued offline mission (${draft.draftId.takeLast(6)}): syncs automatically when HORUS reconnects.",
+            missionId = draft.draftId,
+        )
+    }
+
+    private fun handleContext(coord: HorusWorkstationCoordinator): Bundle {
+        val snap = coord.probeConnectivity(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
+        val (sdk, _) = coord.sdkFor(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
+        val brief = runCatching { sdk?.dailyBrief() }.getOrNull() ?: coord.prefs.loadCachedBrief().first
+        val summary = buildString {
+            append("Route: ${coord.prefs.routingMode.name} • ")
+            append("Beta: ${if (snap.betaOnline) "ONLINE (${snap.betaHost})" else "offline"} • ")
+            append("Alpha Ollama: ${if (snap.alphaOllamaOnline) "ONLINE" else "offline"}")
+            if (snap.offlineQueueCount > 0) append(" • Queued drafts: ${snap.offlineQueueCount}")
+            if (brief != null) {
+                val agile = brief.obj("cards").obj("agile_backlog")
+                val missions = brief.obj("cards").obj("missions").arr("items")
+                val topStory = agile.arr("ready_stories").firstOrNull()?.str("id").orEmpty()
+                if (topStory.isNotBlank()) append("\nAGILE focus: $topStory (${agile.int("done_count")}/${agile.int("total_count")} done)")
+                append(" • Active missions: ${missions.size}")
+            }
+        }
+        return reply(text = summary)
+    }
+
+    private fun reply(text: String? = null, error: String? = null, missionId: String? = null) =
+        Bundle().apply {
+            putString("text", text)
+            putString("error", error)
+            if (missionId != null) putString("mission_id", missionId)
+        }
 
     override fun onCreate() = true
     override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null

@@ -159,7 +159,19 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 return service.cancel(sid)
             case ("POST", sid, "resume"):
                 return service.resume(sid, body)
+            case ("POST", sid, "checkpoint"):
+                return service.checkpoint(sid, body)
         raise SessionError(404, "UNKNOWN_ENDPOINT", "Unknown session endpoint.")
+
+    def _require_workspace_auth(self) -> list[Path]:
+        srv = self._horus_server
+        if srv.sessions is not None:
+            self._check_caller(srv.sessions)
+            return list(srv.sessions.repos)
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]").lower()
+        if host not in LOOPBACK_HOSTS:
+            raise SessionError(403, "BAD_HOST", "Use a loopback address.")
+        return []
 
     def do_GET(self) -> None:  # noqa: N802
         if self._handle_sessions("GET"):
@@ -369,6 +381,63 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path in (
+                "/api/brief",
+                "/api/models",
+                "/api/missions",
+                "/api/repos/tree",
+                "/api/repos/file",
+                "/api/research/experiments",
+                "/api/workforce/overview",
+            ):
+                from horus import workbench_api as wb
+                from horus.research.experiments import ExperimentError
+
+                query = parse_qs(urlsplit(self.path).query)
+                try:
+                    repos = self._require_workspace_auth()
+                    if path == "/api/brief":
+                        period = (query.get("period") or [None])[0]
+                        self._send_json(HTTPStatus.OK, wb.build_daily_brief(
+                            conn,
+                            repos=repos,
+                            ollama_provider=srv.ollama_provider,
+                            litert_provider=srv.litert_provider,
+                            allow_gpu_contend=srv.allow_gpu_contend,
+                            period=period,
+                            session_service=srv.sessions,
+                        ))
+                    elif path == "/api/models":
+                        self._send_json(HTTPStatus.OK, wb.list_models_overview(
+                            ollama_provider=srv.ollama_provider,
+                            litert_provider=srv.litert_provider,
+                            allow_gpu_contend=srv.allow_gpu_contend,
+                        ))
+                    elif path == "/api/missions":
+                        self._send_json(HTTPStatus.OK, {"missions": wb.list_missions(conn, repos=repos)})
+                    elif path == "/api/repos/tree":
+                        raw_repo = (query.get("repo") or [None])[0]
+                        rel_dir = (query.get("dir") or [""])[0]
+                        self._send_json(HTTPStatus.OK, wb.inspect_repo_tree(repos, raw_repo=raw_repo, rel_dir=rel_dir))
+                    elif path == "/api/repos/file":
+                        raw_repo = (query.get("repo") or [None])[0]
+                        rel_path = (query.get("path") or [""])[0]
+                        self._send_json(HTTPStatus.OK, wb.inspect_repo_file(repos, raw_repo=raw_repo, rel_path=rel_path))
+                    elif path == "/api/research/experiments":
+                        exp_id = (query.get("id") or [None])[0]
+                        self._send_json(HTTPStatus.OK, wb.list_research_experiments(exp_id))
+                    elif path == "/api/workforce/overview":
+                        self._send_json(HTTPStatus.OK, wb.workforce_overview(conn))
+                except SessionError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code})
+                except PermissionError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc), "code": "FORBIDDEN"})
+                except FileNotFoundError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "code": "NOT_FOUND"})
+                except (ValueError, ExperimentError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
+                return
+
             self._send_json(
                 HTTPStatus.NOT_FOUND,
                 {"error": f"Unknown GET endpoint: {path}"},
@@ -480,6 +549,73 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                         "metadata": resp.metadata,
                     },
                 )
+                return
+
+            if path in (
+                "/api/brief/summarize",
+                "/api/brief/notes",
+                "/api/dual-infer",
+                "/api/missions/promote",
+                "/api/research/circuit",
+                "/api/research/simulate",
+                "/api/research/rerun",
+            ):
+                from horus import workbench_api as wb
+                from horus.research.experiments import ExperimentError
+
+                try:
+                    repos = self._require_workspace_auth()
+                    if path == "/api/brief/summarize":
+                        brief_payload = wb.build_daily_brief(
+                            conn,
+                            repos=repos,
+                            ollama_provider=srv.ollama_provider,
+                            litert_provider=srv.litert_provider,
+                            allow_gpu_contend=srv.allow_gpu_contend,
+                            period=str(body.get("period") or "") or None,
+                            session_service=srv.sessions,
+                        )
+                        self._send_json(HTTPStatus.OK, wb.summarize_daily_brief(
+                            conn,
+                            brief_payload,
+                            model=str(body.get("model") or "") or None,
+                            ollama_provider=srv.ollama_provider,
+                            litert_provider=srv.litert_provider,
+                        ))
+                    elif path == "/api/brief/notes":
+                        self._send_json(HTTPStatus.OK, wb.upsert_brief_note(body))
+                    elif path == "/api/dual-infer":
+                        self._send_json(HTTPStatus.OK, wb.dual_intelligence_compare(
+                            conn,
+                            prompt=str(body.get("prompt") or ""),
+                            model_a=str(body.get("model_a") or "") or None,
+                            model_b=str(body.get("model_b") or "") or None,
+                            system_prompt=str(body.get("system_prompt") or "") or None,
+                            ollama_provider=srv.ollama_provider,
+                            litert_provider=srv.litert_provider,
+                        ))
+                    elif path == "/api/missions/promote":
+                        self._send_json(HTTPStatus.OK, wb.promote_to_mission(
+                            conn,
+                            session_service=srv.sessions,
+                            body=body,
+                        ))
+                    elif path == "/api/research/circuit":
+                        self._send_json(HTTPStatus.OK, wb.compile_dna_circuit(repos, body))
+                    elif path == "/api/research/simulate":
+                        self._send_json(HTTPStatus.OK, wb.simulate_dna_circuit(repos, body))
+                    elif path == "/api/research/rerun":
+                        self._send_json(HTTPStatus.OK, wb.rerun_dna_experiment(body))
+                except SessionError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code})
+                except ProviderUnavailableError as exc:
+                    self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc), "capability_class": "unverified"})
+                except PermissionError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc), "code": "FORBIDDEN"})
+                except FileNotFoundError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "code": "NOT_FOUND"})
+                except (ValueError, ExperimentError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
                 return
 
             self._send_json(

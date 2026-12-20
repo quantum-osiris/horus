@@ -467,12 +467,33 @@ def enqueue_operator_task(
     """Queue an explicit operator task with deduplication support."""
     proj = _resolve_project(conn, project_ref)
     pid = str(proj["project_id"])
-    dkey = dedup_key or f"{pid}:op:{sha256_text(title + ':' + objective)[:16]}:{uuid.uuid4().hex[:6]}"
+    clean_title = title.strip()
+    clean_obj = objective.strip()
+    if not clean_title or not clean_obj:
+        raise ValueError("Task title and objective must be non-empty")
+    norm_targets = sorted(set(write_targets or []))
+    req_comp = list(required_competencies if required_competencies is not None else json.loads(str(proj["required_competencies_json"])))
+    payload_fp = sha256_text(json.dumps({
+        "project_id": pid,
+        "title": clean_title,
+        "objective": clean_obj,
+        "write_targets": norm_targets,
+        "required_competencies": sorted(req_comp),
+        "intent_class": intent_class,
+        "authorization_state": authorization_state,
+    }, sort_keys=True))
+    dkey = dedup_key.strip() if isinstance(dedup_key, str) and dedup_key.strip() else f"{pid}:op:{payload_fp[:24]}"
     existing = conn.execute("SELECT * FROM scheduled_tasks WHERE dedup_key = ?", (dkey,)).fetchone()
     if existing is not None:
+        same_payload = (
+            str(existing["project_id"]) == pid
+            and str(existing["title"]) == clean_title
+            and str(existing["objective"]) == clean_obj
+            and json.loads(str(existing["write_targets_json"])) == norm_targets
+        )
+        if not same_payload:
+            raise ValueError(f"Conflicting task payload for existing dedup_key {dkey!r}")
         return {"task_id": str(existing["task_id"]), "deduplicated": True, "status": str(existing["status"])}
-
-    req_comp = list(required_competencies if required_competencies is not None else json.loads(str(proj["required_competencies_json"])))
     tid = f"task_{uuid.uuid4().hex[:14]}"
     ts = utc_now_iso()
     conn.execute(
