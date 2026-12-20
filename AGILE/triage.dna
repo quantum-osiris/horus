@@ -1,0 +1,11 @@
+lang dna 0.5;
+// One fresh observation per tick. The only effect is one advisory signal.
+// Precedence runs from conflict to evidence. The last branch proposes a story.
+organism HorusAgile {
+  meta { metrics: ["conflict", "unobserved", "active", "hold", "waiting", "failed", "review_due", "evidence"] }
+  gene advise {
+    id: "G0",
+    trigger: "continuous",
+    action: "(if (var conflict) (emit RECONCILE) (if (var unobserved) (emit INSPECT) (if (var active) (emit RESUME) (if (var hold) (emit HOLD) (if (var waiting) (emit WAIT) (if (var failed) (emit REPAIR) (if (var review_due) (emit REVIEW) (if (var evidence) (emit RECORDED) (emit PROPOSE)))))))))"
+  }
+}

@@ -30,7 +30,8 @@ def _fake_runs(monkeypatch: pytest.MonkeyPatch, *, compile_rc: int = 0, counts: 
     def fake(_tc, command, circuit, options=None, *, timeout_s=300):
         calls.append((command, Path(circuit).name, list(options or [])))
         if command == "qasm":
-            return (compile_rc, "OPENQASM 3.0;\nh q[0];\n" if compile_rc == 0 else "", "error: 1:1: expected 'organism'", "bwrap_isolated")
+            output = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nh q[0];\n"
+            return (compile_rc, output if compile_rc == 0 else "", "error: 1:1: expected 'organism'", "bwrap_isolated")
         return 0, json.dumps(counts if counts is not None else {"00": 52, "11": 48}), "", "bwrap_isolated"
 
     monkeypatch.setattr(ex, "run_dnalang", fake)

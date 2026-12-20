@@ -28,6 +28,11 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
+      - name: Validate planning contracts offline
+        run: |
+          python -I AGILE/plan.py check
+          python -I -B AGILE/tests/test_plan.py
+
       - name: Run CPU-only offline test suite
         run: |
           python -m pytest -q

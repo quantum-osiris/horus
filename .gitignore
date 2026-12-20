@@ -15,4 +15,5 @@ build/
 .env.local
 *:Zone.Identifier
 vscode-app-*.log
-
+AGILE/llm-chat-devlogs/
+AGILE/HORUS_AGILE.zip

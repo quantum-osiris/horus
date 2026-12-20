@@ -13,6 +13,7 @@ import json
 import platform
 import re
 import secrets
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -90,6 +91,68 @@ def _probabilities(counts: dict[str, int]) -> dict[str, float]:
     return {k: round(v / total, 6) for k, v in sorted(counts.items())}
 
 
+def _snapshot_run(tc: Toolchain, command: str, name: str, source: bytes,
+                  options: list[str] | None = None) -> tuple[int, str, str, str]:
+    """Feed both adapter calls the same bytes, even if the working file changes."""
+    with tempfile.TemporaryDirectory(prefix="horus_input_") as folder:
+        path = Path(folder) / name
+        path.write_bytes(source)
+        return run_dnalang(tc, command, path, options)
+
+
+def _distinct_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate histogram key")
+    return obj
+
+
+def _register_width(qasm: str) -> int:
+    # Only the single classical register emitted by dnalang.qc_ir.Circuit.to_qasm3.
+    # Deliberately do not infer the expected width from the adapter's own counts.
+    declarations = [line.strip() for line in qasm.splitlines() if re.match(r"\s*bit\b", line)]
+    match = re.fullmatch(r"bit\[([1-9][0-9]*)\] c;", declarations[0]) if len(declarations) == 1 else None
+    if not match:
+        raise ValueError("expected one DNA-Lang bit[N] c register with N > 0")
+    return int(match.group(1))
+
+
+def _checked_counts(value: Any, width: int, shots: int) -> dict[str, int]:
+    if not isinstance(value, dict) or not value:
+        raise ValueError("expected a nonempty count object")
+    for bits, count in value.items():
+        if not isinstance(bits, str) or len(bits) != width or not set(bits) <= {"0", "1"}:
+            raise ValueError("invalid outcome or classical register width")
+        if type(count) is not int or count < 0:
+            raise ValueError("expected nonnegative integer counts")
+    if sum(value.values()) != shots:
+        raise ValueError("count total does not match requested shots")
+    return value
+
+
+def _matches_run(old: dict[str, Any], new: dict[str, Any], width: int) -> bool:
+    """Exact replay under the recorded parameters, not an independent replication."""
+    if old["status"] != "completed" or new["status"] != "completed":
+        return False
+    if any(type(old[k]) is not int or old[k] != new[k] for k in ("seed", "shots")):
+        return False
+    if any(old[k] != new[k] for k in ("schema", "execution_mode")):
+        return False
+    for section, fields in (
+        ("versions", ("dnalang", "dnalang_revision", "horus")),
+        ("execution_environment", ("kind", "simulator", "python", "platform", "sandbox")),
+        ("dataset_provenance", ("circuit_sha256", "openqasm3_sha256")),
+    ):
+        if any(old[section][k] != new[section][k] for k in fields):
+            return False
+    if old["execution_environment"]["hardware"] is not False:
+        return False
+    if _sha256(old["artifacts"]["openqasm3"].encode("utf-8")) != new["dataset_provenance"]["openqasm3_sha256"]:
+        return False
+    prior = _checked_counts(old["results"]["counts"], width, new["shots"])
+    return prior == new["results"]["counts"]
+
+
 def simulate(
     circuit: str | Path,
     *,
@@ -107,12 +170,14 @@ def simulate(
     path = Path(circuit).expanduser().resolve()
     if path.suffix != ".dna" or not path.is_file():
         raise ExperimentError(f"a DNA-Lang circuit file (.dna) is needed: {circuit}")
-    if not 1 <= int(shots) <= MAX_SHOTS:
+    if type(shots) is not int or not 1 <= shots <= MAX_SHOTS:
         raise ExperimentError(f"shots must be between 1 and {MAX_SHOTS}")
     tc = toolchain or discover()
     if not tc.available:
         raise ExperimentError(f"DNA-Lang is not available: {tc.reason}")
-    seed = int(seed) if seed is not None else secrets.randbelow(2**31)
+    if seed is not None and type(seed) is not int:
+        raise ExperimentError("seed must be an integer")
+    seed = seed if seed is not None else secrets.randbelow(2**31)
     source = path.read_bytes()
     manifest: dict[str, Any] = {
         "schema": SCHEMA,
@@ -146,7 +211,7 @@ def simulate(
         "reproduces": reproduces,
         "reproduced": None,
     }
-    rc, qasm, err, sandbox = run_dnalang(tc, "qasm", path)
+    rc, qasm, err, sandbox = _snapshot_run(tc, "qasm", path.name, source)
     manifest["execution_environment"]["sandbox"] = sandbox
     if rc != 0:
         manifest["error"] = f"compile failed (exit {rc}): {err.strip()[-800:]}"
@@ -158,24 +223,31 @@ def simulate(
         manifest["error"] = "no local simulator in the DNA-Lang environment (qiskit-aer is not installed there)"
         manifest["path"] = str(_save(manifest))
         return manifest
-    rc, out, err, _ = run_dnalang(tc, "run", path, ["--shots", str(int(shots)), "--seed", str(seed)])
     try:
-        counts = {str(k): int(v) for k, v in json.loads(out).items()} if rc == 0 else None
-    except (ValueError, AttributeError):
-        counts = None
-    if counts is None:
-        manifest["error"] = f"simulation failed (exit {rc}): {(err or out).strip()[-800:]}"
+        width = _register_width(qasm)
+    except ValueError as exc:
+        manifest["error"] = f"unsupported simulation output contract: {exc}"
+        manifest["path"] = str(_save(manifest))
+        return manifest
+    rc, out, err, run_sandbox = _snapshot_run(
+        tc, "run", path.name, source, ["--shots", str(shots), "--seed", str(seed)]
+    )
+    manifest["execution_environment"]["sandbox"] = run_sandbox
+    if rc != 0:
+        manifest["error"] = f"simulation failed (exit {rc}): {err.strip()[-800:]}"
     else:
-        manifest["status"] = "completed"
-        manifest["results"] = {"counts": counts, "probabilities": _probabilities(counts),
-                               "total_shots": sum(counts.values())}
+        try:
+            counts = _checked_counts(json.loads(out, object_pairs_hook=_distinct_keys), width, shots)
+        except (ValueError, RecursionError) as exc:
+            manifest["error"] = f"invalid simulation counts: {exc}"
+        else:
+            manifest["status"] = "completed"
+            manifest["results"] = {"counts": counts, "probabilities": _probabilities(counts),
+                                   "total_shots": sum(counts.values())}
     if reproduces:
         try:
-            before = load_experiment(reproduces)
-            same_input = before["dataset_provenance"]["circuit_sha256"] == manifest["dataset_provenance"]["circuit_sha256"]
-            manifest["reproduced"] = bool(counts is not None and same_input
-                                          and (before.get("results") or {}).get("counts") == counts)
-        except (ExperimentError, KeyError):
+            manifest["reproduced"] = _matches_run(load_experiment(reproduces), manifest, width)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
             manifest["reproduced"] = False
     manifest["path"] = str(_save(manifest))
     return manifest
