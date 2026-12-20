@@ -24,6 +24,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
 const val LINK_PORT = 8776
+private const val USB_HOST = "127.0.0.1"
 
 /** Where HORUS is: a server on this phone (no fingerprint), or a paired PC (pinned certificate). */
 data class Endpoint(val host: String, val port: Int, val token: String, val fingerprint: String?) {
@@ -95,19 +96,27 @@ private fun presentedBy(host: String, port: Int): String? {
     }.getOrNull()
 }
 
+/** Every other host in [own]'s IPv4 subnet, capped at a /22 (1,022 hosts) so a scan stays short. */
+fun subnetHosts(own: String, prefixLength: Int): List<String> {
+    val bits = prefixLength.coerceIn(22, 30)
+    val address = own.split('.').fold(0L) { total, part -> (total shl 8) or part.toLong() }
+    val mask = (0xFFFFFFFFL shl (32 - bits)) and 0xFFFFFFFFL
+    val network = address and mask
+    val broadcast = network or (mask xor 0xFFFFFFFFL)
+    return (network + 1 until broadcast).filter { it != address }
+        .map { "${it shr 24 and 255}.${it shr 16 and 255}.${it shr 8 and 255}.${it and 255}" }
+}
+
 /** Hosts on the phone's own networks (its Wi-Fi and its hotspot) that answer on the link port. */
 fun nearby(port: Int = LINK_PORT): List<String> {
     val mine = NetworkInterface.getNetworkInterfaces().asSequence()
         .filter { it.isUp && !it.isLoopback && (it.name.startsWith("wlan") || it.name.startsWith("swlan") || it.name.startsWith("ap")) }
-        .flatMap { it.inetAddresses.asSequence() }
-        .filter { it is Inet4Address && it.isSiteLocalAddress }
-        .mapNotNull { it.hostAddress }.toList()
+        .flatMap { it.interfaceAddresses.asSequence() }
+        .filter { it.address is Inet4Address && it.address.isSiteLocalAddress }
+        .mapNotNull { own -> own.address.hostAddress?.let { it to own.networkPrefixLength.toInt() } }.toList()
     val pool = Executors.newFixedThreadPool(64)
     try {
-        return mine.flatMap { own ->
-            val prefix = own.substringBeforeLast('.')
-            (1..254).map { "$prefix.$it" }.filter { it != own }
-        }.map { host ->
+        return mine.flatMap { (own, prefixLength) -> subnetHosts(own, prefixLength) }.distinct().map { host ->
             host to pool.submit<Boolean> {
                 runCatching { Socket().use { it.connect(InetSocketAddress(host, port), 500) }; true }.getOrDefault(false)
             }
@@ -124,7 +133,7 @@ fun pair(code: String, address: String): Endpoint {
         init(SecretKeySpec(plain.toByteArray(), "HmacSHA256"))
         doFinal("$side|$nonce|$fingerprint".toByteArray()).hex()
     }
-    val hosts = if (address.isBlank()) nearby() else listOf(address.trim())
+    val hosts = if (address.isBlank()) candidates(LINK_PORT) else sequenceOf(address.trim())
     var problem = "No PC found. Is HORUS open with /pair showing, and did windows-link run on the PC?"
     for (host in hosts) {
         val fingerprint = presentedBy(host, LINK_PORT) ?: continue
@@ -154,6 +163,9 @@ fun pair(code: String, address: String): Endpoint {
     throw IOException(problem)
 }
 
+/** The USB cable first (the PC forwards the port to the phone with `adb reverse`), then the network. */
+private fun candidates(port: Int): Sequence<String> = sequenceOf(USB_HOST) + sequence { yieldAll(nearby(port)) }
+
 /** The same PC at a new address, after the network changed. Only the pinned certificate counts. */
 fun rediscover(old: Endpoint): Endpoint? =
-    nearby(old.port).firstOrNull { presentedBy(it, old.port) == old.fingerprint }?.let { old.copy(host = it) }
+    candidates(old.port).firstOrNull { presentedBy(it, old.port) == old.fingerprint }?.let { old.copy(host = it) }

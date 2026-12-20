@@ -25,3 +25,6 @@ Not here yet: a terminal inside the app, job cards, and fingerprint approval.
 
 The connection is TLS with a certificate the phone pins. Each phone has its own token and can reach
 only sessions and inference. `/pair list` and `/pair remove <id>` manage devices.
+
+With the phone plugged into the PC, a paired app also works over the cable, without Wi-Fi or the
+Windows forward: run `horus link`, then `adb reverse tcp:8776 tcp:8777`.
