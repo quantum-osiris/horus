@@ -135,6 +135,7 @@ def test_s31_live_browser_cdp_local_webapp(tmp_path: Path) -> None:
             allowed_hosts=("127.0.0.1",),
             download_dir=dl_dir,
             upload_root=upload_root,
+            timeout_s=60.0,  # a cold CI runner can take longer than the 20 s default to start Chrome
         )
         with BrowserSession(policy) as sess:
             nav = sess.navigate(f"http://127.0.0.1:{port}/")

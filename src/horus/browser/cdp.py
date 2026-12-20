@@ -153,11 +153,30 @@ class DirectWebSocketCDP:
         if self.headless:
             args.extend(["--headless=new", "--no-sandbox"])
         args.append("about:blank")
-        self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Chrome's messages go to a file (a pipe could fill and stall it), so a failed launch can say why.
+        with tempfile.TemporaryFile() as chrome_log:
+            self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=chrome_log)
+            ws_url = self._wait_for_page_target()
+            if not ws_url:
+                exit_code = self._proc.poll()
+                chrome_log.seek(0)
+                said = chrome_log.read()[-1500:].decode("utf-8", "replace").strip()
+                self.close()
+                why = (f"Chrome exited with code {exit_code}" if exit_code is not None
+                       else f"no page target after {self.timeout_s:.0f} s")
+                raise CDPTransportError(
+                    f"Timed out waiting for Linux Chrome CDP target WebSocket: {why}"
+                    + (f". Chrome said: {said}" if said else "")
+                )
 
+        self._connect_ws(ws_url)
+        return {"ok": True, "mode": "linux_native_cdp", "port": self.port, "ws_url": ws_url}
+
+    def _wait_for_page_target(self) -> str | None:
+        """The page's WebSocket URL, or None on timeout or once Chrome has exited."""
         deadline = time.monotonic() + self.timeout_s
         ws_url: str | None = None
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and self._proc.poll() is None:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/list", timeout=1.5) as resp:
                     targets = json.loads(resp.read().decode("utf-8"))
@@ -169,12 +188,7 @@ class DirectWebSocketCDP:
                         break
             except Exception:
                 time.sleep(0.15)
-        if not ws_url:
-            self.close()
-            raise CDPTransportError("Timed out waiting for Linux Chrome CDP target WebSocket")
-
-        self._connect_ws(ws_url)
-        return {"ok": True, "mode": "linux_native_cdp", "port": self.port, "ws_url": ws_url}
+        return ws_url
 
     def _connect_ws(self, ws_url: str) -> None:
         parsed = urllib.parse.urlsplit(ws_url)
