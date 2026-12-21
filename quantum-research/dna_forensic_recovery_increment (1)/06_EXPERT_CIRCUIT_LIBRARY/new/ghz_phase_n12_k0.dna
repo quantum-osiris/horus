@@ -1,0 +1,54 @@
+lang dna 0.5;
+organism ghz_phase_n12_k0 {
+ gene circuit() on q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11 {
+  h q0;
+  cx q0, q1;
+  cx q1, q2;
+  cx q2, q3;
+  cx q3, q4;
+  cx q4, q5;
+  cx q5, q6;
+  cx q6, q7;
+  cx q7, q8;
+  cx q8, q9;
+  cx q9, q10;
+  cx q10, q11;
+  rz(0*pi()/12) q0;
+  rz(0*pi()/12) q1;
+  rz(0*pi()/12) q2;
+  rz(0*pi()/12) q3;
+  rz(0*pi()/12) q4;
+  rz(0*pi()/12) q5;
+  rz(0*pi()/12) q6;
+  rz(0*pi()/12) q7;
+  rz(0*pi()/12) q8;
+  rz(0*pi()/12) q9;
+  rz(0*pi()/12) q10;
+  rz(0*pi()/12) q11;
+  cx q10, q11;
+  cx q9, q10;
+  cx q8, q9;
+  cx q7, q8;
+  cx q6, q7;
+  cx q5, q6;
+  cx q4, q5;
+  cx q3, q4;
+  cx q2, q3;
+  cx q1, q2;
+  cx q0, q1;
+  h q0;
+  cleave q0 -> c0;
+  cleave q1 -> c1;
+  cleave q2 -> c2;
+  cleave q3 -> c3;
+  cleave q4 -> c4;
+  cleave q5 -> c5;
+  cleave q6 -> c6;
+  cleave q7 -> c7;
+  cleave q8 -> c8;
+  cleave q9 -> c9;
+  cleave q10 -> c10;
+  cleave q11 -> c11;
+ }
+ genome { circuit() @ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]; }
+}

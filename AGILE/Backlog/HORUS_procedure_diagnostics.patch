@@ -1,0 +1,212 @@
+diff --git a/src/horus/quality/diagnostics.py b/src/horus/quality/diagnostics.py
+index c3496b7b7767e6fb8084ff081fb63e0fdfce7855..f919ba4e8bab1158a65d3ca72d3d9c91cee43b23 100644
+--- a/src/horus/quality/diagnostics.py
++++ b/src/horus/quality/diagnostics.py
+@@ -883,6 +883,38 @@ def localize_pytest_failures(pytest_output: str) -> list[dict[str, Any]]:
+     return failures
+ 
+ 
++def _pytest_evidence_gap(grade: dict[str, Any]) -> tuple[str, str] | None:
++    """Report observed runner failures without inferring who caused them."""
++    receipt = grade.get("receipt") or {}
++    if grade.get("passed") or receipt.get("protected_test_tampered") or receipt.get("timed_out"):
++        return None
++    kind = receipt.get("outcome_class")
++    rc = receipt.get("returncode")
++    if kind == "zero_tests_collected":
++        # This outcome also covers failed required-test checks after a passing main suite.
++        collected = receipt.get("collected_tests")
++        if rc == 5 and collected == 0:
++            baseline = " The baseline also returned exit code 5." if grade.get("baseline_returncode") == 5 else ""
++            return "DIAG-PYTEST-NO-TESTS", (
++                f"pytest collected no repository tests.{baseline} Add or restore a protected regression "
++                "test under tests/ and check python3 -m pytest --collect-only -q from the repository "
++                "root. External --accept-with tests run separately."
++            )
++        if rc in (0, 5) and receipt.get("passed_tests") == 0 and isinstance(collected, int) and collected > 0:
++            return "DIAG-PYTEST-NO-PASSES", (
++                "pytest collected tests but none passed. Check skips, filters and expected failures with "
++                "python3 -m pytest -ra and ensure a relevant regression test runs."
++            )
++    if kind == "collection_error" and rc == 2:
++        return "DIAG-PYTEST-COLLECTION", (
++            "pytest stopped during collection or was interrupted. Check the first error and run "
++            "python3 -m pytest --collect-only -q from the repository root."
++        )
++    if kind == "command_nonzero_error" and rc == 4:
++        return "DIAG-PYTEST-USAGE", "Check pytest arguments, test paths and configuration in the repository."
++    return None
++
++
+ def diagnose_execution_row(
+     row: dict[str, Any],
+     session_events: Sequence[dict[str, Any]] = (),
+@@ -1002,6 +1034,12 @@ def diagnose_execution_row(
+             f"Dispatcher escalated to `{starv.get('escalated_engine') or 'aider'}` with {starv.get('remaining_s_before_last')}s remaining, timing out and polluting workspace ({pollution[:3]}).",
+         )
+ 
++    # A collection traceback can itself mention NameError. Prefer the verifier's structured evidence.
++    gap = _pytest_evidence_gap(grade)
++    if gap and outcome != "EXECUTION_TIMEOUT":
++        code, note = gap
++        return CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE, [], code, note
++
+     # Check zero-diff repetition loops & incorrect source mutations / model reasoning
+     turn_sigs = [
+         hashlib.sha256(f"{t.get('completion_tokens')}:{str(t.get('content') or '')[:400]}".encode("utf-8")).hexdigest()[:12]
+diff --git a/src/horus/quality/orchestrator.py b/src/horus/quality/orchestrator.py
+index de940b7009b654f2eceee7825e700dfcee4d1c46..aea7ab650a60225657fc5a63556519e6ecd40f14 100644
+--- a/src/horus/quality/orchestrator.py
++++ b/src/horus/quality/orchestrator.py
+@@ -1369,6 +1369,8 @@ def orchestrate_engineering_task(
+             ),
+         )
+ 
++        # A retry gets its own evidence and operator guidance.
++        verification_note = ""
+         # Static Analysis + Deterministic Verification (pytest in bwrap + VerificationReceipt)
+         static_rep = run_static_analysis_procedure(
+             ws,
+@@ -1602,9 +1604,16 @@ def orchestrate_engineering_task(
+                 "wall_s": res.wall_s,
+                 "changed_files": clean_changed,
+                 "work_orders": [asdict(wo)],
+-                "grade": {"passed": False, "required_tests_present": not bool(val_after["missing_required_tests"])},
++                "grade": {
++                    "passed": False,
++                    "required_tests_present": not bool(val_after["missing_required_tests"]),
++                    "baseline_returncode": baseline["returncode"],
++                    "receipt": rcpt_dict,
++                },
+             }
+         )
++        if diag_mech is CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE and not verification_note:
++            verification_note = diag_sum
+         ledger.prior_failures.append(
+             {
+                 "attempt": attempt,
+diff --git a/tests/test_procedure_diagnostics.py b/tests/test_procedure_diagnostics.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf78b2290e50a22cddff5ec1255dfc24a2bd1566
+--- /dev/null
++++ b/tests/test_procedure_diagnostics.py
+@@ -0,0 +1,119 @@
++"""Keep pytest evidence separate from judgments about a worker's reasoning."""
++
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from unittest import TestCase
++from unittest.mock import Mock, patch
++
++from horus.engines.base import EngineOutcome, EngineRunResult
++from horus.quality.diagnostics import CausalFailureMechanism, diagnose_execution_row
++from horus.quality.orchestrator import orchestrate_engineering_task
++
++
++def _diagnose(kind, rc, collected, passed=0, baseline=5):
++    return diagnose_execution_row({
++        "task_id": "sub",
++        "outcome": "VERIFICATION_FAILURE",
++        "changed_files": ["src/calc.py"],
++        "grade": {
++            "passed": False,
++            "baseline_returncode": baseline,
++            "receipt": {
++                "outcome_class": kind, "returncode": rc,
++                "collected_tests": collected, "passed_tests": passed,
++            },
++        },
++    })
++
++
++class ProcedureDiagnosticsTests(TestCase):
++    def test_no_tests_at_baseline_and_after_edit(self):
++        mechanism, contributing, code, note = _diagnose("zero_tests_collected", 5, 0)
++        self.assertEqual(mechanism, CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE)
++        self.assertEqual(contributing, [])
++        self.assertEqual(code, "DIAG-PYTEST-NO-TESTS")
++        self.assertIn("baseline", note)
++        self.assertIn("--collect-only", note)
++
++    def test_tests_disappear_only_after_edit(self):
++        _, _, code, note = _diagnose("zero_tests_collected", 5, 0, baseline=0)
++        self.assertEqual(code, "DIAG-PYTEST-NO-TESTS")
++        self.assertNotIn("baseline", note)
++
++    def test_skipped_only_is_distinct_from_empty(self):
++        _, _, code, note = _diagnose("zero_tests_collected", 0, 3, baseline=0)
++        self.assertEqual(code, "DIAG-PYTEST-NO-PASSES")
++        self.assertIn("skip", note)
++
++    def test_collection_traceback_is_not_proof_of_bad_edit(self):
++        _, _, code, _ = diagnose_execution_row({
++            "work_orders": [{"defects": [{"observed": "NameError importing conftest.py"}]}],
++            "grade": {"receipt": {"outcome_class": "collection_error", "returncode": 2}},
++        })
++        self.assertEqual(code, "DIAG-PYTEST-COLLECTION")
++
++    def test_unusable_counts_do_not_imply_an_empty_suite(self):
++        for count in (None, "0", -1):
++            with self.subTest(count=count):
++                _, _, code, _ = _diagnose("zero_tests_collected", 5, count)
++                self.assertFalse(code.startswith("DIAG-PYTEST-"))
++
++    def test_collection_and_usage_errors(self):
++        for kind, rc, expected in (
++            ("collection_error", 2, "DIAG-PYTEST-COLLECTION"),
++            ("command_nonzero_error", 4, "DIAG-PYTEST-USAGE"),
++        ):
++            with self.subTest(kind=kind):
++                mechanism, contributing, code, _ = _diagnose(kind, rc, 0, baseline=rc)
++                self.assertEqual(mechanism, CausalFailureMechanism.INDEPENDENT_VERIFICATION_FAILURE)
++                self.assertEqual(contributing, [])
++                self.assertEqual(code, expected)
++
++    def test_failed_assertion_and_missing_required_test_are_not_empty_suites(self):
++        for kind, rc, passed in (("test_failed", 1, 0), ("zero_tests_collected", 0, 1)):
++            with self.subTest(kind=kind):
++                _, _, code, _ = _diagnose(kind, rc, 1, passed, baseline=0)
++                self.assertFalse(code.startswith("DIAG-PYTEST-"))
++
++    def test_worker_text_cannot_report_a_collection_gap(self):
++        _, _, code, _ = diagnose_execution_row({
++            "error": "zero_tests_collected, exit 5, no tests ran",
++            "outcome": "VERIFICATION_FAILURE",
++        })
++        self.assertFalse(code.startswith("DIAG-PYTEST-"))
++
++    def test_procedure_reports_gap_and_does_not_issue_acceptance(self):
++        # Supply runner output only. HORUS still computes the receipt, work order and verdict.
++        empty = (5, "collected 0 items\nno tests ran", "", {"sandbox_mode": "fixture"})
++        worker = Mock()
++
++        def repair(spec):
++            (spec.workspace / "calc.py").write_text("def sub(a, b):\n    return a - b\n")
++            return EngineRunResult("native_horus", "fixture", EngineOutcome.CANDIDATE_READY,
++                                   changed_files=["calc.py"])
++
++        worker.execute.side_effect = repair
++        with (
++            TemporaryDirectory() as tmp,
++            patch("horus.quality.procedures.run_in_os_sandbox", return_value=empty),
++            patch("horus.verifier.run_in_os_sandbox", return_value=empty),
++            patch("horus.quality.orchestrator.discover_all_engines",
++                  return_value=[{"engine_id": "native_horus", "available": True}]),
++        ):
++            root = Path(tmp)
++            (root / "calc.py").write_text("def sub(a, b):\n    return a + b\n")
++            result = orchestrate_engineering_task(
++                workspace=root, task_id="sub", objective="Fix subtraction in calc.py",
++                preferred_engine="native_horus", preferred_model="fixture", policy="single",
++                engine_factory=lambda _: worker, max_revisions=1, audit_model="",
++            )
++
++        self.assertEqual(result["outcome"], "VERIFICATION_FAILURE")
++        self.assertFalse(result["accepted"])
++        self.assertIsNone(result["acceptance_receipt_id"])
++        self.assertIsNone(result["acceptance_receipt"])
++        failure = result["dispatcher_state"]["prior_failures"][-1]
++        self.assertEqual(failure["code"], "DIAG-PYTEST-NO-TESTS")
++        self.assertEqual(result["verification_note"], failure["summary"])
++        self.assertIn("protected", result["verification_note"])
++        self.assertIn("--accept-with", result["verification_note"])

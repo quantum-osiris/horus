@@ -26,11 +26,16 @@ from pathlib import Path
 from typing import Any
 
 from horus.config import get_horus_home
+from horus.repository import TraversalLimits, walk_repository
 from horus.security import is_forbidden_secret_name
 
 MAX_STORED_BYTES = 16 * 1024 * 1024
 KEEP_DAYS = 14
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+class OriginalSnapshotError(RuntimeError):
+    """The original workspace cannot be captured completely within safety bounds."""
 
 
 def _store() -> Path:
@@ -57,15 +62,38 @@ def _git_dirty_paths(ws: Path) -> list[str] | None:
     return [entry[3:] for entry in res.stdout.split("\0") if len(entry) > 3]
 
 
-def _walk_files(ws: Path) -> Iterator[str]:
-    from horus.quality.verifier import _SKIP_DIRS
+def _walk_files(ws: Path, *, limits: TraversalLimits | None = None) -> Iterator[str]:
+    result = walk_repository(
+        ws,
+        limits=limits or TraversalLimits(max_bytes=MAX_STORED_BYTES, max_seconds=60.0),
+    )
+    if result.coverage.truncated:
+        raise OriginalSnapshotError("original workspace coverage is incomplete: " + result.notice())
+    for file in result.files:
+        yield file.relative_path
 
-    for root, dirs, files in os.walk(ws, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(root) / d).is_symlink())
-        for name in sorted(files):
-            path = Path(root) / name
-            if not path.is_symlink():
-                yield path.relative_to(ws).as_posix()
+
+def _read_up_to(path: Path, remaining: int) -> bytes | None:
+    """Read one original file without exceeding the remaining snapshot budget."""
+    data = bytearray()
+    try:
+        with path.open("rb") as handle:
+            before = os.fstat(handle.fileno())
+            while len(data) <= remaining:
+                chunk = handle.read(min(64 * 1024, remaining + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > remaining:
+                    return None
+            after = os.fstat(handle.fileno())
+    except OSError:
+        return None
+    before_identity = (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size)
+    after_identity = (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_size)
+    if before_identity != after_identity or len(data) != after.st_size:
+        return None
+    return bytes(data)
 
 
 def record_request_original(workspace: str | Path, request_id: str) -> Path | None:
@@ -91,7 +119,10 @@ def record_request_original(workspace: str | Path, request_id: str) -> Path | No
         paths = dirty
     else:
         record = {"kind": "files", "files": {}}
-        paths = list(_walk_files(ws))
+        try:
+            paths = list(_walk_files(ws))
+        except OriginalSnapshotError:
+            return None
     total = 0
     for rel in paths:
         if is_forbidden_secret_name(rel) or Path(rel).name.startswith(".horus_"):
@@ -101,10 +132,10 @@ def record_request_original(workspace: str | Path, request_id: str) -> Path | No
             st_size = path.stat().st_size
             if total + st_size > MAX_STORED_BYTES:
                 return None
-            data = path.read_bytes()
-            total += len(data)
-            if total > MAX_STORED_BYTES:
+            data = _read_up_to(path, MAX_STORED_BYTES - total)
+            if data is None:
                 return None
+            total += len(data)
             record["files"][rel] = base64.b64encode(data).decode("ascii")
         else:
             record["files"][rel] = None  # did not exist when the request started

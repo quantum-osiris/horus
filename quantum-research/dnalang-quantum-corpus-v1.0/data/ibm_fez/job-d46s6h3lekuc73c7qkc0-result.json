@@ -1,0 +1,87 @@
+{
+  "__type__": "PrimitiveResult",
+  "__value__": {
+    "pub_results": [
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "c",
+                "meas"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>",
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "c": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJyb7BfqGxDJyFDGUK2eklqcXKRupaBeU2qorqOgnpZfVFKUmBefX5SSChJ3S8wpTgWKF2ckFqQC+RqGBkYmOgqGmjoKtQrkAS6GUTAKRsGIBQAz/hvr"
+                    },
+                    "num_bits": 2
+                  }
+                },
+                "meas": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydUzFOxDAQXHs7XpEuIKXgEBUPoAPRUFChiAuiQNwpARrgFXyY2PHMbI11lzuvxzs7s5vf2/ubu4dkn/bV76flae6vuv77Y9cPXf98mN/n8e3xMO+nEr8eX5dpjS8v43Fa96e784vLodudDd1P9791Yu7mVpYb/3n5tl35FaA93J0X6ukGdyyABHNhLTu4AARrDbWMjZtsLTGzAOLMZg1AWgYsiRIA5g/lN3YgWRYrAtplSL2bEjKw8HqQdN9Z4gZM9XZCyUYRkbScO7wqn9w2OcPdUBfMk0dwp/Ui9ExBNgjPokfqyW4xs/pskqVCpSoHUHCC3edcGU1ISBgVuUkQR8aUSB2jIGkWW1TjGxUcbAYQ53LYiyEyWnOKSVq3uflmMboxJ1PRkoxKaVXoy3Y918HFmMPVwoWJZdE8DmMGPXpJKIfN+wNf1yF5"
+                    },
+                    "num_bits": 2
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      }
+    ],
+    "metadata": {
+      "execution": {
+        "execution_spans": {
+          "__type__": "ExecutionSpans",
+          "__value__": {
+            "spans": [
+              {
+                "__type__": "DoubleSliceSpan",
+                "__value__": {
+                  "start": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-07T10:00:38.284567"
+                  },
+                  "stop": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-07T10:00:39.484245"
+                  },
+                  "data_slices": {
+                    "0": [
+                      [
+                        1024
+                      ],
+                      0,
+                      1,
+                      0,
+                      1024
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "version": 2
+    }
+  }
+}

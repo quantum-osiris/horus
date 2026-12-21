@@ -1,0 +1,3469 @@
+{
+  "job_id": "dblv7sm74qds73dr8ho0",
+  "backend": "ibm_marrakesh",
+  "circuit_count": 288,
+  "shots_per_circuit": 1024,
+  "blocks": 4,
+  "qpy_sha256": "e8e8f896f7dd5bcceded6a637b9711eb54bdc0f35a0c48489ab369d2d85bbc7e",
+  "prereg_sha256": "ddcbeda3a1d6d752c68cd5e9f6fd21bf4eeab9782660df834e4ffe268e0e206e",
+  "payload_sha256": "87476a255fd579012f29cfa8edf8b3f358273e813003ae790a1914526ab683c0",
+  "ledger_sequence": 11,
+  "metadata": [
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_IDLE_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_SYNC_XY8_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b0_SYNC_XY8_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_IDLE_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 0,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b0_SYNC_XY8_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b0_IDLE_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 0,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b0_STAG_XY8_80_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_IDLE_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_IDLE_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_IDLE_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b1_SYNC_XY8_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b1_SYNC_XY8_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b1_SYNC_XY8_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 1,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b1_STAG_XY8_80_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_SYNC_XY8_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b2_STAG_XY8_80_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_SYNC_XY8_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_IDLE_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 2,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b2_STAG_XY8_80_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b2_IDLE_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b2_SYNC_XY8_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 2,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b2_IDLE_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_8000ns_XX_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_4000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_XX_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_4000ns_XX_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_4000ns_XX_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_4000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_ZZ_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_8000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_4000ns_YY_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_8000ns_XX_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_IDLE_8000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_4000ns_YY_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_8000ns_YY_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_4000ns_ZZ_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        32,
+        31
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "XX",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_XX_q32_q31"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_YY_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_SYNC_XY8_8000ns_YY_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_YY_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_IDLE_8000ns_XX_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_ZZ_q34_q33"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 4000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "YY",
+      "name": "expE2_b3_STAG_XY8_80_4000ns_YY_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "ZZ",
+      "name": "expE2_b3_SYNC_XY8_4000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        15,
+        19
+      ],
+      "duration_ns": 8000,
+      "protocol": "STAG_XY8_80",
+      "offset_ns": 80,
+      "basis": "ZZ",
+      "name": "expE2_b3_STAG_XY8_80_8000ns_ZZ_q15_q19"
+    },
+    {
+      "block": 3,
+      "edge": [
+        35,
+        34
+      ],
+      "duration_ns": 8000,
+      "protocol": "IDLE",
+      "offset_ns": 0,
+      "basis": "YY",
+      "name": "expE2_b3_IDLE_8000ns_YY_q35_q34"
+    },
+    {
+      "block": 3,
+      "edge": [
+        34,
+        33
+      ],
+      "duration_ns": 4000,
+      "protocol": "SYNC_XY8",
+      "offset_ns": 0,
+      "basis": "XX",
+      "name": "expE2_b3_SYNC_XY8_4000ns_XX_q34_q33"
+    }
+  ]
+}

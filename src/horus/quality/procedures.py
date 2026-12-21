@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import os
 import re
 import subprocess
 import sys
@@ -16,10 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from horus.repository import TraversalLimits, TraversalResult, walk_repository
 from horus.quality.test_engineer import audit_test_quality
 from horus.quality.verifier import (
     _SECRET_PATTERNS,
-    _SKIP_DIRS,
     _is_path_permitted,
     _normalize_rel_posix,
 )
@@ -29,23 +28,34 @@ from horus.security import is_forbidden_secret_name
 _REQ_LINE_RE = re.compile(r"^\s*(?:[-*]|\d+[.)]|R\d+[:.)])\s+(.+?)\s*$")
 
 
-def _snapshot_workspace_bytes(workspace: Path) -> dict[str, bytes]:
-    """Capture normalized-relative bytes for every regular non-cache file inside `workspace`."""
+class WorkspaceSnapshotError(RuntimeError):
+    """A rollback snapshot is incomplete and must not be used as a baseline."""
+
+
+def _snapshot_workspace_bytes(
+    workspace: Path,
+    *,
+    limits: TraversalLimits | None = None,
+) -> dict[str, bytes]:
+    """Capture a complete bounded snapshot or fail closed; never return a partial baseline."""
     ws = Path(workspace).expanduser().resolve()
+    result = walk_repository(ws, limits=limits or TraversalLimits())
     snap: dict[str, bytes] = {}
-    for cur_root, dirs, files in os.walk(ws, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
-        for fname in sorted(files):
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink():
-                continue
-            rel = _normalize_rel_posix(fpath.relative_to(ws).as_posix())
-            if not rel or Path(rel).name.startswith(".horus_"):
-                continue
-            try:
-                snap[rel] = fpath.read_bytes()
-            except OSError:
-                continue
+    expected = 0
+    for file in result.files:
+        rel = _normalize_rel_posix(file.relative_path)
+        if not rel or Path(rel).name.startswith(".horus_"):
+            continue
+        expected += 1
+        content = result.read_bytes(file)
+        if content is None or len(content) != file.size:
+            result.coverage.mark("snapshot_read")
+            break
+        snap[rel] = content
+    if result.coverage.truncated or len(snap) != expected:
+        raise WorkspaceSnapshotError(
+            "workspace snapshot is incomplete; rollback is refused: " + result.notice()
+        )
     return snap
 
 
@@ -53,27 +63,24 @@ def _snapshot_hashes(byte_map: dict[str, bytes]) -> dict[str, str]:
     return {k: hashlib.sha256(v).hexdigest() for k, v in byte_map.items()}
 
 
-# Never project source: package caches, tool caches and key stores. A folder holding a
-# `pyvenv.cfg` is a virtualenv whatever it is called (`aider-venv`, `.env-py312`, ...).
-_INDEX_SKIP_DIRS = _SKIP_DIRS | {
-    ".cache", ".gradle", ".tox", ".nox", ".next", ".npm", ".yarn", ".mypy_cache", ".ruff_cache",
-    "site-packages", ".ssh", ".gnupg",
-}
+# Never project source: package caches, tool caches and key stores. The shared
+# walker also treats any folder holding `pyvenv.cfg` as a virtualenv.
 INDEX_MAX_FILES = 20_000
 INDEX_MAX_PYTHON_FILES = 4_000
 _INDEX_MAX_PY_BYTES = 1_000_000
 
 
-def _python_outline(fpath: Path, rel: str) -> dict[str, Any]:
+def _python_outline(fpath: Path, rel: str, *, source: str | None = None) -> dict[str, Any]:
     """Top-level functions, classes and imports of one Python file."""
     try:
-        if fpath.stat().st_size > _INDEX_MAX_PY_BYTES:
-            return {"functions": [], "classes": [], "imports": [], "too_large": True}
-        src = fpath.read_text(encoding="utf-8", errors="replace")
+        if source is None:
+            if fpath.stat().st_size > _INDEX_MAX_PY_BYTES:
+                return {"functions": [], "classes": [], "imports": [], "too_large": True}
+            source = fpath.read_text(encoding="utf-8", errors="replace")
         with warnings.catch_warnings():
             # Python warns about odd escapes in the files it parses; in a console that is noise.
             warnings.simplefilter("ignore")
-            tree = ast.parse(src, filename=rel)
+            tree = ast.parse(source, filename=rel)
     except (OSError, SyntaxError, ValueError):
         return {"functions": [], "classes": [], "imports": [], "syntax_error": True}
     funcs: list[str] = []
@@ -88,7 +95,7 @@ def _python_outline(fpath: Path, rel: str) -> dict[str, Any]:
             imports.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             imports.append(node.module)
-    return {"functions": funcs, "classes": classes, "imports": sorted(set(imports)), "lines": len(src.splitlines())}
+    return {"functions": funcs, "classes": classes, "imports": sorted(set(imports)), "lines": len(source.splitlines())}
 
 
 def not_a_project(workspace: str | Path) -> str:
@@ -105,34 +112,20 @@ def not_a_project(workspace: str | Path) -> str:
     return ""
 
 
-def list_project_files(workspace: str | Path, *, max_files: int = INDEX_MAX_FILES) -> tuple[list[tuple[str, Path]], bool]:
-    """The project's own files as (relative path, path), in a fixed order, and whether the list was cut off.
-
-    Leaves out virtualenvs, caches, symlinks and secret-named files and folders.
-    """
+def list_project_files(
+    workspace: str | Path,
+    *,
+    max_files: int = INDEX_MAX_FILES,
+    limits: TraversalLimits | None = None,
+    scan: TraversalResult | None = None,
+) -> tuple[list[tuple[str, Path]], bool]:
+    """Return bounded project files and whether coverage was cut off."""
     ws = Path(workspace).expanduser().resolve()
-    found: list[tuple[str, Path]] = []
-    for cur_root, dirs, fnames in os.walk(ws, topdown=True, followlinks=False):
-        root = Path(cur_root)
-        dirs[:] = sorted(
-            d
-            for d in dirs
-            if d not in _INDEX_SKIP_DIRS
-            and not is_forbidden_secret_name(d)
-            and not (root / d).is_symlink()
-            and not (root / d / "pyvenv.cfg").is_file()
-        )
-        for fname in sorted(fnames):
-            fpath = root / fname
-            if fpath.is_symlink() or is_forbidden_secret_name(fname):
-                continue
-            rel = _normalize_rel_posix(fpath.relative_to(ws).as_posix())
-            if not rel:
-                continue
-            if len(found) >= max_files:
-                return found, True
-            found.append((rel, fpath))
-    return found, False
+    effective = limits or TraversalLimits()
+    if limits is None or max_files != INDEX_MAX_FILES:
+        effective = effective.with_overrides(max_files=max_files)
+    result = scan or walk_repository(ws, limits=effective)
+    return [(file.relative_path, file.path) for file in result.files], result.coverage.truncated
 
 
 def index_repository(
@@ -140,19 +133,24 @@ def index_repository(
     *,
     max_files: int = INDEX_MAX_FILES,
     max_python_files: int = INDEX_MAX_PYTHON_FILES,
+    limits: TraversalLimits | None = None,
 ) -> dict[str, Any]:
-    """Deterministically index repository files, languages, and Python AST symbols.
-
-    Stays inside the project: virtualenvs, caches and secret-named files are left out. A tree
-    larger than the limits is cut off at the same place every time and says so (`truncated`).
-    """
+    """Index files and Python symbols with explicit resource and coverage accounting."""
     ws = Path(workspace).expanduser().resolve()
+    effective = limits or TraversalLimits()
+    if limits is None or max_files != INDEX_MAX_FILES:
+        effective = effective.with_overrides(max_files=max_files)
+    result = walk_repository(ws, limits=effective)
+    listed, _listed_truncated = list_project_files(
+        ws, max_files=max_files, limits=effective, scan=result
+    )
+    files_by_path = {file.relative_path: file for file in result.files}
     files: list[str] = []
     languages: dict[str, int] = {}
     python_symbols: dict[str, dict[str, Any]] = {}
-    listed, truncated = list_project_files(ws, max_files=max_files)
 
     for rel, fpath in listed:
+        file = files_by_path[rel]
         files.append(rel)
         ext = fpath.suffix.lower()
         lang = {
@@ -169,13 +167,22 @@ def index_repository(
         languages[lang] = languages.get(lang, 0) + 1
         if ext == ".py":
             if len(python_symbols) >= max_python_files:
-                truncated = True
+                result.coverage.mark("python_files")
                 continue
-            python_symbols[rel] = _python_outline(fpath, rel)
+            if file.size > _INDEX_MAX_PY_BYTES:
+                python_symbols[rel] = {"functions": [], "classes": [], "imports": [], "too_large": True}
+                result.coverage.mark("python_bytes")
+                continue
+            source = result.read_text(file)
+            if source is None:
+                python_symbols[rel] = {"functions": [], "classes": [], "imports": [], "read_error": True}
+                continue
+            python_symbols[rel] = _python_outline(fpath, rel, source=source)
 
     primary_language = "python" if languages.get("python", 0) > 0 else (
         max((k for k in languages if k in {"typescript", "javascript", "rust"}), key=lambda k: languages[k], default="other")
     )
+    coverage = result.as_dict()
     return {
         "workspace": str(ws),
         "file_count": len(files),
@@ -183,7 +190,8 @@ def index_repository(
         "languages": languages,
         "primary_language": primary_language,
         "python_symbols": python_symbols,
-        "truncated": truncated,
+        "truncated": coverage["truncated"],
+        "coverage": coverage,
     }
 
 

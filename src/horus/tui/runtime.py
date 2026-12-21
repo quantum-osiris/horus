@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -40,6 +41,7 @@ from horus.quality.pqe import compute_workspace_tree_sha256
 from horus.quality.procedures import extract_requirement_checklist, index_repository, not_a_project
 from horus.quality.test_engineer import register_test_engineering_tools
 from horus.quality.verifier import run_deterministic_quality_checks
+from horus.repository import TraversalLimits, walk_repository
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
@@ -71,6 +73,10 @@ CREATE TABLE IF NOT EXISTS tui_engineering_sessions (
 """
 
 
+class WorkspaceFingerprintError(RuntimeError):
+    """A workspace fingerprint cannot be completed within its safety bounds."""
+
+
 def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 400) -> str:
     """Fast `<30ms` workspace baseline fingerprint (uses git HEAD+porcelain when available, else bounded walk)."""
     import hashlib
@@ -95,25 +101,20 @@ def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 400) -> str:
             return hashlib.sha256(payload).hexdigest()
 
     h = hashlib.sha256()
-    seen = 0
-    for cur_root, dirs, files in os.walk(repo, topdown=True, followlinks=False):
-        dirs[:] = sorted(
-            d for d in dirs
-            if not d.startswith(".") and d not in {"node_modules", "__pycache__", "venv", "snap", "build", "dist"}
-        )
-        for fname in sorted(files):
-            if fname.startswith("."):
-                continue
-            fp = Path(cur_root) / fname
-            try:
-                st_res = fp.stat()
-            except OSError:
-                continue
-            rel = fp.relative_to(repo).as_posix()
-            h.update(f"{rel}:{st_res.st_size}:{st_res.st_mtime_ns}\n".encode("utf-8"))
-            seen += 1
-            if seen >= max_files:
-                return h.hexdigest()
+    result = walk_repository(
+        repo,
+        limits=TraversalLimits(max_files=max_files, max_seconds=3.0),
+    )
+    if result.coverage.truncated:
+        raise WorkspaceFingerprintError("workspace fingerprint is incomplete: " + result.notice())
+    for file in result.files:
+        try:
+            stat = file.path.stat()
+        except OSError as exc:
+            raise WorkspaceFingerprintError(
+                f"workspace fingerprint could not stat {file.relative_path}: {exc}"
+            ) from exc
+        h.update(f"{file.relative_path}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -139,6 +140,24 @@ def _detect_substrate_label() -> tuple[str, str]:
     if "microsoft" in proc_ver or "wsl" in proc_ver:
         return "Node Beta · WSL2", "node_beta"
     return f"Node Beta · Linux {arch}", "node_beta"
+
+
+def _live_vram_mib(ps_entry: dict[str, Any] | None) -> float | None:
+    """Convert one live /api/ps VRAM measurement without inventing missing data."""
+    if ps_entry is None or "size_vram" not in ps_entry:
+        return None
+    value = ps_entry["size_vram"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numeric = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(numeric) or numeric < 0:
+        return None
+    if numeric == 0:
+        return 0.0
+    return round(numeric / 1048576, 1)
 
 
 class HorusRuntimeController:
@@ -720,7 +739,7 @@ class HorusRuntimeController:
                     "context_used_tokens": (self.state.prompt_tokens_used + self.state.completion_tokens_used) if mname == self.model else 0,
                     "gen_tok_s": meas.get("gen_tok_s"),
                     "resident": ps_entry is not None,
-                    "vram_mib": round(int(ps_entry.get("size_vram", 0)) / 1048576, 1) if ps_entry else meas.get("vram_used_mib"),
+                    "vram_mib": _live_vram_mib(ps_entry),
                     "native_tools": bool(prof.get("native_tool_call_ok", False)),
                     "thoth_qualified_competencies": f"{qual_count}/10",
                     "limitations": meas.get("note") or ("Environment OOM >9.4GiB VRAM" if str(meas.get("status", "")).startswith("ENVIRONMENT_FAILURE") else "Operational"),

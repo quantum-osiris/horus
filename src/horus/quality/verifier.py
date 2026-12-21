@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import ast
-import os
 import re
 import shutil
 import subprocess
@@ -15,12 +14,13 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from horus.engine.structured_tools import find_unreachable_in_source
+from horus.repository import DEFAULT_SKIP_DIRS, TraversalLimits, walk_repository
 from horus.quality.test_engineer import audit_test_quality
 from horus.sandbox_os import run_in_os_sandbox
-from horus.security import is_forbidden_secret_name, is_path_permitted, normalize_rel_posix
+from horus.security import is_path_permitted, normalize_rel_posix
 from horus.verifier import _isolated_verifier_env, run_independent_verification
 
-_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "dist"})
+_SKIP_DIRS = DEFAULT_SKIP_DIRS
 
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ghp_[A-Za-z0-9]{20,}"),
@@ -86,6 +86,7 @@ def run_deterministic_quality_checks(
     run_optional_linters: bool = True,
     permitted_files: Sequence[str] | None = None,
     verification_targets: Sequence[str] | None = None,
+    repository_limits: TraversalLimits | None = None,
 ) -> dict[str, Any]:
     """Execute AST checks, secret scan, optional installed linters, and independent pytest verification."""
     ws = Path(workspace).expanduser().resolve()
@@ -93,35 +94,40 @@ def run_deterministic_quality_checks(
     secret_hits: list[dict[str, Any]] = []
     py_files: list[Path] = []
 
-    for cur_root, dirs, files in os.walk(ws, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
-        for fname in sorted(files):
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink():
+    def record_secret_name(rel: str, is_dir: bool) -> None:
+        if not is_dir:
+            secret_hits.append({"path": rel, "reason": "forbidden_secret_filename"})
+
+    scan = walk_repository(
+        ws,
+        limits=repository_limits or TraversalLimits(),
+        secret_name_handler=record_secret_name,
+    )
+    for file in scan.files:
+        fpath = file.path
+        rel = file.relative_path
+        if fpath.suffix in (".py", ".json", ".toml", ".md", ".yml", ".yaml", ".sh"):
+            raw = scan.read_bytes(file)
+            if raw is None or len(raw) != file.size:
                 continue
-            rel = fpath.relative_to(ws).as_posix()
-            if is_forbidden_secret_name(fname) or is_forbidden_secret_name(rel):
-                secret_hits.append({"path": rel, "reason": "forbidden_secret_filename"})
-                continue
-            if fpath.suffix in (".py", ".json", ".toml", ".md", ".yml", ".yaml", ".sh"):
-                text = fpath.read_text(encoding="utf-8", errors="ignore")
-                if "/tests/" not in f"/{rel}":
-                    for pat in _SECRET_PATTERNS:
-                        if pat.search(text):
-                            secret_hits.append({"path": rel, "reason": f"secret_pattern:{pat.pattern[:16]}"})
-                            break
-                if fpath.suffix == ".py":
-                    py_files.append(fpath)
-                    try:
-                        ast.parse(text, filename=rel)
-                    except SyntaxError as exc:
-                        ast_errors.append(
-                            {
-                                "path": rel,
-                                "line": exc.lineno or 0,
-                                "msg": f"{type(exc).__name__}: {exc.msg}",
-                            }
-                        )
+            text = raw.decode("utf-8", errors="ignore")
+            if "/tests/" not in f"/{rel}":
+                for pat in _SECRET_PATTERNS:
+                    if pat.search(text):
+                        secret_hits.append({"path": rel, "reason": f"secret_pattern:{pat.pattern[:16]}"})
+                        break
+            if fpath.suffix == ".py":
+                py_files.append(fpath)
+                try:
+                    ast.parse(text, filename=rel)
+                except SyntaxError as exc:
+                    ast_errors.append(
+                        {
+                            "path": rel,
+                            "line": exc.lineno or 0,
+                            "msg": f"{type(exc).__name__}: {exc.msg}",
+                        }
+                    )
 
     tools = discover_verification_tools()
     linter_results: dict[str, Any] = {}
@@ -206,7 +212,8 @@ def run_deterministic_quality_checks(
     )
 
     all_passed = (
-        not ast_errors
+        not scan.coverage.truncated
+        and not ast_errors
         and not secret_hits
         and not unauthorized_file_changes
         and not test_quality_issues
@@ -221,6 +228,7 @@ def run_deterministic_quality_checks(
 
     return {
         "workspace": str(ws),
+        "repository_coverage": scan.as_dict(),
         "py_file_count": len(py_files),
         "ast_errors": ast_errors,
         "secret_hits": secret_hits,

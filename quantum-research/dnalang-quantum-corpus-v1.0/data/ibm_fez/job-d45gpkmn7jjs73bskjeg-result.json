@@ -1,0 +1,78 @@
+{
+  "__type__": "PrimitiveResult",
+  "__value__": {
+    "pub_results": [
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "meas"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "meas": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydVLtuFEEQ7JnJ+IrNFksXYESA+AAyLBICInTChwgQRnc2ic1X8MPsznQ9BhFx9u3ezPZUd1VX7++bD+/efyzxMx7X29Pl83l9s6xPD9frYVm/3J3vz8fvn+7Ot6d9/+3x2+W07V++Hn+ctvXzly9evT4s11eH5dfyf59nEdFiv7T9rv/WH7S+3fpt36m56OGKKdgKbuXTgaaNGHgAzQg/ObLnZ1TT/j62JRzpO+T+oAIvSAhfIQYLCNLIMCWJ8AMJmQIk62ryIGfCqHJs8IGw9pOF4uCWNeWf/Qqo01Q04NoU3MQl0CawCnRNZHGFrtXk8dJ7oi55AZEk0VQHt01ptbcpezB3DygTDVNr1zlIu0n0mMiyhdu3wlLF8lrf7WPu4Q9j11FrZilSb/boZKcYatC11lVwHRJn8XBwnyvgyoCiTkMTiBPjY+R2mqTylduGeHQ2Z0yizb2x2TYXmhLKYW4gXmlVyvlQk/PULI+CWFW1qEJcexMEXFVweFpUTYytc9W0gNgwJM+xWGk9TIORDtU9TYEmqVlqTKbPRL4Z6CFA/cvwDkFYE4QD0IXpexgMhuhVQK0KzJQL9tBL8PNjdLiYbJIxRU0wK/dEhSIKU6H7ve4DAoIZVKkoLN5BZKQwPE1XDE5qfrMZsTYBQB2giVulOHqJqJNFXWikS0YiYANvMOhskXY0w/w28ABMCg1qy9YF5HCBJhr2BzgsJ0k="
+                    },
+                    "num_bits": 2
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {
+              "name": "AIDEN_BELL_STATE_PROD",
+              "description": "Bell state |Φ+> on ibm_torino"
+            }
+          }
+        }
+      }
+    ],
+    "metadata": {
+      "execution": {
+        "execution_spans": {
+          "__type__": "ExecutionSpans",
+          "__value__": {
+            "spans": [
+              {
+                "__type__": "DoubleSliceSpan",
+                "__value__": {
+                  "start": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-05T08:39:41.766141"
+                  },
+                  "stop": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-05T08:39:43.940106"
+                  },
+                  "data_slices": {
+                    "0": [
+                      [
+                        2048
+                      ],
+                      0,
+                      1,
+                      0,
+                      2048
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "version": 2
+    }
+  }
+}

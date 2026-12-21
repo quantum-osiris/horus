@@ -13,14 +13,11 @@ Security properties (documented, not claimed as complete isolation):
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
-import signal
-import subprocess
 import tempfile
 import textwrap
 from dataclasses import asdict
@@ -31,7 +28,7 @@ from horus.assimilated.aider_linter import lint_python_compile
 from horus.assimilated.aider_patch import ActionType, PatchAction, apply_update_action
 from horus.assimilated.aider_udiff import apply_unified_diff_to_content
 from horus.assimilated.gemini_guards import detect_omission_placeholders
-from horus.assimilated.vibe_io import normalize_edit_strings, read_lines_safe, read_safe
+from horus.assimilated.vibe_io import normalize_edit_strings, read_lines_safe
 from horus.assimilated.vibe_python_ro import is_read_only_python
 from horus.assimilated.vibe_shell_policy import (
     analyze_shell_command_policy,
@@ -39,6 +36,7 @@ from horus.assimilated.vibe_shell_policy import (
     is_read_only_command,
     path_candidates,
 )
+from horus.repository import RepositoryFile, TraversalLimits
 from horus.security import (
     SafePathError,
     SafePathGuard,
@@ -49,7 +47,14 @@ from horus.security import (
 
 from .edits import AmbiguousEditError, apply_edit_to_content, build_edit_miss_hint
 from .transaction import EditTransaction, TransactionError
-from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox
+from horus.sandbox_os import (
+    DEFAULT_MAX_OUTPUT_BYTES,
+    SOURCE_ONLY_PYTHON_ENV,
+    SandboxUnavailableError,
+    probe_bwrap_sandbox,
+    run_in_os_sandbox,
+    run_process_bounded,
+)
 
 DANGEROUS_PATTERNS = [
     r"\brm\s+(-[a-zA-Z]*\s+)*-[a-zA-Z]*r[a-zA-Z]*f",  # rm -rf variants
@@ -63,7 +68,6 @@ DANGEROUS_PATTERNS = [
     r"\bollama\s+(pull|run|rm|create)\b",  # no weight downloads / model changes
 ]
 
-_UNTRACKED_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__"})
 _ALLOWED_ENV_KEYS: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TERM", "VIRTUAL_ENV")
 _REDIRECT_RE = re.compile(r"(?:^|[\s;|&])(?:\d*>>?|>{1,2}\|?)\s*(['\"]?)([^\s'\"|;&]+)\1")
 # Command and process substitution run a second command that no segment check sees.
@@ -284,6 +288,7 @@ class Toolbox:
         protect_tests: bool = True,
         allow_new_tests: bool = False,
         cmd_timeout_s: int = 120,
+        cmd_max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
         use_os_sandbox: bool = True,
         require_os_sandbox: bool = False,
         permitted_files: Sequence[str] | None = None,
@@ -305,6 +310,7 @@ class Toolbox:
         self.protect_tests = protect_tests
         self.allow_new_tests = allow_new_tests
         self.cmd_timeout_s = cmd_timeout_s
+        self.cmd_max_output_bytes = int(cmd_max_output_bytes)
         self.use_os_sandbox = bool(use_os_sandbox)
         self.require_os_sandbox = bool(require_os_sandbox)
         self.permitted_files: tuple[str, ...] = tuple(
@@ -421,14 +427,18 @@ class Toolbox:
         so the list is the one a walk at construction would have made.
         """
         if self._initial_tests is None:
-            found_tests: set[Path] = set()
-            for folder, subfolders, names in os.walk(self.root):
-                subfolders[:] = [d for d in subfolders if d not in _UNTRACKED_DIRS]
-                for name in names:
-                    found = Path(folder, name)
-                    if _is_test_path(found.relative_to(self.root).as_posix()):
-                        found_tests.add(found.resolve())
-            self._initial_tests = found_tests
+            from horus.repository import walk_repository
+
+            result = walk_repository(self.root)
+            if result.coverage.truncated:
+                raise ToolError_(
+                    "cannot establish complete test protection; mutation refused: " + result.notice()
+                )
+            self._initial_tests = {
+                file.path.resolve()
+                for file in result.files
+                if _is_test_path(file.relative_path)
+            }
         return self._initial_tests
 
     def _protected(self, rel: str, *, allow_create_new: bool = False, from_shell: bool = False) -> None:
@@ -464,8 +474,16 @@ class Toolbox:
                 key = p.resolve().relative_to(self.root).as_posix()
             except (OSError, ValueError):
                 continue  # outside the repository: never written by the toolbox
+            from horus.engine.recovery import FileStateChangedError, capture_file_entry
+
             try:
-                self._seen[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+                entry = capture_file_entry(p, key)
+                if entry.exists and entry.sha256 is not None:
+                    self._seen[key] = entry.sha256
+                else:
+                    self._seen.pop(key, None)  # gone: nothing left to protect
+            except FileStateChangedError as exc:
+                raise ToolError_(f"refused: {key!r} changed while being read; read it again") from exc
             except OSError:
                 self._seen.pop(key, None)  # gone: nothing left to protect
 
@@ -478,8 +496,13 @@ class Toolbox:
         seen = self._seen.get(key)
         if seen is None:
             return
+        from horus.engine.recovery import FileStateChangedError, capture_file_entry
+
         try:
-            now: str | None = hashlib.sha256(p.read_bytes()).hexdigest()
+            entry = capture_file_entry(p, key)
+            now: str | None = entry.sha256 if entry.exists else None
+        except FileStateChangedError as exc:
+            raise ToolError_(f"refused: {key!r} changed while being validated; read it again") from exc
         except OSError:
             now = None
         if now != seen:
@@ -569,14 +592,22 @@ class Toolbox:
 
     # --- tool implementations ---
 
-    def list_files(self, pattern: str = "") -> str:
-        from .repomap import iter_repo_files
+    def list_files(self, pattern: str = "", *, limits: TraversalLimits | None = None) -> str:
+        from .repomap import scan_repo_files
 
-        files = [p.relative_to(self.root).as_posix() for p in iter_repo_files(self.root)]
+        result = scan_repo_files(self.root, limits=limits)
+        files = [file.relative_path for file in result.files]
         if pattern:
             rx = re.compile(pattern)
-            files = [f for f in files if rx.search(f)]
-        return "\n".join(files[:500]) or "(no files)"
+            files = [file for file in files if rx.search(file)]
+        omitted = max(0, len(files) - 500)
+        if omitted:
+            result.coverage.mark("output_files", omitted)
+        lines = files[:500]
+        notice = result.notice()
+        if notice:
+            lines.append(notice)
+        return "\n".join(lines) or "(no files)"
 
     def read_file(self, path: str, offset: int = 0, limit: int = 400) -> str:
         self._refuse_if_restricted("read_file", path)
@@ -591,7 +622,7 @@ class Toolbox:
         self.remember(p)
         return header + "\n" + "\n".join(res.lines)
 
-    def grep(self, pattern: str, path: str = ".") -> str:
+    def grep(self, pattern: str, path: str = ".", *, limits: TraversalLimits | None = None) -> str:
         if str(path).strip() in {"", ".*", "*", "**", "**/*", "./*", "./**"}:
             path = "."  # local models often put a pattern where the folder belongs: search everywhere
         try:
@@ -605,43 +636,62 @@ class Toolbox:
             # "**/private/**" protects the folder itself: searching it is refused, not "no matches".
             self._refuse_if_restricted("read_file", base.relative_to(self.root).as_posix() + "/",
                                        restrictions=restrictions)
-        hits: list[str] = []
-        if base.is_file():
-            paths = [base]
-        else:
-            from .repomap import iter_repo_files
+        from .repomap import scan_repo_files
 
-            paths = [p for p in iter_repo_files(self.root) if p == base or base in p.parents]
-        for p in paths:
-            if not p.is_file() or is_forbidden_secret_name(p.name):
-                continue
-            if restrictions.active and restrictions.refusal(
-                tool="read_file", path=p.relative_to(self.root).as_posix()
-            ):
-                continue  # a file the profile protects is never searched
-            if p.suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and p.suffix:
-                continue
-            try:
-                text = read_safe(p).text
-            except OSError:
-                continue
-            for i, line in enumerate(text.splitlines(), 1):
-                if rx.search(line):
-                    hits.append(f"{p.relative_to(self.root).as_posix()}:{i}: {line.strip()[:200]}")
-                    if len(hits) >= 100:
-                        return "\n".join(hits) + "\n...(truncated)"
+        result = scan_repo_files(self.root, limits=limits)
+        if base.is_file():
+            relative = base.relative_to(self.root).as_posix()
+            candidates = [RepositoryFile(relative, base, base.stat().st_size)]
+        else:
+            candidates = [
+                file for file in result.files
+                if file.path == base or base in file.path.parents
+            ]
+
+        def search(files: list[RepositoryFile], hit_limit: int) -> tuple[list[str], bool]:
+            hits: list[str] = []
+            for file in files:
+                if is_forbidden_secret_name(file.path.name):
+                    continue
+                if restrictions.active and restrictions.refusal(
+                    tool="read_file", path=file.relative_path
+                ):
+                    continue
+                suffix = file.path.suffix
+                if suffix not in {".py", ".js", ".ts", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".rs", ".go", ""} and suffix:
+                    continue
+                text = result.read_text(file)
+                if text is None:
+                    continue
+                for line_number, line in enumerate(text.splitlines(), 1):
+                    if rx.search(line):
+                        hits.append(f"{file.relative_path}:{line_number}: {line.strip()[:200]}")
+                        if len(hits) >= hit_limit:
+                            return hits, True
+            return hits, False
+
+        def finish(text: str) -> str:
+            notice = result.notice()
+            return text + ("\n" + notice if notice else "")
+
+        hits, hit_cap = search(candidates, 100)
+        if hit_cap:
+            result.coverage.mark("grep_hits")
         if hits:
-            return "\n".join(hits)
+            return finish("\n".join(hits) + ("\n...(truncated)" if hit_cap else ""))
         if base == self.root:
-            return "(no matches)"
-        # Nothing in the file or folder asked about: say where else it occurs, so "not here" is not
-        # mistaken for "nowhere" (seen live: a model searched one file and answered "HORUS does not ...").
-        elsewhere = [m.split(":", 1)[0] for m in self.grep(pattern, ".").splitlines() if ":" in m]
-        where = list(dict.fromkeys(elsewhere))[:5]
+            return finish("(no matches)")
+        # Search elsewhere with the same bounded scan and content cache.
+        other_hits, other_cap = search(result.files, 5)
+        if other_cap:
+            result.coverage.mark("grep_hits")
+        where = list(dict.fromkeys(
+            match.split(":", 1)[0] for match in other_hits if ":" in match
+        ))[:5]
         scope = base.relative_to(self.root).as_posix()
         if not where:
-            return f"(no matches in {scope}, nor anywhere else in the repository)"
-        return f"(no matches in {scope}; elsewhere in the repository: {', '.join(where)})"
+            return finish(f"(no matches in {scope}, nor anywhere else in the repository)")
+        return finish(f"(no matches in {scope}; elsewhere in the repository: {', '.join(where)})")
 
     def _checked_python(self, path: str, p: Path, old: str, new: str) -> None:
         """Refuse a change that breaks a Python file which parsed before."""
@@ -691,9 +741,9 @@ class Toolbox:
         if old is not None:
             if not search.strip():
                 raise ToolError_(
-                    f"refused edit to {path!r}: empty SEARCH cannot overwrite an existing file. "
-                    "Provide exact SEARCH text from the file, or use write_file(..., overwrite=True) "
-                    "for explicit whole-file replacement."
+                    f"refused edit to {path!r}: empty SEARCH cannot overwrite an existing file; "
+                    "the replacement is likely truncated. Provide exact SEARCH text from the file, "
+                    "or use write_file(..., overwrite=True) for explicit whole-file replacement."
                 )
             self._refuse_placeholders(path, replace)
         search, replace = normalize_edit_strings(search, replace)
@@ -854,6 +904,7 @@ class Toolbox:
                     shell=True,
                     timeout_s=self.cmd_timeout_s,
                     env=env,
+                    max_output_bytes=self.cmd_max_output_bytes,
                     allow_network=False,
                     ro_subpaths=ro_subs,
                     require_os_sandbox=self.require_os_sandbox or require_sandbox,
@@ -868,29 +919,34 @@ class Toolbox:
             self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
             if meta.get("timed_out"):
                 raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
+            if meta.get("output_truncated"):
+                raise ToolError_(
+                    f"command output exceeded {self.cmd_max_output_bytes} bytes; "
+                    f"output was truncated and is not verification evidence: {command!r}"
+                )
+            if meta.get("pipe_cleanup_incomplete") or meta.get("process_cleanup_incomplete"):
+                raise ToolError_(f"command process cleanup was incomplete; result is not evidence: {command!r}")
             return rc, ((stdout or "") + (stderr or "")).strip()
 
         self.last_sandbox_mode = "unsandboxed_disabled"
-        proc = subprocess.Popen(
+        rc, stdout, stderr, meta = run_process_bounded(
             command,
+            self.root,
             shell=True,
-            cwd=str(self.root),
+            timeout_s=self.cmd_timeout_s,
             env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
+            max_output_bytes=self.cmd_max_output_bytes,
         )
-        try:
-            stdout, stderr = proc.communicate(timeout=self.cmd_timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-            raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}") from exc
-        return proc.returncode, ((stdout or "") + (stderr or "")).strip()
+        if meta.get("timed_out"):
+            raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
+        if meta.get("output_truncated"):
+            raise ToolError_(
+                f"command output exceeded {self.cmd_max_output_bytes} bytes; "
+                f"output was truncated and is not verification evidence: {command!r}"
+            )
+        if meta.get("pipe_cleanup_incomplete") or meta.get("process_cleanup_incomplete"):
+            raise ToolError_(f"command process cleanup was incomplete; result is not evidence: {command!r}")
+        return rc, (stdout + stderr).strip()
 
     def _refuse_if_command_writes(self, command: str) -> None:
         """Read-only requests run only commands that read: listing, searching, git inspection, tests."""
@@ -1006,6 +1062,7 @@ class Toolbox:
                 shell=True,
                 timeout_s=timeout_s,
                 env=self._sanitized_env(),
+                max_output_bytes=self.cmd_max_output_bytes,
                 allow_network=False,
                 require_os_sandbox=True,
             )
@@ -1014,6 +1071,13 @@ class Toolbox:
         self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
         if meta.get("timed_out"):
             raise ToolError_(f"check timed out after {timeout_s}s: the code under test may never finish for one of these cases")
+        if meta.get("output_truncated"):
+            raise ToolError_(
+                f"check output exceeded {self.cmd_max_output_bytes} bytes; "
+                "truncated output is not behavioral evidence"
+            )
+        if meta.get("pipe_cleanup_incomplete") or meta.get("process_cleanup_incomplete"):
+            raise ToolError_("check process cleanup was incomplete; the result is not behavioral evidence")
         return rc, ((stdout or "") + (stderr or "")).strip()
 
     def register_tool(

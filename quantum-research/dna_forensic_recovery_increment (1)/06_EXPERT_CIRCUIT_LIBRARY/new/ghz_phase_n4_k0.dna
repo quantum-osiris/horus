@@ -1,0 +1,22 @@
+lang dna 0.5;
+organism ghz_phase_n4_k0 {
+ gene circuit() on q0, q1, q2, q3 {
+  h q0;
+  cx q0, q1;
+  cx q1, q2;
+  cx q2, q3;
+  rz(0*pi()/4) q0;
+  rz(0*pi()/4) q1;
+  rz(0*pi()/4) q2;
+  rz(0*pi()/4) q3;
+  cx q2, q3;
+  cx q1, q2;
+  cx q0, q1;
+  h q0;
+  cleave q0 -> c0;
+  cleave q1 -> c1;
+  cleave q2 -> c2;
+  cleave q3 -> c3;
+ }
+ genome { circuit() @ [0, 1, 2, 3]; }
+}

@@ -1,0 +1,3 @@
+# dna::}{::lang compiler baseline
+
+Recovered dnalang-core package 0.4.0 supports source pragmas 0.4 and 0.5 (strict). Recursive descent, typed angle/duration/int parameters, circuit genes, genome instances, rule and regulator genes. Circuit lowerer supports H/X/Y/Z/S/T/SX/RX/RY/RZ/CX/CZ/SWAP, waits, echo, cleave, barrier. Exact rational delay IR. RZZ exists in IR but not lexer/sema. Dialect E separate document compiler 0.1 validates declarative intent/constraints/evidence; does not execute. Full package import blocked by missing rfc8785; isolated original frontend modules loaded without initializer. Qiskit unavailable. 155 of 169 recovered path/hash variants lowered to QASM3; three document variants validated by E. See qualification JSON. No backend conformance claimed.

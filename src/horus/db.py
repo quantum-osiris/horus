@@ -855,6 +855,10 @@ CREATE TABLE IF NOT EXISTS verification_receipts (
     returncode INTEGER NOT NULL,
     signal_num INTEGER,
     timed_out INTEGER NOT NULL CHECK (timed_out IN (0,1)),
+    output_truncated INTEGER NOT NULL DEFAULT 0 CHECK (output_truncated IN (0,1)),
+    observed_output_bytes INTEGER NOT NULL DEFAULT 0 CHECK (observed_output_bytes >= 0),
+    retained_output_bytes INTEGER NOT NULL DEFAULT 0 CHECK (retained_output_bytes >= 0),
+    process_cleanup_incomplete INTEGER NOT NULL DEFAULT 0 CHECK (process_cleanup_incomplete IN (0,1)),
     collected_tests INTEGER NOT NULL CHECK (collected_tests >= 0),
     passed_tests INTEGER NOT NULL CHECK (passed_tests >= 0),
     failed_tests INTEGER NOT NULL CHECK (failed_tests >= 0),
@@ -1239,6 +1243,26 @@ def _ensure_schema_upgrades(conn: sqlite3.Connection) -> None:
             "permitted_files_json",
             "TEXT NOT NULL DEFAULT '[]'",
         ),
+        (
+            "verification_receipts",
+            "output_truncated",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (output_truncated IN (0,1))",
+        ),
+        (
+            "verification_receipts",
+            "observed_output_bytes",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (observed_output_bytes >= 0)",
+        ),
+        (
+            "verification_receipts",
+            "retained_output_bytes",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (retained_output_bytes >= 0)",
+        ),
+        (
+            "verification_receipts",
+            "process_cleanup_incomplete",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (process_cleanup_incomplete IN (0,1))",
+        ),
     )
     for table_name, col_name, col_ddl in upgrades:
         cols = {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
@@ -1320,14 +1344,15 @@ def record_verification_receipt(conn: sqlite3.Connection, receipt: Any) -> str:
         """
         INSERT INTO verification_receipts (
             receipt_id, task_id, workspace_path, command_argv_json,
-            returncode, signal_num, timed_out, collected_tests,
-            passed_tests, failed_tests, error_tests,
+            returncode, signal_num, timed_out, output_truncated,
+            observed_output_bytes, retained_output_bytes, process_cleanup_incomplete,
+            collected_tests, passed_tests, failed_tests, error_tests,
             required_new_tests_json, protected_tests_before_json,
             protected_tests_after_json, protected_test_tampered,
             source_diff_sha256, sandbox_mode, outcome_class,
             stdout_sha256, stderr_sha256, verifier_version,
             created_at, receipt_sha256
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             rid,
@@ -1337,6 +1362,10 @@ def record_verification_receipt(conn: sqlite3.Connection, receipt: Any) -> str:
             int(data["returncode"]),
             int(data["signal_num"]) if data.get("signal_num") is not None else None,
             1 if data.get("timed_out") else 0,
+            1 if data.get("output_truncated") else 0,
+            int(data.get("observed_output_bytes") or 0),
+            int(data.get("retained_output_bytes") or 0),
+            1 if data.get("process_cleanup_incomplete") else 0,
             int(data["collected_tests"]),
             int(data["passed_tests"]),
             int(data["failed_tests"]),

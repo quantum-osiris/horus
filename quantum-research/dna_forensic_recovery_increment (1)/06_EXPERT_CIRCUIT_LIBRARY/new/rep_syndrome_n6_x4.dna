@@ -1,0 +1,28 @@
+lang dna 0.5;
+organism rep_syndrome_n6_x4 {
+ gene circuit() on q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10 {
+  x q4;
+  cx q0, q6;
+  cx q1, q7;
+  cx q2, q8;
+  cx q3, q9;
+  cx q4, q10;
+  cx q1, q6;
+  cx q2, q7;
+  cx q3, q8;
+  cx q4, q9;
+  cx q5, q10;
+  cleave q0 -> c0;
+  cleave q1 -> c1;
+  cleave q2 -> c2;
+  cleave q3 -> c3;
+  cleave q4 -> c4;
+  cleave q5 -> c5;
+  cleave q6 -> c6;
+  cleave q7 -> c7;
+  cleave q8 -> c8;
+  cleave q9 -> c9;
+  cleave q10 -> c10;
+ }
+ genome { circuit() @ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]; }
+}
