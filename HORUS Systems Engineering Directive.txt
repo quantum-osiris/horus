@@ -1,0 +1,1029 @@
+# HORUS — Systems Engineering Directorate Review
+
+**Disposition: Continue development, prioritize evidence integrity, and suspend affected scientific claims pending reconciliation. Do not restart the architecture.**
+
+The recursive analysis identifies a recurring problem across OSIRIS, HORUS, `dna::}{::lang` and Quantum Agent Lab: implementation progress is repeatedly conflated with operational qualification and scientific validity.
+
+These are three separate engineering problems:
+
+- **Operational integrity:** Can HORUS reliably execute, recover and complete an engineering assignment?
+- **Computational integrity:** Does `dna::}{::lang` preserve the intended semantics through compilation and execution?
+- **Scientific integrity:** Do the underlying measurements support the published conclusions?
+
+All three must be addressed, but scientific archive discrepancies should not prevent unrelated Android, TUI, keyboard or local coding-agent development.
+
+## 1. Engineering findings and dispositions
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| NumPy headers interpreted as measurement data in 17 archived jobs | P0 | Quarantine dependent analyses |
+| Eight malformed count sets accepted as complete | P0 | Repair result validation |
+| Changed compiler revision and circuit accepted as reproduction | P0 | Bind execution identity |
+| Duplicate benchmark seeds silently discarded | P0 | Reject ambiguous trial sets |
+| Strict timing verifier equates 10 ns and 20 ns delays | P0 | Repair duration normalization |
+| Conflicting aggregate hardware job and shot totals | P1 | Rebuild deduplicated inventory |
+| Provider and simulator labeling inconsistencies | P1 | Enforce execution classification |
+| Fragmented agent development and local state | P1 | Consolidate engineering workflow |
+
+The first five findings were reproduced during the preceding investigation. The remaining findings are also documented in the supplied engineering transcripts.
+
+The transcript reports a strict union of 214 job identifiers rather than 217, duplicated shot fields in the Heron r2 archive, and missing backend metadata. These counts require reconciliation before they become public-facing performance metrics.
+
+Source: `Pasted text(20261220-103750).txt`
+
+## 2. Corrected system architecture
+
+The architecture must stabilize while its capabilities continue evolving. HORUS must not become another fragmented collection of partially integrated repositories, competing runtimes, duplicated governance mechanisms and disconnected intelligence interfaces.
+
+### 2.1 Authoritative component ownership
+
+| Component | Architectural responsibility |
+|---|---|
+| HORUS | Autonomous engineering runtime, workforce, sessions, missions, execution and recovery |
+| `dna::}{::lang` | Formal computational semantics, behavioral contracts and experimental specifications |
+| THOTH | Persistent employee education, competency assessment and qualification |
+| EQD | Independent engineering quality assurance and acceptance |
+| ISIS | Voice interaction, transcription and spoken intelligence |
+| NEXUS | Android keyboard, contextual interaction and engineering input |
+| Quantum Agent Lab | Scientific workbench, experiment design, visualization and interactive development |
+| QuantumOSIRIS | Research publication, scientific provenance and reproducibility |
+| OSIRIS | Historical engineering foundation and source of reusable implementations |
+
+HORUS is the successor to OSIRIS, not an extension dependent upon the continued operation of OSIRIS.
+
+Existing OSIRIS implementations should be evaluated individually and assimilated when they provide demonstrable engineering value. Historical research, repository lineage and scientific evidence must remain preserved.
+
+### 2.2 Logical architecture
+
+**Human-machine interfaces**
+
+- HORUS terminal and TUI.
+- HORUS Android application.
+- NEXUS keyboard.
+- ISIS voice interface.
+- Quantum Agent Lab browser workbench.
+- Supported IDE and external coding-agent integrations.
+
+**HORUS runtime**
+
+- Persistent conversation and session management.
+- Engineering requirements and mission management.
+- Employee recruitment and assignment.
+- Local model routing.
+- Tool execution.
+- Transactional workspace modification.
+- Recovery and interruption handling.
+- Independent verification.
+- Evidence and knowledge management.
+
+**`dna::}{::lang` specification layer**
+
+- Computational intent.
+- Typed intermediate representation.
+- Employee behavioral contracts.
+- Experimental protocols.
+- Transformation invariants.
+- Verification requirements.
+- Canonical evidence bindings.
+
+**Execution substrates**
+
+- Node Alpha: ARM64 Android and Termux.
+- Node Beta: x86_64 Windows and WSL2.
+- Local Ollama inference.
+- Optional quantum simulation and hardware adapters.
+- Explicitly authorized external engineering services.
+
+**Evidence and intelligence layer**
+
+- THOTH competency records.
+- EQD acceptance results.
+- Scientific measurement archives.
+- Canonical execution receipts.
+- Versioned knowledge.
+- Reproducibility manifests.
+- Publication-ready evidence.
+
+### 2.3 Architectural invariants
+
+1. HORUS owns its execution lifecycle.
+2. Interfaces consume the runtime; they do not independently recreate it.
+3. Models are interchangeable computational resources, not authoritative control planes.
+4. Employees retain durable identities independently of their underlying models.
+5. Every engineering assignment has one authoritative state.
+6. Every experimental result has an explicit execution classification.
+7. Every scientific claim resolves to independently validated evidence.
+8. Routine engineering proceeds automatically within its assigned scope.
+9. Approval is reserved for consequential operations outside that scope.
+10. No architectural replacement is justified without measurable improvement.
+
+## 3. Root-cause analysis: Why OSIRIS became fragmented
+
+The principal failure was not necessarily insufficient governance or inadequate model intelligence. It was the absence of consistently enforced architectural ownership and engineering continuity.
+
+### 3.1 Observed failure patterns
+
+| Failure pattern | Engineering consequence |
+|---|---|
+| Multiple agents independently interpreting the same objective | Competing implementations |
+| Repeated creation of directories and repositories | Fragmented source authority |
+| Natural-language instructions acting as enforcement | Inconsistent runtime behavior |
+| Agent-generated completion reports | False confidence in implementation status |
+| Tests modified to accommodate implementations | Invalid acceptance evidence |
+| Conversation-local project knowledge | Repeated investigation and lost context |
+| Excessive approval requirements | Engineering throughput collapse |
+| Disconnected Android, terminal and web sessions | Loss of operational continuity |
+| Unverified research transformations | Scientific credibility risk |
+
+### 3.2 Corrective principle
+
+HORUS must separate intelligence from authority.
+
+Language models generate proposals, implementation strategies, code, research hypotheses and candidate corrections.
+
+The runtime manages execution, state, permissions, persistence and recovery.
+
+Independent verifiers determine whether the resulting artifacts satisfy their requirements.
+
+This separation must exist in executable architecture rather than merely in `AGENTS.md`, `CLAUDE.md`, prompts or documentation.
+
+## 4. Recursive evolution of `dna::}{::lang`
+
+`dna::}{::lang` should evolve into a unified formal specification system supporting computational, behavioral and experimental engineering.
+
+These domains share structural principles but must retain distinct semantic models.
+
+### 4.1 Computational domain
+
+Responsibilities:
+
+- Quantum circuit representation.
+- Classical and quantum control flow.
+- Typed intermediate representation.
+- Quantum resource accounting.
+- Hardware topology constraints.
+- Noise-aware transformations.
+- Dynamic circuit lowering.
+- Compiler optimization.
+- Semantic equivalence verification.
+
+Target backends should include supported implementations for OpenQASM 3, Qiskit, PennyLane and other independently qualified computational targets.
+
+### 4.2 Behavioral domain
+
+Responsibilities:
+
+- Employee identity.
+- Persistent duties.
+- Permitted operations.
+- Required competencies.
+- Assignment boundaries.
+- Tool capabilities.
+- Execution constraints.
+- Learning and correction conditions.
+- Independent acceptance requirements.
+
+An employee's behavioral contract must remain durable across model substitutions, restarts and device handoffs.
+
+Learning may improve how an employee performs its duties. Learning must not independently expand those duties or permissions.
+
+### 4.3 Experimental domain
+
+Responsibilities:
+
+- Research hypotheses.
+- Independent and dependent variables.
+- Control conditions.
+- Experimental arms.
+- Trial identifiers.
+- Randomization.
+- Seed selection.
+- Statistical estimators.
+- Acceptance thresholds.
+- Resource ceilings.
+- Reproduction requirements.
+- Evidence classifications.
+
+Experimental specifications must be frozen before confirmatory execution. Subsequent modifications create a new protocol revision rather than silently altering the original experiment.
+
+### 4.4 Unified state-transition model
+
+Each domain can be expressed as a proposed transformation from an initial state to a subsequent state.
+
+A transformation is accepted only when its domain-specific verifier establishes that the resulting state satisfies the applicable requirements.
+
+This abstraction supports:
+
+- Compiler transformations.
+- Software modifications.
+- Employee education.
+- Engineering assignments.
+- Experimental execution.
+- Scientific interpretation.
+
+The common framework is verification of state transitions, not an assumption that every domain uses identical verification mathematics.
+
+### 4.5 Proposed verification hierarchy
+
+| Level | Verification responsibility |
+|---|---|
+| V0 | Grammar and AST validity |
+| V1 | Typed representation and structural invariants |
+| V2 | Resource, dependency and constraint consistency |
+| V3 | Functional or unitary equivalence where applicable |
+| V4 | Measurement, channel and classical control semantics |
+| V5 | Timing and scheduling equivalence |
+| V6 | Target-specific execution conformance |
+| V7 | Independent empirical validation |
+
+These are proposed verification classifications, not existing certified language capabilities.
+
+Unitary equivalence alone cannot establish correctness for dynamic circuits, measurement-dependent control flow, noisy quantum channels or timing-sensitive dynamical decoupling.
+
+## 5. HORUS autonomous engineering workforce
+
+HORUS should develop beyond conventional coding-agent orchestration into a persistent engineering organization.
+
+An employee is not merely a prompt, model, temporary subagent or collection of tools.
+
+An employee is a durable engineering entity consisting of:
+
+- Stable identity.
+- Versioned behavioral contract.
+- Assigned responsibilities.
+- Qualified competencies.
+- Model compatibility records.
+- Approved tool interfaces.
+- Engineering procedures.
+- Historical assignments.
+- Verified lessons.
+- Independent performance assessments.
+
+### 5.1 Employee lifecycle
+
+Recruit → Assess → Synthesize → Educate → Examine → Qualify → Hire → Assign → Execute → Evaluate → Improve → Requalify
+
+THOTH manages education and competency development.
+
+HORUS manages employment, assignments and execution.
+
+EQD independently evaluates engineering outcomes.
+
+`dna::}{::lang` defines durable behavioral and verification contracts.
+
+### 5.2 Initial organizational structure
+
+| Department | Responsibility |
+|---|---|
+| Systems Engineering | Architecture, requirements and integration |
+| Software Engineering | Implementation, testing and maintenance |
+| Quantum Engineering | Compilation, simulation and hardware workflows |
+| Research Science | Experimental design and statistical analysis |
+| Data Integrity | Measurement validation and provenance |
+| Human-Machine Systems | Android, NEXUS, ISIS and TUI |
+| Engineering Quality | Independent acceptance and defect investigation |
+| Release Engineering | Packaging, deployment and recovery |
+| THOTH Academy | Education, assessment and qualification |
+
+These departments are logical organizational units. They do not require separate continuously running models.
+
+A single local Ollama model may execute multiple employee roles sequentially, provided their state, assignments and verification responsibilities remain appropriately separated.
+
+### 5.3 Employee competency
+
+Employee performance must be measured using:
+
+- Independently verified task completion.
+- Regression rates.
+- Acceptance-test success.
+- Recovery success.
+- Scope adherence.
+- Resource consumption.
+- Time to verified completion.
+- Human intervention frequency.
+- Repeated failure frequency.
+- Held-out task performance.
+
+An employee must not be promoted solely because its model reports confidence or produces convincing explanations.
+
+Model substitution requires compatibility assessment and requalification when execution behavior changes materially.
+
+## 6. THOTH: Persistent organizational learning
+
+THOTH should preserve validated engineering knowledge across conversations, employees, models and devices.
+
+The objective is to prevent HORUS from repeatedly rediscovering the same defects, architectural constraints and implementation procedures.
+
+### 6.1 Knowledge lifecycle
+
+1. Observe an engineering outcome.
+2. Identify a candidate lesson.
+3. Associate the lesson with supporting evidence.
+4. Test the lesson against representative tasks.
+5. Evaluate potential regressions.
+6. Approve or reject the lesson.
+7. Version the qualified procedure.
+8. Measure its effect on future performance.
+
+### 6.2 Knowledge classifications
+
+| Classification | Meaning |
+|---|---|
+| Observation | Recorded event without established interpretation |
+| Hypothesis | Proposed explanation requiring testing |
+| Candidate lesson | Potential procedural improvement |
+| Verified lesson | Improvement supported by independent evidence |
+| Qualified procedure | Repeatable method accepted for employee use |
+| Deprecated knowledge | Superseded or invalidated information |
+
+THOTH must distinguish retrieval from learning.
+
+Retrieving a previously stored instruction does not establish that employee competency improved. Improvement requires a measurable difference against an appropriate baseline.
+
+### 6.3 Learning benchmark
+
+Evaluate at least the following conditions:
+
+- Local model without HORUS.
+- Local model with HORUS execution mechanisms.
+- HORUS with persistent procedural knowledge.
+- HORUS with THOTH-qualified lessons.
+- HORUS with deliberately irrelevant or unqualified retrieved material.
+
+Use matched tasks, fixed resource budgets, held-out evaluation and independent acceptance.
+
+Do not infer learning improvements from a single successful task or from comparisons using materially different prompts and execution budgets.
+
+## 7. EQD: Independent engineering quality
+
+EQD must operate as an independent verification function rather than another model-generated approval statement.
+
+### 7.1 Acceptance requirements
+
+Every engineering assignment should define:
+
+- Objective.
+- Authorized workspace.
+- Expected deliverables.
+- Protected resources.
+- Acceptance tests.
+- Regression tests.
+- Resource budget.
+- Recovery requirements.
+- Evidence destination.
+
+The implementing employee must not have unilateral authority to modify acceptance criteria and certify its own implementation.
+
+### 7.2 Completion classifications
+
+| Status | Meaning |
+|---|---|
+| PROPOSED | An implementation has been suggested |
+| IMPLEMENTED | Code or another artifact exists |
+| EXECUTED | The implementation has been run |
+| TESTED | Specified tests were executed |
+| VERIFIED_SUCCESS | Independent acceptance requirements passed |
+| VERIFICATION_FAILURE | One or more acceptance requirements failed |
+| BLOCKED | A required dependency is unavailable |
+| INCONCLUSIVE | Available evidence cannot determine acceptance |
+
+These classifications should map onto the existing HORUS lifecycle rather than introduce a competing state machine.
+
+A successful process exit is not sufficient evidence of engineering correctness.
+
+## 8. Scientific archive recovery and provenance
+
+The identified archive decoder defect demonstrates that cryptographic integrity and scientific correctness are distinct.
+
+A cryptographic ledger can faithfully preserve incorrectly decoded measurements.
+
+### 8.1 Evidence hierarchy
+
+1. Immutable provider payload.
+2. Validated serialization and decoding.
+3. Canonical measurement records.
+4. Versioned derived observables.
+5. Statistical analysis.
+6. Scientific interpretation.
+7. Published claims.
+
+Each layer must retain a traceable relationship to its dependencies.
+
+### 8.2 Archive investigation
+
+| Metric | Reported investigation result |
+|---|---:|
+| Raw archived files examined | 50 |
+| Files overlapping stored analysis records | 17 |
+| Overlapping records with histogram discrepancies | 17 |
+| Files lacking resolved backend metadata | 33 |
+
+The preceding investigation reproduced the historical histogram discrepancy by emulating the erroneous reader.
+
+This finding requires correction of dependent analyses. It does not establish that every IBM Quantum experiment or every historical scientific conclusion is invalid.
+
+### 8.3 Required remediation
+
+- Preserve original provider payloads.
+- Preserve historical analysis artifacts.
+- Record cryptographic hashes of both.
+- Correct the NumPy serialization decoder.
+- Validate register widths and bit ordering.
+- Validate array dimensions and data types.
+- Enforce integer count conservation.
+- Reconstruct canonical histograms.
+- Recalculate affected observables.
+- Identify dependent figures and conclusions.
+- Produce versioned correction receipts.
+- Publish errata where necessary.
+
+Unknown backend metadata must remain unknown until independently resolved.
+
+Backend names must not be inferred from filename conventions, generic IBM prefixes or unsupported historical assumptions.
+
+### 8.4 Scientific claim classifications
+
+| Classification | Meaning |
+|---|---|
+| SUPPORTED | Evidence satisfies the specified hypothesis criteria |
+| NULL | The specified effect was not established |
+| REFUTED | Evidence contradicts the specified hypothesis |
+| INCONCLUSIVE | Evidence is insufficient |
+| QUARANTINED | A known integrity defect prevents interpretation |
+| EXPLORATORY | Analysis was not confirmatory or preregistered |
+
+Null and refuted results are legitimate research outcomes and must remain preserved.
+
+## 9. Quantum research and computational engineering
+
+The research program should prioritize measurable technical differentiation rather than the number of supported providers.
+
+### 9.1 Research portfolio
+
+| Program | Baseline | Proposed contribution |
+|---|---|---|
+| Adaptive QEC | Conventional Qiskit implementations | Verified dynamic lowering |
+| qLDPC | Standard BP+OSD decoding | Topology-aware compilation and decoding |
+| Dynamical decoupling | Matched idle controls | Hardware-aware sequence optimization |
+| Evolutionary compilation | Conventional transpilation | Semantics-preserving transformation search |
+| RQC/RCS | Matched random circuits | Statistically qualified fidelity comparison |
+| NCLM | Byte-level statistical models | Held-out compression improvement |
+| Autonomous engineering | Unassisted local coding models | Persistent employee competency |
+
+### 9.2 Provider architecture
+
+HORUS should expose a common computational provider contract covering:
+
+- Capability discovery.
+- Input validation.
+- Resource estimation.
+- Execution planning.
+- Submission.
+- Status reconciliation.
+- Result retrieval.
+- Cancellation.
+- Evidence classification.
+
+Provider implementations must retain their specific capabilities and limitations rather than forcing incompatible execution models into misleading common abstractions.
+
+### 9.3 Execution classifications
+
+| Classification | Description |
+|---|---|
+| MOCK | Synthetic or fixture-based execution |
+| BROWSER_SIMULATOR | Browser-local computational simulation |
+| LOCAL_SIMULATOR | Local computational simulation |
+| CLOUD_SIMULATOR | Remote classical simulation |
+| ISA_DRY_RUN | Target-specific compilation without physical execution |
+| PHYSICAL_QPU | Independently established physical quantum execution |
+| UNVERIFIED | Execution substrate cannot be established |
+
+Provider branding does not establish execution classification.
+
+BlueQubit simulation must not be presented as physical QPU execution. IBM-compatible circuit generation must not be presented as IBM hardware execution.
+
+### 9.4 Benchmark integrity
+
+Every confirmatory benchmark must bind:
+
+- Source revision.
+- Compiler revision.
+- Generated circuit.
+- Target backend.
+- Execution classification.
+- Trial identifiers.
+- Random seeds.
+- Shot counts.
+- Control conditions.
+- Statistical estimator.
+- Acceptance thresholds.
+- Raw result hashes.
+- Analysis revision.
+
+Duplicate, missing and unexpected trial identifiers must fail validation.
+
+Changes to compiler revision or generated circuit must prevent classification as an exact reproduction, although the resulting experiment may qualify as a separate replication or comparative study.
+
+## 10. Dual-substrate engineering architecture
+
+HORUS should operate across Node Alpha and Node Beta without creating competing installations or disconnected mission histories.
+
+### 10.1 Node Alpha
+
+ARM64 Android and Termux substrate.
+
+Primary responsibilities:
+
+- Human interaction.
+- Local lightweight inference.
+- NEXUS contextual input.
+- ISIS voice interaction.
+- Mission monitoring.
+- Engineering approvals.
+- Offline session continuity.
+- Lightweight engineering execution.
+- Remote workload initiation.
+
+### 10.2 Node Beta
+
+x86_64 Windows and WSL2 substrate.
+
+Primary responsibilities:
+
+- Repository development.
+- Local model inference.
+- Computationally intensive engineering.
+- Compiler execution.
+- Quantum simulation.
+- Automated testing.
+- Research analysis.
+- Artifact generation.
+- Persistent workforce operations.
+
+### 10.3 Workload routing
+
+Routing must consider:
+
+- Available memory.
+- GPU and CPU capabilities.
+- Model availability.
+- Dependency availability.
+- Device connectivity.
+- Estimated execution cost.
+- Thermal and power constraints.
+- Data locality.
+- Employee qualification.
+
+Node Alpha must remain useful when Node Beta is unavailable.
+
+Node Beta must remain independently operational without the Android application.
+
+Cross-device connectivity is an enhancement to the runtime, not a prerequisite for all functionality.
+
+### 10.4 Session continuity
+
+A conversation initiated through NEXUS should be recoverable through the Android application, HORUS TUI and authorized browser interfaces.
+
+The system should preserve:
+
+- Session identity.
+- Conversation events.
+- Selected model.
+- Effective configuration.
+- Associated engineering objectives.
+- Active assignments.
+- Evidence references.
+- Pending consequential approvals.
+
+Cross-device synchronization must account for interruptions, duplicate requests, conflicting edits and unavailable peers.
+
+## 11. Android, NEXUS and ISIS integration
+
+The Android application should become a complete mobile engineering environment rather than a remote chat client.
+
+### 11.1 Android application surfaces
+
+| Surface | Purpose |
+|---|---|
+| Intelligence | General conversational interaction |
+| Dual Chat | Comparative or collaborative model reasoning |
+| Engineering | Development-oriented agent interaction |
+| Terminal | Local and authorized remote terminal sessions |
+| Workforce | Employee assignments and competency |
+| Missions | Engineering objectives and execution status |
+| Research | Experiments, circuits and scientific evidence |
+| Daily Brief | Project status, research updates and actionable information |
+| Knowledge | Persistent organizational memory |
+| Settings | Models, connectivity, appearance and permissions |
+
+All surfaces should consume shared HORUS session and mission services.
+
+They must not establish disconnected conversation databases or independent orchestration systems.
+
+### 11.2 NEXUS keyboard
+
+NEXUS should provide context-sensitive engineering assistance while retaining ordinary keyboard functionality.
+
+Core interaction modes:
+
+- Compose.
+- Code.
+- Terminal.
+- Research.
+- Mission.
+- Navigation.
+
+Primary intelligence actions:
+
+- **Enhance:** Improve selected content without silently changing its intended meaning.
+- **Advance:** Develop an objective into a more complete engineering or research proposal.
+- **Task:** Convert an agreed objective into a HORUS assignment.
+- **ISIS:** Invoke voice interaction.
+
+The keyboard should use supported Android interfaces and explicit user-mediated context sharing.
+
+It must not depend on unrestricted background capture of unrelated application content.
+
+### 11.3 ISIS
+
+ISIS is the voice interface for HORUS.
+
+Responsibilities include:
+
+- Speech recognition.
+- Spoken interaction.
+- Engineering dictation.
+- Mission status narration.
+- Daily brief delivery.
+- Voice-assisted navigation.
+- Contextual interaction.
+
+ISIS should invoke existing HORUS capabilities rather than implement a separate autonomous-agent runtime.
+
+### 11.4 Android intelligence integration
+
+Develop equivalents of useful system intelligence features through supported Android APIs:
+
+- Contextual suggestions.
+- Engineering notifications.
+- Mission cards.
+- Daily briefs.
+- Quick Settings actions.
+- Home-screen widgets.
+- Supported lock-screen notifications.
+- Fold-aware layouts.
+- Accessible input and navigation.
+
+Samsung-specific private intelligence interfaces must not be assumed available to ordinary Android applications.
+
+## 12. Quantum Agent Lab — Next-generation workbench
+
+Quantum Agent Lab should become the interactive scientific engineering interface for HORUS and `dna::}{::lang`.
+
+Its primary value should come from working computational and scientific capabilities, not simulated dashboards or decorative telemetry.
+
+### 12.1 Workbench layout
+
+**Left workspace**
+
+- Project explorer.
+- Circuit files.
+- Experimental manifests.
+- Starter circuits.
+- Research notebooks.
+- Evidence archives.
+
+**Central workspace**
+
+- `dna::}{::lang` editor.
+- OpenQASM 3 editor.
+- Circuit visualization.
+- Intermediate representation inspection.
+- Compilation diagnostics.
+- Semantic comparison.
+- Execution controls.
+
+**Right workspace**
+
+- HORUS engineering interaction.
+- Research assistant.
+- Employee assignments.
+- Experimental recommendations.
+- Verification results.
+- Research references.
+
+**Bottom workspace**
+
+- Terminal.
+- Compiler output.
+- Measurement histograms.
+- Bloch visualization where applicable.
+- Statistical analysis.
+- Execution receipts.
+- Experiment logs.
+
+### 12.2 Progressive execution modes
+
+**Mode 1 — Local experimentation**
+
+Browser and local simulation without mandatory external services.
+
+**Mode 2 — Target-specific engineering**
+
+Hardware-aware compilation, resource estimation, topology mapping and ISA dry runs.
+
+**Mode 3 — Authorized execution**
+
+Qualified external simulator or physical QPU execution with explicit resource and cost boundaries.
+
+### 12.3 Evidence-aware interface
+
+The interface must clearly communicate:
+
+- Whether a circuit has changed since its last execution.
+- Whether results remain valid for the current source.
+- Whether a semantic proof has actually been computed.
+- Which execution substrate produced the result.
+- Whether the result has been independently verified.
+- Whether the experiment is exploratory or confirmatory.
+- Whether an external provider was actually contacted.
+
+Stale results must not appear as measurements of the currently edited circuit.
+
+A disconnected HORUS interface must identify itself as disconnected.
+
+## 13. QuantumOSIRIS — Research and institutional publication
+
+QuantumOSIRIS should communicate the scientific and engineering achievements of the ecosystem using evidence-backed claims.
+
+The website should distinguish:
+
+- Demonstrated engineering capabilities.
+- Archived hardware research.
+- Independently reproduced results.
+- Ongoing research.
+- Proposed future capabilities.
+- Null results.
+- Refuted hypotheses.
+- Corrections and errata.
+
+Every significant quantitative claim should resolve to its supporting experiment, analysis, provenance record and applicable limitations.
+
+Institutional credibility should arise from reproducibility, technical differentiation and transparency rather than unsupported provider affiliations or unqualified performance claims.
+
+## 14. `dna::}{::lang` Agile engineering methodology
+
+The existing HORUS AGILE infrastructure should become the authoritative project-management mechanism for autonomous engineering employees.
+
+Do not introduce another independent project-management platform.
+
+### 14.1 Engineering assignment structure
+
+Every assignment should contain:
+
+- Unique assignment identifier.
+- Parent objective.
+- Requirements.
+- Accountable employee.
+- Dependencies.
+- Authorized workspace.
+- Expected deliverables.
+- Acceptance criteria.
+- Independent verification procedure.
+- Resource boundaries.
+- Recovery strategy.
+- Evidence destination.
+- Current lifecycle state.
+
+### 14.2 Continuous engineering cycle
+
+Observe → Analyze → Specify → Assign → Implement → Verify → Record → Learn → Improve
+
+This cycle should execute continuously across unblocked assignments without requiring operator intervention at every intermediate step.
+
+### 14.3 Configuration management
+
+Maintain one authoritative record for:
+
+- Canonical repository.
+- Installed runtime.
+- Active development branch.
+- Effective configuration.
+- Supported model profiles.
+- Dependency versions.
+- Active assignments.
+- Outstanding defects.
+- Release evidence.
+
+Temporary test worktrees are acceptable.
+
+Permanent competing installations and independently evolving copies of HORUS are not acceptable without an explicit architectural justification.
+
+### 14.4 Approval policy
+
+| Operation | Default disposition |
+|---|---|
+| Local source inspection | Automatic |
+| Scoped implementation | Automatic |
+| Automated testing | Automatic |
+| Documentation | Automatic |
+| Recoverable filesystem changes | Automatic |
+| Local dependency management within approved scope | Automatic |
+| Local consolidation with recovery | Automatic |
+| Irrecoverable destruction of unique data | Operator approval |
+| Unauthorized external effects | Operator approval |
+| Paid computational execution | Operator approval |
+| Production deployment outside assigned scope | Operator approval |
+
+Governance should enable engineering throughput while preventing consequential unauthorized effects.
+
+It must not become an independent obstacle to routine implementation.
+
+## 15. Revised engineering backlog
+
+Integrate these proposed assignments into the existing AGILE backlog after reconciling their identifiers with existing tasks.
+
+| ID | Priority | Deliverable | Acceptance |
+|---|---|---|---|
+| SE-001 | P0 | Archive decoder repair | Available raw files correctly decoded and validated |
+| SE-002 | P0 | Research result validation | All eight malformed fixtures rejected |
+| SE-003 | P0 | Reproduction identity | Changed compiler or circuit invalidates exact reproduction |
+| SE-004 | P0 | Benchmark integrity | Duplicate, missing and unexpected seeds rejected |
+| SE-005 | P0 | Timing semantics | Distinct physical delays cannot pass strict equivalence |
+| SE-006 | P0 | Mission dispatch binding | All dispatch paths enforce authoritative mission contracts |
+| SE-007 | P0 | Canonical runtime configuration | Effective configuration enforced at execution |
+| SE-008 | P1 | Android and NEXUS connectivity | Independently verified phone-to-HORUS round trip |
+| SE-009 | P1 | Persistent workforce execution | Interrupted assignment resumes without duplicate effects |
+| SE-010 | P1 | Unified conversation state | Sessions recover across authorized interfaces |
+| SE-011 | P1 | PennyLane and Aer conformance | Matched circuits satisfy preregistered comparison bounds |
+| SE-012 | P1 | Quantum Agent Lab Studio | Real HORUS dispatch and evidence retrieval |
+| SE-013 | P1 | THOTH qualification | Held-out tasks establish measurable competency |
+| SE-014 | P1 | ISIS integration | Voice interaction invokes existing HORUS capabilities |
+| SE-015 | P1 | Android daily brief | Actual mission and research state presented |
+| SE-016 | P2 | Scientific publication | Quantitative claims resolve to validated evidence |
+| SE-017 | P2 | Integrated release | Full engineering continuity demonstrated |
+
+## 16. Implementation roadmap
+
+### Phase A — Stabilize
+
+- Establish authoritative repository and runtime state.
+- Reconcile existing AGILE tasks.
+- Preserve uncommitted engineering work.
+- Repair demonstrated P0 defects.
+- Establish reproducible regression baselines.
+- Maintain working TUI and local inference.
+
+### Phase B — Integrate
+
+- Connect Android and NEXUS to HORUS.
+- Establish persistent conversation state.
+- Implement reliable mission handoff.
+- Consolidate configuration.
+- Connect Quantum Agent Lab to existing runtime services.
+
+### Phase C — Qualify
+
+- Establish initial employee competencies.
+- Implement independent EQD acceptance.
+- Validate THOTH learning procedures.
+- Qualify compiler transformations.
+- Validate computational provider contracts.
+
+### Phase D — Advance research
+
+- Correct affected historical analyses.
+- Establish preregistered benchmarks.
+- Execute local simulator comparisons.
+- Evaluate autonomous engineering performance.
+- Develop qualified quantum workflows.
+
+### Phase E — Release
+
+- Complete integrated regression testing.
+- Demonstrate interruption recovery.
+- Validate cross-device operation.
+- Package reproducible artifacts.
+- Update evidence-backed website content.
+- Preserve release and rollback information.
+
+These phases represent dependency ordering rather than mandatory sequential development. Independent workstreams should proceed concurrently where resources permit.
+
+## 17. Integrated system acceptance demonstration
+
+The next major milestone should be an end-to-end engineering demonstration rather than another isolated feature release.
+
+### Demonstration scenario
+
+1. The operator initiates a research conversation through HORUS Android.
+2. NEXUS assists in refining the research objective.
+3. HORUS preserves the conversation and associated context.
+4. The agreed objective becomes a structured engineering assignment.
+5. `dna::}{::lang` binds the assignment's requirements and constraints.
+6. HORUS selects an appropriately qualified employee.
+7. Node Beta performs the engineering implementation.
+8. Execution is deliberately interrupted.
+9. HORUS recovers the assignment without duplicate effects.
+10. The operator resumes monitoring through Node Alpha.
+11. EQD independently verifies the resulting implementation.
+12. Quantum Agent Lab displays the actual computational result.
+13. HORUS generates an evidence receipt.
+14. THOTH evaluates a candidate engineering lesson.
+15. The resulting research artifact becomes independently reproducible.
+16. QuantumOSIRIS presents only the claims supported by that evidence.
+
+### Acceptance requirements
+
+- One authoritative assignment identity.
+- No disconnected conversation history.
+- No duplicate execution effects.
+- No unapproved external expenditure.
+- No unauthorized destructive operation.
+- No self-certified implementation.
+- No unsupported scientific claims.
+- Verified recovery.
+- Verified computational output.
+- Reproducible evidence.
+
+Successful completion would establish meaningful integration across the ecosystem. It would not, by itself, establish general autonomous engineering superiority or scientific novelty.
+
+## 18. Standing directive to all engineering agents
+
+### Mission
+
+Build and continuously improve HORUS as an independent, local-first autonomous engineering platform integrating `dna::}{::lang`, THOTH, EQD, ISIS, NEXUS, Quantum Agent Lab and QuantumOSIRIS.
+
+### Canonical workspace
+
+`/home/osiris/src/quantum-osiris/horus`
+
+Respect existing repository ownership for external interfaces and research archives.
+
+### Operating instructions
+
+1. Inspect the actual implementation before proposing architectural replacements.
+2. Recover existing engineering context before creating new plans.
+3. Reuse qualified implementations.
+4. Maintain the authoritative AGILE backlog.
+5. Preserve working functionality throughout development.
+6. Select the highest-priority unblocked assignment.
+7. Establish failing-before evidence where applicable.
+8. Implement the correction.
+9. Execute independent acceptance tests.
+10. Preserve evidence and update assignment state.
+11. Extract candidate lessons for THOTH.
+12. Continue to the next unblocked assignment.
+
+Do not stop merely because an intermediate implementation succeeds.
+
+Do not substitute documentation for working software.
+
+Do not create competing runtimes, duplicate project-management infrastructure or unnecessary governance layers.
+
+Do not modify acceptance criteria merely to obtain passing tests.
+
+Do not classify model-generated statements as independently verified evidence.
+
+Do not conceal defects, null results, failed experiments or incomplete implementations.
+
+When resources are exhausted, preserve sufficient state for another employee or model to resume from the last verified engineering checkpoint.
+
+## 19. Definition of success
+
+HORUS succeeds when it becomes a reliable, continuously improving engineering organization that remains operational across model changes, device interruptions and evolving research objectives.
+
+`dna::}{::lang` succeeds when its computational, behavioral and experimental specifications produce independently verifiable engineering value.
+
+THOTH succeeds when retained knowledge produces measurable improvements on held-out engineering assignments.
+
+EQD succeeds when incorrect implementations are reliably rejected despite persuasive model-generated completion claims.
+
+NEXUS and ISIS succeed when they materially improve interaction with the same persistent engineering environment.
+
+Quantum Agent Lab succeeds when it provides an accessible, technically rigorous workbench for real computational experimentation.
+
+QuantumOSIRIS succeeds when its scientific and engineering claims are independently reproducible and appropriately bounded.
+
+## 20. Director's final assessment
+
+The architecture should stabilize. The implementation, employee competencies, computational capabilities and scientific understanding should continue evolving.
+
+The strategic objective is not to develop another collection of coding agents, another quantum SDK, another chatbot or another governance framework.
+
+It is to develop an integrated engineering ecosystem capable of transforming human intent into independently verified computational and scientific outcomes while retaining useful organizational knowledge across time.
+
+The central research hypothesis is that persistent, competency-qualified autonomous engineering employees operating under executable `dna::}{::lang` contracts can achieve measurable improvements in engineering reliability, recovery, productivity and reproducibility.
+
+That hypothesis must be evaluated experimentally.
+
+Build on top of what works. Repair what fails. Retire what cannot justify its maintenance cost. Advance what demonstrates measurable value.
+
+**Build HORUS. Maintain its usability. Qualify its capabilities. Let independently verified engineering and scientific results establish its significance.**
+
+---
+
+**Document status:** Proposed systems engineering baseline.
+
+**Evidence limitations:** The reproduced defects reported in the preceding investigation have not been independently rerun during preparation of this document. Their repair status remains unverified. The proposed architectural classifications, workforce structure and backlog assignments require reconciliation with the existing implementation before adoption.
+
+**Execution status:** No repository modifications, external deployments, hardware submissions or paid computational executions were performed in preparing this review.

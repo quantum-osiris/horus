@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -37,14 +38,15 @@ from horus.protocol.events import AcceptanceState, ProtocolEvent, SessionEventJo
 from horus.protocol.worklock import repo_work_lock
 from horus.quality.orchestrator import orchestrate_engineering_task, run_s10_independent_qca
 from horus.quality.pqe import compute_workspace_tree_sha256
-from horus.quality.procedures import extract_requirement_checklist, index_repository
+from horus.quality.procedures import extract_requirement_checklist, index_repository, not_a_project
 from horus.quality.test_engineer import register_test_engineering_tools
 from horus.quality.verifier import run_deterministic_quality_checks
+from horus.repository import TraversalLimits, walk_repository
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
-from horus.tui.intent import asks_about_tests, forbids_changes, only_asks, is_coding_request
+from horus.tui.intent import asks_about_tests, forbids_changes, is_coding_request, is_planning_request, only_asks
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -71,6 +73,10 @@ CREATE TABLE IF NOT EXISTS tui_engineering_sessions (
 """
 
 
+class WorkspaceFingerprintError(RuntimeError):
+    """A workspace fingerprint cannot be completed within its safety bounds."""
+
+
 def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 400) -> str:
     """Fast `<30ms` workspace baseline fingerprint (uses git HEAD+porcelain when available, else bounded walk)."""
     import hashlib
@@ -95,25 +101,20 @@ def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 400) -> str:
             return hashlib.sha256(payload).hexdigest()
 
     h = hashlib.sha256()
-    seen = 0
-    for cur_root, dirs, files in os.walk(repo, topdown=True, followlinks=False):
-        dirs[:] = sorted(
-            d for d in dirs
-            if not d.startswith(".") and d not in {"node_modules", "__pycache__", "venv", "snap", "build", "dist"}
-        )
-        for fname in sorted(files):
-            if fname.startswith("."):
-                continue
-            fp = Path(cur_root) / fname
-            try:
-                st_res = fp.stat()
-            except OSError:
-                continue
-            rel = fp.relative_to(repo).as_posix()
-            h.update(f"{rel}:{st_res.st_size}:{st_res.st_mtime_ns}\n".encode("utf-8"))
-            seen += 1
-            if seen >= max_files:
-                return h.hexdigest()
+    result = walk_repository(
+        repo,
+        limits=TraversalLimits(max_files=max_files, max_seconds=3.0),
+    )
+    if result.coverage.truncated:
+        raise WorkspaceFingerprintError("workspace fingerprint is incomplete: " + result.notice())
+    for file in result.files:
+        try:
+            stat = file.path.stat()
+        except OSError as exc:
+            raise WorkspaceFingerprintError(
+                f"workspace fingerprint could not stat {file.relative_path}: {exc}"
+            ) from exc
+        h.update(f"{file.relative_path}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -139,6 +140,24 @@ def _detect_substrate_label() -> tuple[str, str]:
     if "microsoft" in proc_ver or "wsl" in proc_ver:
         return "Node Beta · WSL2", "node_beta"
     return f"Node Beta · Linux {arch}", "node_beta"
+
+
+def _live_vram_mib(ps_entry: dict[str, Any] | None) -> float | None:
+    """Convert one live /api/ps VRAM measurement without inventing missing data."""
+    if ps_entry is None or "size_vram" not in ps_entry:
+        return None
+    value = ps_entry["size_vram"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numeric = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(numeric) or numeric < 0:
+        return None
+    if numeric == 0:
+        return 0.0
+    return round(numeric / 1048576, 1)
 
 
 class HorusRuntimeController:
@@ -720,7 +739,7 @@ class HorusRuntimeController:
                     "context_used_tokens": (self.state.prompt_tokens_used + self.state.completion_tokens_used) if mname == self.model else 0,
                     "gen_tok_s": meas.get("gen_tok_s"),
                     "resident": ps_entry is not None,
-                    "vram_mib": round(int(ps_entry.get("size_vram", 0)) / 1048576, 1) if ps_entry else meas.get("vram_used_mib"),
+                    "vram_mib": _live_vram_mib(ps_entry),
                     "native_tools": bool(prof.get("native_tool_call_ok", False)),
                     "thoth_qualified_competencies": f"{qual_count}/10",
                     "limitations": meas.get("note") or ("Environment OOM >9.4GiB VRAM" if str(meas.get("status", "")).startswith("ENVIRONMENT_FAILURE") else "Operational"),
@@ -782,10 +801,14 @@ class HorusRuntimeController:
         self.journal.emit(
             "tool.executing",
             producer="horus.shell",
+            authorization_id=authorization_id or "",
             payload={
                 "call_id": call_id,
                 "tool_name": "governed_shell",
                 "target": clean_cmd[:64],
+                "command": clean_cmd,
+                "target_resources": list(target_res),
+                "authorization_id": authorization_id or "",
                 "authorization_state": "READ_ONLY_POLICY" if read_only else "AUTHORIZED",
             },
             execution_node=self.node_id,
@@ -817,11 +840,16 @@ class HorusRuntimeController:
         self.journal.emit(
             "tool.completed",
             producer="horus.shell",
+            authorization_id=authorization_id or "",
             payload={
                 "call_id": call_id,
                 "tool_name": "governed_shell",
                 "target": clean_cmd[:64],
+                "command": clean_cmd,
+                "target_resources": list(target_res),
+                "authorization_id": authorization_id or "",
                 "ok": rc == 0,
+                "exit_code": rc,
                 "duration_ms": dur_ms,
                 "summary": f"rc={rc} ({len(combined.splitlines())} lines)",
                 "output": combined[:4000],
@@ -906,7 +934,12 @@ class HorusRuntimeController:
         resumes: str | None = None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
-        read_only_request = forbids_changes(raw_objective) or only_asks(raw_objective)
+        read_only_request = (
+            forbids_changes(raw_objective)
+            or only_asks(raw_objective)
+            or is_planning_request(raw_objective)
+        )
+        broad_workspace = bool(not_a_project(self.repo))
         asked_before = read_only_request and self._asked_before(raw_objective)  # before it is recorded
         # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
         # are now. Anything that may write still waits, because the change may be the operator's own edit.
@@ -922,22 +955,23 @@ class HorusRuntimeController:
         # A request that may change files keeps how the repository looked when it first started, so a
         # resume can say what the interrupted attempt already did (the worker's checkpoints die with it).
         resume_note, original = "", None
-        if resumes and not read_only_request:
+        if resumes and not read_only_request and not broad_workspace:
             resume_note, original = self._report_resumed_effects(resumes, request_id or "")
-        elif not read_only_request and request_id:
+        elif not read_only_request and not broad_workspace and request_id:
             from horus.quality.originals import record_request_original
 
             try:
                 record_request_original(self.repo, request_id)
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass  # a resume then says it cannot tell what changed
-        ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
-        self.journal.emit(
-            "checkpoint.created",
-            producer="horus.checkpoints",
-            payload={"count": self.checkpointer.count, "tracked_files": ck["tracked_files"]},
-            execution_node=self.node_id,
-        )
+        if not read_only_request and not broad_workspace:
+            ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
+            self.journal.emit(
+                "checkpoint.created",
+                producer="horus.checkpoints",
+                payload={"count": self.checkpointer.count, "tracked_files": ck["tracked_files"]},
+                execution_node=self.node_id,
+            )
 
         expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
         if raw_objective.lstrip().startswith("?"):
@@ -961,6 +995,9 @@ class HorusRuntimeController:
 
         def _handle_loop_event(ev: dict[str, Any]) -> None:
             if ev.get("event") == "tool_result":
+                exit_code = ev.get("exit_code")
+                cmd_failed = exit_code is not None and int(exit_code) != 0
+                denied = bool(ev.get("denied", False))
                 self.journal.emit(
                     "tool.completed",
                     producer="horus.engine",
@@ -969,7 +1006,9 @@ class HorusRuntimeController:
                         "call_id": f"{corr_id}_{ev.get('turn')}_{ev.get('name')}",
                         "tool_name": str(ev.get("name") or "tool"),
                         "target": str(self.repo.name),
-                        "ok": bool(ev.get("ok")),
+                        "ok": bool(ev.get("ok")) and not cmd_failed,
+                        "denied": denied,
+                        "exit_code": exit_code,
                         "duration_ms": int(float(ev.get("duration_s", 0.0)) * 1000),
                         "summary": str(ev.get("summary") or "")[:180],
                         "output": str(ev.get("summary") or "")[:1000],

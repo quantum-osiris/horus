@@ -20,6 +20,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
+import time
 from typing import Any, Sequence
 
 
@@ -279,13 +281,163 @@ def host_test_env() -> dict[str, str]:
     return {**os.environ, **SOURCE_ONLY_PYTHON_ENV}
 
 
+DEFAULT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024
+
+
+def _kill_process_group(proc: subprocess.Popen[bytes]) -> bool:
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def run_process_bounded(
+    argv_or_cmd: list[str] | str,
+    workspace: Path,
+    *,
+    shell: bool = False,
+    timeout_s: float = 120,
+    env: dict[str, str] | None = None,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+) -> tuple[int, str, str, dict[str, Any]]:
+    """Run with bounded retained output, deadline, and process-group cleanup."""
+    if max_output_bytes <= 0:
+        raise ValueError("max_output_bytes must be positive")
+    if timeout_s < 0:
+        raise ValueError("timeout_s must be non-negative")
+    proc = subprocess.Popen(
+        argv_or_cmd,
+        shell=shell,
+        cwd=str(workspace),
+        env=dict(env if env is not None else os.environ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=(os.name == "posix"),
+    )
+    stdout_data = bytearray()
+    stderr_data = bytearray()
+    lock = threading.Lock()
+    output_overflow = threading.Event()
+    observed_bytes = 0
+
+    def drain(stream: Any, target: bytearray, owner: subprocess.Popen[bytes]) -> None:
+        nonlocal observed_bytes
+        # The owner reference keeps Popen alive until this thread releases it.
+        _owner = owner
+        try:
+            while True:
+                chunk = stream.read1(65_536)
+                if not chunk:
+                    break
+                with lock:
+                    observed_bytes += len(chunk)
+                    remaining = max_output_bytes - len(stdout_data) - len(stderr_data)
+                    if remaining > 0:
+                        target.extend(chunk[:remaining])
+                    if len(chunk) > max(0, remaining):
+                        output_overflow.set()
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    threads = [
+        threading.Thread(target=drain, args=(proc.stdout, stdout_data, proc), daemon=True),
+        threading.Thread(target=drain, args=(proc.stderr, stderr_data, proc), daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout_s
+    cleanup_deadline: float | None = None
+    timed_out = False
+    kill_initiated = False
+    group_kill_observed = False
+    pipe_cleanup_incomplete = False
+    process_cleanup_incomplete = False
+    while True:
+        leader_done = proc.poll() is not None
+        drains_done = all(not thread.is_alive() for thread in threads)
+        if leader_done and drains_done:
+            break
+        now = time.monotonic()
+        if not kill_initiated and output_overflow.is_set():
+            kill_initiated = True
+            group_kill_observed = _kill_process_group(proc) or group_kill_observed
+            cleanup_deadline = now + 2.0
+        elif not kill_initiated and now >= deadline:
+            timed_out = True
+            kill_initiated = True
+            group_kill_observed = _kill_process_group(proc) or group_kill_observed
+            cleanup_deadline = now + 2.0
+        elif kill_initiated and cleanup_deadline is not None and now >= cleanup_deadline:
+            pipe_cleanup_incomplete = True
+            break
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=0.05)
+                continue
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            # The leader exited but a descendant still holds a pipe.  Keep the
+            # deadline active instead of declaring completion and leaking it.
+            time.sleep(0.01)
+    if proc.poll() is None:
+        group_kill_observed = _kill_process_group(proc) or group_kill_observed
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            process_cleanup_incomplete = True
+    if any(thread.is_alive() for thread in threads):
+        # Streams are owned and closed only by their drain threads.  Closing
+        # them here could close a reused descriptor after a racing close.
+        pipe_cleanup_incomplete = True
+    rc = proc.returncode if proc.returncode is not None else -1
+    truncated = output_overflow.is_set()
+    with lock:
+        stdout_bytes = bytes(stdout_data)
+        stderr_bytes = bytes(stderr_data)
+        observed_snapshot = observed_bytes
+        retained_snapshot = len(stdout_data) + len(stderr_data)
+    if truncated:
+        stderr_bytes += (
+            f"\n[process output exceeded {max_output_bytes} bytes; "
+            "retained output is truncated; output cap reached]\n"
+        ).encode("utf-8")
+    meta = {
+        "timed_out": timed_out,
+        "signal_num": -rc if rc < 0 and proc.returncode is not None else None,
+        "output_truncated": truncated,
+        "output_limit_bytes": max_output_bytes,
+        "observed_output_bytes": observed_snapshot,
+        "retained_output_bytes": retained_snapshot,
+        "process_group_killed": group_kill_observed,
+        "pipe_cleanup_incomplete": pipe_cleanup_incomplete,
+        "process_cleanup_incomplete": process_cleanup_incomplete,
+    }
+    return (
+        rc,
+        stdout_bytes.decode("utf-8", errors="replace"),
+        stderr_bytes.decode("utf-8", errors="replace"),
+        meta,
+    )
+
+
 def run_in_os_sandbox(
     argv_or_cmd: list[str] | str,
     workspace: Path,
     *,
     shell: bool = False,
-    timeout_s: int = 120,
+    timeout_s: float = 120,
     env: dict[str, str] | None = None,
+    max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
     allow_network: bool = False,
     extra_ro_binds: list[Path] | None = None,
     ro_subpaths: Sequence[Path] | None = None,
@@ -336,30 +488,14 @@ def run_in_os_sandbox(
         run_shell = shell
         sandbox_mode = "unsandboxed_host_fallback"
 
-    proc = subprocess.Popen(
+    rc, stdout, stderr, process_meta = run_process_bounded(
         run_argv,
+        ws,
         shell=run_shell,
-        cwd=str(ws),
+        timeout_s=timeout_s,
         env=exec_env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
+        max_output_bytes=max_output_bytes,
     )
-    timed_out = False
-    signal_num: int | None = None
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        stdout, stderr = proc.communicate()
-    rc = proc.returncode if proc.returncode is not None else -1
-    if rc < 0:
-        signal_num = -rc
     meta = {
         "sandbox_mode": sandbox_mode,
         "bwrap_available": use_bwrap,
@@ -369,7 +505,6 @@ def run_in_os_sandbox(
         "ipc_isolated": bool(use_bwrap and probe.get("supports_unshare_ipc")),
         "cap_dropped": bool(use_bwrap and probe.get("supports_cap_drop_all")),
         "ro_subpaths_count": len(list(ro_subpaths or ())),
-        "timed_out": timed_out,
-        "signal_num": signal_num,
+        **process_meta,
     }
-    return rc, (stdout or ""), (stderr or ""), meta
+    return rc, stdout, stderr, meta

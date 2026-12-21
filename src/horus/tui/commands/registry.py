@@ -504,9 +504,10 @@ def execute_slash_command(
         for m in tel["models"]:
             mark = "*" if m["active"] else " "
             res_tag = "RESIDENT" if m["resident"] else "cold"
+            vram = "Unknown" if m["vram_mib"] is None else f"{m['vram_mib']}MiB"
             lines.append(
                 f" {mark} {m['name']:<25} digest={m['digest']} ctx={m['context_used_tokens']}/{m['num_ctx']} "
-                f"tok/s={m['gen_tok_s'] or '-'} vram={m['vram_mib'] or '-'}MiB [{res_tag}] tools={m['native_tools']} "
+                f"tok/s={m['gen_tok_s'] or '-'} vram={vram} [{res_tag}] tools={m['native_tools']} "
                 f"THOTH={m['thoth_qualified_competencies']} ({m['limitations']})"
             )
         return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=tel)
@@ -842,11 +843,9 @@ def execute_slash_command(
         if row is None:
             return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Unknown session_id `{arg.strip()}`.")
         events = Path(str(row["journal_path"])).is_file()
-        from horus.tui.runtime import _fast_workspace_fingerprint
-
-        cur_sha = _fast_workspace_fingerprint(Path(str(row["workspace_path"])))
-        saved_sha = str(row["latest_tree_sha256"] or "")
-        drift = bool(saved_sha and saved_sha != cur_sha)
+        # Refuse a different workspace before inspecting it.  Besides avoiding
+        # unnecessary I/O, this preserves the established --repo guidance even
+        # when that path is missing or its coverage cannot be established.
         if str(row["workspace_path"]) != str(controller.repo):
             where = row["workspace_path"]
             return CommandResult(
@@ -855,6 +854,11 @@ def execute_slash_command(
                 code="INVALID_ARGS",
                 text=f"That session belongs to {where}. Open it with: horus --repo {where} --session {row['session_id']}",
             )
+        from horus.tui.runtime import _fast_workspace_fingerprint
+
+        cur_sha = _fast_workspace_fingerprint(Path(str(row["workspace_path"])))
+        saved_sha = str(row["latest_tree_sha256"] or "")
+        drift = bool(saved_sha and saved_sha != cur_sha)
         switched = row["session_id"] != controller.state.session_id
         if switched:
             controller.switch_session(str(row["session_id"]))

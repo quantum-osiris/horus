@@ -1064,6 +1064,44 @@ class OsirisSmartKeyboardService : InputMethodService() {
         surface?.refreshDynamicStateInPlace()
 
         activeAiJob = serviceScope.launch {
+            val askBundle = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val queryInput = targetDraft.ifBlank { instruction }.trim()
+                if (queryInput.isBlank()) null else runCatching {
+                    contentResolver.call(
+                        android.net.Uri.parse("content://org.horus.app.ask"),
+                        "fix",
+                        queryInput,
+                        Bundle().apply {
+                            putString("preset", preset.wireId)
+                            putString("instruction", instruction)
+                        },
+                    )
+                }.getOrNull()
+            }
+            val askText = askBundle?.getString("text").orEmpty()
+            val askErr = askBundle?.getString("error").orEmpty()
+            if (askText.isNotBlank()) {
+                val audit = SovereignTextGuard.auditAndSanitize(
+                    askText,
+                    checkAstPrimitives = preset == EnhancePreset.CODE_QASM_DNA
+                )
+                val modelUsed = askBundle?.getString("model").orEmpty().ifBlank { "local-ollama" }
+                val rcpt = askBundle?.getString("receipt_id").orEmpty()
+                morphPreviewState = morphPreviewState.copy(
+                    isStreaming = false,
+                    previewText = audit.sanitizedText,
+                    sys024Clean = audit.violations.none { it.startsWith("SYS-024") },
+                    droppedClaims = emptyList(),
+                    provenanceBadge = "HORUS • $modelUsed",
+                    receiptSha256Short = rcpt.takeLast(10),
+                    routedSubstrateBadge = "HORUS",
+                    warningBanner = "",
+                    statusHint = "Ready — tap Replace to insert"
+                )
+                surface?.refreshDynamicStateInPlace()
+                return@launch
+            }
+
             val preferBeta = prefs.substrateRouteMode == SubstrateRouteMode.BETA_5070TI ||
                 (prefs.substrateRouteMode == SubstrateRouteMode.AUTO_FAILOVER && prefs.betaPinnedPubkeyEd25519B64.isNotBlank())
             val forceAlpha = prefs.substrateRouteMode == SubstrateRouteMode.ALPHA_LOCAL
@@ -1098,7 +1136,7 @@ class OsirisSmartKeyboardService : InputMethodService() {
                 actionFingerprintShort = res.actionFingerprint.take(10),
                 routedSubstrateBadge = res.substrateLabel,
                 warningBanner = res.warningBanner,
-                statusHint = res.nonEmptyStatusOrOutput()
+                statusHint = if (!res.succeeded && askErr.isNotBlank()) askErr else res.nonEmptyStatusOrOutput()
             )
             surface?.refreshDynamicStateInPlace()
         }
@@ -1114,6 +1152,56 @@ class OsirisSmartKeyboardService : InputMethodService() {
         val resolved = contextResolver.resolve(currentInputConnection, currentInputEditorInfo)
         if (resolved.privacy.bypass) return
         val rawCandidate = resolved.targetPayload().ifBlank { session.getCurrentText() }.trim()
+
+        // When advancing a technical prompt/objective (not a raw slash status verb), invoke HORUS local intelligence
+        if (rawCandidate.isNotBlank() && !rawCandidate.startsWith("/")) {
+            activeAiJob?.cancel()
+            morphPreviewState = MorphPreviewState(
+                isStreaming = true,
+                activeScope = resolved.activeScope,
+                advanceSteps = listOf(AdvanceStepPill(1, "Advancing specification…", org.osiris.android.sdk.BrokerGapDisposition.READY, false)),
+                remainingSeconds = 90
+            )
+            updateMorphState(RibbonMorphState.AUTO_ADVANCE_INLINE)
+            activeAiJob = serviceScope.launch {
+                val bundle = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching {
+                        contentResolver.call(
+                            android.net.Uri.parse("content://org.horus.app.ask"),
+                            "advance",
+                            rawCandidate,
+                            Bundle().apply { putInt("iteration", 1) },
+                        )
+                    }.getOrNull()
+                }
+                val txt = bundle?.getString("text").orEmpty()
+                val err = bundle?.getString("error").orEmpty()
+                if (txt.isNotBlank()) {
+                    val audit = SovereignTextGuard.auditAndSanitize(txt)
+                    morphPreviewState = morphPreviewState.copy(
+                        isStreaming = false,
+                        previewText = audit.sanitizedText,
+                        sys024Clean = audit.violations.none { it.startsWith("SYS-024") },
+                        advanceSteps = listOf(AdvanceStepPill(1, "Refined Spec Ready", org.osiris.android.sdk.BrokerGapDisposition.READY, true)),
+                        provenanceBadge = "HORUS • ${bundle?.getString("model").orEmpty().ifBlank { "local-ollama" }}",
+                        receiptSha256Short = bundle?.getString("receipt_id").orEmpty().takeLast(10),
+                        statusHint = "Refined objective ready — tap Insert/Replace"
+                    )
+                    surface?.refreshDynamicStateInPlace()
+                    return@launch
+                } else if (err.isNotBlank()) {
+                    morphPreviewState = morphPreviewState.copy(
+                        isStreaming = false,
+                        previewText = "",
+                        statusHint = err
+                    )
+                    surface?.refreshDynamicStateInPlace()
+                    return@launch
+                }
+            }
+            return
+        }
+
         val readOnlyVerb = if (rawCandidate.startsWith("/") &&
             org.osiris.android.sdk.AutoAdvancePolicyGuard.isReadOnlyVerbAllowed(rawCandidate)
         ) {

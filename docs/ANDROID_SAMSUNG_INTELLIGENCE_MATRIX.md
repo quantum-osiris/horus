@@ -1,0 +1,54 @@
+# HORUS — Android 17 & Samsung Galaxy Z Fold 8 Intelligence Capability Matrix
+
+## 1. Canonical Ecosystem & Module Ownership (Phase A Reconciliation)
+
+| Responsibility | Canonical Location | Package / Module | Signing / Transport Contract |
+| --- | --- | --- | --- |
+| **Authoritative Runtime, Sessions, Missions, Brief, Research, Workforce** | `/home/osiris/src/quantum-osiris/horus/src/horus` | `horus.server`, `horus.link`, `horus.sessions`, `horus.workbench_api` | Loopback HTTP `127.0.0.1:8775` (`serve.token`) + Paired TLS `8777` (`adb reverse tcp:8776 tcp:8777` or LAN TLS pinning) |
+| **Shared Android Integration SDK** | `horus/android/sdk` | `:sdk` (`org.osiris.android.sdk`) | Pure Kotlin JVM 17 (`HorusRuntimeSdk`, `HorusSubstrateRouter`, `HorusDiscovery`, `HorusTlsPinning`, `OfflineDraftCodec`) |
+| **Unified HORUS Mobile Workstation App, Daily Brief, Ambient DreamService, ISIS Voice** | `horus/android/app` | `org.horus.app` (`v0.2.0-unified`) | WSL debug signer (`14:65:5B:0C...`); exposes signature-protected `content://org.horus.app.ask` (`org.horus.permission.ASK`) |
+| **Network-Isolated HORUS Keyboard** | `horus/android/keyboard` | `org.horus.keyboard` | WSL debug signer (`14:65:5B:0C...`); **zero** `INTERNET` permission (`KeyboardZeroNetworkDependencyTest`), talks only to `AskProvider` |
+| **Active NEXUS Production Keyboard & Engineering Decks** | `/home/osiris/src/quantum-osiris/osiris-android/app` | `org.osiris.android` (`v3.1.0-nexus`) | Compatible dev signer (`6C:D7:AE:29...`, `OSIRIS_DEV_KEYSTORE`); USB worker `127.0.0.1:8790` + `org.horus.app.ACTION_INGEST` handoff |
+| **Browser Scientific & Engineering Workbench (`QuantumAgentLab.com`)** | `/home/osiris/src/quantum-osiris/quantum-ide` | `/horus`, `/api/horus/sessions`, `/api/horus/workbench` | Server-side loopback proxy (`127.0.0.1:3000 -> 127.0.0.1:8775`); reports `HOSTED` on Vercel so HORUS stays sole execution authority |
+
+---
+
+## 2. Android 17 & Samsung Galaxy Intelligence Capability Analysis (Phase B)
+
+Each capability is evaluated across five engineering determinations:
+1. **Replace via public Android APIs?**
+2. **Extend or coexist?**
+3. **Requires OEM-specific integration?**
+4. **Requires privileged permissions, root, or system signing?**
+5. **HORUS-native supported implementation**
+
+| # | Capability | Replace via Public APIs? | Extend / Coexist? | OEM-Specific? | Privileged / System-Signed? | HORUS-Native Equivalent Implemented |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | **Samsung Galaxy AI** (Writing/Note/Browsing/Transcript Assist) | Partial (text selection & IME) | Yes | Samsung AICore / Bixby hooks are OEM-closed | OEM system signature for native Samsung Notes/Browser hooks | `PROCESS_TEXT` ("HORUS" in selection menu), `ACTION_SEND` share target, NEXUS inline `Enhance` / `Advance`, and local Ollama inference with zero cloud upload |
+| 2 | **Samsung Now Brief** | No (launcher/One UI slot is OEM-owned) | Yes (coexists cleanly) | Yes (`com.samsung.android.smartsuggestions`) | System signature required to replace stock Now Brief feed | **HORUS Daily Brief** (`DailyBriefScreen`, `/api/brief`) + `HorusBriefWidgetProvider` home/lock widget with deterministic sprint, mission, git, model, and quantum cards |
+| 3 | **Samsung Now Bar** (One UI lock-screen live pill) | No direct private Now Bar SDK | Yes (via ongoing Android live status notifications) | Now Bar pill rendering is One UI SystemUI | Direct Now Bar card injection requires Samsung signature | **`HorusLiveMissionNotifier`** (`IMPORTANCE_LOW` ongoing status notification with public/redacted visibility rendered on Lock Screen & One UI status surfaces) |
+| 4 | **Always On Display (AOD)** | **No** (stock lock-screen AOD is owned by Samsung `AODService`) | Coexists via lock-screen notifications | Yes (Samsung SystemUI / `com.samsung.android.app.aodservice`) | **Yes** (`STATUS_BAR_SERVICE` / OEM platform key) | Documented unsupported without root/OEM key; closest supported equivalent implemented via **`HorusAmbientDreamService`** (charging/docked OLED screen saver) + lock-screen live mission status |
+| 5 | **Android Screen Savers & `DreamService`** | **Yes (100% supported)** | Yes | Standard Android (`Settings -> Display -> Screen saver`) | Standard `BIND_DREAM_SERVICE` on exported service | **`HorusAmbientDreamService`** registered in `AndroidManifest.xml` with `@xml/horus_dream`, pure `#000000` OLED canvas, 60s Lissajous pixel-shift, battery, Alpha/Beta, missions, sprint, and privacy redaction |
+| 6 | **Google Gemini / AICore** | Yes for user workflows; AICore NPU service itself is Google-signed | Yes | Google Play Services / AICore (`Gemini Nano`) | Reading AICore internal debug bindings requires Google signature | Authoritative local Ollama inference on Node Beta (RTX 5070 Ti) and Node Alpha (Termux ARM64) with **Single & Dual Intelligence** |
+| 7 | **Android Digital Assistant Role (`ROLE_ASSISTANT`)** | Supported via `VoiceInteractionService` / Assistant activity | Yes | Standard Android `RoleManager` | Full hotword DSP (`AlwaysOnHotwordDetector`) requires `CAPTURE_AUDIO_HOTWORD` system priv | **ISIS Voice** (`IsisVoiceController` + `HorusQuickTileService` + NEXUS `🎙 ISIS` key) provides 1-tap offline-preferred speech recognition & TTS without background mic drain |
+| 8 | **App Actions & Assistant Invocation** | Yes (deep links & explicit intents) | Yes | Standard Android Intent filters | No | `org.horus.app.ACTION_INGEST` (`horus_target_tab`), `ACTION_PROCESS_TEXT`, and `ACTION_SEND` stage drafts directly into target HORUS modes |
+| 9 | **Samsung Keyboard** | **Yes** (standard Android `InputMethodService`) | Yes (user switches via IME picker) | Samsung S-Pen handwriting internals are OEM-specific | No (`BIND_INPUT_METHOD` is standard) | **NEXUS Keyboard** (`org.osiris.android` & `org.horus.keyboard`) with 6 Fold 8 postures, offline AOSP+OSIRIS lexicon, glide typing, and engineering decks |
+| 10 | **Google Gboard** | **Yes** (`InputMethodService`) | Yes | Standard Android IME | No | NEXUS quick-ribbon predictions, Shift+Spacebar cursor trackpad, swipe backspace word-delete, safe clipboard vault, and local HORUS AI actions |
+| 11 | **Samsung Modes and Routines** | No (Routines engine is Samsung OEM) | Yes (can launch HORUS activities/shortcuts) | Yes (`com.samsung.android.app.routines`) | Routine plugin SDK requires Samsung partner allowlist | Exported `MainActivity` + `ACTION_INGEST` + Quick Settings Tile allow Modes & Routines to launch HORUS Brief or Ambient mode cleanly |
+| 12 | **Android Notification Intelligence** | Optional `NotificationListenerService` | Yes | Standard Android | Requires explicit user grant in Special App Access | Deliberately avoided broad `NotificationListenerService` reading third-party personal notifications to uphold minimal-friction privacy; HORUS publishes its own deterministic mission status instead |
+| 13 | **Smart Text Selection (`ACTION_PROCESS_TEXT`)** | **Yes (100% supported)** | Yes | Standard Android text classifier / floating toolbar | No | `MainActivity` registers `android.intent.action.PROCESS_TEXT` (`text/plain`) -> stages selected text into HORUS without auto-submitting |
+| 14 | **Writing Assistance** | **Yes** (inside active IME & `PROCESS_TEXT`) | Yes | Standard Android `InputConnection` | No | NEXUS **Enhance** (`fix`), **Advance** (`advance` recursive refinement loop), **Task** (`task`), and **Research** (`research`) |
+| 15 | **Contextual Suggestions (`InlineSuggestionsRequest`)** | **Yes** (Android 11–17 Autofill / IME inline strip) | Yes | Standard Android | No | NEXUS `centerRibbonStrip` hosts Android 17 `InlineSuggestions` views alongside offline lexicon predictions and `Context` telemetry |
+| 16 | **Samsung Edge Panels** | No (One UI `CocktailBarService` deprecated/restricted for third-party non-Galaxy-Store apps on recent One UI) | Coexists | Yes (Samsung CocktailBar) | Galaxy Store / OEM signature gating | Covered via **`HorusQuickTileService`** (1-swipe Quick Settings tile from any app) and **`HorusBriefWidgetProvider`** |
+| 17 | **Lock-Screen Widgets & Notifications** | Partial (`widgetCategory="home_screen\|keyguard"` + lock-screen notification) | Yes | One UI lock-screen widget host uses Samsung Clock/LockStar slots | Direct lock-screen clock replacement is OEM-privileged | `HorusBriefWidgetProvider` (`home_screen\|keyguard`) + `HorusLiveMissionNotifier` with configurable `ambientPrivacyRedact` |
+| 18 | **Android Quick Settings (`TileService`)** | **Yes (100% supported)** | Yes | Standard Android `BIND_QUICK_SETTINGS_TILE` | No | **`HorusQuickTileService`** showing active mission count / substrate route and opening HORUS Daily Brief in 1 tap |
+| 19 | **Foldable Multitasking (Galaxy Z Fold 8)** | **Yes (100% supported)** | Yes | Standard Jetpack WindowManager + `smallestScreenWidthDp` | No | Adaptive layouts in `org.horus.app` (`<600dp` cover thumb bar vs `>=600dp` `NavigationRail` + split panes) and NEXUS (`384dp` cover standard vs `821dp` split 80dp gutter + App Bubble guard) |
+| 20 | **Samsung DeX & Physical Controllers** | **Yes (100% supported)** | Yes | Standard Android multi-window, hardware keyboard & `KeyEvent` | No | Resizable window config, NEXUS `DEX_EXTERNAL_BAR` collapse mode, hardware modifier passthrough, and Backbone controller `KEYCODE_BUTTON_MODE` / `KEYCODE_BUTTON_SELECT` triggers |
+
+---
+
+## 3. Explicitly Documented Unsupported System Boundaries (`§16`)
+
+1. **Direct Replacement of Samsung Lock-Screen Always On Display (`AODService`):** On non-rooted retail Samsung Galaxy Z Fold 8 firmware (Android 17 / One UI), replacing the always-on lock-screen clock layer directly requires Samsung platform signing (`com.samsung.android.app.aodservice`). HORUS implements the supported public Android alternative: **`HorusAmbientDreamService`** (native `DreamService` selectable in `Settings -> Display -> Screen saver` while charging/docked) paired with **`HorusLiveMissionNotifier`** for lock-screen status visibility.
+2. **Always-On Background Hotword DSP (`CAPTURE_AUDIO_HOTWORD`):** Continuous low-power DSP wake-word listening when the screen is off is restricted to preloaded system `VoiceInteractionService` packages signed with platform/GMS keys. ISIS Voice therefore operates via explicit 1-tap activation from the NEXUS keyboard (`🎙 ISIS`), `HorusAmbientDreamService`, `HorusBriefWidgetProvider`, `HorusQuickTileService`, or `IsisScreen`, guaranteeing zero background microphone capture or battery drain.
+3. **Private Samsung Now Brief Feed Injection (`com.samsung.android.smartsuggestions`):** Injecting third-party cards into Samsung's proprietary Now Brief activity is closed to non-OEM apps. HORUS provides a dedicated, deterministic **HORUS Daily Brief** dashboard (`DailyBriefScreen`, web `/horus` panel, and `HorusBriefWidgetProvider`) backed directly by authoritative HORUS state.

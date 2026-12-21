@@ -7,22 +7,18 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from horus.engine.repomap import build_repo_map
+from horus.engine.repomap import build_repo_map_report
+from horus.repository import TraversalLimits, TraversalResult, walk_repository
 from horus.gaps.analyzer import list_gaps
 from horus.github_ops.service import compare_local_vs_remote
 from horus.memory.service import retrieve_memories
 from horus.quality.verifier import discover_verification_tools
-from horus.security import is_forbidden_secret_name
 from horus.self_state.snapshot import detect_runtime_identity
-
-_SKIP_DIRS = frozenset({".git", ".hg", ".svn", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "dist"})
-
 
 def _git_quick_state(repo: Path) -> dict[str, Any]:
     rc_h = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
@@ -40,62 +36,72 @@ def _git_quick_state(repo: Path) -> dict[str, Any]:
     }
 
 
-def _ast_project_index(repo: Path, *, max_files: int = 80) -> dict[str, Any]:
-    """Build compact structural index: modules, symbols, imports, and module->test dependencies."""
+def _ast_project_index(
+    repo: Path,
+    *,
+    max_files: int = 80,
+    limits: TraversalLimits | None = None,
+    scan: TraversalResult | None = None,
+) -> dict[str, Any]:
+    """Build a bounded structural index with explicit coverage."""
     modules: list[dict[str, Any]] = []
     tests_by_stem: dict[str, list[str]] = {}
     all_test_files: list[tuple[str, set[str]]] = []
+    result = scan or walk_repository(repo, limits=limits or TraversalLimits())
+    parsed = 0
 
-    for cur_root, dirs, files in os.walk(repo, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
-        for fname in sorted(files):
-            if not fname.endswith(".py"):
-                continue
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink() or is_forbidden_secret_name(fname):
-                continue
-            rel = fpath.relative_to(repo).as_posix()
-            try:
-                src = fpath.read_text(encoding="utf-8", errors="ignore")
-                tree = ast.parse(src, filename=rel)
-            except (OSError, SyntaxError):
-                continue
-            symbols: list[str] = []
-            imports: set[str] = set()
-            for node in tree.body if isinstance(tree, ast.Module) else []:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    arg_names = [a.arg for a in node.args.args[:5]]
-                    symbols.append(f"{node.name}({', '.join(arg_names)})@L{node.lineno}")
-                elif isinstance(node, ast.ClassDef):
-                    symbols.append(f"class {node.name}@L{node.lineno}")
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for a in node.names:
-                        imports.update(a.name.split("."))
-                elif isinstance(node, ast.ImportFrom):
-                    if node.module:
-                        imports.update(node.module.split("."))
-            if fname.startswith("test_"):
-                all_test_files.append((rel, imports))
-            elif len(modules) < max_files:
-                modules.append(
-                    {
-                        "path": rel,
-                        "stem": Path(rel).stem,
-                        "lines": len(src.splitlines()),
-                        "symbols": symbols[:20],
-                    }
-                )
+    for file in result.files:
+        if file.path.suffix != ".py":
+            continue
+        if parsed >= max_files:
+            result.coverage.mark("python_files")
+            break
+        parsed += 1
+        rel = file.relative_path
+        src = result.read_text(file)
+        if src is None:
+            continue
+        try:
+            tree = ast.parse(src, filename=rel)
+        except SyntaxError:
+            continue
+        symbols: list[str] = []
+        imports: set[str] = set()
+        for node in tree.body if isinstance(tree, ast.Module) else []:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                arg_names = [a.arg for a in node.args.args[:5]]
+                symbols.append(f"{node.name}({', '.join(arg_names)})@L{node.lineno}")
+            elif isinstance(node, ast.ClassDef):
+                symbols.append(f"class {node.name}@L{node.lineno}")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imports.update(alias.name.split("."))
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.update(node.module.split("."))
+        if file.path.name.startswith("test_"):
+            all_test_files.append((rel, imports))
+        elif len(modules) < max_files:
+            modules.append(
+                {
+                    "path": rel,
+                    "stem": Path(rel).stem,
+                    "lines": len(src.splitlines()),
+                    "symbols": symbols[:20],
+                }
+            )
 
-    for m in modules:
-        deps = [trel for trel, imps in all_test_files if m["stem"] in imps]
-        tests_by_stem[m["path"]] = deps
+    for module in modules:
+        deps = [test_rel for test_rel, imports in all_test_files if module["stem"] in imports]
+        tests_by_stem[module["path"]] = deps
 
     return {
         "module_count": len(modules),
         "test_file_count": len(all_test_files),
         "modules": modules[:30],
         "module_to_tests": tests_by_stem,
+        "truncated": result.coverage.truncated,
+        "coverage": result.as_dict(),
     }
 
 
@@ -109,13 +115,16 @@ def build_project_context(
     limit_memory: int = 5,
     requirements: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
     failure_excerpt: str = "",
+    repository_limits: TraversalLimits | None = None,
 ) -> dict[str, Any]:
     """Assemble task-relevant canonical context without dumping entire repositories."""
     repo = Path(repo_root).expanduser().resolve()
     git_state = _git_quick_state(repo)
     runtime = detect_runtime_identity(repo)
-    ast_index = _ast_project_index(repo)
-    ranked_map = build_repo_map(repo, objective)
+    scan = walk_repository(repo, limits=repository_limits or TraversalLimits())
+    ast_index = _ast_project_index(repo, scan=scan)
+    ranked_map, _map_coverage = build_repo_map_report(repo, objective, scan=scan)
+    repository_coverage = scan.as_dict()
     tools = discover_verification_tools()
 
     candidate_diff = ""
@@ -193,6 +202,7 @@ def build_project_context(
         "runtime": runtime,
         "ast_index": ast_index,
         "ranked_repo_map": ranked_map,
+        "repository_coverage": repository_coverage,
         "verification_tools": tools,
         "open_gaps": [{"gap_id": g["gap_id"], "severity": g["severity"], "title": g["title"]} for g in open_gaps],
         "active_intents": active_intents,
@@ -220,6 +230,9 @@ def format_prompt_context(ctx: dict[str, Any]) -> str:
         )
     if ctx.get("ranked_repo_map"):
         lines.append("Relevant symbols:\n" + "\n".join(str(ctx["ranked_repo_map"]).splitlines()[:25]))
+    coverage = ctx.get("repository_coverage", {})
+    if coverage.get("truncated") and "[truncated:" not in str(ctx.get("ranked_repo_map", "")):
+        lines.append("Repository coverage is partial: " + str(coverage.get("truncated_reasons", {})))
     dep_map = ctx.get("ast_index", {}).get("module_to_tests", {})
     if dep_map:
         mapped = [f"{m} -> {ts}" for m, ts in list(dep_map.items())[:10] if ts]

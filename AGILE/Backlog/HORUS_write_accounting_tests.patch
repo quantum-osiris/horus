@@ -1,0 +1,72 @@
+diff --git a/tests/test_mission_enforcement.py b/tests/test_mission_enforcement.py
+index 7623634b0b821ec56581d36876b3b9991be9aba6..8e5fc8aac10ca5cf3c411fe7097eacc80ce8a333 100644
+--- a/tests/test_mission_enforcement.py
++++ b/tests/test_mission_enforcement.py
+@@ -137,6 +137,67 @@ def test_toolbox_allows_edit_under_mission(tmp_path, mission_env):
+     assert (tmp_path / "a.py").read_text() == "x = 2\n"
+ 
+ 
++def _completed_edit_keys(db):
++    import sqlite3
++    from contextlib import closing
++
++    with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
++        return [row[0] for row in conn.execute(
++            "SELECT idempotency_key FROM actions WHERE mission_id = ? AND op = 'edit' AND status = 'DONE'",
++            (MISSION_ID,),
++        )]
++
++
++def test_refused_write_does_not_count_as_done(tmp_path, mission_env):
++    from unittest.mock import patch
++    from horus.engine import tools
++
++    target = tmp_path / "a.py"
++    target.write_text("x = 1\n")
++    tb = Toolbox(tmp_path)
++    with patch.object(tools, "_atomic_write", wraps=tools._atomic_write) as writer:
++        try:
++            tb.write_file("a.py", "x = (\n", overwrite=True)
++        except ToolError_ as exc:
++            assert "SyntaxError" in str(exc)
++        else:
++            raise AssertionError("The invalid Python edit was accepted")
++        writer.assert_not_called()
++    assert target.read_text() == "x = 1\n"
++    assert _completed_edit_keys(mission_env) == [], "Refused edit was recorded as DONE"
++
++
++def test_identical_mission_edit_calls_writer_once(tmp_path, mission_env):
++    from unittest.mock import patch
++    from horus.engine import tools
++
++    target = tmp_path / "a.py"
++    target.write_text("x = 1\n")
++    tb = Toolbox(tmp_path)
++    with patch.object(tools, "_atomic_write", wraps=tools._atomic_write) as writer:
++        tb.write_file("a.py", "x = 2\n", overwrite=True)
++        writer.assert_called_once()
++        initial = _completed_edit_keys(mission_env)
++        assert len(initial) == 1
++        assert target.read_text() == "x = 2\n"
++        tb.write_file("a.py", "x = 2\n", overwrite=True)
++        assert target.read_text() == "x = 2\n"
++        assert _completed_edit_keys(mission_env) == initial
++        assert writer.call_count == 1, f"Identical edit called the writer {writer.call_count} times"
++
++
++def test_two_distinct_edits_to_one_path_record_both_results(tmp_path, mission_env):
++    target = tmp_path / "a.py"
++    target.write_text("x = 1\n")
++    tb = Toolbox(tmp_path)
++    tb.apply_edit("a.py", "x = 1", "x = 2")
++    assert target.read_text() == "x = 2\n"
++    tb.apply_edit("a.py", "x = 2", "x = 3")
++    assert target.read_text() == "x = 3\n"
++    keys = _completed_edit_keys(mission_env)
++    assert len(keys) == len(set(keys)) == 2, f"Two distinct edits produced {len(keys)} DONE rows"
++
++
+ def test_toolbox_denies_when_mission_revoked(tmp_path, mission_env):
+     from horus.missions.authorization import revoke_mission
+     store = MissionStore(mission_env)

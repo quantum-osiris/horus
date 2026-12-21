@@ -1,0 +1,75 @@
+{
+  "__type__": "PrimitiveResult",
+  "__value__": {
+    "pub_results": [
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "meas"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "meas": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydVLty1FAM1aPjK9yZzGzBMikYPoCODA0FFbPDLpOCIcxuQpPwFfww9pV0jpx0OM7a1tWVdI6O7t+bzx8/fVH5LY/z8XT5dp7fT/PTw37eTfP3u/P9+fDz6935eFrtHw4/LqfFfrk9/Dot36/fvrl+t5v2V7vpz/R/1yvx5RI3j+f4G7b1U+IjnuNKJ9d4eBrzTj/nIn7HS2aITRlL4LfemtGc6y17BWBeMa8qYgfLrlRpFoYMi8Z+izhxxz/TBUwFLjfR1WJRRKulWGiBArH3oP2NtXqBTkJMENcBIlgUEzqiTw0VKGCvGKZcuex0KMPqYHRozavldYNFHBt+Bu7GouYGTUKWXwXNg0TQ1PuW9VTNugSvusWRAQ1OQqRDgiyoIHSqsc2g2TMAr5Um22qXlISfdYTtIyoKo/iqkjZzJMWIbmOVSqiIGswYEiIktgRjCKRtPFEyeuANdCuQFHOSVKnb4hEzp5i13sC8rXMHKiuO9IAAmQPApmzPlOII4ECLcMS3FwMl6pxesZag1AAycusK/oXAUD7rQBptblkydCxa01RlKxVYgos1njkwN0k6/VvHNo55iBjHvY2QxJCifqaCYjhGOOwyo5EGp2oKxEicgpYBcKyMkzTPldptbBkE10TZNzpl18ReNAqgYKSt6JJmNRLgKc4Equ2A4LSUUFqCALcR72YSS57SJ7ZsQwCoYSscKKYpzKC9vkulnVAClE2T1sqDFJ1VlPfy8g/pCyeZ"
+                    },
+                    "num_bits": 2
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      }
+    ],
+    "metadata": {
+      "execution": {
+        "execution_spans": {
+          "__type__": "ExecutionSpans",
+          "__value__": {
+            "spans": [
+              {
+                "__type__": "DoubleSliceSpan",
+                "__value__": {
+                  "start": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-16T13:06:56.904437"
+                  },
+                  "stop": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-16T13:06:58.423471"
+                  },
+                  "data_slices": {
+                    "0": [
+                      [
+                        2048
+                      ],
+                      0,
+                      1,
+                      0,
+                      2048
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "version": 2
+    }
+  }
+}

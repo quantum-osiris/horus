@@ -1,0 +1,26 @@
+diff --git a/AGENTS.md b/AGENTS.md
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -27,3 +27,7 @@
+ ## Recovery
+ - Pre-consolidation snapshots: `src/quantum-osiris/.consolidation-backups/`, `~/_osiris_attic/horus-consolidation-20261218/`.
+ - Task list: `TASKS.md`.
++
++## Project planning
++- Read `AGILE/AGENTS.md` and `TASKS.md` before accepting a story. `python3 -I AGILE/plan.py next` suggests an inspection. The existing HORUS task, mission and verification records remain authoritative.
++- Preserve user edits and original tests. Resume an owned assignment before starting another. Scope, acceptance, negative cases and rollback are in `AGILE/Backlog/roadmap.json`.
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -28,6 +28,11 @@
+           python -m pip install --upgrade pip
+           python -m pip install -e ".[dev]"
+ 
++      - name: Validate planning contracts offline
++        run: |
++          python -I AGILE/plan.py check
++          python -I -B AGILE/tests/test_plan.py
++
+       - name: Run CPU-only offline test suite
+         run: |
+           python -m pytest -q

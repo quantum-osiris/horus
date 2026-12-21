@@ -31,13 +31,37 @@ from horus.assimilated.vibe_compaction import (
     drop_oldest_intermediate_round,
     reorder_for_tool_adjacency,
 )
+from horus.repository import TraversalLimits, TraversalResult
 from horus.verifier import run_independent_verification
 
+from .context import (
+    ContextBudgetExceeded,
+    detect_context_capacity,
+    enforce_context_budget,
+    measure_context,
+    tool_schema_chars,
+)
 from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
-from .repomap import build_repo_map, read_relevant_files
+from .recovery import (
+    RecoveryDecision,
+    ToolRecoveryController,
+    canonical_tool_fingerprint,
+    capture_file_entry,
+    capture_file_state,
+    classify_tool_failure,
+)
+from .repomap import build_repo_map_report, read_relevant_files_report, scan_repo_files
 from .session import Session
-from .tools import ToolError_, Toolbox, safe_json, tool_result_message, _split_shell_segments, _is_test_runner_invocation
+from .tools import (
+    READ_ONLY_REFUSAL,
+    ToolError_,
+    Toolbox,
+    _is_test_runner_invocation,
+    _split_shell_segments,
+    safe_json,
+    tool_result_message,
+)
 from .transaction import EditTransaction, TransactionError
 from .verification import (
     CHECK_TIMEOUT_S,
@@ -93,8 +117,19 @@ _VERIFY_WITHOUT_TESTS = """3. Verify: this repository has no test suite, so do n
 """
 
 
-def build_system_prompt(plan: VerificationPlan) -> str:
+READ_ONLY_SYSTEM_PROMPT = """You are HORUS, a local coding and engineering assistant running on an on-device model.
+This request is READ-ONLY: inspect the repository and answer accurately from verified evidence without modifying any files.
+
+Workflow:
+1. Inspect: use list_files, grep, read_file, read_symbol, or locate_symbol to gather exact facts from the repository.
+2. Verify facts: cite real file paths, symbols, and line numbers you actually read; never invent files or symbols.
+3. Answer clearly and concisely once you have enough evidence. Do not propose or apply file edits."""
+
+
+def build_system_prompt(plan: VerificationPlan, *, read_only: bool = False) -> str:
     """System prompt whose verification step matches what the repository can actually run."""
+    if read_only:
+        return READ_ONLY_SYSTEM_PROMPT
     if not plan.has_tests:
         return SYSTEM_PROMPT.replace(_VERIFY_WITH_TESTS, _VERIFY_WITHOUT_TESTS).replace(
             "Do not claim success without a passing test run.",
@@ -117,6 +152,10 @@ class LoopStats:
     test_runs: int = 0
     first_pass_test_success: bool | None = None
     repeated_errors: int = 0
+    deterministic_failures_suppressed: int = 0
+    recovery_retries: int = 0
+    corrective_actions: int = 0
+    terminal_failure: str = ""
     model_digest: str = ""
     attestation_tier: str = ""
     trust_level: str = ""
@@ -138,6 +177,12 @@ class LoopStats:
     verification_state: str = UNVERIFIED
     completion_gate_nudges: int = 0
     truncated_turns: int = 0
+    context_deduplicated: int = 0
+    context_dropped_rounds: int = 0
+    context_checkpoints: int = 0
+    context_capacity_tokens: int = 0
+    context_capacity_source: str = ""
+    context_usage_chars: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -219,6 +264,12 @@ def _is_test_command(cmd_str: str) -> bool:
 
 
 def _compute_action_key(name: str, args: dict[str, Any]) -> str:
+    """Canonical fingerprint for new applied-action and recovery records."""
+    return canonical_tool_fingerprint(name, args)
+
+
+def _legacy_compute_action_key(name: str, args: dict[str, Any]) -> str:
+    """Read-only compatibility for applied-action records written by older HORUS."""
     payload = json.dumps({"tool": name, "args": args}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
@@ -285,19 +336,33 @@ def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) 
 
 
 def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "",
-                  plan: VerificationPlan | None = None) -> str:
+                  plan: VerificationPlan | None = None, *, read_only: bool = False,
+                  limits: TraversalLimits | None = None, scan: TraversalResult | None = None) -> str:
     parts = [f"# Objective\n{objective}\n"]
     if memory_context.strip():
         parts.append(f"# Retrieved Verified Experience\n{memory_context.strip()}\n")
-    rmap = build_repo_map(repo, objective)
+    result = scan or scan_repo_files(repo, limits=limits)
+    rmap, _map_coverage = build_repo_map_report(
+        repo, objective, limits=limits, scan=result, include_notice=False
+    )
     parts.append("# Repository map (ranked by relevance)\n```\n" + (rmap or "(empty)") + "\n```\n")
     if with_files:
-        files = read_relevant_files(repo, objective)
+        files, _file_coverage = read_relevant_files_report(
+            repo, objective, limits=limits, scan=result
+        )
         if files:
             parts.append("# Most relevant file contents\n")
             for rel, content in files.items():
                 parts.append(f"## {rel}\n```\n{content}\n```\n")
-    if plan is not None and not plan.has_tests:
+    notice = result.notice()
+    if notice:
+        parts.append("# Repository coverage\n" + notice)
+    if read_only:
+        parts.append(
+            "# Instructions\nInspect the repository using read-only tools as needed and answer the "
+            "objective directly from verified repository facts. Do not modify any files."
+        )
+    elif plan is not None and not plan.has_tests:
         parts.append(
             "# Instructions\nExplore as needed and make the required changes. There is no test suite: "
             "check your code against every statement in the objective with check_behavior, and iterate "
@@ -319,7 +384,7 @@ def run_loop(
     client: OllamaChat | None = None,
     session: Session | None = None,
     max_turns: int = 25,
-    num_ctx: int = 16384,
+    num_ctx: int | None = None,
     temperature: float = 0.1,
     num_predict: int = 4096,
     think: bool = False,
@@ -334,6 +399,10 @@ def run_loop(
     extra_tools: list[tuple[dict[str, Any], Callable[[dict[str, Any]], str]]] | None = None,
     tool_registrars: list[Callable[[Toolbox], None]] | None = None,
     compact_max_chars: int = 28000,
+    context_max_chars: int | None = None,
+    max_context_length: int | None = None,
+    auto_compact_threshold: int | None = None,
+    detect_model_context: bool = False,
     use_os_sandbox: bool = True,
     require_os_sandbox: bool = False,
     permitted_files: Sequence[str] | None = None,
@@ -346,6 +415,7 @@ def run_loop(
     deadline_s: float | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     on_token: Callable[[str], None] | None = None,
+    repository_limits: TraversalLimits | None = None,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection.
 
@@ -359,7 +429,36 @@ def run_loop(
         recover_incomplete_transactions(repo)
     except OSError:
         pass
+    repository_scan = scan_repo_files(repo, limits=repository_limits)
     client = client or OllamaChat()
+    probed_context_length: int | None = None
+    probe_error = ""
+    if detect_model_context and chat_fn is None:
+        try:
+            probed_context_length = client.probe_context_capacity(model)
+        except Exception as exc:  # optional probe: static profile remains authoritative fallback
+            probe_error = str(exc)
+    capacity = detect_context_capacity(
+        model,
+        num_ctx=num_ctx,
+        num_predict=num_predict,
+        max_context_length=max_context_length,
+        auto_compact_threshold=auto_compact_threshold,
+        probed_context_length=probed_context_length,
+    )
+    # All later dispatches use the resolved capacity and a non-negative output reserve.
+    num_ctx = capacity.capacity_tokens
+    num_predict = capacity.output_budget_tokens
+    hard_context_chars = capacity.prompt_budget_tokens * 4
+    if context_max_chars is not None:
+        if context_max_chars <= 0:
+            raise ValueError("context_max_chars must be positive")
+        hard_context_chars = min(hard_context_chars, context_max_chars)
+    if compact_max_chars <= 0:
+        raise ValueError("compact_max_chars must be positive")
+    compact_target_chars = min(
+        compact_max_chars, capacity.compact_threshold_tokens * 4, hard_context_chars,
+    )
     if chat_fn is None:
         chat_fn = lambda **kw: client.chat(  # noqa: E731
             model,
@@ -377,6 +476,26 @@ def run_loop(
             task=objective,
             model=model,
         )
+    resumed_context_state = session.latest_checkpoint_state()
+    resumed_same_objective = bool(
+        resumed_context_state and resumed_context_state.get("objective") == objective
+    )
+    saved_acceptance = (
+        resumed_context_state.get("acceptance_criteria")
+        if resumed_same_objective and isinstance(resumed_context_state.get("acceptance_criteria"), dict)
+        else {}
+    )
+    if required_new_tests is None and saved_acceptance.get("required_new_tests"):
+        required_new_tests = [str(path) for path in saved_acceptance["required_new_tests"]]
+    if protected_tests is None and isinstance(saved_acceptance.get("protected_tests"), list):
+        protected_tests = [str(path) for path in saved_acceptance["protected_tests"]]
+    session.event(
+        "context_capacity",
+        **capacity.as_dict(),
+        hard_context_chars=hard_context_chars,
+        compact_target_chars=compact_target_chars,
+        probe_error=probe_error,
+    )
     box = Toolbox(
         repo,
         protect_tests=protect_tests,
@@ -397,7 +516,7 @@ def run_loop(
         box.register_tool(schema, handler)
     for registrar in tool_registrars or ():
         registrar(box)
-    plan = plan_verification(repo)
+    plan = plan_verification(repo, scan=repository_scan)
     checked_errors: set[str] = set()  # error classes some check has exercised
     if not plan.has_tests:
         def _check_behavior(call_args: dict[str, Any]) -> str:
@@ -474,11 +593,14 @@ def run_loop(
 
     messages: list[dict[str, Any]] = session.messages()
     if not any(m.get("role") == "system" for m in messages):
-        system_prompt = build_system_prompt(plan)
+        system_prompt = build_system_prompt(plan, read_only=read_only)
         messages.insert(0, {"role": "system", "content": system_prompt})
         session.event("system_message", content=system_prompt)
     if not any(m.get("role") == "user" for m in messages):
-        um = _user_message(objective, repo, with_files, memory_context=memory_context, plan=plan)
+        um = _user_message(
+            objective, repo, with_files, memory_context=memory_context, plan=plan,
+            read_only=read_only, limits=repository_limits, scan=repository_scan,
+        )
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
     elif append_user_turn:
@@ -494,21 +616,77 @@ def run_loop(
         session.event("user_message", content=resume_msg)
 
     stats = LoopStats()
+    stats.context_capacity_tokens = capacity.capacity_tokens
+    stats.context_capacity_source = capacity.source
     started = time.monotonic()
-    seen_call_keys: dict[tuple[str, str], int] = {}
+    seen_call_keys: dict[str, int] = {}
+    call_labels: dict[str, str] = {}
+    unresolved_errors: dict[str, dict[str, Any]] = {}
+    if resumed_same_objective and isinstance(resumed_context_state.get("unresolved_errors"), list):
+        for item in resumed_context_state["unresolved_errors"][-20:]:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("fingerprint") or canonical_tool_fingerprint(
+                str(item.get("tool", "")), {"call_id": item.get("call_id", "")},
+            ))
+            unresolved_errors[key] = dict(item)
+    for message in messages:
+        if message.get("role") == "tool" and message.get("interrupted"):
+            name = str(message.get("name") or "tool")
+            call_id = str(message.get("tool_call_id") or "")
+            key = canonical_tool_fingerprint(name, {"call_id": call_id})
+            unresolved_errors.setdefault(key, {
+                "tool": name,
+                "call_id": call_id,
+                "error": str(message.get("content") or "interrupted tool call"),
+                "fingerprint": key,
+                "interrupted": True,
+            })
+    if unresolved_errors:
+        summary_payload = json.dumps(list(unresolved_errors.values())[-5:], default=str)
+        if len(summary_payload) > 6_000:
+            summary_payload = (
+                summary_payload[:3_000]
+                + f"\n[... {len(summary_payload) - 6_000} chars omitted; structured state in checkpoint ...]\n"
+                + summary_payload[-3_000:]
+            )
+        summary_content = (
+            "Session resume: these errors remain unresolved. Correct them and reverify; "
+            "do not claim completion from the prior run.\n" + summary_payload
+        )
+        if not any(
+            message.get("context_error_summary")
+            and message.get("content") == summary_content
+            for message in messages
+        ):
+            messages.append({
+                "role": "user", "content": summary_content, "context_error_summary": True,
+            })
+            session.event(
+                "user_message", content=summary_content, context_error_summary=True,
+            )
     turn_ran_test = False
     consecutive_failures = 0
     stall_nudges = 0
     read_nudges = 0
     turns_without_edit = 0
-    seen_error_keys: set[tuple[str, str]] = set()
+    seen_error_keys: set[str] = set()
+    recovery = ToolRecoveryController()
     loop_detector = LoopDetector(k1_threshold=3, cycle_threshold=5, max_period=5)
     recent_read_calls: list[tuple[str, str]] = []
+    failed_mutation_digests: dict[tuple[str, tuple[str, ...], str, str], str] = {}
     resumed_applied_actions = dict(session.applied_action_keys())
     edits_at_last_test = 0
-    edited_files: set[str] = set()
+    previous_edited_files = (
+        resumed_context_state.get("edited_files") if resumed_same_objective else []
+    )
+    edited_files: set[str] = {
+        str(path) for path in previous_edited_files
+    } if isinstance(previous_edited_files, list) else set()
     baseline_stubs: dict[str, set[str]] = {}
-    unverified_edits = False
+    # A resumed checkpoint is evidence of prior work, not proof that the
+    # current workspace still passes.  Require fresh verification.
+    unverified_edits = bool(edited_files)
     last_failed_check = ""
     same_check_failures = 0
     edits_failed_at_nudge = 0
@@ -540,6 +718,40 @@ def run_loop(
         if hunks:
             return hunks
         return [("patch", "", content)] if "*** Begin Patch" in content else []
+
+    def _record_tool_result(
+        name: str, call_id: str, ok: bool, output: str, fingerprint: str = "",
+    ) -> None:
+        record = session.record_tool_result(name, call_id, ok, output)
+        error_key = fingerprint or canonical_tool_fingerprint(name, {"call_id": call_id})
+        if ok:
+            unresolved_errors.pop(error_key, None)
+            message = tool_result_message(name, call_id, ok, output)
+        elif record.get("deduplicated"):
+            unresolved_errors[error_key] = {
+                "tool": name, "call_id": call_id, "error": output[:4_000],
+                "fingerprint": error_key,
+                "content_sha256": record.get("content_sha256", ""),
+            }
+            message = {
+                "role": "tool", "name": name, "tool_call_id": call_id,
+                "content": str(record.get("content") or ""),
+                "deduplicated": True,
+                "reference_call_id": record.get("reference_call_id", ""),
+                "content_sha256": record.get("content_sha256", ""),
+            }
+        else:
+            unresolved_errors[error_key] = {
+                "tool": name, "call_id": call_id, "error": output[:4_000],
+                "fingerprint": error_key,
+                "content_sha256": record.get("content_sha256", ""),
+            }
+            message = tool_result_message(name, call_id, ok, output)
+        message["content_sha256"] = record.get("content_sha256", "")
+        message["ok"] = bool(ok)
+        if record.get("content_truncated"):
+            message["journal_truncated"] = True
+        messages.append(message)
 
     def _apply_reply_edits(proposed: list[tuple[str, str, Any]]) -> int:
         """Validate every edit in one reply, then write them together; returns how many were applied."""
@@ -578,7 +790,7 @@ def run_loop(
         else:
             failure = ("not written, because another edit in the same reply failed. No file was changed: "
                        "fix the failed edit and send all of them again")
-        for ok, message in results:
+        for result_index, (ok, message) in enumerate(results):
             cid = f"text-{uuid.uuid4().hex[:8]}"
             if ok and failure:
                 ok, message = False, failure
@@ -586,8 +798,14 @@ def run_loop(
                 stats.edits_applied += 1
             else:
                 stats.edits_failed += 1
-            session.event("tool_result", name="apply_edit", call_id=cid, ok=ok, content=message)
-            messages.append(tool_result_message("apply_edit", cid, ok, message))
+            kind, path, payload = proposed[result_index]
+            if kind == "edit":
+                fingerprint = canonical_tool_fingerprint("apply_edit", {
+                    "path": path, "search": payload[0], "replace": payload[1],
+                })
+            else:
+                fingerprint = canonical_tool_fingerprint(kind, {"path": path, "body": payload})
+            _record_tool_result("apply_edit", cid, ok, message, fingerprint)
         if not written:
             return 0
         edited_files.update(rel for rel in touched if rel)
@@ -607,9 +825,23 @@ def run_loop(
         target = box._resolve(rel, allow_nonexistent=True)
         return target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
 
+    def _recovery_state(name: str, args: dict[str, Any]):
+        """Capture every file touched by an edit, or the file returned by a read."""
+        if name not in _MUTATING_FILE_TOOLS and name != "read_file":
+            return None
+        items = args.get("edits") if name == "apply_multi_edit" else None
+        named = [item.get("path") for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        raw_paths = named or ([args.get("path")] if args.get("path") is not None else [])
+        entries = []
+        for raw_path in raw_paths:
+            rel = box.canonicalize_path(str(raw_path))
+            target = box._resolve(rel, allow_nonexistent=True)
+            entries.append(capture_file_entry(target, rel))
+        return capture_file_state(entries) if entries else None
+
     def _completion_gap() -> str:
         """Deterministic reason this answer is not finished, or "" when there is none."""
-        problems = incomplete_work(repo, objective, edited_files, baseline_stubs)
+        problems = incomplete_work(repo, objective, edited_files, baseline_stubs, scan=repository_scan)
         if problems:
             return ("Not finished: " + "; ".join(problems) + ". Write the real implementation now with "
                     "apply_edit or write_file.")
@@ -622,7 +854,7 @@ def run_loop(
                 return (f"Not finished: the objective requires {', '.join(missing)} for some input, and you have not "
                         "checked that. Call check_behavior with a `raises` case for each kind of input it must reject.")
             return ""
-        current = plan_verification(repo)
+        current = plan_verification(repo, scan=repository_scan)
         if current.has_tests:
             return (f"Not finished: your last edit has not passed the tests. Run `{current.command}` with "
                     "run_command, read the output, and fix any failure.")
@@ -630,13 +862,93 @@ def run_loop(
             return ""  # nothing here can execute this language; verification_state stays "unverified"
         return "Not finished. " + self_check_instruction(edited_files)
 
+    def _checkpoint_context(
+        live_messages: list[dict[str, Any]], reason: str = "",
+        *, tool_schemas: list[dict[str, Any]] | None = None,
+    ) -> None:
+        message_usage = measure_context(live_messages)
+        schema_chars = tool_schema_chars(tool_schemas)
+        total_chars = message_usage["chars"] + schema_chars
+        usage = {
+            **message_usage,
+            "message_chars": message_usage["chars"],
+            "tool_schema_chars": schema_chars,
+            "chars": total_chars,
+            "approx_tokens": (total_chars + 3) // 4,
+        }
+        state = {
+            "objective": objective,
+            "acceptance_criteria": {
+                "required_new_tests": list(req_test_targets),
+                "protected_tests": list(protected_tests or ()),
+                "protect_tests": bool(protect_tests),
+                "completion_gap": _completion_gap(),
+            },
+            "verification_state": stats.verification_state,
+            "previous_verification_state": (
+                resumed_context_state.get("verification_state", "") if resumed_same_objective else ""
+            ),
+            "unresolved_errors": list(unresolved_errors.values())[-20:],
+            "error_history": ((
+                list(resumed_context_state.get("error_history") or [])
+                if resumed_same_objective else []
+            ) + list(stats.errors))[-20:],
+            "edited_files": sorted(edited_files),
+            "repository_coverage": repository_scan.as_dict(),
+            "context_usage": usage,
+            "capacity": capacity.as_dict(),
+            "reason": reason,
+        }
+        session.record_context_checkpoint(live_messages, state)
+        stats.context_checkpoints += 1
+        stats.context_usage_chars = total_chars
+
+    def _apply_context_budget(
+        limit_chars: int, *, reason: str = "",
+        tool_schemas: list[dict[str, Any]] | None = None,
+    ) -> bool:
+        nonlocal messages
+        schema_chars = tool_schema_chars(tool_schemas)
+        try:
+            if schema_chars >= limit_chars:
+                raise ContextBudgetExceeded(
+                    f"tool schemas require {schema_chars} chars; hard budget is {limit_chars}",
+                    messages,
+                )
+            bounded, budget_stats = enforce_context_budget(
+                messages,
+                max(1, compact_target_chars - schema_chars),
+                hard_max_chars=limit_chars - schema_chars,
+            )
+        except ContextBudgetExceeded as exc:
+            messages = exc.messages
+            stats.failure_class = "context_exhausted"
+            stats.terminal_failure = exc.reason
+            stats.errors.append(f"context_exhausted: {exc.reason}")
+            unresolved_errors["context"] = {
+                "tool": "context", "call_id": "context", "error": exc.reason,
+                "fingerprint": "context",
+            }
+            _checkpoint_context(messages, exc.reason, tool_schemas=tool_schemas)
+            usage = {**exc.usage, "tool_schema_chars": schema_chars}
+            usage["chars"] = exc.usage["chars"] + schema_chars
+            session.event("context_exhausted", reason=exc.reason, usage=usage)
+            return False
+        messages = bounded
+        stats.compactions += budget_stats["compactions"] + budget_stats["deduplicated"]
+        stats.context_deduplicated += budget_stats["deduplicated"]
+        stats.context_dropped_rounds += budget_stats["dropped_rounds"]
+        _checkpoint_context(messages, reason, tool_schemas=tool_schemas)
+        return True
+
     while stats.turns < max_turns:
         if deadline_s is not None and (time.monotonic() - started) >= deadline_s:
             stats.failure_class = "timeout"
             break
         stats.turns += 1
-        stats.compactions += _compact_messages(messages, max_chars=compact_max_chars)
         phase, active_tools = _select_phase_tools(stats.edits_applied, tests_run_after_last_edit, last_test_passed)
+        if not _apply_context_budget(hard_context_chars, tool_schemas=active_tools):
+            break
         if not stats.phase_transitions or stats.phase_transitions[-1] != phase:
             stats.phase_transitions.append(phase)
             session.event("phase_transition", phase=phase, turn=stats.turns, tool_count=len(active_tools))
@@ -648,9 +960,11 @@ def run_loop(
             stats.errors.append(f"llm_error: {exc}")
             session.event("llm_error", error=str(exc))
             if is_context_overflow_error(str(exc)):
-                stats.compactions += _compact_messages(
-                    messages, max_chars=max(6000, compact_max_chars // 2)
-                )
+                if not _apply_context_budget(
+                    max(1, hard_context_chars // 2), reason="inference context overflow",
+                    tool_schemas=active_tools,
+                ):
+                    break
             if stats.llm_errors >= 3:
                 stats.failure_class = "inference_error"
                 break
@@ -689,6 +1003,9 @@ def run_loop(
                 and isinstance(t["function"].get("name"), str)
             }
             tool_calls = parse_text_tool_calls(resp.get("content", ""), allowed_names)
+        for call in tool_calls:
+            if isinstance(call, dict) and not call.get("id"):
+                call["id"] = f"call-{uuid.uuid4().hex[:8]}"
         if tool_calls and is_truncated_turn(resp):
             stats.invalid_tool_calls += 1
             session.event("truncated_turn_rejected", turn=stats.turns, dropped_calls=len(tool_calls))
@@ -730,12 +1047,12 @@ def run_loop(
                 stats.failure_class = chant.loop_type
                 stats.errors.append(chant.detail)
                 break
-            proposed = _edits_in_reply(content)
+            proposed = [] if read_only else _edits_in_reply(content)
             refused = bool(REFUSAL_RE.search(content))
             if not proposed and not refused:
                 # Deterministic state decides whether the work is finished; the wording of the
                 # summary ("I will conclude ...") does not.
-                gap = _completion_gap()
+                gap = "" if read_only else _completion_gap()
                 if (completion_gate and gap and stats.completion_gate_nudges < 3
                         and stats.turns < max_turns and (edited_files or content.strip())):
                     stats.completion_gate_nudges += 1
@@ -752,7 +1069,10 @@ def run_loop(
                 # reasoning models can burn the budget thinking and emit nothing; models also
                 # stop on promissory text ("I'll now ...") or spurious refusals without acting — nudge, don't accept
                 stall_nudges += 1
-                if refused:
+                if read_only:
+                    nudge = ("Inspect the relevant repository files with read_file / grep / list_files "
+                             "if needed, or answer the objective directly now without describing future steps.")
+                elif refused:
                     nudge = ("This is a routine, authorized local coding task in a disposable "
                              "workspace — no policy refusal applies. ACT now: call read_file / "
                              "apply_edit / write_file / run_command. Do not refuse.")
@@ -801,6 +1121,7 @@ def run_loop(
         turn_edited = False
         turn_run_state = ""
         tool_cycle = None
+        recovery_terminal = False
         for call in tool_calls:
             fn = call.get("function", {})
             name = fn.get("name", "")
@@ -811,10 +1132,66 @@ def run_loop(
                 session.event("json_repaired", tool_name=name, call_id=call_id, **repair_rec)
             stats.tool_calls += 1
             args: dict[str, Any] = {}
+            fingerprint = ""
+            recovery_state = None
             try:
                 args = safe_json(fn.get("arguments", {}))
                 if "_raw" in args and (name in _MUTATING_FILE_TOOLS or name in ("run_command", "inspect_test_failures")):
                     raise ValueError(f"arguments not valid JSON object: {args['_raw'][:200]}")
+                fingerprint = canonical_tool_fingerprint(name, args)
+                call_labels[fingerprint] = name
+                recovery_state = _recovery_state(name, args)
+                decision = (
+                    RecoveryDecision()
+                    if name in _READ_ONLY_TOOLS
+                    else recovery.before_attempt(name, args, recovery_state)
+                )
+                if decision.retry_delay_s > 0:
+                    stats.recovery_retries += 1
+                    session.event(
+                        "recovery_retry", tool=name, fingerprint=fingerprint,
+                        delay_s=decision.retry_delay_s, reason=decision.reason,
+                    )
+                    time.sleep(decision.retry_delay_s)
+                if decision.suppress:
+                    output = decision.reason
+                    ok = False
+                    stats.invalid_tool_calls += 1
+                    stats.repeated_errors += 1
+                    recovery.record_suppression(name, args)
+                    if decision.terminal:
+                        stats.terminal_failure = output
+                        stats.failure_class = "recovery_exhausted"
+                        recovery_terminal = True
+                    else:
+                        stats.deterministic_failures_suppressed += 1
+                    if decision.action is not None:
+                        stats.corrective_actions += 1
+                        session.event(
+                            "recovery_action", tool=decision.action.tool,
+                            arguments=decision.action.arguments, reason=decision.action.reason,
+                        )
+                    classification = decision.classification
+                    session.event(
+                        "tool_failure", fingerprint=fingerprint,
+                        kind=classification.kind if classification else "unknown",
+                        transient=classification.transient if classification else False,
+                        recoverable=classification.recoverable if classification else False,
+                        suppressed=True, terminal=decision.terminal,
+                    )
+                    if name == "apply_edit":
+                        recent_read_calls.clear()
+                    if on_event is not None:
+                        on_event({"event": "tool_result", "name": name, "ok": False,
+                                  "turn": stats.turns, "summary": output[:200]})
+                    _record_tool_result(name, call_id, False, output, fingerprint)
+                    cycle = loop_detector.record_tool_call(name, args)
+                    if cycle.detected and cycle.period > 1:
+                        tool_cycle = tool_cycle or cycle
+                    seen_call_keys[fingerprint] = seen_call_keys.get(fingerprint, 0) + 1
+                    if recovery_terminal:
+                        break
+                    continue
                 if name in _READ_ONLY_TOOLS:
                     sig = (name, json.dumps(args, sort_keys=True))
                     is_consec = bool(recent_read_calls and recent_read_calls[-1] == sig)
@@ -830,9 +1207,14 @@ def run_loop(
                     ok = True
                 elif name in _MUTATING_FILE_TOOLS:
                     action_key = _compute_action_key(name, args)
-                    if action_key in resumed_applied_actions and _disk_matches_applied_action(box, name, args):
+                    legacy_action_key = _legacy_compute_action_key(name, args)
+                    replay_key = next(
+                        (key for key in (action_key, legacy_action_key) if key in resumed_applied_actions),
+                        "",
+                    )
+                    if replay_key and _disk_matches_applied_action(box, name, args):
                         stats.replayed_actions_skipped += 1
-                        resumed_applied_actions.pop(action_key, None)
+                        resumed_applied_actions.pop(replay_key, None)
                         output = "SKIPPED (already applied in resumed session)"
                         ok = True
                         recent_read_calls.clear()
@@ -842,7 +1224,37 @@ def run_loop(
                         rel_paths = [_note_edit_target(str(rp)) for rp in (named or [args.get("path", "")])]
                         rel_path = rel_paths[0]
                         before = None if named else _file_text(rel_path)
-                        output = box.dispatch(name, args)
+                        digest_parts: list[str] = []
+                        for rp in rel_paths:
+                            cur_txt = _file_text(rp)
+                            digest_parts.append(
+                                "<missing>"
+                                if cur_txt is None
+                                else hashlib.sha256(cur_txt.encode("utf-8", errors="replace")).hexdigest()
+                            )
+                        source_digest = "|".join(digest_parts)
+                        fail_sig = (name, tuple(rel_paths), source_digest, action_key)
+                        if fail_sig in failed_mutation_digests:
+                            stats.noop_calls_blocked += 1
+                            raise ToolError_(
+                                f"NO-OP BLOCKED: identical {name} already failed on unchanged {rel_path!r} "
+                                f"({failed_mutation_digests[fail_sig][:140]}). Read the exact target lines and "
+                                "change SEARCH/REPLACE before retrying."
+                            )
+                        try:
+                            output = box.dispatch(name, args)
+                        except Exception as mut_exc:
+                            after_parts: list[str] = []
+                            for rp in rel_paths:
+                                cur_txt = _file_text(rp)
+                                after_parts.append(
+                                    "<missing>"
+                                    if cur_txt is None
+                                    else hashlib.sha256(cur_txt.encode("utf-8", errors="replace")).hexdigest()
+                                )
+                            if "|".join(after_parts) == source_digest:
+                                failed_mutation_digests[fail_sig] = str(mut_exc)
+                            raise
                         if before is not None and _file_text(rel_path) == before:
                             raise ValueError(
                                 f"no change: {rel_path!r} already has exactly this content. If a check is "
@@ -857,7 +1269,8 @@ def run_loop(
                         # The workspace changed, so re-running the same command is progress,
                         # not a stuck loop. Repeated mutations and reads still count.
                         seen_call_keys = {
-                            k: v for k, v in seen_call_keys.items() if k[0] not in ("run_command", "check_behavior")
+                            k: v for k, v in seen_call_keys.items()
+                            if call_labels.get(k) not in ("run_command", "check_behavior")
                         }
                         session.record_applied_action(action_key, name, str(args.get("path", "")))
                         stats.edits_applied += 1
@@ -891,11 +1304,28 @@ def run_loop(
                                 stats.test_runs += 1
                                 if stats.first_pass_test_success is None:
                                     stats.first_pass_test_success = passed_cmd
+                if name == "read_file" and recovery_state is not None:
+                    current_read_state = _recovery_state(name, args)
+                    if current_read_state is not None and current_read_state.digest == recovery_state.digest:
+                        for entry in current_read_state.entries:
+                            recovery.record_read(entry)
+                success_state = _recovery_state(name, args) if name in _MUTATING_FILE_TOOLS else None
+                recovery.record_success(name, args, success_state)
             except Exception as exc:
                 output = str(exc)
                 ok = False
                 stats.invalid_tool_calls += 1
-                err_key = (name, output[:80])
+                if fingerprint:
+                    _, classification, action = recovery.record_failure(
+                        name, args, exc, recovery_state
+                    )
+                else:
+                    classification = classify_tool_failure(name, exc)
+                    action = None
+                err_key = canonical_tool_fingerprint(
+                    name,
+                    {"call": fingerprint, "error": str(exc), "kind": classification.kind},
+                )
                 if err_key in seen_error_keys:
                     stats.repeated_errors += 1
                 else:
@@ -904,18 +1334,60 @@ def run_loop(
                     stats.edits_failed += 1
                     recent_read_calls.clear()
                 stats.errors.append(f"{name}: {exc}")
+                session.event(
+                    "tool_failure", fingerprint=fingerprint, kind=classification.kind,
+                    transient=classification.transient, recoverable=classification.recoverable,
+                    suppressed=False, terminal=False,
+                )
+                if action is not None:
+                    stats.corrective_actions += 1
+                    output += "\n" + action.render()
+                    session.event(
+                        "recovery_action", tool=action.tool,
+                        arguments=action.arguments, reason=action.reason,
+                    )
             if on_event is not None:
-                on_event({"event": "tool_result", "name": name, "ok": ok, "turn": stats.turns, "summary": output[:200]})
-            session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
-            messages.append(tool_result_message(name, call_id, ok, output))
+                exit_code: int | None = None
+                if name in ("run_command", "check_behavior"):
+                    m_rc = re.match(r"^exit=(-?\d+)\b", output)
+                    if m_rc:
+                        exit_code = int(m_rc.group(1))
+                out_low = output.lower()
+                denied = bool(
+                    not ok
+                    and (
+                        READ_ONLY_REFUSAL in output
+                        or "mission boundary denied" in out_low
+                        or "not allowed" in out_low
+                        or "blocked by" in out_low
+                        or "rejected by" in out_low
+                        or "restricted" in out_low
+                    )
+                )
+                on_event(
+                    {
+                        "event": "tool_result",
+                        "name": name,
+                        "ok": ok,
+                        "denied": denied,
+                        "exit_code": exit_code,
+                        "turn": stats.turns,
+                        "summary": output[:200],
+                    }
+                )
+            _record_tool_result(name, call_id, ok, output, fingerprint)
             # One call repeated over and over gets a warning first (below); a cycle of several stops.
             cycle = loop_detector.record_tool_call(name, args)
             if cycle.detected and cycle.period > 1:
                 tool_cycle = tool_cycle or cycle
-            # progress detection: repeated identical tool calls indicate a stuck loop
-            call_key = (name, json.dumps(args, sort_keys=True, default=str))
-            seen_call_keys[call_key] = seen_call_keys.get(call_key, 0) + 1
+            # Progress detection uses the same canonical fingerprint as recovery.
+            if not fingerprint:
+                fingerprint = canonical_tool_fingerprint(name, {"unparsed": str(args)})
+                call_labels[fingerprint] = name
+            seen_call_keys[fingerprint] = seen_call_keys.get(fingerprint, 0) + 1
 
+        if recovery_terminal:
+            break
         turns_without_edit = 0 if turn_edited else (turns_without_edit + 1)
         if turn_ran_test:
             edits_at_last_test = stats.edits_applied
@@ -929,17 +1401,21 @@ def run_loop(
             if stats.repeated_errors < 5 and stats.turns < max_turns - 1:
                 stats.repeated_errors += 1
                 if read_only:  # a question: the next step is the answer, not an edit
-                    nudge = (f"You have repeated the same tool call ({rep[0]}) {seen_call_keys[rep]} times; "
+                    nudge = (f"You have repeated the same tool call ({call_labels.get(rep, "tool")}) {seen_call_keys[rep]} times; "
                              "it returns the same text each time. Answer the question now from what you have "
                              "already read, without calling tools, or read a different part (offset).")
                 else:
-                    nudge = (f"You have repeated the same tool call ({rep[0]}) {seen_call_keys[rep]} times. "
+                    nudge = (f"You have repeated the same tool call ({call_labels.get(rep, "tool")}) {seen_call_keys[rep]} times. "
                              "STOP repeating it. Change strategy: read the file, make a different edit, "
                              "or run the tests.")
                 session.event("user_message", content=nudge)
                 messages.append({"role": "user", "content": nudge})
             if seen_call_keys[rep] >= 5:
                 stats.failure_class = "repeated_identical_calls"
+                stats.terminal_failure = stats.terminal_failure or (
+                    f"repeated identical call {call_labels.get(rep, 'tool')} reached the existing "
+                    f"five-call termination threshold; deterministic retries were suppressed before dispatch"
+                )
                 break
 
         if same_check_failures >= 3:
@@ -997,7 +1473,7 @@ def run_loop(
                          "drop it. Then check again. Do not repeat the same check unchanged.")
             else:
                 nudge = ("The latest test command failed. Read the failure output, fix the root defect "
-                         f"with apply_edit, and re-run {plan_verification(repo).describe()}. "
+                         f"with apply_edit, and re-run {plan_verification(repo, scan=repository_scan).describe()}. "
                          "Do not stop while tests fail.")
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
@@ -1006,31 +1482,34 @@ def run_loop(
     stats.sandbox_mode = box.last_sandbox_mode
     if not stats.failure_class:
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
-    if stats.failure_class == "completed" and incomplete_work(repo, objective, edited_files, baseline_stubs):
+    if stats.failure_class == "completed" and incomplete_work(repo, objective, edited_files, baseline_stubs, scan=repository_scan):
         stats.failure_class = "incomplete_work"
     last = messages[-1] if messages else {}
     answered = last.get("role") == "assistant" and not last.get("tool_calls") and str(last.get("content") or "").strip()
-    if read_only and not answered and stats.llm_errors < 3 and stats.failure_class not in ("timeout", "inference_error"):
+    if read_only and not answered and stats.llm_errors < 3 and stats.failure_class not in (
+        "timeout", "inference_error", "recovery_exhausted", "context_exhausted",
+    ):
         # A question that ran out of useful tool calls still gets an answer from what was read,
         # instead of nothing (a repeated read or a turn limit is not a reason to stay silent).
         ask = ("Stop using tools. Answer the operator's question now, in plain text, from what you have "
                "already read above. If that does not settle it, say what is missing.")
         session.event("user_message", content=ask)
         messages.append({"role": "user", "content": ask})
-        try:
-            resp = chat_fn(messages=messages, tools=[], temperature=temperature,
-                           num_ctx=num_ctx, num_predict=num_predict)
-        except Exception as exc:  # inference error: the run stays unanswered
-            stats.llm_errors += 1
-            stats.errors.append(f"llm_error: {exc}")
-        else:
-            text = str(resp.get("content") or "").strip()
-            names = {str(((t.get("function") or {}).get("name")) or "") for t in box.schemas()}
-            if text and not resp.get("tool_calls") and not parse_text_tool_calls(text, names):
-                session.event("llm_turn", content=text, tool_calls=[], final_without_tools=True)
-                messages.append({"role": "assistant", "content": text})
-                stats.errors.append(f"answered without tools after the loop stopped ({stats.failure_class})")
-                stats.failure_class = "answered_after_tool_stop"
+        if _apply_context_budget(hard_context_chars, reason="final read-only answer"):
+            try:
+                resp = chat_fn(messages=messages, tools=[], temperature=temperature,
+                               num_ctx=num_ctx, num_predict=num_predict)
+            except Exception as exc:  # inference error: the run stays unanswered
+                stats.llm_errors += 1
+                stats.errors.append(f"llm_error: {exc}")
+            else:
+                text = str(resp.get("content") or "").strip()
+                names = {str(((t.get("function") or {}).get("name")) or "") for t in box.schemas()}
+                if text and not resp.get("tool_calls") and not parse_text_tool_calls(text, names):
+                    session.event("llm_turn", content=text, tool_calls=[], final_without_tools=True)
+                    messages.append({"role": "assistant", "content": text})
+                    stats.errors.append(f"answered without tools after the loop stopped ({stats.failure_class})")
+                    stats.failure_class = "answered_after_tool_stop"
     # A dead inference socket is not a completed run: if every LLM call errored
     # (or the transport timed out) and no tool turn ever succeeded, reclassify and
     # never report attested=true for a run that produced no model output.
@@ -1044,17 +1523,28 @@ def run_loop(
     if stats.llm_errors > 0 and stats.failure_class == "completed":
         stats.attested = False
     if verify_command is not None:
-        vrcpt = run_independent_verification(
-            repo,
-            task_id=session.task or "engine_loop",
-            command_argv=verify_command,
-            protected_tests=protected_tests,
-            required_new_tests=required_new_tests,
-            use_os_sandbox=use_os_sandbox,
-        )
-        stats.verifier_receipt_id = vrcpt.receipt_id
-        stats.verifier_outcome_class = vrcpt.outcome_class
-        stats.source_diff_sha256 = vrcpt.source_diff_sha256
-        stats.sandbox_mode = vrcpt.sandbox_mode
+        try:
+            vrcpt = run_independent_verification(
+                repo,
+                task_id=session.task or "engine_loop",
+                command_argv=verify_command,
+                protected_tests=protected_tests,
+                required_new_tests=required_new_tests,
+                use_os_sandbox=use_os_sandbox,
+                require_os_sandbox=require_os_sandbox,
+                repository_limits=repository_limits,
+            )
+        except Exception as exc:
+            stats.verifier_outcome_class = "verification_error"
+            stats.errors.append(f"verification_error: {exc}")
+            stats.terminal_failure = stats.terminal_failure or str(exc)
+            if stats.failure_class in ("completed", "max_turns"):
+                stats.failure_class = "verification_error"
+            session.event("verification_error", error=str(exc))
+        else:
+            stats.verifier_receipt_id = vrcpt.receipt_id
+            stats.verifier_outcome_class = vrcpt.outcome_class
+            stats.source_diff_sha256 = vrcpt.source_diff_sha256
+            stats.sandbox_mode = vrcpt.sandbox_mode
     session.event("session_end", failure_class=stats.failure_class, stats=stats.__dict__)
     return messages, stats

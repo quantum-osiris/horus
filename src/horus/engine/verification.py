@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from .repomap import iter_repo_files
+from horus.repository import RepositoryFile, TraversalResult
+from .repomap import scan_repo_files
 
 TESTS_PASSED = "tests_passed"
 TESTS_FAILED = "tests_failed"
@@ -55,13 +56,15 @@ class VerificationPlan:
         return f"`{self.command}`" if self.has_tests else "a check script of your own"
 
 
-def plan_verification(root: Path) -> VerificationPlan:
+def plan_verification(root: Path, *, scan: TraversalResult | None = None) -> VerificationPlan:
     """Find the repository's own test command, or report that there is none."""
     root = Path(root).resolve()
+    result = scan or scan_repo_files(root)
     js_tests = False
     py_elsewhere = False
-    for path in iter_repo_files(root):
-        parts = path.relative_to(root).parts
+    for file in result.files:
+        path = file.path
+        parts = Path(file.relative_path).parts
         if _PY_TEST_RE.match(path.name):
             if parts[0] == "tests" and len(parts) > 1:
                 return VerificationPlan(True, "python3 -m pytest tests -q")
@@ -388,12 +391,19 @@ def _named_in_objective(name: str, objective: str) -> bool:
     return bool(re.search(rf"`[^`\n]*\b{esc}\b[^`\n]*`|\b{esc}\s*\(", objective))
 
 
-def files_named_in_objective(root: Path, objective: str) -> list[str]:
+def files_named_in_objective(
+    root: Path,
+    objective: str,
+    *,
+    scan: TraversalResult | None = None,
+) -> list[str]:
     """Existing source files the objective refers to by path or file name."""
     root = Path(root).resolve()
+    result = scan or scan_repo_files(root)
     out: list[str] = []
-    for path in iter_repo_files(root):
-        rel = path.relative_to(root).as_posix()
+    for file in result.files:
+        path = file.path
+        rel = file.relative_path
         if path.suffix in (".py", *_JS_SUFFIXES, ".kt") and re.search(rf"(?<![\w.-]){re.escape(path.name)}\b", objective):
             out.append(rel)
     return out
@@ -404,19 +414,24 @@ def incomplete_work(
     objective: str,
     edited_files: Iterable[str],
     baseline_stubs: dict[str, set[str]],
+    *,
+    scan: TraversalResult | None = None,
 ) -> list[str]:
-    """Reasons the workspace cannot be a finished answer to `objective`; empty when none found.
-
-    A placeholder counts when the objective names the function, or when this session
-    introduced it. Unrelated pre-existing stubs are left alone.
-    """
+    """Reasons the workspace cannot be finished; truncated reads are never proof of completion."""
     root = Path(root).resolve()
+    result = scan or scan_repo_files(root)
     problems: list[str] = []
-    for rel in sorted(set(edited_files) | set(files_named_in_objective(root, objective))):
+    named = files_named_in_objective(root, objective, scan=result)
+    for rel in sorted(set(edited_files) | set(named)):
         path = root / rel
         if not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8", errors="replace")
+        file = RepositoryFile(rel, path, path.stat().st_size)
+        raw = result.read_bytes(file)
+        if raw is None or len(raw) != file.size:
+            problems.append(f"{rel} could not be read completely; completion is unverified")
+            continue
+        text = raw.decode("utf-8", errors="replace")
         if path.suffix == ".py":
             try:
                 ast.parse(text, filename=rel)

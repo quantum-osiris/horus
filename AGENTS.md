@@ -15,6 +15,8 @@
 - Settings: `horus config` lists every setting with value and source (default < `~/.horus/config.toml` < `<repo>/.horus/config.toml` < env < flag). `set <key> <value> [--project]`, `get`, `reset`, `undo`, `validate` (checks the model is installed), `export`/`import`, `profile save|apply`, `import-vibe <file>` (dry run unless `--apply`).
 - Regression tests: a task that asks for one must add a new test file that fails on the original code (a failing assertion, not an import error) and passes on the result, or it is not VERIFIED_SUCCESS.
 - Engines: `horus engines list`.
+- Phone & Android: `horus up --phone` runs `horus-link.service` (keeps USB `adb reverse` `8776->8777` + `link.usb_ports` open; `--no-phone` disables); `horus link --usb`; `/pair [list|remove <id>|off]`. Build Android (`android/`): `./gradlew :app:assembleDebug` and `./gradlew :keyboard:assembleDebug` (JDK 17+, SDK 37).
+- Research: `/quantum`, `/circuit`, `/simulate`, `/experiments` run DNA-Lang + Qiskit-Aer in `bwrap` with no network (`CLASSICAL_SIMULATION`).
 
 ## Test
 - `.venv/bin/python -m pytest -q -p no:cacheprovider` (add `--ignore=tests/test_s3_browser_desktop.py` off-Windows). The desktop test drives real Windows Notepad via PowerShell; it closes only its own tab and fails if any other tab changes.
@@ -27,3 +29,7 @@
 ## Recovery
 - Pre-consolidation snapshots: `src/quantum-osiris/.consolidation-backups/`, `~/_osiris_attic/horus-consolidation-20261218/`.
 - Task list: `TASKS.md`.
+
+## Project planning
+- Read `AGILE/AGENTS.md` and `TASKS.md` before accepting a story. `python3 -I AGILE/plan.py next` suggests an inspection. The existing HORUS task, mission and verification records remain authoritative.
+- Preserve user edits and original tests. Resume an owned assignment before starting another. Scope, acceptance, negative cases and rollback are in `AGILE/Backlog/roadmap.json`.

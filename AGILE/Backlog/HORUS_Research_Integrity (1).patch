@@ -1,0 +1,260 @@
+diff --git a/src/horus/research/experiments.py b/src/horus/research/experiments.py
+--- a/src/horus/research/experiments.py
++++ b/src/horus/research/experiments.py
+@@ -13,6 +13,7 @@
+ import platform
+ import re
+ import secrets
++import tempfile
+ from datetime import datetime, timezone
+ from pathlib import Path
+ from typing import Any
+@@ -88,6 +89,68 @@
+ def _probabilities(counts: dict[str, int]) -> dict[str, float]:
+     total = sum(counts.values()) or 1
+     return {k: round(v / total, 6) for k, v in sorted(counts.items())}
++
++
++def _snapshot_run(tc: Toolchain, command: str, name: str, source: bytes,
++                  options: list[str] | None = None) -> tuple[int, str, str, str]:
++    """Feed both adapter calls the same bytes, even if the working file changes."""
++    with tempfile.TemporaryDirectory(prefix="horus_input_") as folder:
++        path = Path(folder) / name
++        path.write_bytes(source)
++        return run_dnalang(tc, command, path, options)
++
++
++def _distinct_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
++    obj = dict(pairs)
++    if len(obj) != len(pairs):
++        raise ValueError("duplicate histogram key")
++    return obj
++
++
++def _register_width(qasm: str) -> int:
++    # Only the single classical register emitted by dnalang.qc_ir.Circuit.to_qasm3.
++    # Deliberately do not infer the expected width from the adapter's own counts.
++    declarations = [line.strip() for line in qasm.splitlines() if re.match(r"\s*bit\b", line)]
++    match = re.fullmatch(r"bit\[([1-9][0-9]*)\] c;", declarations[0]) if len(declarations) == 1 else None
++    if not match:
++        raise ValueError("expected one DNA-Lang bit[N] c register with N > 0")
++    return int(match.group(1))
++
++
++def _checked_counts(value: Any, width: int, shots: int) -> dict[str, int]:
++    if not isinstance(value, dict) or not value:
++        raise ValueError("expected a nonempty count object")
++    for bits, count in value.items():
++        if not isinstance(bits, str) or len(bits) != width or not set(bits) <= {"0", "1"}:
++            raise ValueError("invalid outcome or classical register width")
++        if type(count) is not int or count < 0:
++            raise ValueError("expected nonnegative integer counts")
++    if sum(value.values()) != shots:
++        raise ValueError("count total does not match requested shots")
++    return value
++
++
++def _matches_run(old: dict[str, Any], new: dict[str, Any], width: int) -> bool:
++    """Exact replay under the recorded parameters, not an independent replication."""
++    if old["status"] != "completed" or new["status"] != "completed":
++        return False
++    if any(type(old[k]) is not int or old[k] != new[k] for k in ("seed", "shots")):
++        return False
++    if any(old[k] != new[k] for k in ("schema", "execution_mode")):
++        return False
++    for section, fields in (
++        ("versions", ("dnalang", "dnalang_revision", "horus")),
++        ("execution_environment", ("kind", "simulator", "python", "platform", "sandbox")),
++        ("dataset_provenance", ("circuit_sha256", "openqasm3_sha256")),
++    ):
++        if any(old[section][k] != new[section][k] for k in fields):
++            return False
++    if old["execution_environment"]["hardware"] is not False:
++        return False
++    if _sha256(old["artifacts"]["openqasm3"].encode("utf-8")) != new["dataset_provenance"]["openqasm3_sha256"]:
++        return False
++    prior = _checked_counts(old["results"]["counts"], width, new["shots"])
++    return prior == new["results"]["counts"]
+ 
+ 
+ def simulate(
+@@ -107,12 +170,14 @@
+     path = Path(circuit).expanduser().resolve()
+     if path.suffix != ".dna" or not path.is_file():
+         raise ExperimentError(f"a DNA-Lang circuit file (.dna) is needed: {circuit}")
+-    if not 1 <= int(shots) <= MAX_SHOTS:
++    if type(shots) is not int or not 1 <= shots <= MAX_SHOTS:
+         raise ExperimentError(f"shots must be between 1 and {MAX_SHOTS}")
+     tc = toolchain or discover()
+     if not tc.available:
+         raise ExperimentError(f"DNA-Lang is not available: {tc.reason}")
+-    seed = int(seed) if seed is not None else secrets.randbelow(2**31)
++    if seed is not None and type(seed) is not int:
++        raise ExperimentError("seed must be an integer")
++    seed = seed if seed is not None else secrets.randbelow(2**31)
+     source = path.read_bytes()
+     manifest: dict[str, Any] = {
+         "schema": SCHEMA,
+@@ -146,7 +211,7 @@
+         "reproduces": reproduces,
+         "reproduced": None,
+     }
+-    rc, qasm, err, sandbox = run_dnalang(tc, "qasm", path)
++    rc, qasm, err, sandbox = _snapshot_run(tc, "qasm", path.name, source)
+     manifest["execution_environment"]["sandbox"] = sandbox
+     if rc != 0:
+         manifest["error"] = f"compile failed (exit {rc}): {err.strip()[-800:]}"
+@@ -158,24 +223,31 @@
+         manifest["error"] = "no local simulator in the DNA-Lang environment (qiskit-aer is not installed there)"
+         manifest["path"] = str(_save(manifest))
+         return manifest
+-    rc, out, err, _ = run_dnalang(tc, "run", path, ["--shots", str(int(shots)), "--seed", str(seed)])
+     try:
+-        counts = {str(k): int(v) for k, v in json.loads(out).items()} if rc == 0 else None
+-    except (ValueError, AttributeError):
+-        counts = None
+-    if counts is None:
+-        manifest["error"] = f"simulation failed (exit {rc}): {(err or out).strip()[-800:]}"
++        width = _register_width(qasm)
++    except ValueError as exc:
++        manifest["error"] = f"unsupported simulation output contract: {exc}"
++        manifest["path"] = str(_save(manifest))
++        return manifest
++    rc, out, err, run_sandbox = _snapshot_run(
++        tc, "run", path.name, source, ["--shots", str(shots), "--seed", str(seed)]
++    )
++    manifest["execution_environment"]["sandbox"] = run_sandbox
++    if rc != 0:
++        manifest["error"] = f"simulation failed (exit {rc}): {err.strip()[-800:]}"
+     else:
+-        manifest["status"] = "completed"
+-        manifest["results"] = {"counts": counts, "probabilities": _probabilities(counts),
+-                               "total_shots": sum(counts.values())}
++        try:
++            counts = _checked_counts(json.loads(out, object_pairs_hook=_distinct_keys), width, shots)
++        except (ValueError, RecursionError) as exc:
++            manifest["error"] = f"invalid simulation counts: {exc}"
++        else:
++            manifest["status"] = "completed"
++            manifest["results"] = {"counts": counts, "probabilities": _probabilities(counts),
++                                   "total_shots": sum(counts.values())}
+     if reproduces:
+         try:
+-            before = load_experiment(reproduces)
+-            same_input = before["dataset_provenance"]["circuit_sha256"] == manifest["dataset_provenance"]["circuit_sha256"]
+-            manifest["reproduced"] = bool(counts is not None and same_input
+-                                          and (before.get("results") or {}).get("counts") == counts)
+-        except (ExperimentError, KeyError):
++            manifest["reproduced"] = _matches_run(load_experiment(reproduces), manifest, width)
++        except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+             manifest["reproduced"] = False
+     manifest["path"] = str(_save(manifest))
+     return manifest
+diff --git a/tests/test_research_workbench.py b/tests/test_research_workbench.py
+--- a/tests/test_research_workbench.py
++++ b/tests/test_research_workbench.py
+@@ -30,7 +30,8 @@
+     def fake(_tc, command, circuit, options=None, *, timeout_s=300):
+         calls.append((command, Path(circuit).name, list(options or [])))
+         if command == "qasm":
+-            return (compile_rc, "OPENQASM 3.0;\nh q[0];\n" if compile_rc == 0 else "", "error: 1:1: expected 'organism'", "bwrap_isolated")
++            output = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nh q[0];\n"
++            return (compile_rc, output if compile_rc == 0 else "", "error: 1:1: expected 'organism'", "bwrap_isolated")
+         return 0, json.dumps(counts if counts is not None else {"00": 52, "11": 48}), "", "bwrap_isolated"
+ 
+     monkeypatch.setattr(ex, "run_dnalang", fake)
+diff --git a/tests/test_research_integrity.py b/tests/test_research_integrity.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_research_integrity.py
+@@ -0,0 +1,90 @@
++# SPDX-License-Identifier: Apache-2.0
++"""Offline adapter conformance tests. All observations are synthetic."""
++import json
++import os
++import tempfile
++import unittest
++from dataclasses import replace
++from pathlib import Path
++from unittest.mock import patch
++
++from horus.research import experiments as ex
++from horus.research.toolchain import Toolchain
++
++
++class ResearchIntegrityTests(unittest.TestCase):
++    def setUp(self):
++        tmp = self.enterContext(tempfile.TemporaryDirectory())
++        self.enterContext(patch.dict(os.environ, {"HORUS_HOME": tmp}))
++        self.circuit = Path(tmp) / "bell.dna"
++        self.circuit.write_text("fixture", encoding="utf-8")
++        self.tc = Toolchain(True, dnalang_version="0.4", dnalang_revision="rev-a",
++                            simulator="fixture-a", python_version="3.12")
++        self.qasm = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nc[0] = measure q[0];\n"
++        self.raw = '{"00":489,"11":511}'
++        self.inputs = []
++        self.edit = False
++        self.enterContext(patch.object(ex, "run_dnalang", self.adapter))
++
++    def adapter(self, tc, command, path, options=None):
++        self.inputs.append(path.read_bytes())
++        if self.edit and command == "qasm":
++            self.circuit.write_bytes(b"external edit")
++        return 0, self.qasm if command == "qasm" else self.raw, "", "fixture"
++
++    def simulate(self):
++        return ex.simulate(self.circuit, shots=1000, seed=7, toolchain=self.tc)
++
++    def test_controls(self):
++        first = self.simulate()
++        self.assertEqual(first["status"], "completed")
++        self.assertEqual(first["results"]["total_shots"], 1000)
++        self.assertFalse(first["execution_environment"]["hardware"])
++        self.assertTrue(ex.rerun(first["experiment_id"], toolchain=self.tc)["reproduced"])
++
++    def test_invalid_histograms_are_preserved_as_failures(self):
++        for raw in ('{"00":489,"11":510}', '{"00":1001,"11":-1}', '{}',
++                    '{"00":true,"11":999}', '{"00":489.9,"11":511}',
++                    '{"00":2,"00":489,"11":511}', '{"00":489,"1X":511}',
++                    '{"0":489,"11":511}', '{"0":1000}', '{"00":"1000"}',
++                    '{"00":null}', '{"00":NaN}', '[]', 'bad-json'):
++            with self.subTest(raw=raw):
++                self.raw = raw
++                result = self.simulate()
++                saved = ex.load_experiment(result["experiment_id"])
++                self.assertEqual(saved["status"], "failed")
++                self.assertIsNone(saved["results"])
++                self.assertTrue(saved["error"])
++
++    def test_missing_or_ambiguous_classical_register(self):
++        for declarations in ("", "bit[0] c;", "bit[2] c;\nbit[2] other;"):
++            with self.subTest(declarations=declarations):
++                self.qasm = "OPENQASM 3.0;\n" + declarations
++                self.assertEqual(self.simulate()["status"], "failed")
++
++    def test_matching_counts_cannot_hide_changes(self):
++        first = self.simulate()["experiment_id"]
++        for change in ({"dnalang_revision": "rev-b"}, {"simulator": "fixture-b"},
++                       {"python_version": "3.13"}, {"dnalang_version": "0.5"}):
++            with self.subTest(change=change):
++                again = ex.rerun(first, toolchain=replace(self.tc, **change))
++                self.assertFalse(again["reproduced"])
++        self.qasm += "// different output\n"
++        self.assertFalse(ex.rerun(first, toolchain=self.tc)["reproduced"])
++
++    def test_legacy_counts_with_invalid_types_do_not_match(self):
++        self.raw = '{"00":1,"11":999}'
++        first = self.simulate()
++        path = Path(first["path"])
++        old = json.loads(path.read_text(encoding="utf-8"))
++        old["results"]["counts"]["00"] = True
++        path.write_text(json.dumps(old), encoding="utf-8")
++        self.assertFalse(ex.rerun(first["experiment_id"], toolchain=self.tc)["reproduced"])
++
++    def test_compile_and_run_share_the_source_snapshot(self):
++        self.edit = True
++        first = self.simulate()
++        self.assertEqual(first["status"], "completed")
++        self.assertEqual(self.inputs, [b"fixture", b"fixture"])
++        self.assertEqual(self.circuit.read_bytes(), b"external edit")
++        self.assertFalse(ex.rerun(first["experiment_id"], toolchain=self.tc)["reproduced"])

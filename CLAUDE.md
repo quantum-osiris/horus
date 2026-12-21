@@ -1,5 +1,7 @@
 # HORUS Master Engineering Specification
 
+> Current operating instructions for coding agents live in [`AGENTS.md`](AGENTS.md). This file is the preserved **master specification** and design/decision history; if the two disagree about how to run or test, `AGENTS.md` wins.
+
 Architecture and decision history recovered December 16, 2026
 
 Agile Defense Systems LLC · Devin Phillip Davis · quantum-osiris/horus

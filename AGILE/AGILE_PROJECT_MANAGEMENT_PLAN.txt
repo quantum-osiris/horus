@@ -1,0 +1,68 @@
+#README.md
+Project HORUS AGILE METHODOLOGY FOR CODING AGENTS  using dna::}{::lang}
+-: \\wsl.localhost\Ubuntu-D\home\osiris\src\quantum-osiris\horus\AGILE\
+
+
+# horus  — Production Horus dna::}{::lang Runtime
+
+`horus` runs  Horus dna::}{::lang agents on **local Ollama models** through the
+official `-Horus dna::}{::lang` Python SDK (`LocalOpenAIAgentConfig`), with no
+cloud inference, no API keys, and no internet connectivity at runtime.
+
+The commercial `agy` CLI (v1.5.31, preserved untouched) exposes no officially
+supported local-inference configuration (verified: no local-model/Ollama
+settings exist in the installed binary or its settings schema), so `horus`
+is a separate SDK-backed executable, as the mission requires.
+
+## Quick start
+
+```bash
+scripts/install.sh            # idempotent: venv + launcher + egress blocker
+horus --version
+horus doctor              # SDK/Ollama/hardware/lease inventory
+horus models              # local models with digests + profiles
+horus status              # inference lease + sessions
+horus                      # interactive streaming session
+horus -p "Fix the failing test in @tests/test_x.py" --workspace /path/to/repo
+horus --offline -p "..."   # creds stripped (process-scoped), egress blocked
+horus benchmark --quick    # model qualification tournament
+```
+
+## Layout
+
+```text
+horus/
+  pyproject.toml
+  src/horus/AGILE/        cli, agent, containment, budget, lease, ollama,
+                        sessions, receipts, offline, benchmark, egress_block.c
+  tests/                offline pytest suite (live backends mocked/redirected)
+  scripts/              install.sh, rollback.sh, verify.sh, create_aliases.sh
+  configs/              node-beta.toml, model-profiles.toml
+  docs/                 ARCHITECTURE.md, OFFLINE-OPERATION.md,
+                        MODEL-QUALIFICATION.md, SECURITY-BOUNDARIES.md
+  artifacts/            hardware-inventory.json, sdk-capabilities.json,
+                        model-qualification.json, selected-model.json,
+                        offline-execution-receipt.json, engineering-demo-receipt.json
+```
+
+
+## Governance
+
+Local model output is an **untrusted proposal**. Filesystem scope, command
+authorization, bounded subprocess execution, and secret redaction are enforced
+in deterministic code (`horus/AGILE.containment`) outside the model. Receipts are
+RFC 8785 canonical JSON in an append-only SHA-256 chain. See
+`docs/SECURITY-BOUNDARIES.md`.
+
+## ACT-002 additions (ACT-01..ACT-08)
+
+New subcommands: `apidisc` (deterministic API discovery → bounded source-context
+packages, `artifacts/api-*.json`), `apply-patch` (digest-bound deterministic
+patchsets, schema `horus.patchset/v1`, atomic writes + rollback + independent
+diff re-verification). Engine lease is kernel `flock` + PID/starttime
+state (busy → exit 3, never evicts others). `--offline` strips credentials
+process-scoped and blocks non-loopback egress (LD_PRELOAD); `--isolate` adds
+Landlock FS + seccomp netguard (loopback-only). See
+`docs/SECURITY-BOUNDARIES.md`, `artifacts/comparison.json` (ACT-08 A/B/C/D
+controlled comparison), `artifacts/s10-completion-receipt.json` (ACT-06) and
+`artifacts/act07-act08-receipt.json` (ACT-07/08).

@@ -1,0 +1,47 @@
+{
+  "experiment_id": "OSIRIS_EXP_E_CORRELATED_NOISE_FINGERPRINT",
+  "version": "1.0.0",
+  "timestamp_utc": "2026-11-05T02:26:00Z",
+  "target_backend": "ibm_marrakesh",
+  "dt_ns": 4.0,
+  "target_edges": [
+    [14, 15],
+    [19, 35],
+    [33, 32]
+  ],
+  "initial_states": {
+    "BELL_PHI_PLUS": "Entangled Bell state (|00> + |11>)/sqrt(2)",
+    "PRODUCT_00": "Product ground state |00> (relaxation reference)",
+    "PRODUCT_PLUS_0": "Product single-superposition |+0> (spectator probe)",
+    "PRODUCT_PLUS_PLUS": "Product dual-superposition |++> (cross-ZZ discriminator)"
+  },
+  "evolution_times_ns": [2000, 4000, 8000],
+  "stagger_offsets_ns": [0, 80, 160, 240, 480],
+  "protocols": [
+    "IDLE",
+    "SYNC_XY8",
+    "STAG_XY8",
+    "IBM_NATIVE_DD"
+  ],
+  "measurement_bases": [
+    "XX",
+    "YY",
+    "ZZ",
+    "XI",
+    "IX",
+    "ZI",
+    "IZ"
+  ],
+  "shots_per_circuit": 4096,
+  "randomized_blocks": 5,
+  "statistical_hypotheses": {
+    "H1_mechanism": "Stagger offset dependence arises from residual static ZZ interaction zeta_ZZ refocusing, observable via non-trivial offset modulation in the |++> product state.",
+    "H0_null": "Stagger offset dependence is an artifact of single-qubit independent dephasing, pulse errors, or calibration drift (zero offset modulation in |++>)."
+  },
+  "governance": {
+    "standard": "SYS-021",
+    "ledger_target": "evidence_ledger.db",
+    "operator": "Devin Phillip Davis / Enki",
+    "next_sequence_index": 6
+  }
+}

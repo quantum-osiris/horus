@@ -599,7 +599,7 @@ class NexusKeyboardSurface(
         }
         row.addView(launcherBtn)
 
-        for ((label, method) in listOf("Ask HORUS" to "ask", "Fix text" to "fix")) {
+        for ((label, method) in listOf("✨ Enhance" to "fix", "⚡ Advance" to "advance", "🧬 DNA" to "compile_dna")) {
             row.addView(createPillChip(label, theme, chipH, bold = true, accentFill = true).apply {
                 setOnClickListener { v -> hapticTap(v); assist.request(method) }
                 visibility = if (session.currentPrivacyAssessment.isRedactedSensitiveField) View.GONE else View.VISIBLE
@@ -759,6 +759,19 @@ class NexusKeyboardSurface(
                 }
             }
             centerRibbonStrip.addView(chip)
+        }
+
+        // 4. Phase E HORUS Intelligence Controls (Task, Research, ISIS, Context, Ask)
+        for ((label, action) in listOf(
+            "→ Task" to { assist.request("task") },
+            "→ Research" to { assist.request("research") },
+            "🎙 ISIS" to { assist.launchHorusSurface("isis") },
+            "Context" to { assist.request("context") },
+            "Ask" to { assist.request("ask") },
+        )) {
+            centerRibbonStrip.addView(createPillChip(label, theme, dp(30), bold = true).apply {
+                setOnClickListener { v -> hapticTap(v); action() }
+            })
         }
     }
 
@@ -1022,25 +1035,49 @@ class NexusKeyboardSurface(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(2), dp(8), dp(2))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
         }
         val scroll = ScrollView(context).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
+        val header = if (state.iteration > 1) "[Pass ${state.iteration}] " else ""
         scroll.addView(TextView(context).apply {
-            text = state.text ?: state.error ?: "HORUS is thinking…"
+            text = state.text?.let { "$header$it" } ?: state.error ?: "HORUS (${state.method})…"
             setTextColor(if (state.error != null) theme.secondaryTextHex else theme.primaryTextHex)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
         row.addView(scroll)
         if (state.text != null) {
-            val label = if (state.method == "fix") "Replace" else "Insert"
-            row.addView(createPillChip(label, theme, dp(34), bold = true, accentFill = true).apply {
-                setOnClickListener { v -> hapticTap(v); assist.insert() }
-            })
+            if (state.method == "fix" || state.method == "advance" || state.method == "research" || state.method == "compile_dna") {
+                if (state.method == "compile_dna") {
+                    row.addView(createPillChip("Lab", theme, dp(32), bold = true).apply {
+                        contentDescription = "Open compiled circuit in HORUS Research Lab"
+                        setOnClickListener { v -> hapticTap(v); assist.launchHorusSurface("research"); assist.dismiss() }
+                    })
+                } else {
+                    row.addView(createPillChip("↻", theme, dp(32), bold = true).apply {
+                        contentDescription = "Recursively advance proposal"
+                        setOnClickListener { v -> hapticTap(v); assist.advanceAgain() }
+                    })
+                }
+                row.addView(createPillChip("→Task", theme, dp(32), bold = true).apply {
+                    contentDescription = "Promote to HORUS engineering mission"
+                    setOnClickListener { v -> hapticTap(v); assist.promotePreviewToTask() }
+                })
+            }
+            if (state.missionId != null) {
+                row.addView(createPillChip("Open", theme, dp(32), bold = true, accentFill = true).apply {
+                    setOnClickListener { v -> hapticTap(v); assist.launchHorusSurface("developer"); assist.dismiss() }
+                })
+            } else {
+                val label = if (state.replacesSource) "Replace" else "Insert"
+                row.addView(createPillChip(label, theme, dp(32), bold = true, accentFill = true).apply {
+                    setOnClickListener { v -> hapticTap(v); assist.insert() }
+                })
+            }
         }
-        row.addView(createPillChip("✕", theme, dp(34)).apply {
+        row.addView(createPillChip("✕", theme, dp(32)).apply {
             setOnClickListener { v -> hapticTap(v); assist.dismiss() }
         })
         return row

@@ -762,7 +762,7 @@ def run_s10_pqe_procedure(
     }
     baseline_idx = index_repository(repo)
     baseline_symbols = dict(baseline_idx.get("python_symbols") or {})
-    deps = discover_dependencies(repo)
+    deps = discover_dependencies(repo, idx=baseline_idx)
     baseline_tree_sha = compute_workspace_tree_sha256(repo)
 
     # Stage 3 -> 4: REPOSITORY_DISCOVERY -> BASELINE_REPRODUCTION

@@ -39,12 +39,28 @@ _SKIP_SCAN_DIRS = frozenset({
     ".svn",
     ".venv",
     "venv",
+    ".venvs",
     "__pycache__",
     ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
     ".horus",
+    ".cache",
+    ".local",
+    ".npm",
+    ".cargo",
+    ".rustup",
+    ".gradle",
+    ".android",
+    ".jdks",
     "node_modules",
     "build",
     "dist",
+    "target",
+    ".next",
+    "coverage",
+    "_osiris_attic",
 })
 
 
@@ -679,6 +695,10 @@ class VibeWorkspaceCheckpointer:
         self._next_turn = 1
 
     def _scan_files(self) -> dict[str, Path]:
+        from horus.quality.procedures import not_a_project
+
+        if not_a_project(self.root):
+            return {}
         out: dict[str, Path] = {}
         for cur_root, dirs, files in os.walk(self.root, topdown=True, followlinks=False):
             dirs[:] = sorted(d for d in dirs if d not in _SKIP_SCAN_DIRS and not (Path(cur_root) / d).is_symlink())

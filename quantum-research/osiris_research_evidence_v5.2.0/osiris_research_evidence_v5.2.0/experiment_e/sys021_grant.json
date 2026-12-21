@@ -1,0 +1,10 @@
+{
+  "expires_at": 1793932123.4627862,
+  "nonce": "ads-sys021-expE-b8de5399a0624839927b212d605e9490",
+  "operation_schema_sha256": "5ae967d40f7afaf908da5d009c1f47290f51e0473141b2c32f40f79dcc782814",
+  "operator_id": "Devin Phillip Davis / Enki",
+  "payload_sha256": "7d06b42d18a5deef8d5933a4732b08d104e9c3162c4d4f6607ac5e7c2d2d5f0f",
+  "public_key": "b9427a381d248f122c607d2087d8355e92f9738ca2415f6861ce63417f900dc4",
+  "timestamp": 1793845723.4627862,
+  "signature": "28aed9008a91dfc7d3e55b6c24e41913a7f3e47540978c0572fb979dde4a6a09a4becf2d118df98e691264ea69c63b471cd428cd169e4db8bff43d17c06e3503"
+}

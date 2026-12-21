@@ -1,0 +1,514 @@
+{
+  "schema": "horus.agile.roadmap.v1",
+  "sprints": [
+    "Reliable task identity",
+    "A verified interrupted repair",
+    "One record across clients",
+    "Evidence and learning",
+    "Local release rehearsal"
+  ],
+  "stories": [
+    {
+      "id": "HA-01",
+      "sprint": 1,
+      "priority": "P0",
+      "title": "Freeze requirement evidence",
+      "owner": "Quality engineer",
+      "repo": "horus",
+      "depends": [],
+      "scope": [
+        "src/horus/quality/service.py",
+        "src/horus/db.py",
+        "tests/test_eqd_quality_directorate.py",
+        "tests/test_agile_requirements.py"
+      ],
+      "outcome": "When an acceptance rule changes, the operator can see exactly which claim needs new evidence.",
+      "entry": "Under the reviewed HORUS schema, bind R1, mark it verified with a synthetic receipt, then edit its behavior under the same task key.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Unchanged R1 preserves its evidence. Changed text, mandatory status or removed requirements produce an explicitly superseded revision or a rejected conflict. Preserve the prior receipt in history."
+        },
+        {
+          "id": "R2",
+          "behavior": "Run a stale reviewer against the new revision and an interrupted rebind. Neither may mark the changed acceptance set verified. An invalid multi-row update cannot leave a partial change."
+        },
+        {
+          "id": "R3",
+          "behavior": "Run the HA-01 witness and an independent two-connection test. Compare old and new requirement text, mandatory flag, revision and receipt links."
+        }
+      ],
+      "rollback": "Withdraw the candidate change, retain both requirement revisions and reopen affected reviews. Do not restore an obsolete pass.",
+      "note": "Issue #35 and #37 context. Start with the opt-in HA-01 witness."
+    },
+    {
+      "id": "HA-02",
+      "sprint": 1,
+      "priority": "P0",
+      "title": "Deduplicate accepted work",
+      "owner": "Scheduler engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-01"
+      ],
+      "scope": [
+        "src/horus/projects/service.py",
+        "src/horus/projects/cli.py",
+        "src/horus/sessions.py",
+        "src/horus/db.py",
+        "tests/test_agile_admission.py"
+      ],
+      "outcome": "One agreed story creates one task through the CLI, chat or service, even if an acknowledgement disappears.",
+      "entry": "Reproduce two identical enqueues with no explicit key. Then change the objective under a fixed key.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Bind one durable operation key to the accepted decision, target, objective, requirement revision, budget and destination. An identical request returns the same task. An intentional new execution gets a new decision ID."
+        },
+        {
+          "id": "R2",
+          "behavior": "Concurrent clients and a dropped response yield one row. Changed payload under the same key conflicts before any side effect. A draft or inferred proposal cannot confer standing authority."
+        },
+        {
+          "id": "R3",
+          "behavior": "Check both HA-02 witness cases, add two concurrent submissions and a fresh-process resend, and compare the queue, response and effect count."
+        }
+      ],
+      "rollback": "Pause the affected admission path, retain queue history, reconcile both IDs and resume only the confirmed owner.",
+      "note": "The current public enqueue command exposes no stable key. Do not mass-import this roadmap."
+    },
+    {
+      "id": "HA-03",
+      "sprint": 1,
+      "priority": "P0",
+      "title": "Fence interrupted writers",
+      "owner": "Reliability engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-02"
+      ],
+      "scope": [
+        "src/horus/projects/service.py",
+        "src/horus/db.py",
+        "src/horus/missions/authorization.py",
+        "tests/test_agile_recovery.py"
+      ],
+      "outcome": "A stale worker cannot overwrite the result of its replacement or a cancellation.",
+      "entry": "Observe lease recovery, the final status update, the cancellation path and the exact effect that could be interrupted.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Bind claims, renewals, writes and completion to the current monotonically advancing lease generation. Serialize overlapping files and parent paths. Preserve the original baseline."
+        },
+        {
+          "id": "R2",
+          "behavior": "Kill after a write and before acknowledgement. Reconcile before retry. An expired owner finishing late, cancellation in flight and an edited neighbor must produce zero extra writes."
+        },
+        {
+          "id": "R3",
+          "behavior": "Use independent processes and a controllable clock. Compare bytes, attempt IDs, outstanding reservations, worktree ownership and terminal status after recovery."
+        }
+      ],
+      "rollback": "Stop dispatch for the affected target. Retain the candidate and journal. Identify the surviving effect and reissue only an unperformed operation.",
+      "note": "Lease expiry by itself provides no evidence about side effects."
+    },
+    {
+      "id": "HA-04",
+      "sprint": 2,
+      "priority": "P0",
+      "title": "Carry mission scope through every worker",
+      "owner": "Runtime engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-02",
+        "HA-03"
+      ],
+      "scope": [
+        "src/horus/tui/runtime.py",
+        "src/horus/sessions.py",
+        "src/horus/projects/service.py",
+        "src/horus/quality/orchestrator.py",
+        "src/horus/missions/",
+        "src/horus/configuration/",
+        "tests/test_agile_dispatch.py"
+      ],
+      "outcome": "Discuss stays read-only. An accepted change uses the same mission, employee and budget from chat, procedure, scheduled task and retry.",
+      "entry": "Reconcile GitHub #31–37 with TASKS.md and trace real call arguments at the current checkout. Retain existing working checks.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Bind the effective settings digest, workspace, exact files, acceptance set, model digest, competency, effects and total budget to the same assignment before the first tool and every retry."
+        },
+        {
+          "id": "R2",
+          "behavior": "Try imperative text in Discuss, a revoked grant, unavailable isolation, escaped path, model swap and budget exhaustion. Each uncovered effect is absent and unrelated eligible work continues."
+        },
+        {
+          "id": "R3",
+          "behavior": "Exercise all four entry routes through the actual tool boundary. Trace one valid write plus denials with no writer, network or debit on refusal."
+        }
+      ],
+      "rollback": "Return impacted routes to inspection only. Preserve the mission history and old settings. Do not grant fallback powers.",
+      "note": "Issues #32–37 are reconciliation references, not instructions to reopen or close."
+    },
+    {
+      "id": "HA-05",
+      "sprint": 2,
+      "priority": "P0",
+      "title": "Recover a real two-file repair",
+      "owner": "Integration engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-04"
+      ],
+      "scope": [
+        "src/horus/quality/",
+        "src/horus/projects/service.py",
+        "src/horus/sessions.py",
+        "src/horus/tui/",
+        "tests/test_agile_continuity.py"
+      ],
+      "outcome": "Resume a two-module repair in the same session and prove the fix against the original failure.",
+      "entry": "Freeze a clean two-module fixture, a neighboring user edit and acceptance tests outside worker access. Capture the original assertion failure.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Run installed local HORUS with one eligible Ollama model. Interrupt after the first write, reconnect, finish the second file, add a regression and show the diff and independent verdict."
+        },
+        {
+          "id": "R2",
+          "behavior": "A missing requested test, no-op patch, missing README requirement, broken import or altered protected test cannot pass. Preserve the neighboring edit and an intervening user change."
+        },
+        {
+          "id": "R3",
+          "behavior": "Repeat with a fresh process. Show failing assertion on original, passing on candidate, protected hashes, no duplicate effect, durable receipt and one active checkout. Report a fixture separately from live inference."
+        }
+      ],
+      "rollback": "Set aside only the candidate diff, retain the failing case and original files, resume from the last observed checkpoint.",
+      "note": "TASKS.md reports an earlier coupon example. Use a fresh held-out task."
+    },
+    {
+      "id": "HA-06",
+      "sprint": 2,
+      "priority": "P0",
+      "title": "Reject invalid experiment evidence",
+      "owner": "Research engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-01"
+      ],
+      "scope": [
+        "src/horus/research/experiments.py",
+        "src/horus/research/toolchain.py",
+        "tests/test_research_workbench.py",
+        "tests/test_research_integrity.py"
+      ],
+      "outcome": "Invalid simulator counts remain visible as failed runs. Changed toolchains cannot claim exact replay.",
+      "entry": "Check the previous research patch in both directions against the actual tree. Compare current source before adapting anything.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Record immutable source bytes, compiled artifact, simulator, version, seed, bit map, requested and returned shots. Repeat a valid Bell simulation and keep both records."
+        },
+        {
+          "id": "R2",
+          "behavior": "Reject duplicate keys, empty, Boolean, negative, fractional, short totals and wrong widths. Change source during compilation and repeat under changed QASM and compiler digest."
+        },
+        {
+          "id": "R3",
+          "behavior": "Run new regression cases, existing workbench suite and one real local Aer pass. A stub result alone leaves the integration open."
+        }
+      ],
+      "rollback": "Revert the candidate implementation only. Keep failed artifacts and flag historical records whose identities cannot be established.",
+      "note": "The earlier patch is a candidate. Never apply on filename alone."
+    },
+    {
+      "id": "HA-07",
+      "sprint": 3,
+      "priority": "P1",
+      "title": "Preserve one circuit across tools",
+      "owner": "Compiler engineer",
+      "repo": "dnalang-core",
+      "depends": [
+        "HA-06"
+      ],
+      "scope": [
+        "examples/",
+        "tests/test_agile_portability.py",
+        "docs/grammar/",
+        "dnalang/lower.py",
+        "dnalang/qc_ir.py"
+      ],
+      "outcome": "The workbench can identify exactly which source, grammar and lowering produced a circuit.",
+      "entry": "Take the original Bell example, a metadata-free derivative, a strict 0.5 derivative and X on each of two measured qubits.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Freeze source, grammar, IR, emitted QASM digests, options, timing, measurements and supported feature set. Each derivative references its unchanged parent."
+        },
+        {
+          "id": "R2",
+          "behavior": "An unsupported pragma, wait, metadata field or measurement must be explicit. A reversed register fails the asymmetric probes. A barrier difference is reported without inventing equivalence."
+        },
+        {
+          "id": "R3",
+          "behavior": "Run parser, checks and lowering on all five fixtures. Compare independent expected bit ordering and preserve both byte-level and semantic differences."
+        }
+      ],
+      "rollback": "Revert the proposed export change. Preserve original programs and comparison records.",
+      "note": "Use existing RuleSet, RegulatoryGraph and circuit lowering. No second language parser."
+    },
+    {
+      "id": "HA-08",
+      "sprint": 3,
+      "priority": "P1",
+      "title": "Review local evidence in the Lab",
+      "owner": "Workbench engineer",
+      "repo": "quantum-ide",
+      "depends": [
+        "HA-05",
+        "HA-07"
+      ],
+      "scope": [
+        "app/horus/",
+        "components/horus/",
+        "lib/horus/",
+        "lib/quantum/",
+        "tests/"
+      ],
+      "outcome": "Open a redacted HORUS result in Quantum Agent Lab and retain its source, executor and limitations.",
+      "entry": "Identify the serving revision. Test the local client separately from the hosted site and inspect current PR 70 status.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Import a versioned offline export. Show both original-byte and canonical-export digests, execution class, supported grammar, review status, limitations and corrections."
+        },
+        {
+          "id": "R2",
+          "behavior": "Reject duplicate keys, malformed counts, wrong IDs and altered content. Preserve Aer identity. Hosted review cannot dispatch to laptop loopback or silently upload raw records."
+        },
+        {
+          "id": "R3",
+          "behavior": "Run component review and import tests, round-trip the five fixtures and inspect rendered offline, unsupported and tampered states."
+        }
+      ],
+      "rollback": "Disable the importer while retaining original exports and the prior read-only review surface.",
+      "note": "No push, cloud data mutation or deployment belongs to this card."
+    },
+    {
+      "id": "HA-09",
+      "sprint": 3,
+      "priority": "P1",
+      "title": "Resume on the Fold without losing edits",
+      "owner": "Mobile engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-05"
+      ],
+      "scope": [
+        "android/",
+        "src/horus/link/",
+        "src/horus/sessions.py",
+        "tests/test_agile_mobile.py"
+      ],
+      "outcome": "Open the same session on the Fold, review the pending diff and resume once after a link interruption.",
+      "entry": "Identify the installed app, selected serial, paired service and session ID. Check USB and Wi-Fi separately. Distinguish the OSIRIS worker.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "An explicit resume preserves the original assignment, acceptance tests and edits. Show offline draft, acknowledged work and unknown outcome distinctly. Briefing reads journal state only."
+        },
+        {
+          "id": "R2",
+          "behavior": "Unplug after a write. Deny the wrong peer. Reconnect twice. An offline draft cannot dispatch on its own. A changed file requires a clear continuation decision."
+        },
+        {
+          "id": "R3",
+          "behavior": "On the actual Fold and Beta, correlate one request, one effect, service restart and final independent receipt. Capture no message content or private identifiers."
+        }
+      ],
+      "rollback": "Disable the new transport choice and keep the last usable paired route. Preserve local drafts, pairing and the pending assignment.",
+      "note": "Unit tests and session-list HTTP success alone cannot close device acceptance."
+    },
+    {
+      "id": "HA-10",
+      "sprint": 3,
+      "priority": "P1",
+      "title": "Protect NEXUS and ISIS input",
+      "owner": "Android engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-09"
+      ],
+      "scope": [
+        "android/keyboard/",
+        "android/app/",
+        "android/ime-contract/",
+        "docs/"
+      ],
+      "outcome": "Typing stays usable offline and only the selected non-sensitive text can enter an explicit enhancement.",
+      "entry": "Check package, final merged permissions, UID separation, folded layout and active composing region using synthetic text.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Preserve composing spans, selection, undo and one-handed layouts. Enhance previews a text edit. Advance previews an engineering proposal. Voice edits require explicit selection."
+        },
+        {
+          "id": "R2",
+          "behavior": "Test passwords, payment and private modes, missing model, stale selection, broker failure and canceled voice input. No sensitive text reaches inference or logs."
+        },
+        {
+          "id": "R3",
+          "behavior": "Run unit tests, inspect final APK and broker boundary, then exercise both Fold postures and offline input with a test editor."
+        }
+      ],
+      "rollback": "Disable enhanced input, retain basic typing, preserve user settings and current keyboard choice.",
+      "note": "Never infer internet isolation from a source file or application name."
+    },
+    {
+      "id": "HA-11",
+      "sprint": 4,
+      "priority": "P1",
+      "title": "Replay an archived null result",
+      "owner": "Research analyst",
+      "repo": "osiris-cli",
+      "depends": [
+        "HA-06"
+      ],
+      "scope": [
+        "phase3/",
+        "tests/test_agile_archive.py",
+        "docs/phase3/analysis/"
+      ],
+      "outcome": "An analyst can explain three Ramsey values from one archived job without changing history.",
+      "entry": "Read the immutable CORRELATED-NOISE-01 schedule, raw registers, locked analysis and A-3. Record hashes and the comparison rule before deriving values.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Conserve 244 entries of 2,048 shots. At 16.384 microseconds reproduce 31,418/40,960, 33,383/40,960 and 74,010/102,400 with distinct cohorts. Exclude Ramsey from the A-3 fit."
+        },
+        {
+          "id": "R2",
+          "behavior": "Reject missing blocks, swapped population, transposed bit order, duplicated counts and postselection changing the raw denominator. Preserve the closed Stage 2 outcome."
+        },
+        {
+          "id": "R3",
+          "behavior": "An independent reducer must derive the numbers from original raw files. Label archived hardware reanalysis as local. Provide uncertainty and scope without refitting a preferred conclusion."
+        }
+      ],
+      "rollback": "Discard the new derivative from consideration and retain the original archive, failed check and amendment history.",
+      "note": "The earlier reduced-marginal script is a smoke check. A new provider job is out of scope."
+    },
+    {
+      "id": "HA-12",
+      "sprint": 4,
+      "priority": "P1",
+      "title": "Qualify the method on fresh tasks",
+      "owner": "THOTH evaluator",
+      "repo": "horus",
+      "depends": [
+        "HA-05",
+        "HA-08"
+      ],
+      "scope": [
+        "src/horus/experiments/",
+        "src/horus/thoth/",
+        "src/horus/workforce/",
+        "src/horus/benchmarks/",
+        "tests/test_agile_transfer.py"
+      ],
+      "outcome": "Decide whether one lesson or repair procedure actually improves independent completion.",
+      "entry": "Freeze task families, model digest, baseline, candidate, token and time budgets, primary metric, power plan, stopping rule and unseen tests.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Counterbalance paired trials. Separate no memory, neutral tokens, generic advice, verified retrieval and retrieval misses. Use the existing Lab screen and report every arm and denominator."
+        },
+        {
+          "id": "R2",
+          "behavior": "Include timeouts, failed reviews, false success, repeated edits, contamination checks and model swaps. Fixture work cannot earn credentials or permissions."
+        },
+        {
+          "id": "R3",
+          "behavior": "Replay receipt bindings and matched-task export independently. Require at least 50 comparable pairs for the Lab screen and report exact paired statistics. A null finding is a completed study."
+        }
+      ],
+      "rollback": "Withdraw the candidate lesson or route and return to the measured baseline. Retain failed trials and exclude hidden answers from memory.",
+      "note": "Start with a feasibility pilot, separate it from the locked study and report only the evidence attained."
+    },
+    {
+      "id": "HA-13",
+      "sprint": 4,
+      "priority": "P1",
+      "title": "Prepare a correction-aware public record",
+      "owner": "Claims reviewer",
+      "repo": "quantumosiris-site",
+      "depends": [
+        "HA-08",
+        "HA-11"
+      ],
+      "scope": [
+        "public/",
+        "data/",
+        "scripts/"
+      ],
+      "outcome": "A reader can trace a qualified result or null through the Lab to the relevant reviewed evidence.",
+      "entry": "Check revision, result source, allowed fields, evidence class, amendment time and claim limits against the reviewed export.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Prepare a local preview with a linked method, denominator, finding, limitations, corrections and removal history. Keep simulations, archived hardware, fresh hardware and model studies separate."
+        },
+        {
+          "id": "R2",
+          "behavior": "Reject missing evidence, invented provider identity, synthetic RQC scores presented as real, private paths and unsupported portfolio totals. Superseded claims remain traceable."
+        },
+        {
+          "id": "R3",
+          "behavior": "Run the existing site verifier plus a local content review. Independently compare the preview with the claim record. Delivery ends at a local preview."
+        }
+      ],
+      "rollback": "Keep the prior published version intact. Supersede any candidate error with a linked correction.",
+      "note": "Publication is a distinct operator-authorized effect."
+    },
+    {
+      "id": "HA-14",
+      "sprint": 5,
+      "priority": "P2",
+      "title": "Rehearse recovery and retirement",
+      "owner": "Release engineer",
+      "repo": "horus",
+      "depends": [
+        "HA-08",
+        "HA-10",
+        "HA-11",
+        "HA-12",
+        "HA-13"
+      ],
+      "scope": [
+        "docs/sprints/",
+        "tests/test_agile_release.py",
+        "src/horus/service.py",
+        "AGILE/"
+      ],
+      "outcome": "Demonstrate the entire chain from agreed work to a recoverable reviewed delivery without copying chat history.",
+      "entry": "Freeze component revisions, restore target, task IDs, user-edit hashes and one obsolete entry point for inspection. Use disposable data.",
+      "requirements": [
+        {
+          "id": "R1",
+          "behavior": "Restore the local snapshot, exercise interrupted work from Alpha to Beta, compare independent review in the Lab and inspect a redacted public preview. Show one active runtime."
+        },
+        {
+          "id": "R2",
+          "behavior": "Simulate a stale client, missing model, incompatible export, failed restore and unavailable device. Preserve unique work. A missing mandatory observation leaves the corresponding claim open."
+        },
+        {
+          "id": "R3",
+          "behavior": "Produce a signed-off local rehearsal report, review the scorecard, verify restore in isolation and link every outstanding exception to an owner and next action."
+        }
+      ],
+      "rollback": "Keep old records and the last known good route accessible. Retire nothing until the replacement and restore are evidenced.",
+      "note": "This is a local release rehearsal, never deployment authority."
+    }
+  ]
+}

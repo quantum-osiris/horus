@@ -6,6 +6,30 @@
 
 HORUS is the evolutionary, independently reconstructed successor to OSIRIS: a local-first intelligence development, computational education (THOTH), persistent institutional memory, and autonomous engineering workforce platform delivered as a zero-dependency-core Python package (`horus`).
 
+## Current checkout and agent instructions
+
+- Canonical checkout: `/home/osiris/src/quantum-osiris/horus` (Ubuntu-D WSL; Windows sees the same files at `\\wsl.localhost\Ubuntu-D\home\osiris\src\quantum-osiris\horus`). One clone, one worktree; do not add clones, launchers or a separate editor product. The sibling web app is `../quantum-ide` (Quantum Agent Lab).
+- Current operating guide for coding agents: [`AGENTS.md`](AGENTS.md). [`CLAUDE.md`](CLAUDE.md) is the preserved **master specification** and design/decision history. If they disagree about how to run or test, `AGENTS.md` wins; if they disagree about direction, ask the operator.
+- Lightweight task ledger: [`TASKS.md`](TASKS.md).
+- Installed command resolution: `~/.local/bin/horus` → `.venv/bin/horus` → `horus.cli:main` (`src/horus`). Verify from outside the checkout:
+  ```bash
+  cd /tmp && command -v horus
+  /home/osiris/src/quantum-osiris/horus/.venv/bin/python -c "import horus; print(horus.__file__)"
+  ```
+
+### Layout
+
+| Path | Purpose |
+| :--- | :--- |
+| `src/horus/cli.py` | Entry point (`horus`, subcommands `run`, `serve`, `engines`, `doctor`, `demo`, …). |
+| `src/horus/tui/` | Console runtime, sessions, `/commands` (`checkpoint`, `resume`, …), headless view. |
+| `src/horus/quality/` | Engineering orchestrator (`orchestrator.py`), S10 procedure engine (`pqe.py`, `procedures.py`), independent verification/acceptance. |
+| `src/horus/engines/` | Engine adapters: `native_horus`, `aider`, `opencode`, `vibe`, `pi`, `codex`, `antigravity`, `goose`. |
+| `src/horus/engine/` | Agent loop, JSONL session persistence, profile/routing helpers. |
+| `src/horus/server.py`, `sessions.py` | Loopback HTTP service used by the console and Quantum Agent Lab. |
+| `tests/` | Pytest suite (offline; the Notepad desktop test is Windows-only). |
+| `scripts/`, `docs/`, `upstream/` | Maintenance scripts, architecture/roadmap docs, upstream reference material. |
+
 ---
 
 ## Core Design Principles
@@ -41,6 +65,16 @@ python3 -m pip install -e ".[dev]"
 ## Quickstart
 
 ```bash
+# Interactive console from a fresh shell (requires a TTY and local Ollama; no cloud fallback)
+horus
+
+# Inside the console: /status, /checkpoint, /resume, /verify, /exit
+
+# Headless engineering task (records the objective immediately; Ctrl-C marks the session CANCELLED)
+horus run --repo <dir> "<objective>"
+horus run --session <id> --repo <dir> "/checkpoint"   # accept outside/user edits as new baseline
+horus run --session <id> --repo <dir> "/resume"       # re-run the persisted objective
+
 # Initialize HORUS_HOME (~/.horus by default) and SQLite WAL + FTS5 database
 horus init
 
@@ -50,8 +84,11 @@ horus doctor --json
 # Run explicit fixture-driven inference (zero GPU contention, labeled fixture_driven)
 horus infer --provider fixture --prompt "Explain deterministic grading" --json
 
-# Start the loopback-only local HTTP API (default 127.0.0.1:8775)
-horus serve
+# Start the loopback-only local HTTP API (default 127.0.0.1:8775; auth token in $HORUS_HOME/serve.token — never print it)
+horus serve --repo /home/osiris/src/quantum-osiris/horus
+
+# List qualified local/installed engines (native_horus, aider, opencode, vibe, …)
+horus engines list
 ```
 
 ### Solve a Task and Prove It
@@ -86,8 +123,36 @@ The fixture guard also shows a production position rejecting the demo agent. Rea
 ## Running Tests (CPU-Only, Offline)
 
 ```bash
-.venv/bin/python -m pytest -q
+# Linux/Mac (the real-Notepad desktop test only runs on Windows)
+.venv/bin/python -m pytest -q -p no:cacheprovider --ignore=tests/test_s3_browser_desktop.py
 ```
+
+> Note: on Node Beta (Ubuntu-D WSL) the real Notepad test runs against Windows via PowerShell and
+> closes only its own test-owned tab; it is not meaningful on pure Linux. Use the repo `.venv/bin/python`;
+> do not assume `python3` has the package installed.
+
+---
+
+## Troubleshooting
+
+- **Bare `horus` fails with argparse `required: true` (subparser) when stdin is a pipe** — the plain `horus` console is an interactive TUI and expects a TTY. Use `horus run ...` for piped/headless input; use a real PTY/login shell to verify the console.
+- **`/resume` asks to reconcile or exits after outside edits** — the session's recorded tree hash changed. Run `/checkpoint` first (this saves a checkpoint and updates the baseline), then `/resume`. The user edits stay intact.
+- **Interrupted run** — Ctrl-C stops the active task and returns exit code `130`; the session row keeps `last_objective` and acceptance state `CANCELLED`. `/checkpoint` then `/resume` continues from the persisted objective.
+- **Local model unavailable** — HORUS uses local Ollama (`http://127.0.0.1:11434`) by default and has no silent cloud fallback. Check the daemon and the model tag; do not download models without operator approval.
+- **`--accept-with` rejected** — `--accept-with` is only valid together with `--procedure`; the pytest file must live outside the target repo.
+- **`ENGINE_UNAVAILABLE` for an external engine** — inspect `horus engines list`; adapters invoke installed CLIs under an isolated temporary `HOME` so stored logins are not used. `native_horus` is the always-available default.
+- **Known native-engine limits (2026-12-18 live checks)** — `native_horus` on `qwen25c-7b-16k` can skip requested new tests/README wording, and on a "change nothing" task it reported success while deleting a cosmetic blank line. Treat `VERIFIED_SUCCESS` from its own procedure as needing independent grading; compare with `--engine aider`/`opencode`.
+- **Stray servers** — `ss -ltnp | grep -E '8775|3105|3106'`; stop only the PID you started. `~/.horus/serve.token` and `.env.local` are secrets: never print, copy or commit them.
+
+---
+
+## Recovery
+
+- Pre-consolidation snapshots: `../.consolidation-backups/` and `~/_osiris_attic/horus-consolidation-20261218/` (includes `osiris-horus-ide-snapshot.tar.gz`).
+- Original repo-root clutter (spec drafts, Zone.Identifier files, logs) is preserved outside the workspace at `~/_osiris_attic/horus-consolidation-20261218/repo-root-cleanup-20261218/` with a `MANIFEST.txt`.
+- `.env.local` remains in the repo root, unread and ignored by git.
+- Live proof evidence for the 2026-12-18 consolidation (fixture vs live labels, hidden graders, run logs, diffs) lives outside the repo at `../engineering-workspaces/horus-live-run-20261218/`; the immutable grader harness is `../engineering-workspaces/horus-live-check/`.
+- Local branch `feat/s11-missions-hardening` has local-only commits; never push, merge, rewrite history or deploy without the operator's approval. Preserve untracked user work (for example `AGILE/`) when switching branches.
 
 ---
 

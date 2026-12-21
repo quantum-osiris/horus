@@ -1,0 +1,38 @@
+lang dna 0.5;
+organism ghz_phase_n8_k1 {
+ gene circuit() on q0, q1, q2, q3, q4, q5, q6, q7 {
+  h q0;
+  cx q0, q1;
+  cx q1, q2;
+  cx q2, q3;
+  cx q3, q4;
+  cx q4, q5;
+  cx q5, q6;
+  cx q6, q7;
+  rz(1*pi()/8) q0;
+  rz(1*pi()/8) q1;
+  rz(1*pi()/8) q2;
+  rz(1*pi()/8) q3;
+  rz(1*pi()/8) q4;
+  rz(1*pi()/8) q5;
+  rz(1*pi()/8) q6;
+  rz(1*pi()/8) q7;
+  cx q6, q7;
+  cx q5, q6;
+  cx q4, q5;
+  cx q3, q4;
+  cx q2, q3;
+  cx q1, q2;
+  cx q0, q1;
+  h q0;
+  cleave q0 -> c0;
+  cleave q1 -> c1;
+  cleave q2 -> c2;
+  cleave q3 -> c3;
+  cleave q4 -> c4;
+  cleave q5 -> c5;
+  cleave q6 -> c6;
+  cleave q7 -> c7;
+ }
+ genome { circuit() @ [0, 1, 2, 3, 4, 5, 6, 7]; }
+}

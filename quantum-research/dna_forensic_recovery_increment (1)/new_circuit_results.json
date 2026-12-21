@@ -1,0 +1,392 @@
+[
+  {
+    "id": "ghz_phase_n4_k0",
+    "objective": "GHZ phase accumulation and inverse preparation; phase-zero control",
+    "qubits": 4,
+    "ops": {
+      "h": 2,
+      "cx": 6,
+      "rz": 4,
+      "measure": 4,
+      "barrier": 1
+    },
+    "max_probability_error": 4.440892098500626e-16,
+    "source_sha256": "b644d8fb2653e530376ac1c9afc80593c30457e71a6c02856d6b109c8623a395",
+    "expected_nonzero": {
+      "0": 1.0
+    }
+  },
+  {
+    "id": "ghz_phase_n4_k1",
+    "objective": "GHZ phase accumulation and inverse preparation; phase-zero control",
+    "qubits": 4,
+    "ops": {
+      "h": 2,
+      "cx": 6,
+      "rz": 4,
+      "measure": 4,
+      "barrier": 1
+    },
+    "max_probability_error": 4.440892098500626e-16,
+    "source_sha256": "488e1269a76636f99c1143b42c020708636cc64367d28750ed159816d2214e37",
+    "expected_nonzero": {
+      "1": 1.0
+    }
+  },
+  {
+    "id": "ghz_phase_n8_k0",
+    "objective": "GHZ phase accumulation and inverse preparation; phase-zero control",
+    "qubits": 8,
+    "ops": {
+      "h": 2,
+      "cx": 14,
+      "rz": 8,
+      "measure": 8,
+      "barrier": 1
+    },
+    "max_probability_error": 4.440892098500626e-16,
+    "source_sha256": "f0f2bc7a262e9ff78914f04c97e1e4722c4bad3294ac0b1d4000e0857ac06a8a",
+    "expected_nonzero": {
+      "0": 1.0
+    }
+  },
+  {
+    "id": "ghz_phase_n8_k1",
+    "objective": "GHZ phase accumulation and inverse preparation; phase-zero control",
+    "qubits": 8,
+    "ops": {
+      "h": 2,
+      "cx": 14,
+      "rz": 8,
+      "measure": 8,
+      "barrier": 1
+    },
+    "max_probability_error": 6.661338147750939e-16,
+    "source_sha256": "762ff12f57ba0764eb473e7ecfcf8d8a29abd663ae4f0e20af7cd2ffd4d7a3eb",
+    "expected_nonzero": {
+      "1": 1.0
+    }
+  },
+  {
+    "id": "ghz_phase_n12_k0",
+    "objective": "GHZ phase accumulation and inverse preparation; phase-zero control",
+    "qubits": 12,
+    "ops": {
+      "h": 2,
+      "cx": 22,
+      "rz": 12,
+      "measure": 12,
+      "barrier": 1
+    },
+    "max_probability_error": 4.440892098500626e-16,
+    "source_sha256": "22b65f9e0c032b6c3dc1aef6c03cd31424c4fb7ba1507d75b3cf9d7758d2ae55",
+    "expected_nonzero": {
+      "0": 1.0
+    }
+  },
+  {
+    "id": "ghz_phase_n12_k1",
+    "objective": "GHZ phase accumulation and inverse preparation; phase-zero control",
+    "qubits": 12,
+    "ops": {
+      "h": 2,
+      "cx": 22,
+      "rz": 12,
+      "measure": 12,
+      "barrier": 1
+    },
+    "max_probability_error": 1.3322676295501878e-15,
+    "source_sha256": "a5924b14cf7ada92ea3f9a6580187ebf41f6f2bcf1414c9fb8ebbb6d836a383c",
+    "expected_nonzero": {
+      "1": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n4_x0",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 7,
+    "ops": {
+      "x": 1,
+      "cx": 6,
+      "measure": 7,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "df570873872f3a99e3fa624ba04df8196afc241b7dbd902ef27b80265f7d53c4",
+    "expected_nonzero": {
+      "17": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n4_x1",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 7,
+    "ops": {
+      "x": 1,
+      "cx": 6,
+      "measure": 7,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "f7718eb536dcb901e34ccf67e72b134e0c244c6ef12cd40e67d39379901448fa",
+    "expected_nonzero": {
+      "50": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n4_x2",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 7,
+    "ops": {
+      "x": 1,
+      "cx": 6,
+      "measure": 7,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "8d7b32003079eddb9961e7cfdb432b580da1688d46de86228bb7dc98dbe2c9b5",
+    "expected_nonzero": {
+      "100": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n4_x3",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 7,
+    "ops": {
+      "x": 1,
+      "cx": 6,
+      "measure": 7,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "33498465291351527f44bbaa562bc967fdea4482cacd4d3fbcb4e72e6ec9b898",
+    "expected_nonzero": {
+      "72": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n6_x0",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 11,
+    "ops": {
+      "x": 1,
+      "cx": 10,
+      "measure": 11,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "b8355ea073c828797bf74ef09833c0512f7edc2e9f73ed9ff57af34c1e905a67",
+    "expected_nonzero": {
+      "65": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n6_x1",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 11,
+    "ops": {
+      "x": 1,
+      "cx": 10,
+      "measure": 11,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "7dfb89c3b40d036db281522b8ebbf92bd0f9ad59db35085befaff09581e950bb",
+    "expected_nonzero": {
+      "194": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n6_x2",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 11,
+    "ops": {
+      "x": 1,
+      "cx": 10,
+      "measure": 11,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "c48495a2fc5ddf508cdcac47bc6e6c54d8a547a1888a1940b4dff0cdccc0c745",
+    "expected_nonzero": {
+      "388": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n6_x3",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 11,
+    "ops": {
+      "x": 1,
+      "cx": 10,
+      "measure": 11,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "7e938429ba4d00a74f0af584e148a2e9a26512855d6fb3c647f94243af04cd60",
+    "expected_nonzero": {
+      "776": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n6_x4",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 11,
+    "ops": {
+      "x": 1,
+      "cx": 10,
+      "measure": 11,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "b404c1153b8e09375aecf7b7586999df030bb3f74cf98bb65ff91e6202fd0958",
+    "expected_nonzero": {
+      "1552": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n6_x5",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 11,
+    "ops": {
+      "x": 1,
+      "cx": 10,
+      "measure": 11,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "86cd72ff1d91d9b44514e39e7497a0af0340d6e4099c408e1343f8117598588a",
+    "expected_nonzero": {
+      "1056": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x0",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "0e9a3b32acaf25795cb2864888ce6e2fb7f0ff69a5a5e8feb8a20108fab5214c",
+    "expected_nonzero": {
+      "257": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x1",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "cbd29e7d2bf9d0160234e88bb273c4e35fe6e28d475efbe7ebcca575324c84e3",
+    "expected_nonzero": {
+      "770": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x2",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "a87afe23d6b410e8d7ca4bffdb91a1b15abf285eadef88c79f38734c5d67940f",
+    "expected_nonzero": {
+      "1540": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x3",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "8e96d14e5b60501b829939ac0d56051f6ef546c0c12a2fd7c82f76f1a5f14ac1",
+    "expected_nonzero": {
+      "3080": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x4",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "cd7f38406800784b51749819e5dd0bd52bf188463a814b7b1ff32ca21a4c47f6",
+    "expected_nonzero": {
+      "6160": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x5",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "f876cdfc45b370c1210a1a01076435b51a3dd28c1a678a185faafd4f108d55b5",
+    "expected_nonzero": {
+      "12320": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x6",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "c910b3c21f3715650ab4e38983054293c869c336ab7764784e8cc805f23a0ed6",
+    "expected_nonzero": {
+      "24640": 1.0
+    }
+  },
+  {
+    "id": "rep_syndrome_n8_x7",
+    "objective": "Open-chain repetition-code syndrome for injected single X error; no correction",
+    "qubits": 15,
+    "ops": {
+      "x": 1,
+      "cx": 14,
+      "measure": 15,
+      "barrier": 1
+    },
+    "max_probability_error": 0.0,
+    "source_sha256": "3fc78079bf1bb4182b1b93e89f0190b69c4f66a256d51b2a9ae48844821777a3",
+    "expected_nonzero": {
+      "16512": 1.0
+    }
+  }
+]

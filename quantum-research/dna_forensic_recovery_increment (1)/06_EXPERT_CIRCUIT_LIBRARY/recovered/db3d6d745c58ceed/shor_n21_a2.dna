@@ -1,0 +1,48 @@
+ORGANISM ShorPeriodProbe_N21 {
+    GENOME {
+        target_modulus: 21
+        base: 2
+        expected_order: 6
+        counting_qubits: 8
+        work_qubits: 5
+        work_init: 1
+        oracle: "permutation_unitary"
+        backend: "aer_simulator"
+        shots: 4096
+        seed_simulator: 1234
+        seed_transpiler: 1234
+        optimization_levels: [0, 1, 2, 3]
+        basis_gates: ["cx", "rz", "sx", "x"]
+        bit_order: "qiskit_little_endian"
+        require_provenance_hash: true
+    }
+
+    CHROMOSOME PeriodFindingCircuit {
+        GENE InitWork            { apply_x X(w[0]) }
+        GENE InitSuperposition   { apply_h Hadamard(c[0..7]) }
+        GENE ControlledModExp {
+            // c[k] controls multiplication by 2^(2^k) mod 21: 2, 4, 16, 4, 16, 4, 16, 4
+            apply_cmulmod CMulMod(control: c[0], mult: 2,  mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[1], mult: 4,  mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[2], mult: 16, mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[3], mult: 4,  mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[4], mult: 16, mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[5], mult: 4,  mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[6], mult: 16, mod: 21, target: w[0..4])
+            apply_cmulmod CMulMod(control: c[7], mult: 4,  mod: 21, target: w[0..4])
+        }
+        GENE InverseQFT          { apply_iqft IQFT(c[0..7], do_swaps: true) }
+        GENE MeasurePhase        { measure Phase(c[0..7]) }
+    }
+
+    FITNESS {
+        metric ideal_peaks: [0, 43, 85, 128, 171, 213]
+        metric p_valid_period: threshold >= 0.8 * ideal
+        metric factor_recovery: gcd(2^3 +/- 1, 21) == {3, 7}
+        metric cx_count: report
+        metric depth: report
+        null_control: uniform_random_bitstrings
+        confidence_interval: binomial_95
+        provenance_chain: SHA256_Merkle
+    }
+}

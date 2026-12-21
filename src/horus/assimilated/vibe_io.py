@@ -212,10 +212,22 @@ def read_lines_safe(
     line_number = 0
     was_truncated = True
 
+    if max_bytes < 0:
+        raise ValueError("max_bytes must be non-negative")
     with Path(path).open("rb") as f:
-        while raw_line := f.readline():
+        while True:
+            # readline(size) is essential: an unbounded call allocates the whole
+            # logical line before the caller can enforce max_bytes.
+            raw_line = f.readline(max_bytes + 1)
+            if not raw_line:
+                was_truncated = False
+                break
             line_number += 1
             if line_number < start_line:
+                # Discard a long skipped line in bounded chunks without counting
+                # each chunk as another logical line.
+                while raw_line and not raw_line.endswith(b"\n"):
+                    raw_line = f.readline(max_bytes + 1)
                 continue
             if len(raw_lines) >= limit:
                 break
@@ -226,8 +238,6 @@ def read_lines_safe(
                 break
             raw_lines.append(raw_line)
             bytes_read += len(raw_line)
-        else:
-            was_truncated = False
 
     total_lines = None if was_truncated else line_number
     raw = b"".join(raw_lines)

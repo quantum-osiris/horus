@@ -24,6 +24,7 @@ OVERFLOW_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     for pat in (
         r"prompt (?:is )?too long",
         r"prompt exceeds max length",
+        r"prompt exceeds (?:the )?max(?:imum)? context length",
         r"(?<![a-z0-9_])request_too_large(?![a-z0-9_])",
         r"decoded body exceeds \d+ bytes",
         r"input is too long for requested model",

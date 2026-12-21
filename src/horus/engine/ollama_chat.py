@@ -10,6 +10,7 @@ num_predict, cancellation via timeout, and token-usage capture.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -19,7 +20,11 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
+from horus.assimilated.aider_reasoning import (
+    ReasoningStreamFilter,
+    strip_all_reasoning_blocks,
+)
+from horus.engine.recovery import backoff_delay, classify_tool_failure
 from horus.inference.base import ProviderUnavailableError
 from horus.inference.ollama import (
     _validate_ollama_url,
@@ -29,7 +34,7 @@ from horus.inference.ollama import (
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 
-_FENCED_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL)
+_FENCED_BLOCK_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\s*\n(.*?)```", re.DOTALL)
 _XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
 
 
@@ -217,8 +222,39 @@ def parse_text_tool_calls(content: str, allowed_names: set[str]) -> list[dict[st
     return calls
 
 
+def extract_context_length(payload: dict[str, Any]) -> int | None:
+    """Return an unambiguous positive context length from an /api/show body."""
+    candidates: set[int] = set()
+    stack: list[Any] = [payload]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            for key, value in current.items():
+                normalized = str(key).lower().replace("-", "_")
+                if normalized in ("context_length", "num_ctx") or normalized.endswith(".context_length"):
+                    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                        candidates.add(value)
+                if isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(item for item in current if isinstance(item, (dict, list)))
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
 class OllamaChatError(ProviderUnavailableError):
     pass
+
+
+def _http_error_message(exc: urllib.error.HTTPError, path: str) -> str:
+    """Retain a bounded provider error body for failure classification."""
+    try:
+        detail = exc.read(4096).decode("utf-8", errors="replace").strip()
+    except (OSError, ValueError, http.client.IncompleteRead):
+        detail = ""
+    message = f"Ollama HTTP {exc.code} on {path}: {exc.reason}"
+    if detail:
+        message += f": {detail}"
+    return message
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -254,7 +290,10 @@ class OllamaChat:
         payload: dict[str, Any] | None = None,
         *,
         timeout_s: float | None = None,
+        max_response_bytes: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, str]]:
+        if max_response_bytes is not None and max_response_bytes < 0:
+            raise ValueError("max_response_bytes must be non-negative")
         url = f"{self.base_url}{path}"
         data: bytes | None = None
         headers = {"Accept": "application/json"}
@@ -265,12 +304,20 @@ class OllamaChat:
         eff_timeout = self.timeout_s if timeout_s is None else timeout_s
         try:
             with self._opener.open(req, timeout=eff_timeout) as resp:
-                raw = resp.read().decode("utf-8") or "{}"
+                if max_response_bytes is None:
+                    raw_bytes = resp.read()
+                else:
+                    raw_bytes = resp.read(max_response_bytes + 1)
+                    if len(raw_bytes) > max_response_bytes:
+                        raise OllamaChatError(
+                            f"Ollama response on {path} exceeds {max_response_bytes} bytes"
+                        )
+                raw = raw_bytes.decode("utf-8") or "{}"
                 resp_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
                 parsed = json.loads(raw)
                 return (parsed if isinstance(parsed, dict) else {"data": parsed}), resp_hdrs
         except urllib.error.HTTPError as exc:
-            raise OllamaChatError(f"Ollama HTTP {exc.code} on {path}: {exc.reason}") from exc
+            raise OllamaChatError(_http_error_message(exc, path)) from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             raise OllamaChatError(f"Ollama unreachable at {url}: {exc}") from exc
 
@@ -309,9 +356,36 @@ class OllamaChat:
         self._tags_cache = (out, hdrs)
         return self._tags_cache
 
+    def probe_ps(self) -> list[dict[str, Any]]:
+        """Return raw `/api/ps` model dictionaries for telemetry, or [] when unavailable."""
+        try:
+            data, _ = self._request_with_headers(
+                "GET", "/api/ps", timeout_s=5.0, max_response_bytes=64 * 1024
+            )
+        except OllamaChatError:
+            return []
+        models = data.get("models") or []
+        if not isinstance(models, list):
+            return []
+        return [
+            dict(model)
+            for model in models
+            if isinstance(model, dict) and (model.get("name") or model.get("model"))
+        ]
+
     def list_models(self) -> list[str]:
         data, _ = self._request_with_headers("GET", "/api/tags", timeout_s=10.0)
         return [m["name"] for m in data.get("models", []) if m.get("name")]
+
+    def probe_context_capacity(self, model: str) -> int | None:
+        """Probe optional model metadata; ambiguous or unavailable data returns None."""
+        tags, _ = self.probe_tags_detailed()
+        resolved_model = resolve_model_tag(model, tags) if tags else model
+        data, _ = self._request_with_headers(
+            "POST", "/api/show", payload={"name": resolved_model},
+            timeout_s=min(5.0, max(0.1, self.timeout_s)),
+        )
+        return extract_context_length(data)
 
     def _stream_chat_with_headers(
         self,
@@ -330,6 +404,7 @@ class OllamaChat:
         thinking_parts: list[str] = []
         tool_calls: list[dict[str, Any]] = []
         last_chunk: dict[str, Any] = {}
+        stream_filter = ReasoningStreamFilter()
         try:
             with self._opener.open(req, timeout=self.timeout_s) as resp:
                 resp_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
@@ -344,17 +419,28 @@ class OllamaChat:
                     msg = chunk.get("message") or {}
                     delta = str(msg.get("content") or "")
                     if delta:
-                        content_parts.append(delta)
-                        on_token(delta)
+                        filtered = stream_filter.feed(delta)
+                        if filtered.answer:
+                            content_parts.append(filtered.answer)
+                            on_token(filtered.answer)
+                        if filtered.reasoning:
+                            thinking_parts.append(filtered.reasoning)
                     t_delta = str(msg.get("thinking") or "")
                     if t_delta:
                         thinking_parts.append(t_delta)
                     if msg.get("tool_calls"):
                         tool_calls.extend(msg["tool_calls"])
         except urllib.error.HTTPError as exc:
-            raise OllamaChatError(f"Ollama HTTP {exc.code} on /api/chat: {exc.reason}") from exc
+            raise OllamaChatError(_http_error_message(exc, "/api/chat")) from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             raise OllamaChatError(f"Ollama unreachable at {url}: {exc}") from exc
+
+        tail = stream_filter.flush()
+        if tail.answer:
+            content_parts.append(tail.answer)
+            on_token(tail.answer)
+        if tail.reasoning:
+            thinking_parts.append(tail.reasoning)
 
         assembled = dict(last_chunk)
         assembled["message"] = {
@@ -416,11 +502,15 @@ class OllamaChat:
                     resp, chat_hdrs = self._request_with_headers("POST", "/api/chat", payload=payload)
                 break
             except OllamaChatError as exc:
-                msg = str(exc)
-                transient = "HTTP 500" in msg or "HTTP 503" in msg
-                if not transient or attempt >= self.cold_load_retries:
+                classification = classify_tool_failure("ollama_chat", exc)
+                if not classification.transient or attempt >= self.cold_load_retries:
                     raise
-                delay = min(15.0, self.cold_load_retry_delay_s * (1.5 ** attempt))
+                delay = backoff_delay(
+                    attempt,
+                    base_s=self.cold_load_retry_delay_s,
+                    cap_s=15.0,
+                    multiplier=1.5,
+                )
                 if delay > 0:
                     time.sleep(delay)
                 attempt += 1

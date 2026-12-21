@@ -21,9 +21,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
-import json
 import re
 from typing import Any
+
+from horus.engine.recovery import canonical_tool_fingerprint
 
 _CONTENT_CHUNK_SIZE = 50
 _CONTENT_LOOP_THRESHOLD = 10
@@ -68,10 +69,9 @@ class LoopDetector:
 
     def _tool_key(self, name: str, args: Any) -> str:
         try:
-            args_str = json.dumps(args, sort_keys=True, ensure_ascii=False)
-        except TypeError:
-            args_str = str(args)
-        return hashlib.sha256(f"{name}:{args_str}".encode("utf-8")).hexdigest()
+            return canonical_tool_fingerprint(name, args)
+        except (TypeError, ValueError):
+            return canonical_tool_fingerprint(name, {"unparsed": str(args)})
 
     def reset_content(self) -> None:
         self._stream_history = ""

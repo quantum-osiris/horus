@@ -8,7 +8,6 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-import os
 import re
 import shlex
 import subprocess
@@ -16,12 +15,9 @@ import textwrap
 from pathlib import Path
 from typing import Any, Sequence
 
-from horus.assimilated.vibe_io import read_safe
 from horus.engine.tools import ToolError_, Toolbox, _ALLOWED_ENV_KEYS, _refuse_truncating_overwrite
 from horus.engine.transaction import EditTransaction, TransactionError, recover_incomplete_transactions as recover_incomplete_transactions
-from horus.security import is_forbidden_secret_name
-
-_SKIP_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "dist"})
+from horus.repository import TraversalLimits, walk_repository
 _TERMINATING_STMTS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
 
 
@@ -73,28 +69,38 @@ def find_unreachable_in_source(source: str, rel_path: str = "<string>") -> list[
     return issues
 
 
-def check_dead_code(root: Path, path: str = ".") -> dict[str, Any]:
-    """Scan a Python file or directory for unreachable statements and syntax errors."""
+def check_dead_code(
+    root: Path,
+    path: str = ".",
+    *,
+    limits: TraversalLimits | None = None,
+) -> dict[str, Any]:
+    """Scan a confined Python file or directory with explicit coverage."""
+    root_resolved = root.resolve()
     target = Path(path)
     abs_target = target.resolve() if target.is_absolute() else (root / path).resolve()
-    files: list[Path] = []
-    if abs_target.is_file():
-        files = [abs_target]
-    elif abs_target.is_dir():
-        for cur_root, dirs, fns in os.walk(abs_target, topdown=True, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
-            for fn in sorted(fns):
-                fp = Path(cur_root) / fn
-                if fp.is_symlink() or is_forbidden_secret_name(fn):
-                    continue
-                if fp.suffix == ".py":
-                    files.append(fp)
+    if not abs_target.is_relative_to(root_resolved):
+        raise ToolError_(f"path outside workspace: {path!r}")
+    result = walk_repository(
+        root_resolved,
+        limits=limits or TraversalLimits(),
+        include_file=lambda _rel, candidate: (
+            candidate == abs_target or abs_target in candidate.parents
+        ) and candidate.suffix == ".py",
+    )
     findings: list[dict[str, Any]] = []
-    for fp in files:
-        rel = fp.relative_to(root.resolve()).as_posix()
-        txt = fp.read_text(encoding="utf-8", errors="replace")
-        findings.extend(find_unreachable_in_source(txt, rel_path=rel))
-    return {"checked_files": len(files), "issues": findings, "clean": len(findings) == 0}
+    for file in result.files:
+        raw = result.read_bytes(file)
+        if raw is None or len(raw) != file.size:
+            continue
+        findings.extend(find_unreachable_in_source(raw.decode("utf-8", errors="replace"), rel_path=file.relative_path))
+    return {
+        "checked_files": len(result.files),
+        "issues": findings,
+        "clean": not findings and not result.coverage.truncated,
+        "truncated": result.coverage.truncated,
+        "coverage": result.as_dict(),
+    }
 
 
 def _find_all_symbol_nodes(tree: ast.Module, symbol: str) -> list[ast.AST]:
@@ -195,19 +201,27 @@ def read_symbol_in_file(file_path: Path, symbol: str, rel_display: str) -> str:
     return f"{header}\n{snippet}"
 
 
-def locate_symbol_in_repo(root: Path, symbol: str, rel_scope: str = ".") -> str:
+def locate_symbol_in_repo(
+    root: Path,
+    symbol: str,
+    rel_scope: str = ".",
+    *,
+    limits: TraversalLimits | None = None,
+) -> str:
+    root_resolved = root.resolve()
     scope_path = Path(rel_scope)
     abs_scope = scope_path.resolve() if scope_path.is_absolute() else (root / rel_scope).resolve()
-    if abs_scope.is_file():
-        files = [abs_scope]
-    else:
-        files = []
-        for cur_root, dirs, fns in os.walk(abs_scope, topdown=True, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not (Path(cur_root) / d).is_symlink())
-            for fn in sorted(fns):
-                fp = Path(cur_root) / fn
-                if not fp.is_symlink() and not is_forbidden_secret_name(fn) and fp.suffix == ".py":
-                    files.append(fp)
+    if not abs_scope.is_relative_to(root_resolved):
+        raise ToolError_(f"path outside workspace: {rel_scope!r}")
+    result = walk_repository(
+        root_resolved,
+        limits=limits or TraversalLimits(),
+        include_file=lambda _rel, candidate: (
+            candidate == abs_scope
+            if abs_scope.is_file()
+            else abs_scope in candidate.parents and candidate.suffix == ".py"
+        ),
+    )
 
     target = symbol.split(".")[-1].strip()
     if not target:
@@ -216,19 +230,19 @@ def locate_symbol_in_repo(root: Path, symbol: str, rel_scope: str = ".") -> str:
 
     defs: list[str] = []
     refs: list[str] = []
-    for fp in files:
-        rel = fp.relative_to(root.resolve()).as_posix()
-        try:
-            txt = read_safe(fp).text
-        except OSError:
+    for file in result.files:
+        raw = result.read_bytes(file)
+        if raw is None or len(raw) != file.size:
             continue
+        txt = raw.decode("utf-8", errors="replace")
+        rel = file.relative_path
         try:
             tree = ast.parse(txt, filename=rel)
             for node in _find_all_symbol_nodes(tree, symbol):
                 s_ln, e_ln = _symbol_span(node, include_decorators=False)
                 defs.append(f"DEF {rel}:{s_ln}-{e_ln} {type(node).__name__} {symbol}")
         except SyntaxError:
-            pass
+            continue
         if len(refs) < 60:
             for idx, line in enumerate(txt.splitlines(), start=1):
                 if word_re.search(line):
@@ -236,7 +250,14 @@ def locate_symbol_in_repo(root: Path, symbol: str, rel_scope: str = ".") -> str:
                     if len(refs) >= 60:
                         break
 
+    if len(refs) >= 60:
+        result.coverage.mark("references")
+    if len(refs) > 40:
+        result.coverage.mark("references_output", len(refs) - 40)
     out = defs + refs[:40]
+    notice = result.notice()
+    if notice:
+        out.append(notice)
     return "\n".join(out) or f"(no definition or references found for {symbol!r})"
 
 

@@ -1,0 +1,239 @@
+{
+  "__type__": "PrimitiveResult",
+  "__value__": {
+    "pub_results": [
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "c"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "c": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydUzuOE1EQ9DrqD4EXkv4kkw1IDjAi4gBkIBICImSxRgSIRTaQAKfgwlS1OQHWrsfu16+ruqr85/XbV2/e3Wx+bH6ud6fLh/P6Yll/fT+s+2X9eH/+dj5+eX9/vjux/vL4+XJC/fLp+PWE748PT5893y+HJ/vl9/J/Lwu1iDLTsA63eclUSkrNpTpMS0zQp6mdYpYtoipWFugLdFiIdEVKWKpVFj7gruMe5kR4RLPJOde2UZskgEiZZ7DCRp6BED5mBbo5WXZVuAVYASpwUcZ0UMgiV4wIIAuq2AAPsgchc8wHsonyLADSVUA0eSjKMx7jOhhZEc6wL9ql0c3NSh6BDr8m5CmKQkmA26DjxADnbud1cCW7GCRMSQoZVRlppDg6GXZrUsC/D1ySE9HBBgXwqdKhSRYyC+LZgGibHWajasUA9JAoZMBzK4kjnJele3FZaA7MIi3DR49u2OjoDuGKIFnXvdBJZ3B5qyMfDCAy/ejSZodg9RHUYA7d47JgC3IQI9Rp0dylpuJcoqinqbcHh7ls0NKeDlN6xnNB/vUE4J8U0JZxo7dmu4zrDjTXJ5wOMRAn9GzgtyBxIBcK+zNcxkrQnzBUeBbQmw6TJca45C7mjJnD8EyqT8FB4GrFhIxaM9ummvArSHWKsxoMnXdlKCaIpsxzUACkgb8UIScIPT+bycvYBJroM1eGJYWay4gLVeCTJX2iBJCqagu9KWQxyqM7Ltxo0JCkj64jUNFzUmAppjTiYpo+uNVwJorRbwQtbyf2fwEN9F8E"
+                    },
+                    "num_bits": 5
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      },
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "c"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "c": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydU7uOE0EQ3Ga2ryUkpGvttCdCcmaQHGBExAeQgUgIiJDFGREgDtlAAnwFP0xVrb+A89ma7UdNV3Xt3zfvXr99b9PP6dfu7nT5eN693O5+/zjs9tvdp/vz9/Px64f7892J8VfHL5cT4pfPx28nPD85PHv+Yr89PN1v/2z/7+9hpUdW1fDZxyZ8Ls9yfWpB1MoHHhyHucI9gsWIBiqGoyrwMfYwc1NqHWMEfhy9avU2mOcDuouIGV5LKsCW4QtO3qcFv4GLUEXAYGkSKA0hBYAT18bodbsiDI+RPDBtwamNl4lJYezg/ZwH08eIwIwEGKNX93hkBFjnzQoAsHzFdV/CFmLZ7I0qjOxB8ubmHV0aVTwIGNYoBv6tKitRUCtYQmXvBEW3FNK4AGK1m4kTysUuOlKdmCJNkXxD0b2JP3I1JvQ4pdbt1UgQsGDlMZN+NcBBabKHgsmVeVAbbNhcPBxRHOgEX8AK/dArFmhgrmHrJjwfxFVhSoDLZ42GZoEZeT1GwyxySPTRgxJTT+4OPEf4eqo0iUbp2NiQlCLJ4TKrURgapBGZmnBpUSRAAWEqGSSpMmnIrXCgx3UXFEbmkQX9Zkhs2WAFcEkmYbiNjZ6ClHDxavuhJWkh3PP6NkA1a9QmFrwks0zj0UqGJ/GyFZgIMRGjUp6mHWA38gk1qRVLQ940EgUwJXJgmyimW32ZJFZ1qWJ9lEbVDejoKAmv65sgCRhYbcJvG3Pd6s0r2V/D5ch/4hdPgA=="
+                    },
+                    "num_bits": 5
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      },
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "c"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "c": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydkz1uVEEQhLt7LAeO+kdyvNmC5AAjIg5ABiIhIEIWXkSAMLKBBDgFF+ar8Q3YlZ7m9cxUVVfX+/vm3eu3791+2q/j7enh4/3x5eH4+8f18epw/HR3//3+5uuHu/vbk+qvbr48nKg/fL75duL9yfWz5y+uDtdPrw5/Dv/3u2jLGCuzzDTzSAvPDLeOsvasjLCc1daZfm5WnAtb7HX3cDubWvTkTATHeqayhVLRFLhuQaU72LSGKqzKxMcWOKAZfDlnCzTKY8FlrpuJvXNrYg2twZuw1caVtmrBxhqqoT7cbUEWLfL2zYrsYZt2wQMWPeKOXLaEvTyjeqmd2mdKjQkhlpxgA43dqx0RKLAsQagJ2ptexvUlZOmymN3LYj8mzh5vh3gzVgFJvzkGOS3JUrBogDP4zN2tEWHNMlCIEGkRZG+b0Wy9FzkCldmIzHK5unHFqfVEO+0tsPCjPF02sY0p2BPbEuaw6A+kVudQmnIAzEKwTnn24wzkHX/PR3rHMYlBfy5pqO07Qw7f48e/9IlLGUCg6AgC0LRQCnRZtvAgijS1RfRAXpwonVCL0Ek52SoJUSYuKELkCsKyyz4v8BlFjrdMG1SPmhG1RCmDMlALNVMySqk3jQClIf+YI4QVMUUYaZICkeXuciEpZ6Exra5Hzzqd8vhOtwD4rFKz7Z1CaVy+v61cakLfgXDkl/TwKcGmWIUCrt+YSyPJkstyhJjuzzE2IQMkv8RT82TBUycJNcJTHSi4PNA37I/ebe2B71woD/8A+V8/9w=="
+                    },
+                    "num_bits": 5
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      },
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "c"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "c": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydU0FuE0EQTNiMW85kthQtsy0z6WnfDFIOBHHiAdxAXDhwQhEx4oAIcoAL8Ao+nOrND7AUZ6dd011VXfvv7fs37z4cH/06+r272d99OuxebXd/fl7tLre7z7eHH4frbx9vDzf7qL++/nq3Z/3uy/X3Pc9Pr56/eHm5vXp2uf27/b/PKVwzRhncspckruKuBVKq+HoQqW5VWUJBP96oA+bmUx1WyCXDoSp5VDEMEBhcpEM8u1pxlOZwb57BHybxwrIaxDYcgSiyMhsH8IDB8yh80qnwdB7dCu+QILu6G4uECubAgCNU+X82EQKqEyKZyBJ91119YkdyIQU2Qo2mAzAVQpQQNZdeiZB2kVBD+ghJPHMy3Whe3c9QDcqnVqhCyR8epkk86EX3SUhpPM2BIYFFlKcYyVEotE5y0QuUSSvJCHUXq0Q5GnrAz4LLlOMGSXiyhtDHi0050GN+NI0rEI3tKEkmqqNdBD7Mpc1G4mFG41ZgQgMyl5DYjAXPA1SglV8evlisIy6Gy5UYMqM3JLMYxE2RQUbidHOfqMTPEaN4O7Gp00zmhES9lqHHkki9wStt18LbQm2Z+9eEZBLTBwThtkIslgtdvGa/yjPCycgJW5eVo5MYPAvbzosAik0RvxnDEqXi/qA9TMqSuywiJtoU5krOa+ZBH1MoHsVGcjhYOua5jEtzqdxUn8xiWxu2iiHhqUbimC9S7Cfc2SkiGXSVfsqKPieCKkYCbYUQyYAAdUPpzbl/tDXBeZU13pnY0TjqOrNfNVnSTk8L/5izONHJCPBxbFmRKOrcTChCx2i45MU9EkToaJEIL0/8hJ5aCKGarHyBKMTkYcPsQZiUTqdMMWlkr0fE4j1i0PjW+j2LeGkY"
+                    },
+                    "num_bits": 5
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      },
+      {
+        "__type__": "SamplerPubResult",
+        "__value__": {
+          "data": {
+            "__type__": "DataBin",
+            "__value__": {
+              "field_names": [
+                "c"
+              ],
+              "field_types": [
+                "<class 'qiskit.primitives.containers.bit_array.BitArray'>"
+              ],
+              "shape": [],
+              "fields": {
+                "c": {
+                  "__type__": "BitArray",
+                  "__value__": {
+                    "array": {
+                      "__type__": "ndarray",
+                      "__value__": "eJydk72OFEkMx6eryrZENN1dtiOkyQakDW7RRfcAZCASAiK0gkUECNAsRwI8BS98P8+9ATOjUVe1y/5/1e+Xr1+8erMcvh9+nN/fP7y7nP85nX/+e3u+OZ0/fLl8u9x9fvvl8v6+9p/ffXq4Z//h493Xe9ZPbv969vfN6fbpzenX6c8+j9xHCt9wM0s+osL/2FWn2xaL2Zi7zBiWZmJNW4harDxbbtEzZlrMKabi7Nm0xvFMXbVaWepUiTB6pIoNneIatcUYpmoOcRcNy9Fke2yhmj6Mtpxmd/OV2bmCckghrcp6NX0oc5pGuPObFp5a26Y9aS0cK5gSo6u5JZRy2MFpokDcpM+5iUV6Zl9CrsUcNw/pcGF8BHgA12BGqdOhWsc09V2vUwR9HJUQD1RDcqcfGrnJoHfxgPGKrEexzeYQ2qZ2OjQ3ndlxgYrI2nemacEe0YAGxQYGBqE1MmsHgS7Gaar36A3SAh/3Di/dFSk9ZuiwPqEFB8suAEr40cqLJEcnqK1cXTjLmKUWmAWjkZiMlI6MkyCk7QXF+nqdaRJ0YFisHooADfPVrxEZETK2ylLTikM4mIe7TlRtG2cYMEdFAabUocRGEmRcMeM6vEZRspHH8N3yEODxHIpLzRey5AtPZU7p62spshFI9SNaoneYHg+Qc8HTxbyXk9D1tnv2gSiwyytWL88KaFLVqSe1XrEyboapbRXlxLYtyVfuJdJokAH7ToLIPA32ig4DwcP+scjOa0/W3TCtrpYxG1mXmWPQyJ3XipJM80rI7nuOubYSD0HDR5lg/69n1u3qqaDC39DGzeOmTMkV6aRS6eW1j/2qTGTpt+GquE0U3yqGijYrhnKPKlX5HyLuUfU="
+                    },
+                    "num_bits": 5
+                  }
+                }
+              }
+            }
+          },
+          "metadata": {
+            "circuit_metadata": {}
+          }
+        }
+      }
+    ],
+    "metadata": {
+      "execution": {
+        "execution_spans": {
+          "__type__": "ExecutionSpans",
+          "__value__": {
+            "spans": [
+              {
+                "__type__": "DoubleSliceSpan",
+                "__value__": {
+                  "start": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-16T13:11:51.279776"
+                  },
+                  "stop": {
+                    "__type__": "datetime",
+                    "__value__": "2025-11-16T13:11:53.591994"
+                  },
+                  "data_slices": {
+                    "0": [
+                      [
+                        1024
+                      ],
+                      0,
+                      1,
+                      0,
+                      1024
+                    ],
+                    "1": [
+                      [
+                        1024
+                      ],
+                      0,
+                      1,
+                      0,
+                      1024
+                    ],
+                    "2": [
+                      [
+                        1024
+                      ],
+                      0,
+                      1,
+                      0,
+                      1024
+                    ],
+                    "3": [
+                      [
+                        1024
+                      ],
+                      0,
+                      1,
+                      0,
+                      1024
+                    ],
+                    "4": [
+                      [
+                        1024
+                      ],
+                      0,
+                      1,
+                      0,
+                      1024
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "version": 2
+    }
+  }
+}

@@ -1,0 +1,19 @@
+﻿Folder PATH listing
+Volume serial number is 0000017A 0000:0000
+\\wsl.localhost\Ubuntu-D.
+    Quantum Agent Lab repositioning staged plan.md?Zone.Identifier
+    HORUS_procedure_diagnostics.patch
+    directory-tree.txt
+    Quantum Agent Lab repositioning staged plan.md
+    Mistral Vibe v3.2.6 coding session.txt
+    horus_evidence_check.py
+    HORUS_Research_Integrity.patch
+    HORUS_Research_Integrity.patch?Zone.Identifier
+    horus_evidence_check.py?Zone.Identifier
+    AGILE_PROJECT_MANAGEMENT_PLAN.txt
+    HORUS_write_accounting_tests.patch
+    HORUS_procedure_diagnostics.patch?Zone.Identifier
+    HORUS_write_accounting_tests.patch?Zone.Identifier
+    
+No subfolders exist 
+
