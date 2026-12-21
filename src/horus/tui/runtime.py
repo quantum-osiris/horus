@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from horus.workspace_scan import INCOMPLETE_TREE, ScanError, WorkspaceScan, git_read
 from horus.assimilated.vibe_checkpoints import VibeWorkspaceCheckpointer
 from horus.assimilated.vibe_compaction import approx_token_count
 from horus.config import default_db_path, ensure_horus_home, get_horus_home
@@ -34,6 +35,8 @@ from horus.engine.tools import ToolError_, Toolbox, command_reads_only
 from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
+from horus.missions.authorization import MissionStore
+from horus.protocol.assignments import Assignment, RequestConflict, lookup, request_digest, start_request
 from horus.protocol.events import AcceptanceState, ProtocolEvent, SessionEventJournal
 from horus.protocol.worklock import repo_work_lock
 from horus.quality.orchestrator import orchestrate_engineering_task, run_s10_independent_qca
@@ -77,44 +80,24 @@ class WorkspaceFingerprintError(RuntimeError):
     """A workspace fingerprint cannot be completed within its safety bounds."""
 
 
-def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 400) -> str:
-    """Fast `<30ms` workspace baseline fingerprint (uses git HEAD+porcelain when available, else bounded walk)."""
+def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 20_000) -> str:
+    """Bind session continuity to bounded project contents, including already-dirty files."""
     import hashlib
 
-    if (repo / ".git").exists():
-        head = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        st = subprocess.run(
-            ["git", "-C", str(repo), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-        )
-        if head.returncode == 0:
-            payload = (head.stdout.strip() + "\n" + (st.stdout or "")).encode("utf-8", errors="replace")
-            return hashlib.sha256(payload).hexdigest()
-
+    scan = WorkspaceScan(repo)
     h = hashlib.sha256()
-    result = walk_repository(
-        repo,
-        limits=TraversalLimits(max_files=max_files, max_seconds=3.0),
-    )
-    if result.coverage.truncated:
-        raise WorkspaceFingerprintError("workspace fingerprint is incomplete: " + result.notice())
-    for file in result.files:
-        try:
-            stat = file.path.stat()
-        except OSError as exc:
-            raise WorkspaceFingerprintError(
-                f"workspace fingerprint could not stat {file.relative_path}: {exc}"
-            ) from exc
-        h.update(f"{file.relative_path}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
+    try:
+        if (repo / ".git").exists():
+            head = git_read(repo, "rev-parse", "HEAD", timeout=3)
+            if head.returncode == 0:
+                h.update(head.stdout.strip().encode("ascii") + b"\0")
+        for count, path in enumerate(scan.files(project=True), 1):
+            if count > max_files:
+                return INCOMPLETE_TREE
+            h.update(os.fsencode(path.relative_to(repo)) + b"\0")
+            h.update(hashlib.sha256(scan.read(path)).digest())
+    except ScanError:
+        return INCOMPLETE_TREE
     return h.hexdigest()
 
 
@@ -147,17 +130,41 @@ def _live_vram_mib(ps_entry: dict[str, Any] | None) -> float | None:
     if ps_entry is None or "size_vram" not in ps_entry:
         return None
     value = ps_entry["size_vram"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if type(value) is not int or not 0 <= value < 2**64:
         return None
-    try:
-        numeric = float(value)
-    except (OverflowError, TypeError, ValueError):
-        return None
-    if not math.isfinite(numeric) or numeric < 0:
-        return None
-    if numeric == 0:
+    if value == 0:
         return 0.0
-    return round(numeric / 1048576, 1)
+    return round(value / 1048576, 1)
+
+
+def _verification_evidence(result: dict[str, Any]) -> dict[str, Any]:
+    """Report the last attempt's observed checks separately from the worker outcome."""
+    attempt = (result.get("worker_history") or [{}])[-1] or {}
+    order = (result.get("work_orders") or [{}])[-1] or {}
+    evidence = order.get("reproducible_evidence") or {}
+    receipt = attempt.get("verification_receipt_id")
+    linked = bool(receipt and receipt == evidence.get("receipt_id")
+                  and attempt.get("attempt") is not None and attempt["attempt"] == order.get("iteration")
+                  and attempt.get("qca_verdict") == order.get("verdict"))
+    deterministic = bool(receipt and attempt.get("det_all_passed") is True)
+    reviewed = linked and order.get("advisory_model_audit") is True
+    count = evidence.get("audited_requirements")
+    positive = reviewed and order.get("verdict") == "accepted" and type(count) is int and count > 0
+    verdict = "accepted" if positive else "rejected" if linked and order.get("verdict") == "rejected" else "indeterminate"
+    outcome = result.get("outcome")
+    if outcome == "VERIFIED_SUCCESS" and not (
+        result.get("accepted") is True and deterministic and positive and result.get("acceptance_receipt_id")
+    ):
+        outcome = "INDEPENDENT_VERIFICATION_PENDING" if deterministic and verdict != "rejected" else "VERIFICATION_FAILURE"
+    return {
+        "qca_verdict": verdict,
+        "independent_review_recorded": positive or (reviewed and verdict == "rejected"),
+        "audited_requirements": count if positive else None,
+        "deterministic_all_passed": deterministic,
+        "deterministic_receipt_id": receipt,
+        "worker_outcome": result.get("outcome"),
+        "outcome": outcome,
+    }
 
 
 class HorusRuntimeController:
@@ -185,12 +192,6 @@ class HorusRuntimeController:
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
-        with repo_work_lock(self.repo) as free:
-            if free:  # otherwise the unfinished edits belong to a job that is still running
-                try:
-                    recover_incomplete_transactions(self.repo)
-                except OSError:
-                    pass
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
@@ -231,8 +232,6 @@ class HorusRuntimeController:
 
     def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
         substrate_label, self.node_id = _detect_substrate_label()
-        branch = _detect_git_branch(self.repo)
-        cur_tree_sha = _fast_workspace_fingerprint(self.repo)
 
         sess_dir = (get_horus_home() / "tui_sessions").resolve()
         sess_dir.mkdir(parents=True, exist_ok=True)
@@ -248,6 +247,20 @@ class HorusRuntimeController:
                 "SELECT * FROM tui_engineering_sessions WHERE workspace_path = ? ORDER BY updated_at DESC LIMIT 1",
                 (str(self.repo),),
             ).fetchone()
+
+        if resumed_row is not None and str(resumed_row["workspace_path"]) != str(self.repo):
+            raise ValueError("session belongs to a different workspace")
+        recovery_incomplete = False
+        with repo_work_lock(self.repo) as free:
+            if free:  # otherwise the unfinished edits belong to a job that is still running
+                try:
+                    recover_incomplete_transactions(self.repo)
+                except ScanError:
+                    recovery_incomplete = True
+                except OSError:
+                    pass
+        branch = _detect_git_branch(self.repo)
+        cur_tree_sha = INCOMPLETE_TREE if recovery_incomplete else _fast_workspace_fingerprint(self.repo)
 
         if resumed_row is not None:
             sid = str(resumed_row["session_id"])
@@ -318,13 +331,6 @@ class HorusRuntimeController:
                     payload=config_notice,
                     execution_node=self.node_id,
                 )
-            if recorded_sha and recorded_sha != cur_tree_sha:
-                self.journal.emit(
-                    "session.reconcile_required",
-                    producer="horus.runtime",
-                    payload={"expected_sha": recorded_sha, "observed_sha": cur_tree_sha},
-                    execution_node=self.node_id,
-                )
         else:
             now = utc_now_iso()
             self.conn.execute(
@@ -374,6 +380,14 @@ class HorusRuntimeController:
                 execution_node=self.node_id,
             )
 
+        if cur_tree_sha == INCOMPLETE_TREE or (recorded_sha and recorded_sha != cur_tree_sha):
+            self.journal.emit(
+                "session.reconcile_required",
+                producer="horus.runtime",
+                payload={"expected_sha": recorded_sha, "observed_sha": cur_tree_sha},
+                execution_node=self.node_id,
+            )
+
     def _asked_before(self, text: str) -> bool:
         """Whether the operator already asked this, in other spacing or case, earlier in the session."""
 
@@ -385,15 +399,21 @@ class HorusRuntimeController:
             key(str(item.get("text") or "")) == wanted for item in self.state.scrollback if item.get("role") == "operator"
         )
 
+    def _request_original(self, origin: str) -> Any:
+        from horus.quality.originals import load_request_original
+
+        sid = self.state.session_id
+        return load_request_original(
+            origin, session_id=sid, legacy_workspace=self.repo if lookup(self.conn, sid, origin) is None else None
+        )
+
     def _report_resumed_effects(self, origin: str, request_id: str) -> tuple[str, Any]:
         """Say what changed since the interrupted request `origin` first started, from the files.
 
         Shown to the operator (a `request.effects` event) and returned as a note for the model, with
         the original files (None when HORUS has no record of them).
         """
-        from horus.quality.originals import load_request_original
-
-        original = load_request_original(origin)
+        original = self._request_original(origin)
         changes: list[dict[str, str]] = []
         if original is None:
             message = ("This continues an interrupted request, but HORUS has no record of the files when it first "
@@ -629,6 +649,8 @@ class HorusRuntimeController:
 
     def reconcile_workspace_baseline(self) -> str:
         cur_sha = _fast_workspace_fingerprint(self.repo)
+        if cur_sha == INCOMPLETE_TREE:
+            raise ScanError("cannot reconcile an incomplete workspace scan")
         self.state.baseline_tree_sha256 = cur_sha
         self.state.reconcile_required = False
         self.state.acceptance_state = AcceptanceState.PROPOSED
@@ -707,13 +729,13 @@ class HorusRuntimeController:
 
     def inspect_models_telemetry(self) -> dict[str, Any]:
         tags_map: dict[str, Any] = {}
-        resident: list[dict[str, Any]] = []
+        resident: list[dict[str, Any]] | None = None
         reachable = False
         if self.chat_fn is None:
             tags_map, _ = self.client.probe_tags_detailed()
-            resident = self.client.probe_ps()
+            resident = self.client.probe_ps_live()
             reachable = bool(tags_map) or (self.client.probe_version()[0] is not None)
-        res_by_name = {str(m.get("name") or m.get("model")): m for m in resident}
+        res_by_name = {m["name"]: m for m in resident or []}
         entries: list[dict[str, Any]] = []
         names = sorted(tags_map.keys()) if tags_map else [self.model]
         for mname in names:
@@ -722,6 +744,9 @@ class HorusRuntimeController:
             meas = prof.get("measured") or {}
             digest = str(tinfo.get("digest") or PROFILES.get(prof.get("profile_key", ""), {}).get("digest") or "")
             ps_entry = res_by_name.get(mname)
+            # Only a current byte count can establish live VRAM. Never substitute profile data.
+            size = ps_entry.get("size_vram") if ps_entry else None
+            vram_mib = round(size / 1048576, 1) if type(size) is int and 0 <= size < 2**64 else None
             qual = inspect_pairing_qualifications(
                 self.conn,
                 engine_id=self.engine_id,
@@ -739,6 +764,7 @@ class HorusRuntimeController:
                     "context_used_tokens": (self.state.prompt_tokens_used + self.state.completion_tokens_used) if mname == self.model else 0,
                     "gen_tok_s": meas.get("gen_tok_s"),
                     "resident": ps_entry is not None,
+                    "residency_known": resident is not None or not reachable,
                     "vram_mib": _live_vram_mib(ps_entry),
                     "native_tools": bool(prof.get("native_tool_call_ok", False)),
                     "thoth_qualified_competencies": f"{qual_count}/10",
@@ -868,7 +894,50 @@ class HorusRuntimeController:
             execution_node=self.node_id,
         )
 
-    def _completed(self, request_id: str, kind: str, res: dict[str, Any]) -> None:
+    def _claim(
+        self, text: str, kind: str, request_id: str, resumes: str | None, accept_current_files: bool,
+        tests: Sequence[str] = (),
+    ) -> Assignment | dict[str, Any]:
+        try:
+            binding, duplicate = start_request(
+                self.conn, sid=self.state.session_id, rid=request_id,
+                digest=request_digest(text, kind, tests, resumes or "", accept_current_files),
+                resumes=resumes or "", accept_current_files=accept_current_files, env=os.environ,
+            )
+        except RequestConflict as exc:
+            return {"ok": False, "accepted": False, "code": "REQUEST_CONFLICT",
+                    "outcome": "REQUEST_CONFLICT", "error": str(exc)}
+        if duplicate:
+            return {"ok": False, "accepted": False, "code": "DUPLICATE", "outcome": "DUPLICATE",
+                    "error": "Request already received. Check the session journal for its result.",
+                    "duplicate": True, **binding.public()}
+        if accept_current_files and self.state.reconcile_required:
+            self.reconcile_workspace_baseline()
+        return binding
+
+    def _record_route(self, binding: Assignment, engine: str, policy: str) -> None:
+        qual = inspect_pairing_qualifications(self.conn, engine_id=engine, model=self.model)
+        binding.route(self.conn, {
+            "engine_id": engine, "model": self.model, "policy": policy,
+            "competencies": {key: val["status"] for key, val in qual["competencies"].items()},
+        })
+
+    def _dispatch_assignment(self, binding: Assignment, *, engine: str, policy: str, **work: Any) -> dict[str, Any]:
+        """Bind S10 work to the durable session assignment. Never synthesize an S11 grant."""
+        self._record_route(binding, engine, policy)
+        store = MissionStore(binding.mission_db) if binding.mission_db else None
+        try:
+            return orchestrate_engineering_task(
+                task_id=binding.assignment_id, session_assignment=binding,
+                mission_id=binding.mission_id if store is not None else None, mission_store=store,
+                workspace=self.repo, preferred_engine=engine, preferred_model=self.model, policy=policy,
+                use_os_sandbox=self.use_os_sandbox, conn=self.conn, **work,
+            )
+        finally:
+            if store is not None:
+                store.close()
+
+    def _completed(self, request_id: str, kind: str, res: dict[str, Any], binding: Assignment) -> None:
         """Mark the end of a request in the journal, so a restarted service can tell finished work
         from work whose process died (which it reports as interrupted and lets the operator resume).
 
@@ -877,13 +946,16 @@ class HorusRuntimeController:
         """
         ok = res.get("outcome") == "VERIFIED_SUCCESS" if kind == "task" else bool(res.get("ok"))
         outcome = str(res.get("outcome") or res.get("code") or ("OK" if ok else "ERROR"))
+        res.update(binding.public())
         self.journal.emit(
             "task.updated",
             producer="horus.runtime",
             correlation_id=request_id,
-            payload={"request_id": request_id, "kind": kind, "status": "done" if ok else "failed", "ok": ok, "outcome": outcome},
+            payload={"request_id": request_id, "kind": kind, "status": "done" if ok else "failed",
+                     "ok": ok, "outcome": outcome, **binding.public()},
             execution_node=self.node_id,
         )
+        binding.finish(self.conn, outcome)
 
     def _busy(self, request_id: str | None) -> dict[str, Any]:
         msg = "Another HORUS job is working in this repository. Wait for it or cancel it."
@@ -908,6 +980,7 @@ class HorusRuntimeController:
         on_delta: Callable[[str], None] | None = None,
         request_id: str | None = None,
         resumes: str | None = None,
+        accept_current_files: bool = False,
     ) -> dict[str, Any]:
         """Run one chat request. `resumes` names the interrupted request this one continues: HORUS
         compares the files with how they were when that request first started and says what changed."""
@@ -917,12 +990,15 @@ class HorusRuntimeController:
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
+            binding = self._claim(raw_objective, "chat", request_id, resumes, accept_current_files)
+            if isinstance(binding, dict):
+                return binding
             res = self._run_conversational_objective(
-                raw_objective, on_delta=on_delta, request_id=request_id, resumes=resumes
+                raw_objective, on_delta=on_delta, request_id=request_id, resumes=resumes, binding=binding
             )
-            self._completed(request_id, "chat", res)
+            self._completed(request_id, "chat", res, binding)
             if res.get("ok"):
-                discard_request_original(resumes or request_id, request_id)  # nothing left to resume
+                discard_request_original(resumes or request_id, request_id, session_id=self.state.session_id)
             return res
 
     def _run_conversational_objective(
@@ -931,6 +1007,7 @@ class HorusRuntimeController:
         *,
         on_delta: Callable[[str], None] | None,
         request_id: str | None,
+        binding: Assignment,
         resumes: str | None = None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
@@ -949,7 +1026,7 @@ class HorusRuntimeController:
             return {"ok": False, "error": msg}
 
         self._cancel_event.clear()
-        self._submitted(raw_objective, "chat", request_id, **({"resumes": resumes} if resumes else {}))
+        self._submitted(raw_objective, "chat", request_id, **binding.public(), **({"resumes": resumes} if resumes else {}))
         # Record the objective NOW so an interrupted or crashed run can be resumed with `/resume`.
         self._sync_session_row(last_objective=raw_objective)
         # A request that may change files keeps how the repository looked when it first started, so a
@@ -961,7 +1038,7 @@ class HorusRuntimeController:
             from horus.quality.originals import record_request_original
 
             try:
-                record_request_original(self.repo, request_id)
+                record_request_original(self.repo, request_id, session_id=self.state.session_id)
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass  # a resume then says it cannot tell what changed
         if not read_only_request and not broad_workspace:
@@ -1023,7 +1100,7 @@ class HorusRuntimeController:
             expanded_obj = f"{resume_note}\n\n{expanded_obj}"
         if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
             return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked,
-                                       original_files=original)
+                                       original_files=original, binding=binding)
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
             self._task_note = ""
@@ -1047,6 +1124,7 @@ class HorusRuntimeController:
         if asked_before:
             fresh = Session(self.loop_session.path.with_name(f"{self.loop_session.path.stem}.reask-{uuid.uuid4().hex[:8]}.jsonl"),
                             task="question asked again", model=self.model)
+        self._record_route(binding, self.engine_id, "read_only" if read_only else "conversation")
         try:
             msgs, stats = run_loop(
                 repo=self.repo,
@@ -1141,21 +1219,18 @@ class HorusRuntimeController:
         attached: list[str],
         blocked: list[str],
         *,
+        binding: Assignment,
         original_files: Any = None,
     ) -> dict[str, Any]:
         """A chat message that asks for a change: one worker, checked and repaired by the procedure.
         A resumed one is judged against the files as they were when it first started (`original_files`)."""
-        res = orchestrate_engineering_task(
+        res = self._dispatch_assignment(
+            binding,
             original_files=original_files,
-            workspace=self.repo,
-            task_id=f"task_{uuid.uuid4().hex[:8]}",
             objective=objective,
-            preferred_engine="native_horus",
-            preferred_model=self.model,
+            engine="native_horus",
             policy="single",
             timeout_s=300,
-            use_os_sandbox=self.use_os_sandbox,
-            conn=self.conn,
             cancel_event=self._cancel_event,
             on_event=lambda ev: on_loop_event(dict(ev.payload)),
         )
@@ -1181,8 +1256,10 @@ class HorusRuntimeController:
             execution_node=self.node_id,
         )
         self._sync_session_row(last_objective=raw_objective)
+        delivered = outcome in {"VERIFIED_SUCCESS", "INDEPENDENT_VERIFICATION_PENDING"} and not self._cancel_event.is_set()
         return {
-            "ok": True,
+            "ok": delivered,
+            **({} if delivered else {"error": content, "code": outcome or "DISPATCH_FAILED"}),
             "content": content,
             "stats": {"edits_applied": len(changed)},
             "outcome": outcome,
@@ -1198,39 +1275,53 @@ class HorusRuntimeController:
         acceptance_tests: Sequence[str] = (),
         request_id: str | None = None,
         resumes: str | None = None,
+        accept_current_files: bool = False,
     ) -> dict[str, Any]:
         """Run an engineering task. `resumes` names the interrupted request this one continues:
         its recorded original files, not today's partly changed ones, are what the result is judged against."""
-        from horus.quality.originals import discard_request_original, load_request_original, record_request_original
+        from horus.quality.originals import discard_request_original, record_request_original
 
         request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
+            binding = self._claim(objective, "task", request_id, resumes, accept_current_files, acceptance_tests)
+            if isinstance(binding, dict):
+                return binding
+            if self.state.reconcile_required:
+                msg = "Repository changed outside this session. Run `/checkpoint` before procedure work."
+                self.journal.emit("error.structured", producer="horus.runtime", correlation_id=request_id,
+                                  payload={"code": "RECONCILE_REQUIRED", "message": msg})
+                refusal = {"ok": False, "accepted": False, "code": "RECONCILE_REQUIRED",
+                           "outcome": "RECONCILE_REQUIRED", "error": msg}
+                self._completed(request_id, "task", refusal, binding)
+                return refusal
             extra: dict[str, Any] = {"acceptance_tests": [str(t) for t in acceptance_tests]} if acceptance_tests else {}
             if resumes:
                 extra["resumes"] = resumes
             origin = resumes or request_id
             if not resumes:
                 try:
-                    record_request_original(self.repo, origin)
+                    record_request_original(self.repo, origin, session_id=self.state.session_id)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     pass  # judged against the files at the start of this run instead
             # A resumed request without a record (started by an older HORUS) falls back the same way.
-            original = load_request_original(origin)
-            self._submitted(objective, "task", request_id, **extra)
+            original = self._request_original(origin)
+            self._submitted(objective, "task", request_id, **binding.public(), **extra)
             self._sync_session_row(last_objective=objective)
-            res = self._dispatch_procedure_work(objective, acceptance_tests=acceptance_tests, original_files=original)
-            self._completed(request_id, "task", res)
+            res = self._dispatch_procedure_work(
+                objective, binding=binding, acceptance_tests=acceptance_tests, original_files=original
+            )
+            self._completed(request_id, "task", res, binding)
             if res.get("outcome") == "VERIFIED_SUCCESS":
-                discard_request_original(origin, request_id)
+                discard_request_original(origin, request_id, session_id=self.state.session_id)
             return res
 
     def _dispatch_procedure_work(
-        self, objective: str, *, acceptance_tests: Sequence[str], original_files: Any = None
+        self, objective: str, *, binding: Assignment, acceptance_tests: Sequence[str], original_files: Any = None
     ) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
-        tid = f"task_{uuid.uuid4().hex[:8]}"
+        tid = binding.assignment_id
         self.journal.emit(
             "task.updated",
             producer="horus.eqd",
@@ -1245,20 +1336,16 @@ class HorusRuntimeController:
             payload={"from_state": "INTAKE", "to_state": "IMPLEMENTATION"},
             execution_node=self.node_id,
         )
-        res = orchestrate_engineering_task(
-            workspace=self.repo,
-            task_id=tid,
+        res = self._dispatch_assignment(
+            binding,
             objective=objective,
-            preferred_engine=self.engine_id,
-            preferred_model=self.model,
+            engine=self.engine_id,
             policy="single" if self.engine_id != "native_horus" else "heterogeneous",
             timeout_s=self.task_timeout_s,
-            use_os_sandbox=self.use_os_sandbox,
-            conn=self.conn,
             acceptance_tests=acceptance_tests,
             original_files=original_files,
         )
-        accepted = bool(res.get("accepted")) and res.get("outcome") == "VERIFIED_SUCCESS"
+        evidence = _verification_evidence(res)
         rcpt_id = str(res.get("acceptance_receipt_id") or "")
         self.journal.emit(
             "verification.completed",
@@ -1266,10 +1353,9 @@ class HorusRuntimeController:
             task_id=tid,
             evidence_id=rcpt_id or None,
             payload={
-                "qca_verdict": "accepted" if accepted else "rejected",
-                "deterministic_all_passed": accepted,
+                **evidence,
+                **binding.public(),
                 "verification_receipt_id": rcpt_id,
-                "outcome": res.get("outcome"),
                 "verification_note": res.get("verification_note"),
                 "work_order": (res.get("work_orders") or [None])[-1],
             },

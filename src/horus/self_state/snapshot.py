@@ -22,6 +22,7 @@ from typing import Any
 from horus import __version__
 from horus.config import get_horus_home
 from horus.security import is_forbidden_secret_name
+from horus.workspace_scan import WorkspaceScan, git_read
 
 _SKIP_DIRS: frozenset[str] = frozenset(
     {
@@ -106,12 +107,7 @@ def _sha256_file(path: Path) -> str:
 
 
 def _run_git(repo_root: Path, *args: str) -> tuple[int, str, str]:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = git_read(repo_root, *args)
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
 
@@ -149,32 +145,17 @@ def _collect_manifest_and_exclusions(
     manifest: dict[str, str] = {}
     exclusions: list[dict[str, str]] = []
 
-    for cur_root, dirnames, filenames in os.walk(repo_root, topdown=True, followlinks=False):
-        cur_path = Path(cur_root)
-        kept_dirs: list[str] = []
-        for dname in sorted(dirnames):
-            dpath = cur_path / dname
-            rel_dir = dpath.relative_to(repo_root).as_posix()
-            if dname in _SKIP_DIRS or dname.endswith(".egg-info"):
-                exclusions.append({"path": rel_dir, "reason": "skipped_vcs_or_cache_dir"})
-                continue
-            if dpath.is_symlink():
-                exclusions.append({"path": rel_dir, "reason": "skipped_symlink_dir"})
-                continue
-            kept_dirs.append(dname)
-        dirnames[:] = kept_dirs
+    def exclude(path: Path, reason: str) -> None:
+        exclusions.append({"path": path.relative_to(repo_root).as_posix(), "reason": reason})
 
-        for fname in sorted(filenames):
-            fpath = cur_path / fname
-            rel_posix = fpath.relative_to(repo_root).as_posix()
-            if fpath.is_symlink():
-                exclusions.append({"path": rel_posix, "reason": "skipped_symlink_file"})
-                continue
-            reason = _classify_exclusion(rel_posix, fpath)
-            if reason is not None:
-                exclusions.append({"path": rel_posix, "reason": reason})
-                continue
-            manifest[rel_posix] = _sha256_file(fpath)
+    scan = WorkspaceScan(repo_root)
+    for fpath in scan.files(skip_dirs=_SKIP_DIRS, ignore=("*.egg-info",), on_skip=exclude):
+        rel_posix = fpath.relative_to(repo_root).as_posix()
+        reason = _classify_exclusion(rel_posix, fpath)
+        if reason is not None:
+            exclude(fpath, reason)
+            continue
+        manifest[rel_posix] = _sha256_bytes(scan.read(fpath))
 
     manifest = dict(sorted(manifest.items()))
     exclusions.sort(key=lambda item: item["path"])

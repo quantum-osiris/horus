@@ -384,6 +384,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             if path in (
                 "/api/brief",
                 "/api/capture/list",
+                "/api/inbox/captures",
                 "/api/models",
                 "/api/missions",
                 "/api/repos/tree",
@@ -393,6 +394,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             ):
                 query = parse_qs(urlsplit(self.path).query)
                 try:
+                    from horus import inbox_captures as ic
                     from horus import workbench_api as wb
                     from horus.research.experiments import ExperimentError
 
@@ -411,6 +413,9 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                     elif path == "/api/capture/list":
                         lim = int((query.get("limit") or ["30"])[0])
                         self._send_json(HTTPStatus.OK, wb.list_captures(limit=lim))
+                    elif path == "/api/inbox/captures":
+                        lim = int((query.get("limit") or ["30"])[0])
+                        self._send_json(HTTPStatus.OK, ic.list_inbox_captures(limit=lim))
                     elif path == "/api/models":
                         self._send_json(HTTPStatus.OK, wb.list_models_overview(
                             ollama_provider=srv.ollama_provider,
@@ -465,6 +470,21 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         srv = self._horus_server
 
+        if path.startswith("/api/inbox/captures"):
+            te = (self.headers.get("Transfer-Encoding") or "").lower()
+            cl_raw = self.headers.get("Content-Length")
+            if "chunked" in te or cl_raw is None:
+                self._send_json(HTTPStatus.LENGTH_REQUIRED, {"error": "Content-Length required; chunked encoding refused", "code": "LENGTH_REQUIRED"})
+                return
+            try:
+                cl_int = int(cl_raw)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length header"})
+                return
+            if cl_int > 65_536:
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Capture payload exceeds 65536 bytes", "code": "PAYLOAD_TOO_LARGE"})
+                return
+
         try:
             body = self._read_json_body()
         except ValueError as exc:
@@ -473,6 +493,38 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
 
         conn = connect(srv.db_path)
         try:
+            if path == "/api/inbox/captures" or (path.startswith("/api/inbox/captures/") and path.endswith("/qualify")):
+                from horus import inbox_captures as ic
+
+                try:
+                    repos = self._require_workspace_auth()
+                    if path == "/api/inbox/captures":
+                        self._send_json(HTTPStatus.OK, ic.ingest_inbox_capture(body))
+                    else:
+                        cap_id = path[len("/api/inbox/captures/") : -len("/qualify")].strip("/")
+                        self._send_json(
+                            HTTPStatus.OK,
+                            ic.qualify_inbox_capture(
+                                conn,
+                                capture_id=cap_id,
+                                repos=repos,
+                                body=body,
+                                ollama_provider=srv.ollama_provider,
+                                litert_provider=srv.litert_provider,
+                            ),
+                        )
+                except SessionError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code})
+                except ic.InboxReplayError as exc:
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": str(exc), "code": "NONCE_REPLAY"})
+                except ic.InboxForbiddenError as exc:
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": str(exc), "code": "FORBIDDEN_SURFACE"})
+                except FileNotFoundError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "code": "NOT_FOUND"})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
+                return
+
             if path == "/api/memory/search":
                 query = str(body.get("query", "")).strip()
                 if not query:

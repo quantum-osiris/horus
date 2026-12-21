@@ -23,10 +23,18 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install HORUS (editable with dev dependencies)
+      - name: Set up Node for isolated TypeScript checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+
+      - name: Install HORUS in an external test environment
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          python -m venv "$RUNNER_TEMP/horus-venv"
+          "$RUNNER_TEMP/horus-venv/bin/python" -m pip install -e ".[full]"
+          echo "$RUNNER_TEMP/horus-venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate planning contracts offline
         run: |
@@ -35,7 +43,7 @@ jobs:
 
       - name: Run CPU-only offline test suite
         run: |
-          python -m pytest -q
+          python -I -B scripts/test_isolated.py
 
       - name: Verify CLI smoke workflow
         env:

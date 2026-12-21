@@ -54,3 +54,36 @@ def test_repl_missing_reference_warns_not_raises(tmp_path: Path) -> None:
     assert seen == ["missing.txt", "src/real.py"]
     assert "[missing file @missing.txt]" in expanded
     assert "## Referenced file: src/real.py" in expanded
+
+
+def test_read_time_oserror_in_expanders_is_reported_not_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _repo(tmp_path)
+    import horus.tui.input.completion as comp_mod
+
+    def _boom_read_safe(_p: Path):  # type: ignore[no-untyped-def]
+        raise PermissionError("EACCES simulated TOCTOU")
+
+    monkeypatch.setattr(comp_mod, "read_safe", _boom_read_safe)
+    expanded, attached, blocked = expand_safe_file_references("Check @src/real.py", repo)
+    assert attached == []
+    assert any("EACCES simulated TOCTOU" in b for b in blocked)
+    assert "[Blocked/Unavailable References:" in expanded
+
+    orig_read_text = Path.read_text
+
+    def _boom_read_text(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if self.name == "real.py":
+            raise PermissionError("EACCES repl read_text")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _boom_read_text)
+    repl_out, _ = _expand_file_references("Check @src/real.py", repo)
+    assert "[blocked reference @src/real.py: EACCES repl read_text]" in repl_out
+
+
+def test_browser_upload_missing_file_raises_browser_policy_error(tmp_path: Path) -> None:
+    from horus.browser.service import BrowserPolicy, BrowserPolicyError, BrowserSession
+
+    svc = BrowserSession(BrowserPolicy(allowed_hosts=("127.0.0.1",), upload_root=tmp_path))
+    with pytest.raises(BrowserPolicyError, match="Upload file does not exist"):
+        svc.upload_file("#file", "does_not_exist.txt")

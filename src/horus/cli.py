@@ -329,6 +329,8 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
 
     objective = getattr(args, "task", None) or getattr(args, "objective", None) or ""
     if objective == "-":
+        if getattr(args, "request_id", None) and hasattr(sys.stdin, "reconfigure"):
+            sys.stdin.reconfigure(newline="")  # preserve the exact bytes bound by service intake
         objective = sys.stdin.read()
     request_id = getattr(args, "request_id", None)
     accept_with = list(getattr(args, "accept_with", None) or [])
@@ -361,9 +363,7 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
         use_os_sandbox=not bool(getattr(args, "no_os_sandbox", False)),
         **{k: v for k, v in gen.items() if v is not None},
     )
-    if getattr(args, "accept_current_files", False) and ctrl.state.reconcile_required:
-        # The operator chose to continue from the files as they are now (e.g. after an interrupted job).
-        ctrl.reconcile_workspace_baseline()
+    accept = bool(getattr(args, "accept_current_files", False))
     import signal
     import threading
 
@@ -381,10 +381,12 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
                 acceptance_tests=accept_with,
                 request_id=request_id,
                 resumes=getattr(args, "resumes", None),
+                accept_current_files=accept,
             )
         if getattr(args, "procedure", False):
             res = ctrl.dispatch_procedure_work(
-                objective, acceptance_tests=accept_with, resumes=getattr(args, "resumes", None)
+                objective, acceptance_tests=accept_with, request_id=request_id, resumes=getattr(args, "resumes", None),
+                accept_current_files=accept,
             )
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0 if res.get("outcome") == "VERIFIED_SUCCESS" else 1
@@ -399,7 +401,9 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
             )
             print(cres.text)
             return 0 if cres.ok else 1
-        res = ctrl.run_conversational_objective(objective)
+        res = ctrl.run_conversational_objective(
+            objective, request_id=request_id, resumes=getattr(args, "resumes", None), accept_current_files=accept
+        )
         if res.get("ok"):
             print(res.get("content", ""))
             return 0

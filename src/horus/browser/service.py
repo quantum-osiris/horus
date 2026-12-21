@@ -321,6 +321,10 @@ class BrowserSession:
             resolved = guard.resolve_safe(rel_path, allow_nonexistent=False)
         except SafePathError as exc:
             raise BrowserPolicyError(str(exc)) from exc
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                raise BrowserPolicyError(f"Upload file does not exist: {rel_path!r}") from exc
+            raise BrowserPolicyError(str(exc)) from exc
         if not resolved.is_file():
             raise BrowserPolicyError(f"Upload file does not exist: {rel_path!r}")
 

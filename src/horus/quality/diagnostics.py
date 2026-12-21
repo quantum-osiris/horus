@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from horus.assimilated.pi_resilience import is_context_overflow_error
+from horus.workspace_scan import WorkspaceScan
 
 
 class CausalFailureMechanism(StrEnum):
@@ -1098,8 +1099,9 @@ def reconstruct_s9_failure_trajectories(artifacts_root: str | Path) -> dict[str,
         if not cell.is_dir():
             return []
         events: list[dict[str, Any]] = []
-        for sf in sorted(cell.rglob("session.jsonl")):
-            for ln in sf.read_text(encoding="utf-8", errors="replace").splitlines():
+        scan = WorkspaceScan(cell)
+        for sf in sorted(p for p in scan.files() if p.name == "session.jsonl"):
+            for ln in scan.read(sf).decode("utf-8", "replace").splitlines():
                 if ln.strip():
                     try:
                         events.append(json.loads(ln))

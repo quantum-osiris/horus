@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import subprocess
 import sys
@@ -144,6 +145,19 @@ def test_horus_job_card_gate_free_tier_metered_and_fail_closed_denials(tmp_path:
             now_utc=now,
         )
     assert exc_sub.value.reason_code == "JOB_CARD_DIGEST_MISMATCH"
+
+    # Budget & expiry mutations via dataclasses.replace
+    over_budget_card = dataclasses.replace(valid_card, max_cost_usd=0.01, approval_nonce="nonce_budget")
+    with pytest.raises(JobCardDenialError) as exc_bud:
+        gate.authorize_batch(
+            device="gpu",
+            num_qubits=32,
+            shots_per_circuit=4096,
+            circuit_hashes=hashes,
+            job_card=over_budget_card,
+            now_utc=now,
+        )
+    assert exc_bud.value.reason_code == "JOB_CARD_BUDGET_EXCEEDED"
 
     # Valid approval succeeds once
     ok = gate.authorize_batch(

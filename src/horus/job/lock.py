@@ -6,6 +6,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from horus.workspace_scan import WorkspaceScan
 from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, _runtime_ro_binds, probe_bwrap_sandbox
 from horus.security import is_forbidden_secret_name
 
@@ -35,8 +36,8 @@ def run_locked(command: str, work: Path, writable: tuple[str, ...], *, timeout_s
     argv += ["--tmpfs", str(work / ".git"), "--remount-ro", str(work / ".git")]  # no history: old secrets live there
     for rel in writable:
         argv += ["--bind", str(work / rel), str(work / rel)]
-    for path in sorted(work.rglob("*")):  # secrets committed to the project stay unreadable
-        if path.is_file() and not path.is_symlink() and is_forbidden_secret_name(path.name):
+    for path in WorkspaceScan(work).files(skip_dirs={".git"}):  # secrets committed to the project stay unreadable
+        if is_forbidden_secret_name(path.name):
             argv += ["--ro-bind", "/dev/null", str(path)]
     bin_dirs = [str(p / "bin") for p in runtime if (p / "bin").is_dir()]
     env = {

@@ -11,14 +11,53 @@ under WSL that one cannot see USB, and it holds the port the Windows server need
 
 from __future__ import annotations
 
+import os
 import select
 import socket
+import subprocess
 import threading
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 ADB_SERVER = ("127.0.0.1", 5037)
 REOPEN_S = 30.0  # put the tunnel back if something else removed it
 RETRY_S = 5.0  # the adb server is not there yet
+
+
+def _discover_windows_adb_exe() -> Path | None:
+    """Under WSL2 mirrored networking, locate Windows adb.exe (never Linux adb) so USB is visible."""
+    if not os.environ.get("WSL_DISTRO_NAME") and not Path("/proc/sys/fs/binfmt_misc/WSLInterop").exists():
+        return None
+    users_dir = Path("/mnt/c/Users")
+    if not users_dir.is_dir():
+        return None
+    patterns = (
+        "*/AppData/Local/Microsoft/WinGet/Packages/Google.PlatformTools_*/platform-tools/adb.exe",
+        "*/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+    )
+    for pat in patterns:
+        for cand in sorted(users_dir.glob(pat)):
+            if cand.is_file():
+                return cand
+    fallback = Path("/mnt/c/Android/Sdk/platform-tools/adb.exe")
+    return fallback if fallback.is_file() else None
+
+
+def _try_autostart_windows_adb() -> bool:
+    """Start Windows adb.exe on 127.0.0.1:5037 if no server is listening yet."""
+    adb_exe = _discover_windows_adb_exe()
+    if adb_exe is None:
+        return False
+    try:
+        proc = subprocess.run(
+            [str(adb_exe), "start-server"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def _send(sock: socket.socket, request: str) -> None:
@@ -117,5 +156,7 @@ class UsbTunnel(threading.Thread):
                             serials = ready_devices(_block(sock))
                         self._open(serials)
             except (OSError, ValueError) as exc:
+                if self.server == ADB_SERVER and _try_autostart_windows_adb():
+                    continue
                 self._say(f"USB: waiting for the adb server ({exc}).")
             self._stopping.wait(self.retry_s)

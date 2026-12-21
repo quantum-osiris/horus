@@ -347,5 +347,30 @@ def test_link_server_admits_paired_phone_for_brief_and_missions(tmp_path: Path, 
             ssl_ctx=ctx,
         )
         assert code == 200 and promoted["mission"]["source_surface"] == "fold8"
+        mid = promoted["mission"]["mission_id"]
+
+        code, m_act = _http_json(
+            f"https://127.0.0.1:{port}/api/missions/action",
+            token=dev_token,
+            body={"mission_id": mid, "action": "complete"},
+            ssl_ctx=ctx,
+        )
+        assert code == 200 and m_act["status"] == "completed"
+
+        code, term_res = _http_json(
+            f"https://127.0.0.1:{port}/api/terminal/exec",
+            token=dev_token,
+            body={"command": "horus status", "repo": "link_repo"},
+            ssl_ctx=ctx,
+        )
+        assert code == 200 and term_res["ok"] is True
+
+        code, inbox_res = _http_json(
+            f"https://127.0.0.1:{port}/api/inbox/captures",
+            token=dev_token,
+            body={"text": "Create a 2-qubit Bell pair in dna::}{::lang", "source_surface": "nexus_keyboard"},
+            ssl_ctx=ctx,
+        )
+        assert code == 200 and inbox_res["schema"] == "horus.inbox.capture.v1"
     finally:
         ls.stop()

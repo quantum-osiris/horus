@@ -1,0 +1,24 @@
+{
+  "upload_type": "dataset",
+  "title": "OSIRIS research deposit: adaptive_qec.dna",
+  "publication_date": "2026-12-21",
+  "description": "Researcher-prepared metadata draft. Add the actual dataset and verify all claims before depositing.",
+  "creators": [
+    {
+      "name": "Researcher Name"
+    }
+  ],
+  "keywords": [
+    "quantum computing",
+    "OpenQASM 3.0",
+    "provenance"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "urn:sha256:da34bbc723225b0bf29c42ae770d8ca65a053f5d6c5ae730006e0820f237ec09",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ],
+  "notes": "Draft only. Zenodo assigns a DOI only after an authorized deposit; this file does not create a record."
+}

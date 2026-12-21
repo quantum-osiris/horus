@@ -175,6 +175,8 @@ class LinkHandler(HorusRequestHandler):
         allowed_get = path in (
             "/api/sessions",
             "/api/brief",
+            "/api/capture/list",
+            "/api/inbox/captures",
             "/api/models",
             "/api/missions",
             "/api/repos/tree",
@@ -182,17 +184,26 @@ class LinkHandler(HorusRequestHandler):
             "/api/research/experiments",
             "/api/workforce/overview",
         ) or path.startswith("/api/sessions/")
-        allowed_post = path in (
-            "/api/sessions",
-            "/api/infer",
-            "/api/dual-infer",
-            "/api/brief/summarize",
-            "/api/brief/notes",
-            "/api/missions/promote",
-            "/api/research/circuit",
-            "/api/research/simulate",
-            "/api/research/rerun",
-        ) or path.startswith("/api/sessions/")
+        allowed_post = (
+            path in (
+                "/api/sessions",
+                "/api/infer",
+                "/api/dual-infer",
+                "/api/brief/summarize",
+                "/api/brief/notes",
+                "/api/capture/resolve",
+                "/api/inbox/captures",
+                "/api/missions/promote",
+                "/api/missions/action",
+                "/api/research/circuit",
+                "/api/research/simulate",
+                "/api/research/rerun",
+                "/api/workforce/action",
+                "/api/terminal/exec",
+            )
+            or path.startswith("/api/sessions/")
+            or (path.startswith("/api/inbox/captures/") and path.endswith("/qualify"))
+        )
         allowed = (method == "GET" and allowed_get) or (method == "POST" and allowed_post)
         if not (allowed and device_allowed(self.headers.get("Authorization"))):
             self._discard_body()

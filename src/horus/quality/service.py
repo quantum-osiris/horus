@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import sqlite3
 import subprocess
@@ -16,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from horus.workspace_scan import WorkspaceScan, git_read
 from horus.db import record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
@@ -25,6 +25,7 @@ from horus.projects.service import _clone_candidate_workspace, _resolve_project,
 from horus.quality.context import build_project_context, format_prompt_context
 from horus.quality.verifier import discover_verification_tools, run_deterministic_quality_checks
 from horus.security import is_forbidden_secret_name
+from horus.task_fence import StaleAssignment, TaskFence, atomic
 from horus.workforce.service import assign_agent, evaluate_assignment
 
 EQD_PQE_COURSE_SLUG = "horus-pqe-course"
@@ -37,25 +38,18 @@ _SKIP_HASH_DIRS = frozenset({".git", ".venv", "venv", "__pycache__", ".pytest_ca
 
 def _workspace_tree_digest(workspace: Path) -> str:
     h = hashlib.sha256()
-    for cur_root, dirs, files in os.walk(workspace, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_HASH_DIRS and not (Path(cur_root) / d).is_symlink())
-        for fname in sorted(files):
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink():
-                continue
-            rel = fpath.relative_to(workspace).as_posix()
-            try:
-                h.update(f"{rel}:{hashlib.sha256(fpath.read_bytes()).hexdigest()}\n".encode("utf-8"))
-            except OSError:
-                continue
+    scan = WorkspaceScan(workspace)
+    for fpath in scan.files(skip_dirs=_SKIP_HASH_DIRS):
+        rel = fpath.relative_to(workspace).as_posix()
+        h.update(f"{rel}:{hashlib.sha256(scan.read(fpath)).hexdigest()}\n".encode("utf-8"))
     return h.hexdigest()
 
 
 def _git_diff_snapshot(workspace: Path) -> tuple[str, str]:
     rc = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     head = (rc.stdout or "").strip() if rc.returncode == 0 else "non-git"
-    diff = subprocess.run(["git", "-C", str(workspace), "diff", "HEAD"], capture_output=True, text=True, check=False)
-    stat = subprocess.run(["git", "-C", str(workspace), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True, check=False)
+    diff = git_read(workspace, "diff", "HEAD")
+    stat = git_read(workspace, "status", "--porcelain", "--untracked-files=all")
     body = (diff.stdout or "")[:8000]
     if stat.stdout:
         body += "\n# STATUS:\n" + (stat.stdout or "")[:2000]
@@ -335,6 +329,7 @@ def run_independent_qc_review(
     client: Any = None,
     chat_fn: Callable[..., dict[str, Any]] | None = None,
     reviewer_agent_id: str = "eqd-qca",
+    deferred_writes: list[Callable[[sqlite3.Connection], None]] | None = None,
 ) -> dict[str, Any]:
     """Read-only independent quality control review grounded in disk state and deterministic checks."""
     ws = Path(workspace).expanduser().resolve()
@@ -450,7 +445,8 @@ def run_independent_qc_review(
         from horus.quality.verifier import _detect_workspace_changed_files
 
         changed_rels = set(_detect_workspace_changed_files(ws))
-        all_py = [p for p in sorted(ws.rglob("*.py")) if "__pycache__" not in p.parts]
+        scan = WorkspaceScan(ws)
+        all_py = [p for p in scan.files(project=True) if p.suffix == ".py"]
         ordered_py = sorted(
             all_py,
             key=lambda p: (0 if p.relative_to(ws).as_posix() in changed_rels else 1, p.relative_to(ws).as_posix()),
@@ -458,7 +454,7 @@ def run_independent_qc_review(
         source_snippets = []
         for p in ordered_py[:8]:
             rel = p.relative_to(ws).as_posix()
-            source_snippets.append(f"### {rel}\n```python\n{p.read_text(encoding='utf-8', errors='ignore')[:2500]}\n```")
+            source_snippets.append(f"### {rel}\n```python\n{scan.read(p, limit=1_000_000).decode('utf-8', 'ignore')[:2500]}\n```")
         qca_messages = [
             {
                 "role": "system",
@@ -594,62 +590,71 @@ def run_independent_qc_review(
         verdict = "accepted"
 
     upserted_gap_ids: list[str] = []
-    for f in blocking_findings:
-        upserted_gap_ids.append(_upsert_gap_finding(conn, task_id=task_id, finding=f))
-
-    vrid = str(receipt.get("receipt_id") or "")
-    for r in requirements:
-        rk = str(r.get("id") or r.get("req_key"))
-        behavior_low = str(r.get("behavior") or "").lower()
-        if verdict == "accepted" and deterministic_report.get("all_passed"):
-            r_status = "verified"
-        elif rk in model_req_map:
-            r_status = model_req_map[rk]
-        elif ("protected" in behavior_low or "unmodified" in behavior_low) and not receipt.get("protected_test_tampered"):
-            r_status = "verified"
-        elif "regression" in behavior_low and deterministic_report.get("required_new_tests_ok") is False:
-            r_status = "failed"
-        elif deterministic_report.get("all_passed") and not confirmed_blockers and not mandatory_req_failed:
-            r_status = "verified"
-        else:
-            r_status = "failed"
-        update_requirement_status(conn, task_id, rk, r_status, evidence_receipt_id=vrid or None)
-
     rev_id = f"eqdrev_{uuid.uuid4().hex[:12]}"
-    ts = utc_now_iso()
-    conn.execute(
-        """
-        INSERT INTO eqd_reviews (
-            review_id, task_id, project_id, reviewer_agent_id, source_revision, diff_sha256,
-            verdict, findings_json, deterministic_checks_json, verifier_receipt_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            rev_id,
-            task_id,
-            project_id,
-            reviewer_agent_id,
-            effective_rev,
-            effective_diff,
-            verdict,
-            json.dumps(findings, sort_keys=True),
-            json.dumps(
-                {
-                    "all_passed": deterministic_report.get("all_passed"),
-                    "ast_errors": deterministic_report.get("ast_errors"),
-                    "secret_hits": deterministic_report.get("secret_hits"),
-                    "outcome_class": receipt.get("outcome_class"),
-                    "collected_tests": receipt.get("collected_tests"),
-                    "passed_tests": receipt.get("passed_tests"),
-                    "failed_tests": receipt.get("failed_tests"),
-                },
-                sort_keys=True,
+
+    def publish(conn: sqlite3.Connection) -> None:
+        for f in blocking_findings:
+            upserted_gap_ids.append(_upsert_gap_finding(conn, task_id=task_id, finding=f))
+
+        vrid = str(receipt.get("receipt_id") or "")
+        for r in requirements:
+            rk = str(r.get("id") or r.get("req_key"))
+            behavior_low = str(r.get("behavior") or "").lower()
+            if verdict == "accepted" and deterministic_report.get("all_passed"):
+                r_status = "verified"
+            elif rk in model_req_map:
+                r_status = model_req_map[rk]
+            elif ("protected" in behavior_low or "unmodified" in behavior_low) and not receipt.get("protected_test_tampered"):
+                r_status = "verified"
+            elif "regression" in behavior_low and deterministic_report.get("required_new_tests_ok") is False:
+                r_status = "failed"
+            elif deterministic_report.get("all_passed") and not confirmed_blockers and not mandatory_req_failed:
+                r_status = "verified"
+            else:
+                r_status = "failed"
+            update_requirement_status(conn, task_id, rk, r_status, evidence_receipt_id=vrid or None)
+
+        ts = utc_now_iso()
+        conn.execute(
+            """
+            INSERT INTO eqd_reviews (
+                review_id, task_id, project_id, reviewer_agent_id, source_revision, diff_sha256,
+                verdict, findings_json, deterministic_checks_json, verifier_receipt_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rev_id,
+                task_id,
+                project_id,
+                reviewer_agent_id,
+                effective_rev,
+                effective_diff,
+                verdict,
+                json.dumps(findings, sort_keys=True),
+                json.dumps(
+                    {
+                        "all_passed": deterministic_report.get("all_passed"),
+                        "ast_errors": deterministic_report.get("ast_errors"),
+                        "secret_hits": deterministic_report.get("secret_hits"),
+                        "outcome_class": receipt.get("outcome_class"),
+                        "collected_tests": receipt.get("collected_tests"),
+                        "passed_tests": receipt.get("passed_tests"),
+                        "failed_tests": receipt.get("failed_tests"),
+                    },
+                    sort_keys=True,
+                ),
+                vrid or None,
+                ts,
             ),
-            vrid or None,
-            ts,
-        ),
-    )
-    conn.commit()
+        )
+        conn.commit()
+
+    # Keep model inference outside the writer lock. A scheduled attempt
+    # publishes its prepared review inside the fenced receipt transaction.
+    if deferred_writes is None:
+        publish(conn)
+    else:
+        deferred_writes.append(publish)
     return {
         "review_id": rev_id,
         "verdict": verdict,
@@ -694,268 +699,292 @@ def run_eqd_pipeline(
     source_repo = Path(str(proj["repo_path"])).resolve()
 
     task_id = f"task_{uuid.uuid4().hex[:14]}"
-    ts = utc_now_iso()
-    conn.execute(
-        """
-        INSERT INTO scheduled_tasks (
-            task_id, project_id, event_id, gap_id, dedup_key, priority, intent_class,
-            authorization_state, title, objective, write_targets_json,
-            required_competencies_json, status, created_at, updated_at
-        ) VALUES (?, ?, NULL, NULL, ?, 10, 'explicit_requirement', 'standing_authorized', ?, ?, '[]', '["horus-pqe"]', 'running', ?, ?)
-        """,
-        (task_id, pid, f"eqd:{pid}:{task_id}", title, objective, ts, ts),
-    )
-    conn.commit()
-    bound_reqs = bind_task_requirements(conn, task_id, requirements)
-
+    owner = f"eqd-{uuid.uuid4().hex}"
     cand_root = (
         Path(candidate_base_dir).expanduser().resolve() / f"{task_id}_cand"
         if candidate_base_dir
-        else Path(tempfile.mkdtemp(prefix=f"horus_eqd_{task_id}_"))
+        else Path(tempfile.mkdtemp(prefix=f"horus_eqd_{task_id}_")) / "candidate"
     )
-    _clone_candidate_workspace(source_repo, cand_root)
-
-    eff_client = client
-    if eff_client is None and (pqe_chat_fn is None or qca_chat_fn is None):
-        from horus.engine.ollama_chat import OllamaChat
-
-        eff_client = OllamaChat(timeout_s=180.0)
-
-    steps = list(sub_assignments) if sub_assignments else [{"id": "EQD-IMPL", "objective": objective, "allow_new_tests": bool(required_new_tests)}]
-
-    iterations_log: list[dict[str, Any]] = []
-    prev_state_sig: tuple[str, str] | None = None
-    corrective_note = ""
-    failure_excerpt = ""
-    stalled = False
-    final_det: dict[str, Any] | None = None
-    final_rev: dict[str, Any] | None = None
-    total_prompt_tokens = 0
-    total_completion_tokens = 0
-    total_edits = 0
-    tool_trajectory: list[str] = []
-
-    for it in range(1, max(1, int(max_iterations)) + 1):
-        cur_reqs = get_task_requirements(conn, task_id)
-        ctx = build_project_context(
-            cand_root,
-            objective,
-            conn,
-            project_ref=pid,
-            requirements=cur_reqs,
-            failure_excerpt=failure_excerpt,
+    # Direct EQD runs also occupy scheduled_tasks. They have no scheduler
+    # lease, so use a unique owner and check revocation at the same boundaries.
+    with atomic(conn) as tx:
+        if _resolve_project(tx, project_ref)["status"] != "active":
+            raise StaleAssignment(f"Inactive project {project_ref}")
+        asn = None
+        if pqe_hire_id:
+            asn = assign_agent(
+                tx, pqe_hire_id, str(proj["slug"]), objective, task_id=task_id,
+                candidate_workspace=cand_root, required_new_tests=required_new_tests,
+                permitted_files=permitted_files,
+            )
+        ts = utc_now_iso()
+        tx.execute(
+            """
+            INSERT INTO scheduled_tasks (
+                task_id, project_id, dedup_key, priority, intent_class, authorization_state, title,
+                objective, required_competencies_json, status, created_at, updated_at, claim_owner,
+                candidate_worktree, assigned_agent_id, assignment_id
+            ) VALUES (?, ?, ?, 10, 'explicit_requirement', 'standing_authorized', ?, ?,
+                      '["horus-pqe"]', 'running', ?, ?, ?, ?, ?, ?)
+            """,
+            (task_id, pid, f"eqd:{pid}:{task_id}", title, objective, ts, ts, owner,
+             str(cand_root), asn.agent_id if asn else None, asn.assignment_id if asn else None),
         )
-        ctx_text = format_prompt_context(ctx)
-        if corrective_note:
-            ctx_text = f"{ctx_text}\n\n# Corrective QCA Findings From Previous Attempt\n{corrective_note}"
+        bind_task_requirements(tx, task_id, requirements)
+    fence = TaskFence(conn, task_id, owner, asn.assignment_id if asn else None, str(cand_root), None)
+    try:
+        _clone_candidate_workspace(source_repo, cand_root)
 
-        step_stats: list[dict[str, Any]] = []
-        for idx, step in enumerate(steps, start=1):
-            step_obj = str(step.get("objective") or objective)
-            allow_new = bool(step.get("allow_new_tests", bool(required_new_tests)))
-            step_model = str(step.get("model") or model)
-            step_client = eff_client
-            if step.get("timeout_s") and pqe_chat_fn is None:
-                from horus.engine.ollama_chat import OllamaChat
+        eff_client = client
+        if eff_client is None and (pqe_chat_fn is None or qca_chat_fn is None):
+            from horus.engine.ollama_chat import OllamaChat
 
-                step_client = OllamaChat(timeout_s=float(step["timeout_s"]))
-            step_turns = int(step.get("max_turns") or max_turns_per_step)
-            step_permitted = step.get("permitted_files", permitted_files)
-            sess_path = cand_root / ".horus_eqd_session.jsonl"
-            eff_gate = bool(completion_gate) if completion_gate is not None else (pqe_chat_fn is None)
-            _, stats = run_loop(
-                repo=cand_root,
-                objective=step_obj,
-                model=step_model,
-                client=step_client,
-                session=Session(sess_path, task=f"{task_id}:it{it}:{idx}", model=step_model),
-                max_turns=step_turns,
-                protect_tests=True,
-                allow_new_tests=list(required_new_tests) if required_new_tests else allow_new,
-                required_new_tests=list(required_new_tests) if required_new_tests else None,
-                memory_context=ctx_text,
-                chat_fn=pqe_chat_fn,
+            eff_client = OllamaChat(timeout_s=180.0)
+
+        steps = list(sub_assignments) if sub_assignments else [{"id": "EQD-IMPL", "objective": objective, "allow_new_tests": bool(required_new_tests)}]
+
+        iterations_log: list[dict[str, Any]] = []
+        prev_state_sig: tuple[str, str] | None = None
+        corrective_note = ""
+        failure_excerpt = ""
+        stalled = False
+        final_det: dict[str, Any] | None = None
+        final_rev: dict[str, Any] | None = None
+        total_prompt_tokens = 0
+        total_completion_tokens = 0
+        total_edits = 0
+        tool_trajectory: list[str] = []
+
+        for it in range(1, max(1, int(max_iterations)) + 1):
+            cur_reqs = get_task_requirements(conn, task_id)
+            ctx = build_project_context(
+                cand_root,
+                objective,
+                conn,
+                project_ref=pid,
+                requirements=cur_reqs,
+                failure_excerpt=failure_excerpt,
+            )
+            ctx_text = format_prompt_context(ctx)
+            if corrective_note:
+                ctx_text = f"{ctx_text}\n\n# Corrective QCA Findings From Previous Attempt\n{corrective_note}"
+
+            step_stats: list[dict[str, Any]] = []
+            for idx, step in enumerate(steps, start=1):
+                step_obj = str(step.get("objective") or objective)
+                allow_new = bool(step.get("allow_new_tests", bool(required_new_tests)))
+                step_model = str(step.get("model") or model)
+                step_client = eff_client
+                if step.get("timeout_s") and pqe_chat_fn is None:
+                    from horus.engine.ollama_chat import OllamaChat
+
+                    step_client = OllamaChat(timeout_s=float(step["timeout_s"]))
+                step_turns = int(step.get("max_turns") or max_turns_per_step)
+                step_permitted = step.get("permitted_files", permitted_files)
+                sess_path = cand_root / ".horus_eqd_session.jsonl"
+                eff_gate = bool(completion_gate) if completion_gate is not None else (pqe_chat_fn is None)
+                _, stats = run_loop(
+                    repo=cand_root,
+                    task_fence=fence,
+                    objective=step_obj,
+                    model=step_model,
+                    client=step_client,
+                    session=Session(sess_path, task=f"{task_id}:it{it}:{idx}", model=step_model),
+                    max_turns=step_turns,
+                    protect_tests=True,
+                    allow_new_tests=list(required_new_tests) if required_new_tests else allow_new,
+                    required_new_tests=list(required_new_tests) if required_new_tests else None,
+                    memory_context=ctx_text,
+                    chat_fn=pqe_chat_fn,
+                    use_os_sandbox=use_os_sandbox,
+                    require_os_sandbox=require_os_sandbox,
+                    permitted_files=step_permitted,
+                    dynamic_tool_exposure=dynamic_tool_exposure,
+                    completion_gate=eff_gate,
+                )
+                with fence.guard():
+                    recover_incomplete_transactions(cand_root)
+                    if sess_path.exists():
+                        sess_path.unlink()
+                total_prompt_tokens += stats.prompt_tokens
+                total_completion_tokens += stats.completion_tokens
+                total_edits += stats.edits_applied
+                tool_trajectory.append(
+                    f"{step.get('id') or f'STEP-{idx}'}:turns={stats.turns},edits={stats.edits_applied},fc={stats.failure_class}"
+                )
+                step_stats.append(
+                    {
+                        "step_id": str(step.get("id") or f"STEP-{idx}"),
+                        "model": step_model,
+                        "turns": stats.turns,
+                        "edits_applied": stats.edits_applied,
+                        "edits_failed": stats.edits_failed,
+                        "failure_class": stats.failure_class,
+                        "sandbox_mode": stats.sandbox_mode,
+                    }
+                )
+
+            det = run_deterministic_quality_checks(
+                cand_root,
+                task_id=f"{task_id}_it{it}",
+                protected_tests=protected_tests,
+                required_new_tests=required_new_tests,
                 use_os_sandbox=use_os_sandbox,
                 require_os_sandbox=require_os_sandbox,
-                permitted_files=step_permitted,
-                dynamic_tool_exposure=dynamic_tool_exposure,
-                completion_gate=eff_gate,
+                permitted_files=permitted_files,
+                verification_targets=verification_targets,
             )
-            recover_incomplete_transactions(cand_root)
-            if sess_path.exists():
-                sess_path.unlink()
-            total_prompt_tokens += stats.prompt_tokens
-            total_completion_tokens += stats.completion_tokens
-            total_edits += stats.edits_applied
-            tool_trajectory.append(
-                f"{step.get('id') or f'STEP-{idx}'}:turns={stats.turns},edits={stats.edits_applied},fc={stats.failure_class}"
+            receipt_obj = det.pop("receipt_obj")
+            fence.require_current()
+            review_writes: list[Callable[[sqlite3.Connection], None]] = []
+            receipt_dict = det["receipt"]
+
+            rev = run_independent_qc_review(
+                conn,
+                deferred_writes=review_writes,
+                workspace=cand_root,
+                task_id=task_id,
+                project_id=pid,
+                objective=objective,
+                requirements=get_task_requirements(conn, task_id),
+                deterministic_report=det,
+                diff_sha256=str(receipt_dict["source_diff_sha256"]),
+                model=model if (qca_chat_fn is not None or eff_client is not None) else None,
+                client=eff_client if qca_chat_fn is None and eff_client is not None else None,
+                chat_fn=qca_chat_fn,
             )
-            step_stats.append(
-                {
-                    "step_id": str(step.get("id") or f"STEP-{idx}"),
-                    "model": step_model,
-                    "turns": stats.turns,
-                    "edits_applied": stats.edits_applied,
-                    "edits_failed": stats.edits_failed,
-                    "failure_class": stats.failure_class,
-                    "sandbox_mode": stats.sandbox_mode,
-                }
+            total_prompt_tokens += int(rev.get("qca_prompt_tokens") or 0)
+            total_completion_tokens += int(rev.get("qca_completion_tokens") or 0)
+
+            final_det = det
+            final_rev = rev
+            state_sig = (str(receipt_dict["source_diff_sha256"]), str(receipt_dict["outcome_class"]))
+            iter_rec = {
+                "iteration": it,
+                "steps": step_stats,
+                "deterministic_all_passed": det["all_passed"],
+                "verifier_receipt_id": receipt_dict["receipt_id"],
+                "outcome_class": receipt_dict["outcome_class"],
+                "source_diff_sha256": receipt_dict["source_diff_sha256"],
+                "qc_verdict": rev["verdict"],
+                "finding_count": len(rev["findings"]),
+            }
+            iterations_log.append(iter_rec)
+
+            if rev["verdict"] == "accepted" and det["all_passed"]:
+                break
+
+            if prev_state_sig is not None and state_sig == prev_state_sig:
+                stalled = True
+                break
+            if it == max(1, int(max_iterations)):
+                break
+            # Prior failed iterations have their own audit trail. The last
+            # iteration is published only together with final task completion.
+            with fence.guard() as tx:
+                record_verification_receipt(tx, receipt_obj)
+                for publish in review_writes:
+                    publish(tx)
+            prev_state_sig = state_sig
+
+            corrective_note = "\n".join(
+                f"- [{f.get('severity')}] {f.get('path')}: {f.get('observed')} -> Required: {f.get('acceptance_criteria')}"
+                for f in rev["findings"][:6]
+            )
+            failure_excerpt = str(det.get("failure_excerpt") or "")
+
+        assert final_det is not None and final_rev is not None
+        accepted = final_rev["verdict"] == "accepted" and final_det["all_passed"]
+        final_status = "completed" if accepted else "failed"
+        final_vrid = str(final_det["receipt"]["receipt_id"])
+        final_diff = str(final_det["receipt"]["source_diff_sha256"])
+
+        with fence.guard() as tx:
+            record_verification_receipt(tx, receipt_obj)
+            for publish in review_writes:
+                publish(tx)
+            eval_id: str | None = None
+            if asn is not None:
+                ev = evaluate_assignment(
+                    tx,
+                    asn.assignment_id,
+                    passed=accepted,
+                    score=1.0 if accepted else 0.0,
+                    capability_class="deterministic_verification",
+                    feedback=f"EQD {final_rev['verdict']} in {len(iterations_log)} iterations",
+                    artifact_digest=final_diff,
+                    verification_receipt_id=final_vrid,
+                    require_verifier_receipt=True,
+                    require_os_sandbox=require_os_sandbox,
+                    expected_task_id=f"{task_id}_it{len(iterations_log)}",
+                    expected_workspace=cand_root,
+                    expected_required_tests=required_new_tests,
+                )
+                eval_id = ev.eval_id
+
+            should_promote_episode = bool(accepted and pqe_chat_fn is None)
+            if accepted and not should_promote_episode:
+                add_memory(
+                    tx,
+                    category="successful_solutions",
+                    title=f"EQD verified: {title[:60]}",
+                    content=f"Completed {title} in {len(iterations_log)} iterations; verifier={final_vrid}.",
+                    source_ref=final_vrid,
+                    tags=["eqd", str(proj["slug"])],
+                    capability_class="deterministic_verification",
+                    actor_id="eqd-dispatcher",
+                    role="system",
+                )
+            record_engineering_episode(
+                tx,
+                agent_id=pqe_hire_id or "horus-pqe",
+                task_type="eqd-engineering",
+                context_summary=title[:200],
+                failure_mechanism="" if accepted else str(final_rev.get("verdict") or "rejected"),
+                tool_sequence=tool_trajectory or [f"edits={total_edits}", f"iterations={len(iterations_log)}"],
+                corrective_intervention=corrective_note[:240],
+                verified_outcome="passed" if accepted else "failed",
+                score=1.0 if accepted else 0.0,
+                receipt_sha256=str(final_det["receipt"].get("receipt_sha256") or ""),
+                source_hash=final_diff,
+                promote_to_memory=should_promote_episode,
             )
 
-        det = run_deterministic_quality_checks(
-            cand_root,
-            task_id=f"{task_id}_it{it}",
-            protected_tests=protected_tests,
-            required_new_tests=required_new_tests,
-            use_os_sandbox=use_os_sandbox,
-            require_os_sandbox=require_os_sandbox,
-            permitted_files=permitted_files,
-            verification_targets=verification_targets,
-        )
-        receipt_obj = det.pop("receipt_obj")
-        record_verification_receipt(conn, receipt_obj)
-        receipt_dict = det["receipt"]
-
-        rev = run_independent_qc_review(
-            conn,
-            workspace=cand_root,
-            task_id=task_id,
-            project_id=pid,
-            objective=objective,
-            requirements=get_task_requirements(conn, task_id),
-            deterministic_report=det,
-            diff_sha256=str(receipt_dict["source_diff_sha256"]),
-            model=model if (qca_chat_fn is not None or eff_client is not None) else None,
-            client=eff_client if qca_chat_fn is None and eff_client is not None else None,
-            chat_fn=qca_chat_fn,
-        )
-        total_prompt_tokens += int(rev.get("qca_prompt_tokens") or 0)
-        total_completion_tokens += int(rev.get("qca_completion_tokens") or 0)
-
-        final_det = det
-        final_rev = rev
-        state_sig = (str(receipt_dict["source_diff_sha256"]), str(receipt_dict["outcome_class"]))
-        iter_rec = {
-            "iteration": it,
-            "steps": step_stats,
-            "deterministic_all_passed": det["all_passed"],
-            "verifier_receipt_id": receipt_dict["receipt_id"],
-            "outcome_class": receipt_dict["outcome_class"],
-            "source_diff_sha256": receipt_dict["source_diff_sha256"],
-            "qc_verdict": rev["verdict"],
-            "finding_count": len(rev["findings"]),
-        }
-        iterations_log.append(iter_rec)
-
-        if rev["verdict"] == "accepted" and det["all_passed"]:
-            break
-
-        if prev_state_sig is not None and state_sig == prev_state_sig:
-            stalled = True
-            break
-        prev_state_sig = state_sig
-
-        corrective_note = "\n".join(
-            f"- [{f.get('severity')}] {f.get('path')}: {f.get('observed')} -> Required: {f.get('acceptance_criteria')}"
-            for f in rev["findings"][:6]
-        )
-        failure_excerpt = str(det.get("failure_excerpt") or "")
-
-    assert final_det is not None and final_rev is not None
-    accepted = final_rev["verdict"] == "accepted" and final_det["all_passed"]
-    final_status = "completed" if accepted else "failed"
-    final_vrid = str(final_det["receipt"]["receipt_id"])
-    final_diff = str(final_det["receipt"]["source_diff_sha256"])
-
-    eval_id: str | None = None
-    if pqe_hire_id:
-        asn = assign_agent(
-            conn,
-            pqe_hire_id,
-            str(proj["slug"]),
-            objective,
-            task_id=task_id,
-            candidate_workspace=cand_root,
-            required_new_tests=required_new_tests,
-            permitted_files=permitted_files,
-        )
-        conn.execute(
-            "UPDATE scheduled_tasks SET assignment_id = ?, updated_at = ? WHERE task_id = ?",
-            (asn.assignment_id, utc_now_iso(), task_id),
-        )
-        ev = evaluate_assignment(
-            conn,
-            asn.assignment_id,
-            passed=accepted,
-            score=1.0 if accepted else 0.0,
-            capability_class="deterministic_verification",
-            feedback=f"EQD {final_rev['verdict']} in {len(iterations_log)} iterations",
-            artifact_digest=final_diff,
-            verification_receipt_id=final_vrid,
-            require_verifier_receipt=True,
-            require_os_sandbox=require_os_sandbox,
-            expected_task_id=f"{task_id}_it{len(iterations_log)}",
-            expected_workspace=cand_root,
-            expected_required_tests=required_new_tests,
-        )
-        eval_id = ev.eval_id
-
-    should_promote_episode = bool(accepted and pqe_chat_fn is None)
-    if accepted and not should_promote_episode:
-        add_memory(
-            conn,
-            category="successful_solutions",
-            title=f"EQD verified: {title[:60]}",
-            content=f"Completed {title} in {len(iterations_log)} iterations; verifier={final_vrid}.",
-            source_ref=final_vrid,
-            tags=["eqd", str(proj["slug"])],
-            capability_class="deterministic_verification",
-            actor_id="eqd-dispatcher",
-            role="system",
-        )
-    record_engineering_episode(
-        conn,
-        agent_id=pqe_hire_id or "horus-pqe",
-        task_type="eqd-engineering",
-        context_summary=title[:200],
-        failure_mechanism="" if accepted else str(final_rev.get("verdict") or "rejected"),
-        tool_sequence=tool_trajectory or [f"edits={total_edits}", f"iterations={len(iterations_log)}"],
-        corrective_intervention=corrective_note[:240],
-        verified_outcome="passed" if accepted else "failed",
-        score=1.0 if accepted else 0.0,
-        receipt_sha256=str(final_det["receipt"].get("receipt_sha256") or ""),
-        source_hash=final_diff,
-        promote_to_memory=should_promote_episode,
-    )
-
-    summary = {
-        "task_id": task_id,
-        "status": final_status,
-        "accepted": accepted,
-        "stalled_progress_stopped": stalled,
-        "iterations": len(iterations_log),
-        "iterations_log": iterations_log,
-        "candidate_worktree": str(cand_root),
-        "verifier_receipt_id": final_vrid,
-        "sandbox_mode": str(final_det.get("sandbox_mode") or final_det["receipt"].get("sandbox_mode") or ""),
-        "source_diff_sha256": final_diff,
-        "review_id": final_rev["review_id"],
-        "eval_id": eval_id,
-        "total_edits": total_edits,
-        "prompt_tokens": total_prompt_tokens,
-        "completion_tokens": total_completion_tokens,
-        "requirements": get_task_requirements(conn, task_id),
-    }
-    conn.execute(
-        """
-        UPDATE scheduled_tasks
-        SET status = ?, verification_receipt_id = ?, candidate_worktree = ?, result_json = ?, updated_at = ?
-        WHERE task_id = ?
-        """,
-        (final_status, final_vrid, str(cand_root), json.dumps(summary, sort_keys=True), utc_now_iso(), task_id),
-    )
-    conn.commit()
-    return summary
+            summary = {
+                "task_id": task_id,
+                "status": final_status,
+                "accepted": accepted,
+                "stalled_progress_stopped": stalled,
+                "iterations": len(iterations_log),
+                "iterations_log": iterations_log,
+                "candidate_worktree": str(cand_root),
+                "verifier_receipt_id": final_vrid,
+                "sandbox_mode": str(final_det.get("sandbox_mode") or final_det["receipt"].get("sandbox_mode") or ""),
+                "source_diff_sha256": final_diff,
+                "review_id": final_rev["review_id"],
+                "eval_id": eval_id,
+                "total_edits": total_edits,
+                "prompt_tokens": total_prompt_tokens,
+                "completion_tokens": total_completion_tokens,
+                "requirements": get_task_requirements(tx, task_id),
+            }
+            done = tx.execute(
+                """
+                UPDATE scheduled_tasks
+                SET status = ?, verification_receipt_id = ?, result_json = ?, updated_at = ?, claim_owner = NULL
+                WHERE task_id = ? AND status = 'running' AND claim_owner = ?
+                """,
+                (final_status, final_vrid, json.dumps(summary, sort_keys=True), utc_now_iso(), task_id, owner),
+            )
+            if done.rowcount != 1:
+                raise StaleAssignment(f"Lost EQD task {task_id} during completion")
+        return summary
+    except Exception:
+        try:
+            fence.fail_if_current()
+        except StaleAssignment:
+            pass
+        raise
 
 
 def list_quality_findings(conn: sqlite3.Connection, *, status: str = "open") -> list[dict[str, Any]]:
@@ -1016,8 +1045,8 @@ def inspect_cross_repo_quality(
         rc_b = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
         has_pyproj = (repo / "pyproject.toml").is_file()
         has_pkg = (repo / "package.json").is_file()
-        has_tests = (repo / "tests").is_dir() or any(repo.glob("test_*.py"))
-        py_files = [p for p in repo.rglob("*.py") if ".venv" not in p.parts and "__pycache__" not in p.parts]
+        py_files = [p for p in WorkspaceScan(repo).files(project=True) if p.suffix == ".py"]
+        has_tests = (repo / "tests").is_dir() or any(p.parent == repo and p.name.startswith("test_") for p in py_files)
         repos_out.append(
             {
                 "repo_root": str(repo),

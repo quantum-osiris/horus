@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
+from horus.workspace_scan import WorkspaceScan, git_read
 from horus.engine.structured_tools import find_unreachable_in_source
 from horus.repository import DEFAULT_SKIP_DIRS, TraversalLimits, walk_repository
 from horus.quality.test_engineer import audit_test_quality
@@ -47,13 +48,7 @@ _is_path_permitted = is_path_permitted
 
 
 def _detect_workspace_changed_files(ws: Path) -> list[str]:
-    proc = subprocess.run(
-        ["git", "-C", str(ws), "status", "--porcelain", "--untracked-files=all"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    proc = git_read(ws, "status", "--porcelain", "--untracked-files=all", timeout=10)
     if proc.returncode != 0:
         return []
     changed: list[str] = []

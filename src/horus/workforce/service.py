@@ -16,6 +16,7 @@ from horus.db import get_quarantined_ids, record_inference_receipt, sha256_text,
 from horus.inference.base import VALID_CAPABILITY_CLASSES, InferenceRequest
 from horus.inference.router import InferenceRouter
 from horus.security import SafePathGuard
+from horus.task_fence import require_workforce_fence
 from horus.thoth.audit import validate_exam_attempt_provenance
 from horus.thoth.catalog import PYTHON_FOUNDATIONS_COURSE_SLUG, seed_python_foundations
 from horus.thoth.compiler import infer_lab_module_name
@@ -1032,6 +1033,7 @@ def bind_assignment_execution(
     permitted_files: Sequence[str] | None = None,
 ) -> None:
     """Bind authoritative task_id, candidate_workspace, required tests, and permitted files to an assignment."""
+    require_workforce_fence(conn, assignment_id)
     row = conn.execute("SELECT * FROM workforce_assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
     if row is None:
         raise ValueError(f"Unknown workforce assignment_id: {assignment_id!r}")
@@ -1076,6 +1078,7 @@ def evaluate_assignment(
     expected_required_tests: Sequence[str] | None = None,
 ) -> Evaluation:
     """Stage 9 (Evaluate): Record evaluation, close assignment, and record verified professional experience."""
+    require_workforce_fence(conn, assignment_id)
     clean_cap = (capability_class or "").strip()
     if clean_cap not in VALID_CAPABILITY_CLASSES:
         raise ValueError(

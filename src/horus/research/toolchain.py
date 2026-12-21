@@ -22,14 +22,15 @@ from horus.sandbox_os import run_in_os_sandbox
 
 _PROBE = (
     "import json, sys, dnalang\n"
-    "aer = None\n"
+    "aer = qiskit_version = None\n"
     "try:\n"
-    "    import qiskit_aer\n"
+    "    import qiskit, qiskit_aer\n"
+    "    qiskit_version = qiskit.__version__\n"
     "    aer = qiskit_aer.__version__\n"
     "except Exception:\n"
     "    pass\n"
     "print(json.dumps({'dnalang': getattr(dnalang, '__version__', '?'), 'file': dnalang.__file__,"
-    " 'prefix': sys.prefix, 'base_prefix': sys.base_prefix, 'python': sys.version.split()[0], 'aer': aer}))\n"
+    " 'prefix': sys.prefix, 'base_prefix': sys.base_prefix, 'python': sys.version.split()[0], 'aer': aer, 'qiskit': qiskit_version}))\n"
 )
 
 
@@ -45,6 +46,7 @@ class Toolchain:
     simulator: str = ""  # "qiskit-aer <version>", local; empty when no simulator is installed
     prefix: str = ""
     base_prefix: str = ""
+    qiskit_version: str = ""
 
     @property
     def examples(self) -> Path | None:
@@ -102,6 +104,8 @@ def discover(configured_env: str | None = None, *, timeout_s: float = 60.0, refr
 def _probe_all(configured: str, timeout_s: float) -> Toolchain:
     tried: list[str] = []
     for py in _candidates(configured):
+        # Keep the venv symlink, but remove unmounted parent components before bwrap.
+        py = os.path.abspath(py)
         if not (os.path.isfile(py) and os.access(py, os.X_OK)):
             tried.append(f"{py}: not found")
             continue
@@ -124,7 +128,7 @@ def _probe_all(configured: str, timeout_s: float) -> Toolchain:
         return Toolchain(
             True, "", py, str(info.get("dnalang") or "?"), str(source), _git_revision(source),
             str(info.get("python") or ""), f"qiskit-aer {info['aer']}" if info.get("aer") else "",
-            str(info.get("prefix") or ""), str(info.get("base_prefix") or ""),
+            str(info.get("prefix") or ""), str(info.get("base_prefix") or ""), str(info.get("qiskit") or ""),
         )
     return Toolchain(False, "; ".join(tried) or "no interpreter to try")
 

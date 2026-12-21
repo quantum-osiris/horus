@@ -24,6 +24,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from horus.workspace_scan import ScanError, WorkspaceScan
 from horus.assimilated.aider_linter import lint_python_compile
 from horus.assimilated.aider_patch import ActionType, PatchAction, apply_update_action
 from horus.assimilated.aider_udiff import apply_unified_diff_to_content
@@ -427,8 +428,13 @@ class Toolbox:
         so the list is the one a walk at construction would have made.
         """
         if self._initial_tests is None:
-            from horus.repository import walk_repository
+            from horus.repository import DEFAULT_SKIP_DIRS, walk_repository
 
+            try:
+                for _found in WorkspaceScan(self.root).files(skip_dirs=DEFAULT_SKIP_DIRS):
+                    pass
+            except ScanError as exc:
+                raise ToolError_(f"cannot establish test protections: {exc}") from exc
             result = walk_repository(self.root)
             if result.coverage.truncated:
                 raise ToolError_(

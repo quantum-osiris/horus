@@ -26,6 +26,7 @@ from typing import Any, Callable, Sequence
 import urllib.request
 
 from horus import __version__ as HORUS_VERSION
+from horus.workspace_scan import WorkspaceScan, copy_workspace, git_read
 from horus.engine.loop import LoopStats, run_loop
 from horus.engine.ollama_chat import OllamaChat, OllamaChatError, parse_text_tool_calls
 from horus.engine.session import Session
@@ -852,16 +853,15 @@ _IGNORED_SNAPSHOT_PARTS = frozenset({".git", ".pytest_cache", "__pycache__", ".h
 
 def _snapshot_tree_hashes(root: Path) -> dict[str, str]:
     out: dict[str, str] = {}
-    for p in sorted(root.rglob("*")):
-        if not p.is_file():
-            continue
+    scan = WorkspaceScan(root)
+    for p in sorted(scan.files(skip_dirs=_IGNORED_SNAPSHOT_PARTS)):
         rel = p.relative_to(root).as_posix()
         parts = Path(rel).parts
         if any(part in _IGNORED_SNAPSHOT_PARTS or part.startswith(".aider") for part in parts):
             continue
         if p.suffix in (".pyc", ".pyo"):
             continue
-        out[rel] = _sha256_file(p)
+        out[rel] = hashlib.sha256(scan.read(p)).hexdigest()
     return out
 
 
@@ -950,7 +950,7 @@ def grade_benchmark_workspace(
     # never leak into the candidate workspace and candidate tampering is impossible.
     with tempfile.TemporaryDirectory(prefix=f"horus_grade_{task.task_id}_") as grade_tmp:
         grade_dir = Path(grade_tmp) / "repo"
-        shutil.copytree(ws, grade_dir, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        copy_workspace(ws, grade_dir, ignore=(".git", "__pycache__"))
         for rel, content in task.sealed_tests.items():
             sp = grade_dir / rel
             sp.parent.mkdir(parents=True, exist_ok=True)
@@ -1070,7 +1070,7 @@ def _make_local_client() -> OllamaChat:
 
 
 def _capture_git_diff_patch(workspace: Path) -> str:
-    p = subprocess.run(["git", "-C", str(workspace), "diff"], capture_output=True, text=True, check=False)
+    p = git_read(workspace, "diff")
     return p.stdout or ""
 
 
@@ -1198,7 +1198,8 @@ def _run_aider_runner(
     t0 = time.monotonic()
     src_files = sorted(
         p.relative_to(workspace).as_posix()
-        for p in workspace.rglob("*.py")
+        for p in WorkspaceScan(workspace).files(project=True)
+        if p.suffix == ".py"
         if "tests" not in p.parts and "__pycache__" not in p.parts
     )
     with tempfile.TemporaryDirectory(prefix="horus_aider_home_") as home_dir:

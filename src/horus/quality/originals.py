@@ -16,6 +16,7 @@ Secret-named files are never copied. Records live under `$HORUS_HOME/request_ori
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from typing import Any
 from horus.config import get_horus_home
 from horus.repository import TraversalLimits, walk_repository
 from horus.security import is_forbidden_secret_name
+from horus.workspace_scan import ScanError, WorkspaceScan, git_read
 
 MAX_STORED_BYTES = 16 * 1024 * 1024
 KEEP_DAYS = 14
@@ -44,15 +46,15 @@ def _store() -> Path:
     return path
 
 
-def _record_path(request_id: str) -> Path | None:
-    return _store() / f"{request_id}.json" if _SAFE_ID.match(request_id or "") else None
+def _record_path(request_id: str, session_id: str = "") -> Path | None:
+    if not _SAFE_ID.fullmatch(request_id or ""):
+        return None
+    suffix = "@" + hashlib.sha256(session_id.encode()).hexdigest() if session_id else ""
+    return _store() / f"{request_id}{suffix}.json"
 
 
 def _git(ws: Path, *args: str, binary: bool = False) -> subprocess.CompletedProcess[Any]:
-    return subprocess.run(
-        ["git", "-C", str(ws), *args], capture_output=True, text=not binary, timeout=60, check=False,
-        env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
-    )
+    return git_read(ws, *args, binary=binary, timeout=60)
 
 
 def _git_dirty_paths(ws: Path) -> list[str] | None:
@@ -96,10 +98,10 @@ def _read_up_to(path: Path, remaining: int) -> bytes | None:
     return bytes(data)
 
 
-def record_request_original(workspace: str | Path, request_id: str) -> Path | None:
+def record_request_original(workspace: str | Path, request_id: str, *, session_id: str = "") -> Path | None:
     """Record the workspace as it is now for `request_id`. Returns the record, or None when it
     cannot be kept (no safe id, or too much uncommitted content to store)."""
-    target = _record_path(request_id)
+    target = _record_path(request_id, session_id)
     if target is None:
         return None
     if target.exists():
@@ -113,32 +115,28 @@ def record_request_original(workspace: str | Path, request_id: str) -> Path | No
     head = _git(ws, "rev-parse", "--verify", "HEAD^{commit}")
     top = _git(ws, "rev-parse", "--show-toplevel")
     at_top = top.returncode == 0 and Path(top.stdout.strip()).resolve() == ws
-    dirty = _git_dirty_paths(ws) if head.returncode == 0 and at_top else None
-    if dirty is not None:
-        record: dict[str, Any] = {"kind": "git", "head": head.stdout.strip(), "files": {}}
-        paths = dirty
-    else:
-        record = {"kind": "files", "files": {}}
-        try:
-            paths = list(_walk_files(ws))
-        except OriginalSnapshotError:
-            return None
-    total = 0
-    for rel in paths:
-        if is_forbidden_secret_name(rel) or Path(rel).name.startswith(".horus_"):
-            continue
-        path = ws / rel
-        if path.is_file() and not path.is_symlink():
-            st_size = path.stat().st_size
-            if total + st_size > MAX_STORED_BYTES:
-                return None
-            data = _read_up_to(path, MAX_STORED_BYTES - total)
-            if data is None:
-                return None
-            total += len(data)
-            record["files"][rel] = base64.b64encode(data).decode("ascii")
+    scan = WorkspaceScan(ws, max_bytes=MAX_STORED_BYTES)
+    try:
+        dirty = _git_dirty_paths(ws) if head.returncode == 0 and at_top else None
+        if dirty is not None:
+            record: dict[str, Any] = {"kind": "git", "head": head.stdout.strip(), "files": {}}
+            paths = dirty
         else:
-            record["files"][rel] = None  # did not exist when the request started
+            from horus.quality.verifier import _SKIP_DIRS
+
+            record = {"kind": "files", "files": {}}
+            paths = (p.relative_to(ws).as_posix() for p in scan.files(skip_dirs=_SKIP_DIRS))
+        for rel in paths:
+            if any(is_forbidden_secret_name(part) for part in Path(rel).parts) or Path(rel).name.startswith(".horus_"):
+                continue
+            path = ws / rel
+            if path in scan.info or (path.is_file() and not path.is_symlink()):
+                data = scan.read(path)
+                record["files"][rel] = base64.b64encode(data).decode("ascii")
+            else:
+                record["files"][rel] = None  # did not exist when the request started
+    except ScanError:
+        return None
     record.update(workspace=str(ws), request_id=request_id, recorded_at=time.time())
     tmp = target.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -196,19 +194,32 @@ class OriginalFiles(Mapping[str, bytes]):
         return sorted(n for n in names if not is_forbidden_secret_name(n))
 
 
-def load_request_original(request_id: str) -> OriginalFiles | None:
-    path = _record_path(request_id)
+def load_request_original(request_id: str, *, session_id: str = "", legacy_workspace: Path | None = None) -> OriginalFiles | None:
+    path = _record_path(request_id, session_id)
+    if path is not None and not path.is_file():
+        if session_id and legacy_workspace is not None:
+            # Only a request predating the assignment ledger can use an unscoped snapshot.
+            path = _record_path(request_id)
+        elif not session_id:
+            # Legacy inspection callers can still read an unambiguous newer record.
+            matches = _store().glob(f"{request_id}@*.json")
+            path = next(matches, None)
+            if next(matches, None) is not None:
+                return None
     if path is None or not path.is_file():
         return None
     try:
-        return OriginalFiles(json.loads(path.read_text(encoding="utf-8")))
+        original = OriginalFiles(json.loads(path.read_text(encoding="utf-8")))
+        if legacy_workspace is not None and original.workspace != legacy_workspace:
+            return None
+        return original
     except (OSError, ValueError):
         return None
 
 
-def discard_request_original(*request_ids: str) -> None:
+def discard_request_original(*request_ids: str, session_id: str = "") -> None:
     for rid in request_ids:
-        path = _record_path(rid) if rid else None
+        path = _record_path(rid, session_id) if rid else None
         if path is not None:
             path.unlink(missing_ok=True)
 

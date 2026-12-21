@@ -22,13 +22,16 @@ import threading
 import time
 import uuid
 from collections.abc import Sequence
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from horus.config import get_horus_home
-from horus.db import connect
+from horus.db import connect, resolve_db_path
+from horus.protocol import assignments
 from horus.protocol.events import ProtocolEvent, SessionEventJournal
 from horus.protocol.worklock import repo_work_held, repo_work_lock
+from horus.workspace_scan import INCOMPLETE_TREE
 
 TOKEN_FILE = "serve.token"
 MAX_MESSAGE_CHARS = 20_000
@@ -90,6 +93,7 @@ def last_request(events: Sequence[ProtocolEvent]) -> dict[str, Any] | None:
         "submitted_seq": start.seq,
         # The request this one resumed, if any; resuming again keeps that first request as the origin.
         "resumes": str(payload.get("resumes") or ""),
+        **{key: payload[key] for key in ("mission_id", "assignment_id", "request_sha256") if key in payload},
     }
 
 
@@ -152,7 +156,7 @@ class SessionService:
         for repo in self.repos:
             if not repo.is_dir():
                 raise ValueError(f"not a directory: {repo}")
-        self.db_path = db_path
+        self.db_path = resolve_db_path(db_path)
         self.token = token or load_or_create_token()
         self.worker_env = worker_env
         self._jobs: dict[str, _Job] = {}
@@ -282,7 +286,7 @@ class SessionService:
             raise SessionError(400, "COMMAND_REFUSED", "Console commands are not accepted here; send plain text (or use /checkpoint and /resume).")
         if kind not in ("chat", "task"):
             raise SessionError(400, "INVALID_KIND", "'kind' must be 'chat' or 'task'.")
-        tests = body.get("acceptance_tests") or []
+        tests = body.get("acceptance_tests", [])
         if not isinstance(tests, list) or not all(isinstance(t, str) and t.startswith("/") for t in tests):
             raise SessionError(400, "INVALID_TESTS", "'acceptance_tests' must be a list of absolute paths.")
         if tests and kind != "task":
@@ -342,22 +346,51 @@ class SessionService:
         for path in tests:
             argv += ["--accept-with", path]
 
-        with self._changed:
-            known = self._jobs.get(session_id)
-            if (known and known.request_id == request_id) or self._was_submitted(row, request_id):
-                return {"request_id": request_id, "duplicate": True}
+        def launch() -> int:
             if self._closed:
                 raise SessionError(503, "STOPPING", "The server is stopping.")
             if self._running(session_id):
                 raise SessionError(409, "BUSY", "This session is still working. Cancel it or wait.")
-            job = _Job(request_id, kind)
             job.proc = subprocess.Popen(
                 argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                env=self.worker_env, cwd=row["workspace_path"], start_new_session=True,
+                env=env, cwd=row["workspace_path"], start_new_session=True,
             )
+            return int(job.proc.pid)
+
+        env = dict(self.worker_env if self.worker_env is not None else os.environ)
+        if db := env.get("HORUS_MISSION_DB", "").strip():
+            env["HORUS_MISSION_DB"] = str(Path(db).resolve())
+        resumes = extra_args[extra_args.index("--resumes") + 1] if "--resumes" in extra_args else ""
+        accept = "--accept-current-files" in extra_args
+        digest = assignments.request_digest(text, kind, tests, resumes, accept)
+        job = _Job(request_id, kind)
+        with self._changed, closing(connect(self.db_path)) as conn:
+            if assignments.lookup(conn, session_id, request_id) is None:
+                # Older journals lack a receipt. Compare every available field before deduplicating.
+                for event in SessionEventJournal(row["journal_path"]).load_durable_events():
+                    if event.event_type != "message.submitted" or event.correlation_id != request_id:
+                        continue
+                    payload = event.payload
+                    recorded = payload.get("request_sha256") or assignments.request_digest(
+                        str(payload.get("text", "")), str(payload.get("kind", "chat")),
+                        payload.get("acceptance_tests") or [], str(payload.get("resumes") or ""),
+                    )
+                    if recorded != digest:
+                        raise SessionError(409, "REQUEST_CONFLICT", "Request ID already used with another payload.")
+                    return {"request_id": request_id, "duplicate": True}
+            try:
+                bound, duplicate = assignments.start_request(
+                    conn, sid=session_id, rid=request_id, digest=digest, resumes=resumes,
+                    accept_current_files=accept, env=env, launch=launch,
+                )
+            except assignments.RequestConflict as exc:
+                raise SessionError(409, "REQUEST_CONFLICT", str(exc)) from exc
+            result = {"request_id": request_id, "duplicate": duplicate, **bound.public()}
+            if duplicate:
+                return result
             self._jobs[session_id] = job
         threading.Thread(target=self._follow, args=(session_id, job, text), daemon=True).start()
-        return {"request_id": request_id, "duplicate": False}
+        return result
 
     def resume(self, session_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """Run the session's last unfinished request again, as it was asked (same kind, same tests).
@@ -372,9 +405,18 @@ class SessionService:
         accept = body.get("accept_current_files", False)
         if not isinstance(accept, bool):
             raise SessionError(400, "INVALID_REQUEST", "'accept_current_files' must be true or false.")
-        known = self._jobs.get(session_id)
-        if (known and known.request_id == request_id) or self._was_submitted(row, request_id):
-            return {"request_id": request_id, "duplicate": True, "resumed": False}  # a retried resume
+        with closing(connect(self.db_path)) as conn:
+            prior = assignments.lookup(conn, session_id, request_id)
+            if prior:
+                try:
+                    assignments.check_mission(prior, self.worker_env if self.worker_env is not None else os.environ)
+                except assignments.RequestConflict as exc:
+                    raise SessionError(409, "REQUEST_CONFLICT", str(exc)) from exc
+                if not prior["resumes"] or bool(prior["accept_current_files"]) != accept:
+                    raise SessionError(409, "REQUEST_CONFLICT", "This ID belongs to a different request.")
+                if assignments.completed_or_live(prior):
+                    return {"request_id": request_id, "duplicate": True, "resumed": False,
+                            **assignments.assignment(prior).public()}
         last = last_request(SessionEventJournal(row["journal_path"]).load_durable_events())
         if last is None or not last["text"].strip():
             raise SessionError(409, "NOTHING_TO_RESUME", "This session has no earlier request to resume.")
@@ -385,7 +427,10 @@ class SessionService:
         tests = [t for t in last["acceptance_tests"] if t.startswith("/")]
         if last["kind"] == "task" and tests and not all(Path(t).is_file() for t in tests):
             raise SessionError(409, "TESTS_MISSING", "The acceptance tests of the last request are no longer there.")
-        if not accept and row["latest_tree_sha256"] and row["latest_tree_sha256"] != _tree_fingerprint(row):
+        current_tree = _tree_fingerprint(row)
+        if current_tree == INCOMPLETE_TREE:
+            raise SessionError(409, "RECONCILE_REQUIRED", "Workspace scan incomplete. Resolve scan limits before resuming.")
+        if not accept and row["latest_tree_sha256"] and row["latest_tree_sha256"] != current_tree:
             raise SessionError(
                 409, "RECONCILE_REQUIRED",
                 "Files changed since this session last saw them (maybe your own edits). "
@@ -397,12 +442,6 @@ class SessionService:
             session_id, row, last["text"], kind=last["kind"], request_id=request_id, tests=tests, extra_args=extra
         )
         return {**started, "resumed": not started["duplicate"], "resumes": last["request_id"], "kind": last["kind"]}
-
-    def _was_submitted(self, row: dict[str, Any], request_id: str) -> bool:
-        return any(
-            ev.event_type == "message.submitted" and ev.correlation_id == request_id
-            for ev in SessionEventJournal(row["journal_path"]).load_durable_events()
-        )
 
     def _follow(self, session_id: str, job: _Job, text: str) -> None:
         proc = job.proc

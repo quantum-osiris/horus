@@ -175,7 +175,12 @@ def expand_safe_file_references(text: str, workspace: str | Path) -> tuple[str, 
             blocked.append(f"@{rel_part} (not found)")
             continue
         rel_posix = resolved.relative_to(ws).as_posix()
-        body = read_safe(resolved).text[:8000]
+        try:
+            body = read_safe(resolved).text[:8000]
+        except OSError as exc:
+            reason = "not found" if isinstance(exc, FileNotFoundError) else str(exc)
+            blocked.append(f"@{rel_part} ({reason})")
+            continue
         label = f"{rel_posix}:{sym_part}" if sym_part else rel_posix
         attached.append(label)
         blocks.append(f"## Referenced: {label}\n```\n{body}\n```")

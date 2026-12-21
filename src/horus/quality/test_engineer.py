@@ -7,15 +7,14 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
+from horus.workspace_scan import copy_workspace
 from horus.engine.tools import ToolError_, Toolbox
 from horus.sandbox_os import run_in_os_sandbox
 from horus.verifier import _isolated_verifier_env
@@ -369,7 +368,7 @@ def verify_regression_test_discriminates(
     rc_repaired, out_repaired = _run_pytest_isolated(ws, [test_rel_path], use_os_sandbox=use_os_sandbox)
     with tempfile.TemporaryDirectory(prefix="horus_discrim_") as tmpdir:
         base_dir = Path(tmpdir) / "baseline"
-        shutil.copytree(ws, base_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        copy_workspace(ws, base_dir, ignore=(".git", "__pycache__", ".pytest_cache"))
         for rel, content in baseline_files.items():
             dst = (base_dir / rel).resolve()
             if not dst.is_relative_to(base_dir):
@@ -435,7 +434,7 @@ def run_lightweight_mutation_check(
     mutant_src = ast.unparse(tree) + "\n"
     with tempfile.TemporaryDirectory(prefix="horus_mutant_") as tmpdir:
         m_dir = Path(tmpdir) / "repo"
-        shutil.copytree(ws, m_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        copy_workspace(ws, m_dir, ignore=(".git", "__pycache__", ".pytest_cache"))
         (m_dir / target_rel_path).write_text(mutant_src, encoding="utf-8", newline="\n")
         rc_m, out_m = _run_pytest_isolated(m_dir, test_targets or ["tests"], use_os_sandbox=use_os_sandbox)
 
@@ -556,7 +555,7 @@ def run_mutation_suite(
     surviving: list[dict[str, Any]] = []
     with tempfile.TemporaryDirectory(prefix="horus_mut_suite_") as tmpdir:
         m_dir = Path(tmpdir) / "repo"
-        shutil.copytree(ws, m_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        copy_workspace(ws, m_dir, ignore=(".git", "__pycache__", ".pytest_cache"))
         originals = {m["path"]: (m_dir / m["path"]).read_text(encoding="utf-8") for m in selected}
         for mut in selected:
             rel_p = mut["path"]
@@ -617,7 +616,7 @@ def run_property_and_invariant_checks(
 
     with tempfile.TemporaryDirectory(prefix="horus_prop_inv_") as tmpdir:
         p_dir = Path(tmpdir) / "repo"
-        shutil.copytree(ws, p_dir, ignore=shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache"))
+        copy_workspace(ws, p_dir, ignore=(".git", "__pycache__", ".pytest_cache"))
         prop_rel = "tests/_test_horus_ephemeral_invariants.py"
         prop_fp = p_dir / prop_rel
         prop_fp.parent.mkdir(parents=True, exist_ok=True)
