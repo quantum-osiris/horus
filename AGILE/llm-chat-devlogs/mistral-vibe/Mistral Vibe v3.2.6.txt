@@ -1,0 +1,170 @@
+Mistral Vibe v3.2.6
+Mistral 5 Flash (Preview)[max] · Student
+Type /help for more information
+Edited 1 file, thought · 46s
+Now the scientific fix — mock Pauli expectations computed on a real local simulator, explicitly labeled by value source:
+Edited 1 file, thought · 27s
+Updating the test suite — corrected physics expectations, bound JobCards, and the adversarial battery:
+Wrote 1 file, ran 1 command, thought · 11s
+All 19 pass. Cleaning up one sloppy helper import, then final full-suite verification:
+Edited 1 file, ran 1 command, thought · 1m 6s
+⚠️ External change detected: new untracked examples/np01_across_n*.dna files (Windows-origin, Zone.Identifier) appeared in dnalang-core since my last run, coincident with 51 new failures. Verifying these aren't from my changes:
+Ran 1 command, called 1 tool, thought · 1m 7s
+                          CloudSimulatorProvider Assessment — Response Complete
+
+Checkpoint preserved to scratchpad (CHECKPOINT-turn6.md) before further work.
+
+
+1. Test execution (actual counts, re-run this turn)
+
+19 passed, 0 failed, 0 skipped, 0 errors in tests/test_cloud_sim.py (was 11; +8 adversarial/physics tests). Full dnalang-core suite status in §4 below.
+
+
+2. Pauli expectation defect — confirmed and fixed
+
+You were right: for H(0), Z(1) on |00⟩, the physical ⟨Z₁⟩ = +1.0, and my mock emitted a synthetic 0.0. Verified independently on two engines — PennyLane expval and Qiskit Statevector both give ⟨Z₀⟩=0.0, ⟨Z₁⟩=+1.0 (note: Qiskit Pauli strings are little-endian; my first print labels were swapped, the physics agreed). Fix: mock PAULI_EXPECTATION now computes real expectations on local default.qubit, labeled value_source: "local-pennylane-fixture" with fixture_note: "NOT a cloud execution", still tagged QUARANTINED_MOCK. Without a local simulator it emits expectation: null + value_source: "synthetic-placeholder" — never a fabricated number. New test cross-checks the fixture against Qiskit Statevector.
+
+
+3. JobCard hardening (authorization correctness, separate from mock correctness)
+
+Now binds: circuit_sha256, provider, mission_id, target, shots, measurement_mode, budget, issued_at/ttl expiry, and a persistent single-use nonce (JSON registry, atomic write, fail-closed on unreadable). LIVE preflight refuses, in order: no-allow_live → no credentials → no card → provider/target/mode substitution/shots substitution/circuit substitution/missing binding/expired/budget/replay → SDK missing → operator gate. Zero network (SDK checked via find_spec, which doesn't execute the module).
+
+
+4. Adversarial battery (all passing)
+
+Circuit substitution · measurement-mode substitution · shots substitution · expired card · missing circuit binding · budget/target mismatch · unauthorized live · replay across restart (new provider instance + reconstructed JobCard + shared registry file → "replay refused"). QUARANTINED_MOCK classification preserved throughout — synthetic results are never promoted to verified evidence.
+
+
+External change detected in dnalang-core (not mine)
+
+New untracked examples/np01_across_n*.dna / np02_* files (Windows-origin) appeared mid-session — consistent with your earlier "47 .dna files" remark. Full suite now shows 51 failed / 729 passed, and all 51 failures are golden tests over those new np01/np02 examples (test_examples_typecheck_and_match_golden[np02_*]). My Phase C tests: 56/56 still green. I have not touched those files — please confirm another session owns that work.
+
+
+One clarification needed
+
+Your message also contained a second, separate document — HORUS P0 OOM remediation (ACT-01–07): OOM-kill evidence (PIDs, ~8 GB RSS), bounded scanning, checkpoint/recovery, EQD/S9 reviewer attribution, THOTH, AGILE backlog, ports 8775/8777/8788/8790, all targeting the canonical horus repo. I haven't verified any of those claims, and horus has an active external session with uncommitted files.
+Answered HORUS OOM doc → Yes, new task — verify first
+Is the HORUS P0 OOM remediation document a new task you authorize for this session, or was it pasted from another conversation?
+→ Yes, new task — verify first
+Thought
+Confirmed — HORUS OOM remediation is a new authorized task, verify first. Beginning read-only evidence verification (no modifications):
+Ran 2 commands, thought · 13s
+OOM evidence fully verified from kernel logs. Completing port ownership identification, then reporting:
+Ran 1 command, thought · 9s
+               HORUS OOM — Verify-First Phase Complete (ACT-01 evidence, ACT-06 ownership)
+
+No modifications made. All findings read-only.
+
+
+OOM evidence: VERIFIED (kernel logs match the document exactly)
+
+┌─────────┬──────────────────────┬──────────────────────────────────────┬────────────────────────────────┐
+│ Kill    │ PID                  │ anon-RSS                             │ When (kern.log)                │
+├─────────┼──────────────────────┼──────────────────────────────────────┼────────────────────────────────┤
+│ 1       │ 14618 (horus)        │ 7,824,796 kB (~7.5 GiB)              │ 2026-12-20 04:06:30            │
+├─────────┼──────────────────────┼──────────────────────────────────────┼────────────────────────────────┤
+│ 2       │ 4985 (horus)         │ 8,250,168 kB (~7.9 GiB)              │ 04:36:32                       │
+├─────────┼──────────────────────┼──────────────────────────────────────┼────────────────────────────────┤
+│ 3       │ 4785 (horus)         │ 8,238,924 kB (~7.9 GiB)              │ 07:18:43                       │
+└─────────┴──────────────────────┴──────────────────────────────────────┴────────────────────────────────┘
+
+All three: task=horus, global_oom, total-vm ~10 GB, WSL2 distro-265. Memory config verified: 9,942 MB total (~9.7 GiB), 3,072 MB swap — currently 4.2 GB used, swap already 1.7/3.0 GB consumed, 5.8 GB available. Other large residents: ollama llama-server 1.5 GB, quantum-ide next-server 617 MB, two interactive horus CLIs (one at 589 MB and growing).
+
+
+Port ownership (ACT-06) — all loopback, all preserved
+
+┌───────┬───────────┬─────────────────────────────────────────────────────────────────────────┬──────────┐
+│ Port  │ PID       │ Process                                                                 │ Uptime   │
+├───────┼───────────┼─────────────────────────────────────────────────────────────────────────┼──────────┤
+│ 8775  │ 1061850   │ horus serve --repo …/horus                                              │ 2h38m    │
+├───────┼───────────┼─────────────────────────────────────────────────────────────────────────┼──────────┤
+│ 8777  │ 835201    │ horus link --usb --usb-port 8790                                        │ 5h42m    │
+├───────┼───────────┼─────────────────────────────────────────────────────────────────────────┼──────────┤
+│ 8788  │ 719       │ worker/osiris_capsule_handler.py serve (quantum-ide worker)             │ 1d20h    │
+├───────┼───────────┼─────────────────────────────────────────────────────────────────────────┼──────────┤
+│ 8790  │ 800152    │ osiris_cli.mobile_cli_worker                                            │ 6h19m    │
+└───────┴───────────┴─────────────────────────────────────────────────────────────────────────┴──────────┘
+
+Two interactive horus CLIs also running (PIDs 955683, 1158293). I will not terminate or consolidate any of these.
+
+
+First profiling hit (ACT-01 lead)
+
+horus/src/horus/engine/repomap.py:67 — os.walk(root_resolved) with no visible bound. Launched from /home/osiris, an unbounded walk would swallow .venv, .next, node_modules, .git trees across ~50 repos — consistent with multi-GB RSS growth. This is a lead, not yet a confirmed root cause.
+
+
+Repo state caution
+
+horus HEAD 2f4af25; the working tree now has extensive external modifications (CLAUDE.md, README.md, several android/app/... files incl. a deleted HorusClient.kt) — an active session owns these. Remediation edits must be surgical and avoid those files.
+
+
+Proposed next step (your approval needed)
+
+Bounded ACT-01 reproduction: run horus in a separate process from a scratch cwd with RSS sampling every 2s and a hard memory cap (systemd-run --user -p MemoryMax=2G or ulimit -v), requesting a repo scan, to confirm the allocation path — without touching the running sessions or services. Then implement bounded discovery in repomap.py (skip lists for .venv/.git/node_modules/.next, file-count/byte caps, incremental walk) with regression tests.
+
+Shall I proceed with the capped reproduction?
+[Pasted 5616 characters]
+Worked for 22s · 1 tool call
+                      Transcript Analysis — Two Distinct HORUS Failure Modes Visible
+
+Repo state note: the transcript shows branch feat/link-usb-autostart-20261220; the repo is now on feat/agile-research-integrity-20261220 with 52 dirty files (HEAD still 2f4af25). The external session is actively branch-hopping and editing — any remediation edits from me would collide, so coordination stays mandatory.
+
+
+Failure mode 1: blind retry loop (dominant in this transcript)
+
+The agent issued 4 identical read_file + apply_edit pairs on competitive.py. Each apply_edit failed (edit failed for '…') and the agent re-issued the exact same call without inspecting the error or adjusting the search string — almost certainly a search-text mismatch (the compute_digest body it quoted doesn't match the file). The harness guard eventually fired: [NO_ANSWER] stopped … (repeated_identical_calls). So: the guard works, but only after 4 wasted cycles, and the agent never surfaced why the edit failed.
+
+
+Failure mode 2: shallow "codebase understanding" → generic sprint plan
+
+The plan claims insights into competitive.py without synthesizing actual content; the proposed test (import *, parametrize over list_tasks()) is generic and possibly references a nonexistent symbol, and python3 -m pytest tests -q would run the entire suite — heavy on a machine already at 1.7/3.0 GB swap.
+
+
+Relation to the OOM task (ACT-01)
+
+This transcript doesn't show memory growth directly, but the loop pattern is a context-growth vector: every repeated read_file result is re-injected into context with no dedup. Combined with the repomap.py:67 unbounded os.walk lead, it's a plausible contributor — not yet proven.
+
+
+Proposed work items (awaiting your approval)
+
+ 1. W1 (still pending): capped reproduction — separate horus process, MemoryMax=2G, RSS sampling, from a scratch cwd; no disruption to the 4 services or 2 interactive CLIs.
+ 2. W2 (new, from this transcript): agent-loop robustness — back off + surface error content on failed apply_edit instead of blind identical retries (agent-side complement to the harness guard).
+ 3. W3: bounded repomap.py walk (skip .venv/.git/node_modules/.next, file/byte caps) with regression tests.
+
+Given the external session's active branch churn (52 dirty files), W2/W3 edits need a coordination window. Approve W1 (capped reproduction) now? It's read-only with respect to the repo and doesn't touch running services.
+New conversation started.
+Previous session: 182c27eb-efd3-aaa5-9c8b-0091e5eb1889 To resume it later, run: vibe --resume 182c27eb-efd3-aaa5-9c8b-0091e5eb1889
+[Pasted 5343 characters]
+Worked for 1h 43m 35s · 170 messages · 721 tool calls
+Engineering preparation is complete and preserved, but not all acceptance criteria are closed: W1, W2, and W4 are verified; W3 is partially complete; W5 criterion 6 remains unmet. Nothing was integrated into the active checkout.
+
+Results
+
+• W1 — Verified. Memory, swap, and duration containment were enforced at 2 GiB, 512 MiB, and 180 seconds. The original loop_single and loop_multi cases were observably cgroup OOM-killed; direct bounded-read and small-file controls completed. This does not prove one internal allocation was the sole OOM cause.
+  ▪ After repair, all four cases exited 0 under a 6.062-second supervisor run.
+  ▪ Systemd peaks were 17.6–24.3 MiB, maximum sampled RSS was 36,832 KiB, swap remained zero, and each repaired loop performed one shared traversal.
+  ▪ Maximum sampled message content was 10,246 characters; loop_small was 3,353 characters.
+• W2 — Verified. Canonical SHA-256 fingerprints, deterministic-failure suppression, transient-only bounded retry, file-state validation, corrective actions, and terminal failure reporting are implemented and tested. The existing five-call termination threshold was not lowered.
+• W3 — Partial. Converted traversal, repomap, verification, and quality paths now have configurable bounds and explicit truncation reporting. Residual independent walks remain in projects/service.py, quality/service.py, self_state/snapshot.py, assimilated/vibe_checkpoints.py, diagnostics, and specialized paths. Comprehensive repository coverage is not claimed.
+• W4 — Verified. Content-addressed deduplication, schema-aware context budgets, capacity detection, streamed checkpoints, and continuation are implemented. Context exhaustion checkpoints instead of dispatching an amnesic context.
+• W5 — Preparation only. Existing file-level stale-write refusal was verified, but monotonic scheduler lease generation/fencing, receipt fencing, and parent-path write serialization were not integrated. Acceptance criterion 6 is unmet, and no stale-writer race reproduction is claimed.
+
+Verification evidence
+
+• Exact-final offline suite: 1027 passed, 12 skipped, 28 subtests passed, 0 failures/errors in 449.55 seconds.
+• JUnit: 1067 tests, zero failures/errors.
+• Focused suites preceded the full suite; overlapping targeted totals were not summed.
+• All 295 Python files compiled, AGILE checks passed, and git diff --check passed.
+
+Evidence and the complete 29-file patch are under:
+
+/home/osiris/.horus/evidence/horus-reliability-20261220-vibe/
+
+• Patch: patch/horus-reliability.patch
+• Patch SHA-256: 1d44a5f657e7f06984e80c7d349a8ad21b4bb669ec868eaf56e5f250888cb031
+• Status and limitations: verification-status.md, w3-residual.md, w5-preparation.md
+• Integrity manifest: SHA256SUMS — 82 files verified
+
+The active checkout remains at a73ae9b15b461373ca11967c7b9327ae1126e821 with its original 21 default-status paths unchanged. Existing HORUS/OSIRIS services remain active, and owned temporary worktrees, directories, and units were removed.
+
+Before integration: rebase/reapply the patch onto a fresh nonconflicting workspace at the current HEAD and rerun targeted then full suites. W3 residuals and W5 enforcement still require their documented follow-up work.

@@ -1,0 +1,559 @@
+Mistral Vibe v3.2.6
+Mistral 5 Flash (Preview)[low] · Student
+Type /help for more information
+Loaded 1 skill, ran 6 commands, thought · 55s
+The session journal is on disk and parseable. Let me build you an actual export right now:
+Ran 6 commands, thought · 57s
+Here's how, plus I already generated one for you.
+
+
+In the Vibe CLI (this session)
+
+• /log — prints the path to this session's interaction log.
+• Copy parts of the transcript: Ctrl+X (navigation mode) → walk to any message → m copies that answer as Markdown, c copies the item as shown. /copy copies the last assistant message. /raw on shows answers as raw Markdown so a terminal select-all + copy gets clean text.
+• /sessions lists every saved session (you can resume any with vibe --resume <id>).
+
+
+On disk (works any time, even after exit)
+
+Sessions live under ~/.vibe/logs/session/unified/<session-id>/ — this one is 54febabe-614d-e153-c5e7-31112ffa9990, journal in journal/*.jsonl (hash-chained JSONL). I converted it to Markdown for you:
+
+/home/osiris/session-export-54febabe.md    (68 KB, written just now)
+
+The converter (reusable for any session id):
+
+python3 - << 'EOF'
+import json, glob, datetime
+SID = '54febabe-614d-e153-c5e7-31112ffa9990'   # from: /log  or  ls ~/.vibe/logs/session/active/
+files = sorted(glob.glob(f'/home/osiris/.vibe/logs/session/unified/{SID}/journal/*.jsonl'))
+msgs = []
+for f in files:
+    for line in open(f):
+        r = json.loads(line); p = r.get('payload') or {}
+        if r['type'] == 'core_input':
+            t = ''.join(c.get('text','') for c in ((p.get('input') or {}).get('command') or {}).get('content') or [])
+            if t.strip(): msgs.append((r.get('sequence',0), 'You', t))
+        elif r['type'] == 'projection_delta':
+            for d in p.get('delta', []):
+                e = d.get('entry', {})
+                if e.get('role') == 'assistant':
+                    t = ''.join(c.get('text','') for c in e.get('content', []) if c.get('type')=='text')
+                    if t.strip(): msgs.append((r.get('sequence',0), 'Assistant', t))
+out = [f'# Vibe session {SID}\nexported {datetime.datetime.now(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}']
+for _, role, t in sorted(msgs): out.append(f'\n## {role}\n\n{t}')
+open(f'/home/osiris/session-export-{SID[:8]}.md','w').write('\n'.join(out))
+EOF
+
+(Txt = same thing with a .txt extension; the journal is JSONL if you want raw.)
+
+
+For future runs
+
+Programmatic mode writes an export automatically on exit: vibe -p "your prompt" --output text (or json), and the flag shown in vibe --help ("On every exit, write export.json … and a copy of the session journal (session/) to DIR") gives you export.json + the full session/ copy in one shot.
+
+One caveat: the journal segments rotate per generation, so for a very long session the newest transcript also lives in generations/*/projection-state.json + chunks/ — the converter above reads the journal deltas, which is what produced the 68 KB export. If you want the complete turn-by-turn including tool calls, say so and I'll extend the script to include action_intent/action_result records too.
+[Pasted 1139 characters] use \\wsl.localhost\Ubuntu-D\home\osiris\.env.local
+Worked for 21s · 1 message · 2 tool calls
+Done — token injected without ever displaying it.
+
+What I did:
+
+• Read GITHUB_PERSONAL_ACCESS_TOKEN from /home/osiris/.env.local (already chmod 600) — value never printed or logged.
+• Backed up ~/.claude/settings.json → settings.json.bak before the edit (so the backup does not contain the token).
+• Added a top-level "env" block with GITHUB_PERSONAL_ACCESS_TOKEN alongside your existing keys — verified all 18 existing keys (permissions, model, theme, etc.) are preserved untouched.
+• Set ~/.claude/settings.json to 0600 (was 0644).
+• Verified: JSON parses, env block present, token matches .env.local exactly.
+
+Your remaining steps (in Claude Code, not here):
+
+ 1. claude plugin enable github@synced
+ 2. Restart Claude Code — the env block applies to every session from then on.
+
+Two cautions: keep settings.json out of any git repo you initialize in ~ or dotfiles (the .bak is clean, but the live file now holds the secret), and if you ever rotate the token, update .env.local and re-run the same injection rather than editing the JSON by hand.
+New conversation started.
+Previous session: 54febabe-614d-e153-c5e7-31112ffa9990 To resume it later, run: vibe --resume 54febabe-614d-e153-c5e7-31112ffa9990
+⚠ MCP server 'github' failed to connect: authentication was rejected. MCP server 'neon' failed to connect: authentication was rejected. MCP server 'supabase' failed to connect: authentication was rejected.
+[Pasted 6176 characters]
+Worked for 9m 42s · 19 messages · 75 tool calls
+                                                 OSIRIS Read-Only Audit — Final Dossier
+
+Audit class: read-only, zero-spend, no QPU jobs. No tracked files edited, no commits, no installs. quantum-ide on feat/horus-local-sessions (12 dirty files) verified and left untouched. All credentials parsed in-memory only; no token values, prefixes, or hashes appear anywhere in this report. Evidence tags follow the OSIRIS convention (VERIFIED = reproduced this session; CLAIMED = not reproduced).
+
+
+
+Part 1 — API & Substrate Readiness Matrix
+
+┌─────────────┬─────────────────┬──────────────────────┬─────────────────────┬─────────────────────────────────────────────────────────┐
+│ Provider    │ Key variable    │ Auth status (this    │ Accessible          │ Blocker / rotation status                               │
+│             │                 │ session)             │ resources           │                                                         │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ IBM Quantum │ IBM_QUANTUM_TOK │ ❌ HTTP 401, code    │ None — backend      │ Account-level blocker, not just rotation. In-repo       │
+│ Platform    │ EN              │ 1219 ("token         │ enumeration refused │ corroboration:                                          │
+│             │                 │ incorrect, expired,  │                     │ osiris-cli/osiris_cli/orchestration_departments.py:194- │
+│             │                 │ or revoked") against │                     │ 196 records "2026-11-22 IBM account closure halted      │
+│             │                 │ quantum.cloud.ibm.co │                     │ single-provider scripts." A new token alone may not fix │
+│             │                 │ m/api/v1/backends    │                     │ a closed account — verify account status first.         │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ BlueQubit   │ BLUEQUBIT_API_T │ ⚠️ Unverified        │ Unknown             │ SDK not installed anywhere; api.bluequbit.io has no     │
+│             │ OKEN (present,  │                      │                     │ public DNS record; app.bluequbit.io answers with        │
+│             │ len 32,         │                      │                     │ BlueQubit-style JSON but raw REST paths aren't publicly │
+│             │ non-JWT);       │                      │                     │ documented. Token passes the adapter's own              │
+│             │ BLUEQUBIT_API_K │                      │                     │ JWT/OIDC-format rejection                               │
+│             │ EY absent       │                      │                     │ (bluequbit_adapter.py:163-170). Needs SDK install + one │
+│             │                 │                      │                     │ read-only estimate()-free identity call to verify.      │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ GitHub      │ GITHUB_PERSONAL │ ✅ HTTP 200 (/user)  │ login               │ Healthy                                                 │
+│             │ _ACCESS_TOKEN   │                      │ quantum-osiris      │                                                         │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Zenodo      │ ZENODO_TOKEN    │ ✅ HTTP 200          │ Deposit access      │ Healthy — but publishing stays an operator action       │
+│             │                 │ (depositions)        │                     │                                                         │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Mistral     │ MISTRAL_API_KEY │ ✅ HTTP 200          │ 66 models           │ Healthy                                                 │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ OpenAI      │ OPENAI_API_KEY  │ ✅ HTTP 200          │ 95 models           │ Healthy                                                 │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Neon        │ NEON_API_KEY    │ ✅ HTTP 200          │ account, plan: free │ Healthy                                                 │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Vercel      │ VERCEL_TOKEN    │ ✅ HTTP 200          │ account             │ Healthy; note typo duplicate VEWCEL_API_TOKEN           │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Supabase/Po │ various         │ Not probed (out of   │ —                   │ Note typo duplicate SUPABASE_ACCCESS_TOKEN              │
+│ stgres/Tail │                 │ research scope)      │                     │                                                         │
+│ scale/Tavil │                 │                      │                     │                                                         │
+│ y/YouTube   │                 │                      │                     │                                                         │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Quantinuum/ │ —               │ No credentials       │ —                   │ Nothing lingering; do not reactivate                    │
+│ Nexus       │                 │ present              │                     │ (orchestration_departments.py:205 still lists Nexus     │
+│             │                 │                      │                     │ activation as a migration step — dead gate, see Part 3) │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Local       │ —               │ ❌ None installed    │ —                   │ qiskit, qiskit-aer, qiskit-ibm-runtime, pennylane,      │
+│ simulators  │                 │                      │                     │ stim, mqt.qcec, bluequbit, networkx, rfc8785, scipy all │
+│             │                 │                      │                     │ absent from system Python and the only venv             │
+│             │                 │                      │                     │ (horus/.venv). No Tier-1 simulator cross-verification   │
+│             │                 │                      │                     │ can run on Node Beta today.                             │
+├─────────────┼─────────────────┼──────────────────────┼─────────────────────┼─────────────────────────────────────────────────────────┤
+│ Ollama      │ —               │ ✅ Running           │ 22 tags             │ Healthy                                                 │
+│             │                 │ 127.0.0.1:11434      │ (gemma3:1b/4b,      │                                                         │
+│             │                 │                      │ qwen3:8b,           │                                                         │
+│             │                 │                      │ qwen2.5-coder:7b,   │                                                         │
+│             │                 │                      │ codestral:22b,      │                                                         │
+│             │                 │                      │ mistral:7b,         │                                                         │
+│             │                 │                      │ qiskit-coder:14b,   │                                                         │
+│             │                 │                      │ bonsai-2:27b…)      │                                                         │
+└─────────────┴─────────────────┴──────────────────────┴─────────────────────┴─────────────────────────────────────────────────────────┘
+
+Key hygiene flags: (1) IBM_QUANTUM_TOKEN is dead — replace only after confirming the account is reopened; (2) all keys in .env.local predate this session's exposure surface — rotate BLUEQUBIT_API_TOKEN and the aux keys before any live run, per your own zero-spend-then-rotate policy; (3) fix the two misspelled variables (VEWCEL_API_TOKEN, SUPABASE_ACCCESS_TOKEN) which create silent fail-open ambiguity about which credential is actually used.
+
+
+
+Part 2 — Frontier Research Backlog
+
+Phase 2 scan summary (classification of what exists)
+
+┌────────────────────────────┬──────────────────────────────────────────────────────────────┬──────────────────────────────────────────┐
+│ Item                       │ Status                                                       │ Evidence                                 │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ 10× stage_and_harvest_*.py │ ARCHIVED_HARDWARE — all real Qiskit Runtime code, all with   │ osiris-cli/experiments/*/stage_and_harve │
+│ (QEC-001, REP3/REP5-FEZ,   │ archived results                                             │ st_*.py; e.g. QEC-001 job                │
+│ BT2T-001/003, HP-004B,     │                                                              │ dbtl2vb2kf8s73c9a0d0, 393,216 shots      │
+│ ECHO-FEZ, WP2-27Q,         │                                                              │                                          │
+│ XTOP-006/006B)             │                                                              │                                          │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ QEC-002 Wen plaquette      │ TESTED_OFFLINE; hardware leg UNBUILT                         │ osiris-qec/README.md badge               │
+│                            │                                                              │ status-HARDWARE--UNVALIDATED, zero live  │
+│                            │                                                              │ jobs                                     │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ QEC-003 / distance-7       │ TESTED_OFFLINE dry-run (Λ₃→₅=6.36); hardware UNBUILT_SPEC    │ osiris-cli/experiments/qec003_rep7/osiri │
+│ repetition                 │ (preregistered, locked, hardware_submitted:false)            │ s_qec003_rep7_preregistration.json       │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ [[5,1,3]] Laflamme +       │ IMPLEMENTED + TESTED_OFFLINE                                 │ quantum-ide/lib/quantum/laflamme-513.ts, │
+│ AdaptiveQEC feed-forward   │                                                              │ adaptive-qec.ts (docstring admits        │
+│                            │                                                              │ "compiler has no classical feed-forward" │
+│                            │                                                              │ — coherent-Toffoli workaround)           │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ [[72,12,6]] BB qLDPC       │ IMPLEMENTED + TESTED_OFFLINE (pure-NumPy decoder, tests pass │ osiris-cli/experiments/qcup_prep/hqc_and │
+│ BP+OSD(-CS)                │ per repo claims); hardware leg STALLED_SCRIPT (estimates     │ _bposd_prep.py;                          │
+│                            │ only); BB search campaign blocked by campaign gate           │ docs/qldpc/PREREG_smoke-bb-72.md ("NOT   │
+│                            │                                                              │ EXECUTED. Blocked by the campaign gate") │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ W8L-1 campaign             │ UNBUILT_SPEC — deposit package claims execution 2026-10-11   │ osiris-governance/docs/W8L1_CAMPAIGN_DEP │
+│                            │ but referenced artifacts are absent from the repo            │ OSIT_PACKAGE.md                          │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ BT2T-004 lattice gauge     │ IMPLEMENTED + TESTED_OFFLINE (676-line exact-algebra         │ osiris-cli/experiments/bt2t_multiplaquet │
+│ ladder                     │ manifest, all_checks_passed:true); no QPU leg                │ te/manifest_bt2t004.json                 │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ XEB (RQC vs RCS)           │ IMPLEMENTED + TESTED_OFFLINE (rqc/xeb.py);                   │ osiris-cli/rqc/,                         │
+│                            │ osiris_rqc_framework.py:22-29 has silent mock fallback —     │ osiris-cli/osiris_rqc_framework.py       │
+│                            │ STALLED_SCRIPT pattern                                       │                                          │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ QPE convergent diagnostics │ N15 pilot ARCHIVED_HARDWARE but usage_quantum_seconds: 0     │ osiris-cli/experiments/qpe_n15_pilot/res │
+│                            │ (anomaly); N21 design-gate only; N63 STALLED_SCRIPT          │ ults/job.json:5-8, qpe_n63_stage2/       │
+├────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────────────────────────────────────┤
+│ "S10", "OSIRIS-FF-5Q",     │ Do not exist under those names (UNBUILT_SPEC as named). Real │ subagent scan-experiments, §3/§7         │
+│ "DNA-ADV-001…010"          │ counterparts: Sprint-10 Tierkreis package, REP3-FEZ ARM4B    │                                          │
+│                            │ physical feed-forward, DNA-FRONTIER-001…005 + adv0/1/2       │                                          │
+│                            │ suites                                                       │                                          │
+└────────────────────────────┴──────────────────────────────────────────────────────────────┴──────────────────────────────────────────┘
+
+Tier 1 — Zero-spend immediate runs (blocked today by missing local stack; unblock = install qiskit-aer penneyane stim rfc8785 networkx into a dedicated venv, an operator-approved action)
+
+ 1. Differentiable PennyLane vs Aer cross-verification — greenfield on Node Beta: neither package is installed. dnalang-core already has the IR (qc_ir.py) and Aer/IBM backends; the PennyLane lowering is absent (ROADMAP.md M3, "none" in capability table). Smallest real step: dnalang/backends/pennylane.py emitting a tape from qc_ir.Circuit, then differential conformance against conformance.py's three-reading protocol.
+ 2. dnalang-core evolutionary pass-ordering & heavy-hex routing co-design — primitives exist (dnalang/evolve/, osiris-cli/evolve.py, DNA-FRONTIER campaigns); needs the grammar ambiguities A1–A9 resolved first (they're pinned by tests as current behavior, per horus/docs/dna }{ lang verified baseline and extension path.md §3).
+ 3. qLDPC / AdaptiveQEC feed-forward noise modeling — decoders are ready (BP+OSD pure NumPy); the blocker is the campaign gate, not the science.
+ 4. Forensic re-derivation of the IBM hardware corpus — fully zero-spend, highest leverage (see corpus findings below). 214 unique job IDs verified in structured fields; the archived raw counts are all local.
+
+Tier 2 — Cloud tensor/GPU pre-flight via BlueQubit (blocked on token verification + SDK install)
+
+Mid-scale entanglement, lattice-gauge (BT2T-004 35Q unfixed formulation), and QEC threshold simulations exceeding 16 GB RAM. The osiris-cli adapter already models the device matrix (cpu/gpu/mps.cpu/mps.gpu/pauli-path, max shots 10⁵–10⁶, MPS bond dims 2048/4000 — bluequbit_adapter.py:38-77). Quantum-ide's router independently pins EXACT_STATEVECTOR_MAX_QUBITS = 34, PAULI_PATH_MAX_QUBITS = 192 (lib/bluequbit/router.ts:30-33).
+
+Tier 3 — IBM Heron r2 physical QPU campaigns (hard-blocked: account closure + dead token)
+
+Ready-on-paper campaigns: QEC-003/REP7 (preregistered, locked), BB [[72,12,6]] smoke (one owner-authorized candidate), QPE N63 stage 2. Each already has the JobCard-style gating pattern (--stage-only → SHA-256-frozen QPY → gated --submit). Each pushes beyond benchmark demos via matched idle/DD controls, bootstrap CIs, and dual logical/physical depth telemetry — but none may be submitted until the IBM account is reopened, a new token issued, and per-job target/shots/dd_sequence/budget approvals granted by you.
+
+Hardware corpus forensic findings (VERIFIED, my own counts)
+
+• "217 unique jobs" — not reproduced. Strict job_id-field union across all JSON: 214; loose inclusion of prose mentions: 245–250. Treat 217 as CLAIMED.
+• "103 unnamed-backend jobs" — origin found. data/MASTER_EVIDENCE_MANIFEST.json declares "total_jobs": 103 but lists only 20 entries, none with a backend field (keys are only job_id, sizes, status). The declared-vs-actual mismatch plus missing backend fields is the unnamed-backend population.
+• Four disagreeing aggregate shot totals — reproduced. Per-file shot-field sums: hardware_analysis_results.json 251,904 (83 jobs) · MASTER_EVIDENCE_MANIFEST.json 564,324 · qdecode HARDWARE_PROVENANCE_MANIFEST.json 1,524,640 (59 jobs) · heron_r2 reproducibility_capsule.json 4,349,952 (42 jobs) · strict per-job dedup union 3,392,904 (214 jobs). Additionally Phase-3 docs count 499,712 circuit shots as 4,997,120 "multiplexed coupler-shots" (10× multiplexing, by design but easy to double-count). Plus misfiled folders: orchestration_departments.py:194-195 admits "10 ibm_torino jobs inside ibm_fez/" and "184 MB raw QPU artifacts inside Git trees."
+• dbtp67dav06s73cfbsm0 ~4e-4 drift — root cause found, and it is governance, not hardware. Two analyses of the same job exist: the locked correlated_noise_01_live_analysis.json (model selection H3, ΔBIC over H0 = 10262.849; Ramsey means 2µs=0.96245 → 16µs=0.76704) and amendment CN01-A3 (..._live_analysis_A3.json: model selection flipped to H0, ΔBIC gate 8.0; Ramsey 2µs=0.96033 → 16µs=0.72275; correlated_dephasing_supported: False, local_noise_only: True). A3's own status field admits it "was hashed locally before the job was submitted but was not published before it; whether A-3 or the locked analysis is primary is the owner's decision." Same raw counts, different train/held-out splits and selection gates → descriptive-mean drift (up to ~4.7e-2 on Ramsey 8µs; ~4e-4-scale on near-unity contrasts) and opposite scientific conclusions. This is a preregistration failure: an unpublished amendment changing the selected model post-hoc.
+
+
+
+Part 3 — Governance Misalignment Post-Mortem (exact citations)
+
+┌────┬──────────────────────────┬────────────────────────────────────────────────────────────┬─────────────────────────────────────────┐
+│ #  │ Finding                  │ Citation                                                   │ Action                                  │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 1  │ Eager Quantinuum import  │ osiris-cli/osiris_cli/providers/__init__.py:82-90 (from    │ Make vendor imports                     │
+│    │ chain breaks unrelated   │ .quantinuum import …) → quantinuum.py:15 (import networkx  │ lazy/importorskip-guarded; vendor       │
+│    │ test collection          │ as nx, module-level; networkx not installed); also         │ modules must never be import            │
+│    │                          │ cli.py:24, nexus_sdk.py:32-33                              │ prerequisites of the package __init__   │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 2  │ Retired Quantinuum/Nexus │ orchestration_departments.py:160, 205, 280, 290, 1219-1280 │ Delete or quarantine to an attic doc;   │
+│    │ paths ranked ahead of    │ (Nexus H2 bundles, feat/qec003-memory-twist-and-nexus,     │ migration steps must reference runnable │
+│    │ runnable science         │ "execute via osiris nexus upon credential activation" — no │ providers only                          │
+│    │                          │ credentials exist)                                         │                                         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 3  │ osiris quantum simulate  │ models_cli.py:998-1003 → _shor_preset_data at              │ Replace with real Aer execution or      │
+│    │ is a stub emitting       │ models_cli.py:407-445 (fixed peak dicts {0:0.25, 4:0.25,   │ label output PRESET_REFERENCE — never   │
+│    │ hard-coded peaks         │ 8:0.25, 12:0.25}, Wilson CI computed around hard-coded     │ SIMULATED                               │
+│    │                          │ p_valid)                                                   │                                         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 4  │ Silent mock fallback     │ osiris_rqc_framework.py:22-29 ("graceful fallback to mock  │ Fail closed; mock mode must be explicit │
+│    │                          │ mode" when Qiskit absent)                                  │ opt-in with MOCK evidence class         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 5  │ "quantum-ide runs        │ Local engine is dna-lang-ts-statevector/1.0                │ Keep the labeling invariants; add a     │
+│    │ in-house simulator under │ (lib/quantum/run-fallback.ts:11) capped at 12 qubits, not  │ test that pins them; correct the 16Q    │
+│    │ BlueQubit label" —       │ 16 (lib/quantum/engine.ts:162); labeling is careful        │ claim to 12Q in internal docs           │
+│    │ partially refuted        │ (run-fallback.ts:28-35 requires evidence_class: SIMULATED, │                                         │
+│    │                          │ hardware: false; lib/bluequbit/router.ts:1-12 fail-closed  │                                         │
+│    │                          │ matrix). No mislabeling path found in inspected code       │                                         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 6  │ rfc8785 missing blocks   │ dnalang-core/dnalang/lcid.py:47 module-level import,       │ horus already ships a zero-dependency   │
+│    │ all dnalang-core test    │ reached from dnalang/__init__.py:37; also module-level in  │ JCS canonicalizer                       │
+│    │ collection               │ semantic_verify.py:20, evolve/genome_ir.py:20, and 6 test  │ (horus/src/horus/engine/bridge_receipts │
+│    │                          │ files (test_frontier_compiler.py:14, test_lcid_pcid.py:10, │ .py:7-10,44-100) — vendoring that       │
+│    │                          │ etc.); unguarded numpy/scipy in test_conformance.py:6,     │ pattern would make the core truly       │
+│    │                          │ test_qkernel.py:3,5                                        │ stdlib-first; at minimum guard imports  │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 7  │ Grammar ambiguities      │ Documented only in horus/docs/dna }{ lang verified         │ Decide A1–A5 (doc's own priority)       │
+│    │ A1–A9 pinned by tests,   │ baseline and extension path.md §3; proposed                │ before any evolutionary co-design work  │
+│    │ fix branch absent        │ feat/grammar-conformance + docs/grammar/dnalang.ebnf +     │ builds on the parser                    │
+│    │                          │ tests/test_grammar_conformance.py do not exist in local    │                                         │
+│    │                          │ dnalang-core                                               │                                         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 8  │ seq_ops.py dead dialect  │ dnalang-core/dnalang/seq_ops.py (781 lines, exported at    │ Operator decision: fold, keep as        │
+│    │                          │ dnalang/__init__.py:73+, tested, but "neither the parser   │ dialect, or retire                      │
+│    │                          │ nor the CLI reaches it" per horus baseline doc §1)         │                                         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 9  │ PennyLane lowering       │ dnalang-core/ROADMAP.md M3; semantic_verify.py:288-293     │ Exceeding a cap returns UNKNOWN         │
+│    │ absent; equivalence caps │ (unitary, cap 6), :357-362 (state, cap 8), :462-467        │ (fail-closed, good); raise caps via     │
+│    │ at 3/6/8 qubits (no      │ (channel, cap 3); invariance.py:175 (cap 8)                │ NumPy backend, add fragment-level       │
+│    │ 12-qubit path exists —   │                                                            │ compositional equivalence               │
+│    │ the "12-qubit scaling"   │                                                            │                                         │
+│    │ claim is refuted, caps   │                                                            │                                         │
+│    │ are lower)               │                                                            │                                         │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 10 │ Policy wrappers          │ Spend authorization lives in                               │ Consolidate: one authorization path per │
+│    │ duplicating checks       │ horus/src/horus/missions/authorization.py:555-575, 690-712 │ action class; add the missing minimal   │
+│    │ instead of minimal       │ and manifests (manifest.py:48-60, deniable capabilities    │ physical invariants — raw integer shot  │
+│    │ physical invariants      │ incl. qpu_submit, paid_api at :23-26, single-use nonce     │ conservation, pre/post-routing depth +  │
+│    │                          │ authorization.py:617-660) — separate from                  │ SWAP telemetry, explicit DD baselines — │
+│    │                          │ src/horus/job/card.py:36-51 (JobCard = "the whole          │ as schema-level checks, not wrapper     │
+│    │                          │ permission", network=none enforced)                        │ stacks                                  │
+├────┼──────────────────────────┼────────────────────────────────────────────────────────────┼─────────────────────────────────────────┤
+│ 11 │ Preregistration          │ docs/phase3/correlated_noise_01_live_analysis_A3.json      │ Rule: any analysis amendment hashed     │
+│    │ integrity failure (the   │ status field; CORRELATED_NOISE_01_RESULTS.md               │ after submission but published after    │
+│    │ marrakesh drift)         │                                                            │ unblinding must be labeled exploratory, │
+│    │                          │                                                            │ never primary                           │
+└────┴──────────────────────────┴────────────────────────────────────────────────────────────┴─────────────────────────────────────────┘
+
+
+
+Part 4 — Research-Driven Code Roadmap for horus and dnalang-core
+
+Starting reality (VERIFIED): horus has zero quantum surface — no horus[dna]|[ibm]|[pennylane]|[bluequbit] extras (horus/pyproject.toml:15-28; only extras are dev/yaml/rich/engines/mission/antigravity/full). It is a stdlib-first LLM-agent runtime (dependencies = []) with excellent bones to reuse: zero-dependency RFC 8785/JCS canonicalizer (engine/bridge_receipts.py:44-100), horus.verifier-receipt.v1 schema (:22), JobCard single-permission model (job/card.py:36-51), mission spend caps with single-use nonces (missions/authorization.py), and loopback-only fail-closed contracts (engine/bridge_contracts.py:6). dnalang-core has the quantum bones: parser→sema→lower→qc_ir.Circuit pipeline, QASM3/Aer/IBM backends, RFC 8785 ledgers v3, differential conformance, fail-closed equivalence checking.
+
+Smallest-contract mapping (each Tier → minimal provider contract + receipt + evaluator):
+
+┌────────────────┬──────────────┬─────────────────────────────────────┬──────────────────────────────┬─────────────────────────────────┐
+│ Research       │ horus extra  │ Provider contract (stdlib-first)    │ Canonical IR receipt         │ Out-of-model evaluator          │
+│ workflow       │ to add       │                                     │                              │                                 │
+├────────────────┼──────────────┼─────────────────────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ T1.4 Forensic  │ horus[dna]   │ CorpusProvider: content-addressed   │ horus.verifier-receipt.v1    │ Independent re-derivation       │
+│ re-derivation  │ (pure        │ read of data/raw_jobs/, manifests;  │ extended with corpus_lineage │ script comparing per-file shot  │
+│ of 214-job     │ stdlib)      │ emits per-job normalized record     │ field; JCS-canonical via     │ totals; flags the               │
+│ corpus         │              │ {job_id, backend, shots,            │ existing jcs_dumps           │ 103-declared/20-listed manifest │
+│                │              │ raw_counts_sha256}                  │                              │ mismatch and A3-vs-locked       │
+│                │              │                                     │                              │ divergence automatically        │
+├────────────────┼──────────────┼─────────────────────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ T1.1 PennyLane │ horus[pennyl │ SimulatorProvider ABC mirroring     │ Receipt per circuit pair:    │ Three-reading differential      │
+│ vs Aer         │ ane] +       │ inference/base.py:66 pattern:       │ {ir_sha256, engine,          │ protocol already in             │
+│ cross-verifica │ dnalang-core │ estimate(), run(), capabilities();  │ evidence_class: SIMULATED,   │ conformance.py:1-16 — reuse,    │
+│ tion           │ backends/pen │ fail-closed on missing deps         │ hardware: false,             │ don't reinvent                  │
+│                │ nylane.py    │                                     │ max_abs_deviation}           │                                 │
+├────────────────┼──────────────┼─────────────────────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ T1.2           │ horus[dna]   │ EvolveProvider wrapping             │ Genome-lineage receipts      │ Held-out seed evaluation +      │
+│ Evolutionary   │              │ dnalang/evolve/ with budget-capped  │ JCS-chained (pattern exists  │ semantic_verify.py equivalence  │
+│ pass-ordering  │              │ loops (pattern from                 │ in evolve/lineage.py)        │ gates (raise caps via NumPy     │
+│ / heavy-hex    │              │ osiris-cli/evolve.py:1-30           │                              │ first)                          │
+│ co-design      │              │ hash-chained ledger)                │                              │                                 │
+├────────────────┼──────────────┼─────────────────────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ T1.3 qLDPC /   │ horus[dna]   │ DecoderProvider around the          │ Decoder-config receipts with │ Syndrome-level Monte Carlo with │
+│ AdaptiveQEC    │              │ pure-NumPy BP+OSD                   │ GF(2) rank proofs (tests     │ explicit shot conservation      │
+│ noise modeling │              │ (qcup_prep/hqc_and_bposd_prep.py)   │ already pin HX shape         │ invariant (Part 3, #10)         │
+│                │              │                                     │ (36,72), k=12)               │                                 │
+├────────────────┼──────────────┼─────────────────────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ T2 BlueQubit   │ horus[bluequ │ CloudSimulatorProvider port of      │ Receipts must carry          │ Quota/balance check before      │
+│ 32Q+           │ bit]         │ bluequbit_adapter.py device matrix, │ provider: bluequbit, device, │ every run; pauli-path receipts  │
+│ pre-flight     │              │ minus the VaultMind/PQC gate stack  │ qubits, shots, cost_estimate │ carry no integer counts         │
+│                │              │ (keep estimate()-preview +          │ — and hardware: false always │ (router.ts invariant)           │
+│                │              │ evidence-class labeling only)       │ for sim devices              │                                 │
+├────────────────┼──────────────┼─────────────────────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ T3 IBM Heron   │ horus[ibm]   │ QpuProvider with per-job JobCard    │ HARDWARE_ATTESTED only after │ Matched idle/DD controls,       │
+│ r2 campaigns   │              │ (target, shots, dd_sequence, budget │ provider status reconciles   │ bootstrap CIs, dual             │
+│                │              │ — extends job/card.py Card          │ to COMPLETED with real       │ logical/physical depth          │
+│                │              │ dataclass) requiring single-use     │ job_id (pattern already in   │ telemetry as schema-required    │
+│                │              │ nonce approval                      │ bluequbit_adapter.py         │ fields — not wrapper checks     │
+│                │              │                                     │ docstring)                   │                                 │
+└────────────────┴──────────────┴─────────────────────────────────────┴──────────────────────────────┴─────────────────────────────────┘
+
+Sequencing recommendation: (0) operator installs the local stack + rfc8785/networkx and rotates keys — nothing above runs without this; (1) T1.4 forensic re-derivation (pure stdlib, zero new deps, highest integrity payoff — it converts the corpus gaps into a verified baseline); (2) Part 3 fixes #1, #3, #4, #6 (import hygiene + stub labeling — days of work, unblocks all test collection); (3) T1.1/T1.2/T1.3 on the repaired foundation; (4) T2 after BlueQubit token verification; (5) T3 only after IBM account reopening + per-job JobCard approvals.
+
+
+Handover status: Stop gate reached — waiting for operator. Operator steps required (not performed): install local quantum stack (approval-gated), rotate IBM_QUANTUM_TOKEN after account reopening, verify BLUEQUBIT_API_TOKEN via SDK, decide A1–A9 and seq_ops.py fate, rule on CN01-A3 vs locked analysis primacy for job dbtp67dav06s73cfbsm0. Full evidence notes saved in the session scratchpad (audit-findings.md). Execution class of this audit: none (read-only). Invariants I1–I15 all held; no secrets printed; no writes to any checkout.
+[Pasted 3845 characters][Pasted 10634 characters][Pasted 49601 characters]
+Worked for 6m 23s · 7 messages · 44 tool calls
+                                     Phase A Complete + Phase B Fix #1 Verified + Ruling 4 Executed
+
+No commits made. No cloud/QPU circuits submitted. Uncommitted changes are limited to the files listed below.
+
+
+
+Phase A — T1.4 Forensic Re-derivation (complete)
+
+1. The 103 unnamed-backend jobs — root cause found. ibm_archival_qpu is not a backend; it's a silent placeholder written by papers/qdecode_heron_provenance_and_finite_shot_entropy/generate_qdecode_paper_assets.py:86 (info_map.get(jid, {}).get("backend", "ibm_archival_qpu") whenever a job's -info.json sidecar is missing from the source zip. Resolution status:
+
+┌──────────────────────────────────┬─────────────────┬──────────────┬──────────────────────────────────────────────────────────────────┐
+│ Population                       │ Resolved        │ Unresolvable │ Mechanism                                                        │
+├──────────────────────────────────┼─────────────────┼──────────────┼──────────────────────────────────────────────────────────────────┤
+│ 50 raw payloads (data/raw_jobs/) │ 17 (16 ibm_fez, │ 33           │ Cross-file correlation via hardware_analysis_results.json;       │
+│                                  │ 1 ibm_torino)   │              │ placeholder-only jobs have no sidecar anywhere in-repo           │
+├──────────────────────────────────┼─────────────────┼──────────────┼──────────────────────────────────────────────────────────────────┤
+│ 20 manifest-listed               │ 13              │ 7            │ Same                                                             │
+├──────────────────────────────────┼─────────────────┼──────────────┼──────────────────────────────────────────────────────────────────┤
+│ 83 remaining_jobs_count          │ 0               │ 83           │ No job IDs enumerated anywhere — declared 103 = 20 listed + 83   │
+│                                  │                 │              │ remaining is unverifiable                                        │
+└──────────────────────────────────┴─────────────────┴──────────────┴──────────────────────────────────────────────────────────────────┘
+
+workloads.zip exists but contains only 10 info sidecars for unrelated jobs (0/70 resolve from it). The 33+7+83 unresolvable jobs would require the original IBM account (closed) or an external archive.
+
+2. Four shot totals — reconciled. The files count mostly-disjoint corpora (pairwise overlaps 0–17; union 174 jobs), with different dedup rules: hw_analysis 251,904 (83 jobs) · qdecode provenance 1,012,640 dedup vs 1,524,640 loose (nested duplicates) · heron_r2 capsule 2,174,976 dedup vs 4,349,952 loose — exactly 2×, shot fields stored twice · master manifest declares 103 but lists 20 jobs with zero per-job shot fields. Claimed "217 unique" not reproduced (strict union: 214).
+
+3. Dual-layer receipt emitted (Ruling 1): osiris-cli/docs/phase3/correlated_noise_01_dual_layer_rederivation_receipt.json (new untracked file, SHA-256 ccf5f64a…, numpy 2.5.5 / python 3.14.4 / x86_64 / deterministic seed-0-pinned). Headline result: there is no computational drift. Both stored analyses reproduce from the immutable raw counts to within their own 5-decimal rounding (≤4e-6); shot conservation is exact (244×2048 = 499,712); AA-sentinel RMS (1.15377 vs 1.1538) and S48 (0.615385 vs 0.6154) reproduce. The "drift" is a cohort swap: the locked manifest designates train slots [0,1,2,3] / held-out [4–9], but amendment A3 trained on [1,2,4,7] — including held-out slots 4 and 7. Rederived means under the two cohorts differ by up to 4.8e-2 (ramsey_16us: 0.76704 → 0.81501), fully explaining the H3→H0 model-selection flip. This is a preregistration violation, documented in the receipt; stored floats untouched, tolerances not widened.
+
+
+Phase B Fix #1 — Lazy Quantinuum Import (failing-before / passing-after verified)
+
+• Failing-before (captured): system python → ModuleNotFoundError: networkx; venv with sys.modules['networkx']=None → import halted.
+• Fix: PEP 562 lazy __getattr__ in osiris_cli/providers/__init__.py for the 7 Quantinuum names (the only networkx importer is quantinuum.py:15).
+• Passing-after: networkx-blocked import succeeds with quantinuum absent from sys.modules; lazy attrs still resolve when networkx is present; system python (networkx entirely absent) now imports cleanly. git diff --check clean.
+• New regression test: tests/test_providers_lazy_import.py (3 tests). Blocker: the repo's conftest.py:53 autouse fixture requires pyca/cryptography >= 47 (venv has 46.0.5) — cryptography was not on your approved install list, so the pytest run is blocked; I verified the test bodies directly instead.
+
+
+Ruling 4 — BlueQubit Read-Only Verification (executed, zero spend)
+
+• Token is VALID: bluequbit.init() + client.search() authenticated successfully (SDK 0.20.0b1, token used in-memory only, never printed; zero bq.run() calls).
+• One job visible: x3sll1B4BjgjAEdh — device cpu, COMPLETED, created 2026-11-30, 8 qubits, 4096 shots, $0.00.
+• The Dec 11 $0.72 QUANTUM job is not retrievable via SDK search under this token (all filter variations tried). Please check the app.bluequbit.io dashboard — it may sit under a different account/token.
+
+
+Flags & Decisions Needed
+
+ 1. networkx 3.7 arrived transitively via the qiskit install despite your exclusion instruction — the sys.modules["networkx"]=None regression pattern (now pinned in the test file) remains the enforcement, exactly as your correction anticipated.
+ 2. The pasted "drop-in" semantic_verify.py was not applied: it targets dnalang_core. (actual package is dnalang/), carries an unverifiable citation ([cite: p13n-topic-1]), and would overwrite the test-pinned dnalang/semantic_verify.py. It needs line-by-line review before any adoption.
+ 3. Approvals requested to continue: (a) cryptography>=47 into horus/.venv to unblock the repo-wide pytest conftest; (b) proceed with Phase B fixes #3 (hard-coded osiris quantum simulate peaks), #4 (RQC mock fallback), #6 (rfc8785 import guards in dnalang-core); (c) Phase C start (T1.1 PennyLane backend is unblocked now — pennylane 0.45.1 installed). IBM T3 hold stands.
+[Pasted 9304 characters]
+Worked for 3m 47s · 10 messages · 30 tool calls
+                          Phase B Progress Report — Fix #3 Complete, G2 Quarantine Complete, Baseline Measured
+
+No commits. No cloud/QPU submissions. quantum-ide and dnalang-core untouched by me.
+
+
+Corrections to the paste (verified, not propagated)
+
+┌──────────────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Paste claim                          │ Verified reality                                                                              │
+├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤
+│ "16-qubit in-house worker"           │ 12 qubits (lib/quantum/engine.ts:162); labeling already forces SIMULATED/hardware: false — no │
+│                                      │ defect to fix, no edit made                                                                   │
+├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤
+│ "$29.27 coupon expiring Jan 2, 2027" │ No evidence in any artifact; account shows one $0.00 job — CLAIMED only                       │
+├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤
+│ "421-test dnalang-core suite"        │ Measured: 363 passed, 2 skipped, 0 failed in 19.48s (Python 3.14.4, rfc8785 now installed)    │
+├──────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────┤
+│ "networkx still absent"              │ networkx 3.7 present (transitive via qiskit); sys.modules=None pattern is the enforcement     │
+└──────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+dnalang-core baseline (requested check — done)
+
+363 passed, 2 skipped, 0 failed on Python 3.14.4 in horus/.venv. The rfc8785 install unblocked collection; the suite is green locally. Phase C work can build on a verified-green baseline.
+
+
+Phase B Fix #3 — osiris quantum simulate stub eliminated (verified failing-before/passing-after)
+
+• Before: emitted _shor_preset_data() constants (p_valid_period: 0.75 hard-coded, labeled SIMULATED) with no simulator ever invoked.
+• After: real Qiskit Aer execution — measured counts, shot_conservation: {sum_counts: 4096, match: true}, measured_counts_sha256, engine version, fixed seed; theoretical values quarantined under ideal_reference with data_kind: "ideal_theoretical_reference_not_measured"; _shor_preset_data relabeled IDEAL_REFERENCE. Fail-closed: with qiskit/aer blocked → exit 3, explicit "refusing to emit preset reference constants" error, zero peak leakage.
+• Bonus finding: the shor_n21_a2 preset QASM is a placeholder circuit (x w[0]; h c; measure) — not a period-finding circuit at all. Real execution now exposes this honestly; noted in a code comment.
+• Tests: new tests/test_quantum_simulate_real.py (3 tests); tests/test_policy_router.py:186 updated for the authorized behavior change (old assertion pinned the hard-coded 0.75; new one asserts real execution + shot conservation + reference quarantine). 16/16 pass.
+
+
+G2 quarantine — ibm_archival_qpu prefix trap (implemented as new module, pinned script untouched)
+
+Conflict found and resolved: generate_qdecode_paper_assets.py is SHA-pinned (SHA256SUMS.txt) and hash-enforced by tests/test_qdecode_heron_paper.py — editing line 86 would break a pinned artifact (invariant I10). So instead of editing it, I built the vendor-neutral replacement path:
+
+• New osiris_cli/corpus_provenance.py (stdlib-only, read-only): whitelist-gated backend resolution (ibm_fez/torino/marrakesh/kingston/... only), cross-resolves the 17 matched payloads against hardware_analysis_results.json, tags the 33 sidecar-less payloads UNVERIFIED_MISSING_INFO_SIDECAR — never an ibm_*-prefixed string — with three fail-closed invariants checked in the report.
+• New tests/test_corpus_provenance.py (6 tests, incl. pinned corpus counts 50 = 17 verified + 33 unverified, and a direct prefix-trap test). 25/25 tests pass across all four new/updated test files.
+
+
+Pre-existing failures (not caused by my changes)
+
+• Repo conftest.py:53 autouse fixture and one test_bluequbit_adapter.py tier-3 test both require cryptography >= 47 (venv has 46.0.5; ML-DSA-65). Full-suite pytest needs --noconftest until you approve that install.
+
+
+Uncommitted state (osiris-cli, branch main)
+
+ M osiris_cli/models_cli.py              (fix #3)
+ M osiris_cli/providers/__init__.py      (fix #1, prior turn)
+ M tests/test_policy_router.py           (authorized assertion update)
+?? osiris_cli/corpus_provenance.py       (G2 quarantine)
+?? tests/test_corpus_provenance.py
+?? tests/test_providers_lazy_import.py
+?? tests/test_quantum_simulate_real.py
+?? docs/phase3/..._dual_layer_rederivation_receipt.json
+
+git diff --check clean. External activity noted: quantum-ide's branch moved between turns (new HEAD 38c2a64, different dirty set — HORUS session work). My session made zero writes there; leaving it alone.
+
+
+Remaining / decisions needed
+
+ 1. Fix #4 (RQC mock fallback) and fix #6 (dnalang-core import guards — lower urgency now that rfc8785 is installed) — ready to proceed on your word.
+ 2. Phase C: T1.1 (dnalang/backends/pennylane.py, direct IR lowering, no pennylane-qiskit), T1.2 (additive dnalang/compositional_verify.py — existing semantic_verify.py and cert schema preserved), T1.3, T2 — all unblocked by the green baseline.
+ 3. Approvals pending: cryptography>=47 install; quantum-ide work only if you can point me at a verified defect (the 16Q claim is refuted).
+ 4. IBM T3 hold stands; Dec 11 $0.72 QUANTUM job still unlocated — dashboard check recommended.
+[Pasted 9585 characters]
+Worked for 19m 55s · 15 messages · 83 tool calls
+                           Checkpoint Report — Fixes #4/#6 Complete, Full Suites Run, quantum-ide Audit Done
+
+No commits. No cloud/QPU submissions. All changes uncommitted and diff-clean.
+
+
+Approved installs (done, one flag)
+
+cryptography 51.0.1 + sympy 1.14.0 installed in horus/.venv. Flag: pip reports pyopenssl 25.3.0 requires cryptography<47 — a version conflict you should rule on (targeted tests still pass).
+
+
+Full test suites (with conftest enabled, as ruled)
+
+┌──────────────────────────────────┬────────────────────────────┬──────────────────────────────────────────────────────────────────────┐
+│ Suite                            │ Result                     │ Notes                                                                │
+├──────────────────────────────────┼────────────────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ osiris-cli full                  │ 5297 passed, 9 failed, 81  │ All 12 non-passes attributed to environment, none caused by my edits │
+│                                  │ skipped, 3 errors (570s)   │ — verified by re-run                                                 │
+├──────────────────────────────────┼────────────────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ dnalang-core full                │ 380 passed, 1 skipped, 0   │ Up from 363+2 skipped: 6 new tests + ~11 sympy-gated tests unblocked │
+│                                  │ failed (18.6s)             │                                                                      │
+├──────────────────────────────────┼────────────────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ osiris-cli targeted (incl.       │ 40 passed, 0 failed        │ The cryptography upgrade unblocked the conftest fixture chain        │
+│ ML-DSA-65 tier-3 test)           │                            │                                                                      │
+└──────────────────────────────────┴────────────────────────────┴──────────────────────────────────────────────────────────────────────┘
+
+Failure attribution (verified, not assumed): re-running with PYTHONPATH including osiris-governance/src turned all 4 test_workstream_h_corpus failures + the osiris_governance CI check green (20 passed) — they were ModuleNotFoundError from sibling packages not on the path. Remaining: organism_sim not importable, 3 signed_client fixture gaps, and interpreter-resolution assertions — all pre-existing infrastructure gaps. Full log at /tmp/osiris_full_suite.log. Also note: the full suite needs PYTHONPATH=../dnalang-core (split-checkout gotcha) — 10 collection errors without it.
+
+
+Phase B Fix #4 — RQC fabrication removed (8/8 new tests pass)
+
+The file was worse than described: _real_execution never contacted any backend — it fabricated XEB/fidelity/timing with np.random while labeled "real", and execute_circuit picked mock-vs-"real" via an np.random.random() > 0.3 lottery. Now: default paths raise RuntimeError; synthetic data only via explicit allow_mock=True / OSIRIS_RQC_ALLOW_MOCK=1, always tagged evidence_class="QUARANTINED_MOCK", hardware: false; _real_execution unconditionally refuses; TrialResult defaults are fail-closed. Also noted: QISKIT_AVAILABLE=False even in the venv (qiskit 2.6 import path change) — the framework was always silently in mock mode here before the fix.
+
+
+Phase B Fix #6 — dnalang-core optional-dependency guards (suite green)
+
+Found the repo already had CLI-level handling (cli.py OPTIONAL_EXTRAS + clean pip install 'dnalang[extra]' messages). Added dnalang/optional_deps.py (require()) raising ModuleNotFoundError with name set so the existing CLI handler catches it cleanly — my first version broke test_lightweight_core.py by using the wrong package name in the message; aligned to repo convention. Applied at aer.run, ibm.service/transpile_fixed/submit, conformance.check_circuit, qc_ir.to_qiskit. rfc8785 remains the sole hard dependency. 6 new tests.
+
+
+quantum-ide read-only audit (zero writes)
+
+• (a) CONFIRMED: lib/osiris/providers/ibm-ionq.ts:16 still uses the retired api.quantum-computing.ibm.com endpoint — queued for surgical fix when the branch settles.
+• (b) NOT reproduced: no route letting workspace members raise their own quota/spend cap; enforcement is via the consume_org_quota() DB function with check constraints; UI pages only read quotas.
+• (c) NOT reproduced: the local engine is labeled dna-lang-ts-statevector/1.0 everywhere; BlueQubit labels in pcid-staging.ts apply only to real BlueQubit targets.
+
+
+Sync check (no pull performed — that's a git mutation for you)
+
+dnalang-core HEAD 2f3789f is 12 commits behind origin/main (f9cf3ba, merge of PR #17) — the paste's f7aa135c/421-test story doesn't match the actual remote. Working tree clean; git pull --ff-only origin main is yours to run, then I'll re-baseline.
+
+
+Uncommitted state
+
+• osiris-cli: M models_cli.py, providers/__init__.py, osiris_rqc_framework.py, tests/test_policy_router.py; ?? corpus_provenance.py + 5 new test files + the Phase A receipt.
+• dnalang-core: M backends/aer.py, backends/ibm.py, conformance.py, qc_ir.py; ?? optional_deps.py, tests/test_optional_deps.py.
+• horus: pre-existing external dirty files noted (CLAUDE.md, README.md, AGILE/…) — Phase C writes will avoid them.
+
+Ready for Phase C (T1.1 PennyLane backend, T1.2 additive compositional verifier, T1.3 DecoderProvider, T2 CloudSimulatorProvider) on your word — and your ruling on the dnalang-core fast-forward and the pyopenssl conflict.
+47 committed .dna files
+Worked for 37s · 3 messages · 2 tool calls
+Answered Clarify 47 → Ignore / wrong chat
+What does "47 committed .dna files" refer to? My counts show no repo with exactly 47 committed .dna files (osiris-cli has 57, workspace total 123).
+→ Ignore / wrong chat
+Worked for 11s
+Understood — disregarding that message.
+
+Where we stand: Phase B is complete (fixes #1, #3, #4, #6 + the G2 quarantine, all with passing regression tests; full suites green except pre-existing environment gaps), and Phase C (T1.1 PennyLane backend, T1.2 additive compositional verifier, T1.3 DecoderProvider, T2 CloudSimulatorProvider) is ready to start on your word. Still pending your rulings: the dnalang-core fast-forward (12 commits behind origin/main) and the pyopenssl/cryptography version conflict.
+[Pasted 7905 characters]
+Thought
+Rulings accepted — executing the fail-closed pre-checks first, exactly as specified:
+Ran 6 commands, thought · 56s
+Both environment rulings fully resolved and baselines green. Starting Phase C — T1.1 (PennyLane backend). First, understanding the IR structure to lower from:
+Ran 3 commands, thought · 49s
+IR mapped: ONE_Q={h,x,y,z,s,t,sx,rx,ry,rz}, TWO_Q={cx,cz,swap,rzz}, plus delay/barrier/measure. Writing the T1.1 backend:
+Wrote 1 file, edited 1 file, thought · 17s
+Now the T1.1 parity test suite:
+Wrote 1 file, ran 3 commands, edited 2 files, thought · 52s
+T1.1 complete — 7/7 including real cross-engine TVD parity vs Aer. Verifying the full suite, then starting T1.2:
+Ran 1 command, wrote 1 file, thought · 1m 30s
+Now the T1.2 test suite:
+Wrote 1 file, ran 6 commands, edited 2 files, thought · 1m 5s
+T1.2 complete — 12/12 including the 156Q tableau. Final verification before the checkpoint:
+Ran 1 command, thought · 1m 26s
+Both environment rulings are fully resolved and T1.1 + T1.2 are complete and green (dnalang-core: 539 passed, 2 skipped, 0 failed). Before writing T1.3/T2, one placement conflict needs your ruling — the directives disagree:
+Answered T1.3/T2 placement → dnalang-core (recommended)
+Where should T1.3 (DecoderProvider) and T2 (CloudSimulatorProvider) live? The latest ruling says 'gated via optional_deps.py' (which exists only in dnalang-core), but the earlier directive said horus[dna]/horus[bluequbit] — and horus currently has an active external session with uncommitted files.
+→ dnalang-core (recommended)
+Thought
+T1.3/T2 confirmed for dnalang-core. Reading the existing BB [[72,12,6]] construction and BP+OSD decoder to port faithfully:
+Ran 2 commands, thought · 12s
+Porting the remaining pieces (GF(2) utilities, logical operators, OSD-CS) faithfully:
+Ran 1 command, thought · 33s
+Porting the decoder faithfully into dnalang/qec_decoders.py with the DecoderProvider interface:
+Wrote 2 files, edited 1 file, ran 1 command, thought · 57s
+T1.3 complete — 12/12. Now T2 — CloudSimulatorProvider (offline-mocked, discriminated receipts, JobCard-gated):
