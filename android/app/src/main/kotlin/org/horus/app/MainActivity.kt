@@ -64,6 +64,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private val incomingTab = mutableStateOf<HorusModeTab?>(null)
     private val incomingText = mutableStateOf("")
+    private val incomingCaptureBar = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +78,8 @@ class MainActivity : ComponentActivity() {
                             requestedTab = incomingTab.value,
                             onConsumedTab = { incomingTab.value = null },
                             incomingDraft = incomingText.value,
+                            showCaptureBanner = incomingCaptureBar.value,
+                            onDismissCaptureBanner = { incomingCaptureBar.value = false },
                             onConsumeDraft = { incomingText.value = "" },
                         )
                     }
@@ -95,10 +98,15 @@ class MainActivity : ComponentActivity() {
         val tabRaw = intent.getStringExtra("horus_target_tab")
         val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
             ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        val isExternalShareOrSelect = intent.action == Intent.ACTION_PROCESS_TEXT || intent.action == Intent.ACTION_SEND
         if (!tabRaw.isNullOrBlank()) {
             incomingTab.value = HorusModeTab.fromId(tabRaw)
+            incomingCaptureBar.value = false
         } else if (!text.isNullOrBlank()) {
-            incomingTab.value = HorusModeTab.INTELLIGENCE
+            val s = text.toString().lowercase()
+            val looksQuantum = listOf("dna::}{::lang", "organism ", "qubit", "bell", "ghz", "qasm", "syndrome", "qec", "circuit").any { it in s }
+            incomingTab.value = if (looksQuantum) HorusModeTab.RESEARCH else HorusModeTab.INTELLIGENCE
+            incomingCaptureBar.value = isExternalShareOrSelect || tabRaw.isNullOrBlank()
         }
         if (!text.isNullOrBlank()) {
             incomingText.value = text.toString()
@@ -111,6 +119,8 @@ private fun HorusWorkstationShell(
     requestedTab: HorusModeTab?,
     onConsumedTab: () -> Unit,
     incomingDraft: String,
+    showCaptureBanner: Boolean,
+    onDismissCaptureBanner: () -> Unit,
     onConsumeDraft: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -128,6 +138,7 @@ private fun HorusWorkstationShell(
     var activeTab by rememberSaveable { mutableStateOf(initialTab) }
     var activeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var internalDraft by rememberSaveable { mutableStateOf("") }
+    var lastCapturedText by rememberSaveable { mutableStateOf("") }
     var connectivity by remember { mutableStateOf<NodeConnectivitySnapshot?>(null) }
     var probeTick by remember { mutableIntStateOf(0) }
     var promoteSeed by remember { mutableStateOf<MissionDraftSeed?>(null) }
@@ -137,6 +148,12 @@ private fun HorusWorkstationShell(
     val consumeEffectiveDraft: () -> Unit = {
         onConsumeDraft()
         internalDraft = ""
+    }
+
+    LaunchedEffect(incomingDraft) {
+        if (incomingDraft.isNotBlank()) {
+            lastCapturedText = incomingDraft
+        }
     }
 
     LaunchedEffect(requestedTab) {
@@ -229,6 +246,53 @@ private fun HorusWorkstationShell(
                     }
                 }
                 HorizontalDivider(color = HorusPalette.BorderSubtle)
+
+                if (showCaptureBanner && lastCapturedText.isNotBlank()) {
+                    Surface(color = HorusPalette.BgElevated) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            StatusBadge("HORUS CAPTURE", HorusPalette.ResearchViolet)
+                            Text(
+                                text = lastCapturedText.lineSequence().firstOrNull().orEmpty().take(48),
+                                fontSize = 11.5.sp,
+                                color = HorusPalette.TextSecondary,
+                            )
+                            androidx.compose.material3.FilledTonalButton(onClick = {
+                                internalDraft = "__COMPILE_DNA__:$lastCapturedText"
+                                activeTab = HorusModeTab.RESEARCH
+                                onDismissCaptureBanner()
+                            }) {
+                                Text("🧬 Compile DNA", fontSize = 11.5.sp)
+                            }
+                            TextButton(onClick = {
+                                promoteSeed = MissionDraftSeed(
+                                    title = lastCapturedText.lineSequence().firstOrNull().orEmpty().take(56),
+                                    objective = lastCapturedText,
+                                )
+                                onDismissCaptureBanner()
+                            }) {
+                                Text("🚀 + Mission", fontSize = 11.5.sp)
+                            }
+                            TextButton(onClick = {
+                                internalDraft = lastCapturedText
+                                activeTab = HorusModeTab.INTELLIGENCE
+                                onDismissCaptureBanner()
+                            }) {
+                                Text("✨ Dual Intel", fontSize = 11.5.sp)
+                            }
+                            TextButton(onClick = onDismissCaptureBanner) {
+                                Text("✕", fontSize = 12.sp, color = HorusPalette.TextMuted)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = HorusPalette.BorderSubtle)
+                }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (activeTab) {

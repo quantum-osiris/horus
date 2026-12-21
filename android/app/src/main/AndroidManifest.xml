@@ -48,7 +48,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <!-- "HORUS" in selected-text context menu & share sheet; stages draft, never auto-executes. -->
-            <intent-filter>
+            <intent-filter android:label="HORUS • Convert to DNA-Lang">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

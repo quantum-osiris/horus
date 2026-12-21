@@ -383,6 +383,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
 
             if path in (
                 "/api/brief",
+                "/api/capture/list",
                 "/api/models",
                 "/api/missions",
                 "/api/repos/tree",
@@ -407,6 +408,9 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                             period=period,
                             session_service=srv.sessions,
                         ))
+                    elif path == "/api/capture/list":
+                        lim = int((query.get("limit") or ["30"])[0])
+                        self._send_json(HTTPStatus.OK, wb.list_captures(limit=lim))
                     elif path == "/api/models":
                         self._send_json(HTTPStatus.OK, wb.list_models_overview(
                             ollama_provider=srv.ollama_provider,
@@ -577,6 +581,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             if path in (
                 "/api/brief/summarize",
                 "/api/brief/notes",
+                "/api/capture/resolve",
                 "/api/dual-infer",
                 "/api/missions/promote",
                 "/api/missions/action",
@@ -610,6 +615,15 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                         ))
                     elif path == "/api/brief/notes":
                         self._send_json(HTTPStatus.OK, wb.upsert_brief_note(body))
+                    elif path == "/api/capture/resolve":
+                        self._send_json(HTTPStatus.OK, wb.resolve_capture(
+                            conn,
+                            repos=repos,
+                            session_service=srv.sessions,
+                            body=body,
+                            ollama_provider=srv.ollama_provider,
+                            litert_provider=srv.litert_provider,
+                        ))
                     elif path == "/api/dual-infer":
                         self._send_json(HTTPStatus.OK, wb.dual_intelligence_compare(
                             conn,

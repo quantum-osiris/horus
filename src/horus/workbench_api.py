@@ -21,7 +21,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -125,7 +125,7 @@ def sanitize_and_resolve_model(
 
 
 def clean_model_reply(raw: str) -> str:
-    cleaned = strip_all_reasoning_blocks(raw or "").strip()
+    cleaned = strip_all_reasoning_blocks(raw or "", preserve_code_spans=True).strip()
     return cleaned if cleaned else (raw or "").strip()
 
 
@@ -1385,6 +1385,7 @@ def compile_dna_circuit(repos: Sequence[Path], body: dict[str, Any]) -> dict[str
     rc, out, err, sandbox = run_dnalang(tc, "qasm", path)
     if rc != 0:
         return {"ok": False, "code": "COMPILE_ERROR", "error": (err or out).strip()[-1200:], "path": str(path), "sandbox": sandbox}
+    qubit_total = sum(int(n) for n in re.findall(r"\bqubit\[(\d+)\]", out)) or len(re.findall(r"\bqubit\s+[A-Za-z_]", out))
     return {
         "ok": True,
         "path": str(path),
@@ -1392,7 +1393,7 @@ def compile_dna_circuit(repos: Sequence[Path], body: dict[str, Any]) -> dict[str
         "circuit_name": path.name,
         "openqasm3": out,
         "qasm3": out,
-        "qubits": out.count("qubit["),
+        "qubits": qubit_total,
         "gates": len([ln for ln in out.splitlines() if ln.strip() and not ln.strip().startswith(("OPENQASM", "include", "qubit", "bit", "//"))]),
         "sandbox": sandbox,
         "dnalang_version": tc.dnalang_version,
@@ -1857,3 +1858,413 @@ def execute_workbench_terminal(
         "output": body_out[:8000] or "(exit 0, no output)",
         "duration_ms": int((time.monotonic() - t0) * 1000),
     }
+
+
+# ---------------------------------------------------------------------------
+# System-Wide HORUS Capture Broker & Natural-Language -> dna::}{::lang Compiler
+# ---------------------------------------------------------------------------
+
+_NUMBER_WORDS: dict[str, int] = {
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+}
+
+
+def _extract_organism_block(raw: str) -> str | None:
+    """Extract a balanced `organism Name { ... }` block from raw text or fenced Markdown."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    fenced = re.findall(r"```(?:dna|dnalang|[a-zA-Z0-9_-]*)?\s*\n([\s\S]*?)```", text)
+    candidates = [*fenced, text]
+    for cand in candidates:
+        m = re.search(r"(?:lang\s+dna\s+0\.5\s*;\s*)?organism\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", cand)
+        if not m:
+            continue
+        start = m.start()
+        brace_open = cand.find("{", m.end() - 1)
+        depth = 0
+        for idx in range(brace_open, len(cand)):
+            ch = cand[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return cand[start : idx + 1].strip()
+    return None
+
+
+def _infer_requested_qubits(text: str, default: int = 2) -> int:
+    low = (text or "").lower()
+    m_num = re.search(r"\b(\d{1,2})\s*(?:-|\s)?(?:qubit|qubits|wire|wires|q)\b", low)
+    if m_num:
+        return max(2, min(12, int(m_num.group(1))))
+    for word, val in _NUMBER_WORDS.items():
+        if re.search(rf"\b{word}\s*(?:-|\s)?(?:qubit|qubits|wire|wires)\b", low):
+            return val
+    if "ghz4" in low:
+        return 4
+    if "ghz" in low and default < 3:
+        return 4
+    return default
+
+
+def _synthesize_verified_dna_from_intent(text: str) -> tuple[str, str]:
+    """Deterministically synthesize a valid `dna::}{::lang` circuit organism from natural language."""
+    low = (text or "").lower()
+    summary_comment = re.sub(r"\s+", " ", (text or "").strip())[:88].replace("*/", "")
+
+    # 1. Repetition syndrome QEC (d=3 or d=5)
+    if any(k in low for k in ("syndrome", "repetition", "bit-flip", "bit flip", "qec", "ancilla")):
+        d = 5 if ("d=5" in low or "distance 5" in low or "5-qubit" in low) else 3
+        total = 2 * d - 1
+        d_params = ", ".join(f"d{i}" for i in range(d))
+        a_params = ", ".join(f"a{i}" for i in range(d - 1))
+        bonds_prep = "\n    ".join(f"bond d0, d{i};" for i in range(1, d))
+        checks = "\n    ".join(
+            f"bond d{i}, a{i};\n    bond d{i+1}, a{i};" for i in range(d - 1)
+        )
+        cleaves = "\n    ".join(
+            [*(f"cleave a{i} -> sa{i};" for i in range(d - 1)), *(f"cleave d{i} -> cd{i};" for i in range(d))]
+        )
+        indices = ", ".join(str(i) for i in range(total))
+        src = (
+            f"// Captured intent: {summary_comment}\n"
+            f"// Language: dna::}}{{::lang repetition syndrome circuit (d={d})\n"
+            f"organism RepSyndromeD{d} {{\n"
+            f"  gene syndrome_cycle() on {d_params}, {a_params} {{\n"
+            f"    helix d0;\n"
+            f"    {bonds_prep}\n"
+            f"    echo(X) d1;\n"
+            f"    {checks}\n"
+            f"    {cleaves}\n"
+            f"  }}\n"
+            f"  genome {{\n"
+            f"    syndrome_cycle() @ [{indices}];\n"
+            f"  }}\n"
+            f"}}\n"
+        )
+        return f"capture_rep_d{d}", src
+
+    # 2. Staggered XY4 Dynamical Decoupling
+    if any(k in low for k in ("xy4", "xy8", "dynamical decoupling", "staggered dd", "decoupling")):
+        src = (
+            f"// Captured intent: {summary_comment}\n"
+            "// Language: dna::}{::lang staggered XY4 dynamical decoupling\n"
+            "organism CaptureStaggeredXY4 {\n"
+            "  gene xy4_even(T: duration) on q {\n"
+            "    helix q;\n"
+            "    wait(T/8) q; echo(X) q;\n"
+            "    wait(T/4) q; echo(Y) q;\n"
+            "    wait(T/4) q; echo(X) q;\n"
+            "    wait(T/4) q; echo(Y) q;\n"
+            "    wait(T/8) q;\n"
+            "    helix q;\n"
+            "    cleave q -> c;\n"
+            "  }\n"
+            "  gene xy4_odd(T: duration) on q {\n"
+            "    helix q;\n"
+            "    wait(T/4) q; echo(X) q;\n"
+            "    wait(T/4) q; echo(Y) q;\n"
+            "    wait(T/4) q; echo(X) q;\n"
+            "    wait(T/4) q; echo(Y) q;\n"
+            "    helix q;\n"
+            "    cleave q -> c;\n"
+            "  }\n"
+            "  genome {\n"
+            "    xy4_even(16us) @ [0];\n"
+            "    xy4_odd(16us) @ [1];\n"
+            "  }\n"
+            "}\n"
+        )
+        return "capture_staggered_xy4", src
+
+    # 3. Phase Interferometry / GHZ Phase & Uncompute / Ramsey
+    if any(k in low for k in ("phase", "uncompute", "ramsey", "interferom")):
+        n = _infer_requested_qubits(text, default=4)
+        wires = ", ".join(f"q{i}" for i in range(n))
+        fwd = "\n    ".join(f"bond q{i}, q{i+1};" for i in range(n - 1))
+        twists = "\n    ".join(f"twist(pi()/4) q{i};" for i in range(n))
+        rev = "\n    ".join(f"bond q{i-1}, q{i};" for i in range(n - 1, 0, -1))
+        cleaves = "\n    ".join(f"cleave q{i} -> c{i};" for i in range(n))
+        indices = ", ".join(str(i) for i in range(n))
+        src = (
+            f"// Captured intent: {summary_comment}\n"
+            f"// Language: dna::}}{{::lang {n}-wire phase & uncompute\n"
+            f"organism CapturePhase{n}Q {{\n"
+            f"  gene phase_uncompute() on {wires} {{\n"
+            f"    helix q0;\n"
+            f"    {fwd}\n"
+            f"    {twists}\n"
+            f"    {rev}\n"
+            f"    helix q0;\n"
+            f"    {cleaves}\n"
+            f"  }}\n"
+            f"  genome {{\n"
+            f"    phase_uncompute() @ [{indices}];\n"
+            f"  }}\n"
+            f"}}\n"
+        )
+        return f"capture_phase_{n}q", src
+
+    # 4. N-qubit GHZ state (or N >= 3 entangled state)
+    n = _infer_requested_qubits(text, default=4 if "ghz" in low else 2)
+    if "ghz" in low or n >= 3:
+        n = max(3, n)
+        wires = ", ".join(f"q{i}" for i in range(n))
+        bonds = "\n    ".join(f"bond q{i}, q{i+1};" for i in range(n - 1))
+        cleaves = "\n    ".join(f"cleave q{i} -> c{i};" for i in range(n))
+        indices = ", ".join(str(i) for i in range(n))
+        src = (
+            f"// Captured intent: {summary_comment}\n"
+            f"// Language: dna::}}{{::lang {n}-qubit GHZ entanglement chain\n"
+            f"organism CaptureGHZ{n} {{\n"
+            f"  gene ghz_chain() on {wires} {{\n"
+            f"    helix q0;\n"
+            f"    {bonds}\n"
+            f"    {cleaves}\n"
+            f"  }}\n"
+            f"  genome {{\n"
+            f"    ghz_chain() @ [{indices}];\n"
+            f"  }}\n"
+            f"}}\n"
+        )
+        return f"capture_ghz_{n}q", src
+
+    # 5. Default 2-qubit Bell pair
+    src = (
+        f"// Captured intent: {summary_comment}\n"
+        "// Language: dna::}{::lang 2-qubit Bell pair\n"
+        "organism CaptureBell {\n"
+        "  gene bell_pair() on a, b {\n"
+        "    helix a;\n"
+        "    bond a, b;\n"
+        "    cleave a -> ca;\n"
+        "    cleave b -> cb;\n"
+        "  }\n"
+        "  genome {\n"
+        "    bell_pair() @ [0, 1];\n"
+        "  }\n"
+        "}\n"
+    )
+    return "capture_bell_2q", src
+
+
+def _deduce_capture_mode(text: str, requested_mode: str) -> str:
+    mode = (requested_mode or "auto").strip().lower()
+    if mode in ("dna_circuit", "dna", "circuit"):
+        return "dna_circuit"
+    if mode in ("research", "experiment"):
+        return "research"
+    if mode in ("mission", "task", "code", "engineering"):
+        return "mission"
+    low = (text or "").lower()
+    if _extract_organism_block(text) or any(
+        k in low
+        for k in (
+            "dna::}{::lang",
+            "qubit",
+            "bell",
+            "ghz",
+            "circuit",
+            "qasm",
+            "syndrome",
+            "qec",
+            "ramsey",
+            "xy4",
+            "hadamard",
+            "entangl",
+        )
+    ):
+        return "dna_circuit"
+    if any(k in low for k in ("hypothesis", "paper", "arxiv", "zenodo", "experiment", "simulate")):
+        return "research"
+    return "mission"
+
+
+def _captures_dir() -> Path:
+    folder = get_horus_home() / "captures"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
+
+
+def list_captures(limit: int = 30) -> dict[str, Any]:
+    folder = _captures_dir()
+    files = sorted(folder.glob("cap_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    items: list[dict[str, Any]] = []
+    for p in files[: max(1, min(limit, 100))]:
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                items.append(doc)
+        except (OSError, json.JSONDecodeError):
+            continue
+    return {"schema": "horus.capture-list.v1", "captures": items, "count": len(items)}
+
+
+def resolve_capture(
+    conn: sqlite3.Connection,
+    *,
+    repos: Sequence[Path],
+    session_service: Any = None,
+    body: dict[str, Any],
+    ollama_provider: OllamaInferenceProvider | None = None,
+    litert_provider: LiteRTLMProvider | None = None,
+) -> dict[str, Any]:
+    """Capture text from NEXUS keyboard, Android Share/Selection, or Web IDE and compile/promote it."""
+    raw_text = str(body.get("text") or "").strip()
+    if not raw_text:
+        raise ValueError("'text' must be non-empty")
+    if len(raw_text) > 32_000:
+        raw_text = raw_text[:32_000]
+
+    requested_mode = str(body.get("target_mode") or "auto").strip().lower()
+    deduced_mode = _deduce_capture_mode(raw_text, requested_mode)
+    source_surface = str(body.get("source_surface") or "horus_android").strip() or "horus_android"
+    run_sim = bool(body.get("simulate", False))
+    create_mission = bool(body.get("create_mission", deduced_mode == "mission"))
+    use_llm = bool(body.get("use_llm", True))
+    shots = max(16, min(10_000, int(body.get("shots") or 512)))
+    raw_seed = body.get("seed", 7)
+    seed = int(raw_seed) if raw_seed is not None and str(raw_seed).strip() != "" else 7
+
+    capture_id = f"cap_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    source_sha256 = sha256_text(raw_text)
+    now = utc_now_iso()
+
+    source_dna = ""
+    circuit_slug = ""
+    synthesis_source = "none"
+    compile_res: dict[str, Any] = {}
+    sim_res: dict[str, Any] = {}
+    mission_res: dict[str, Any] = {}
+
+    if deduced_mode in ("dna_circuit", "research"):
+        # 1. Direct user-supplied organism block
+        existing_org = _extract_organism_block(raw_text)
+        if existing_org:
+            cand_slug = f"capture_{source_sha256[:8]}"
+            chk = compile_dna_circuit(repos, {"circuit": cand_slug, "source_dna": existing_org})
+            if chk.get("ok"):
+                source_dna = existing_org
+                circuit_slug = cand_slug
+                compile_res = chk
+                synthesis_source = "user_dna"
+
+        # 2. Local Ollama synthesis guided by exact dnalang-core grammar, validated by compiler
+        if not source_dna and use_llm:
+            ollama = ollama_provider or OllamaInferenceProvider(allow_gpu_contend=True, timeout_s=25.0)
+            litert = litert_provider or LiteRTLMProvider()
+            oh = ollama.health()
+            if oh.available and oh.models:
+                chosen_model, _ = sanitize_and_resolve_model(
+                    str(body.get("model") or "") or None,
+                    list(oh.models),
+                    list(oh.resident_models or ()),
+                )
+                grammar_prompt = (
+                    "Convert the user's request into a single valid dna::}{::lang circuit organism.\n"
+                    "STRICT GRAMMAR RULES (output ONLY the organism code, no explanation):\n"
+                    "- Allowed statements inside `gene name() on q0, q1 { ... }`: "
+                    "`helix q0;` (Hadamard), `bond q0, q1;` (CNOT), `twist(pi()/4) q0;` (RZ), "
+                    "`echo(X) q0;` or `echo(Y) q0;`, `wait(16us) q0;`, and `cleave q0 -> c0;` (measure).\n"
+                    "- Must end with `genome { name() @ [0, 1]; }` matching the exact wire count.\n"
+                    "Example:\n"
+                    "organism Bell {\n"
+                    "  gene pair() on a, b {\n"
+                    "    helix a;\n"
+                    "    bond a, b;\n"
+                    "    cleave a -> ca;\n"
+                    "    cleave b -> cb;\n"
+                    "  }\n"
+                    "  genome { pair() @ [0, 1]; }\n"
+                    "}"
+                )
+                try:
+                    router = InferenceRouter(conn, ollama_provider=ollama, litert_provider=litert, allow_gpu_contend=True)
+                    resp = router.infer(
+                        InferenceRequest(
+                            prompt=raw_text[:2000],
+                            model=chosen_model,
+                            system_prompt=grammar_prompt,
+                            temperature=0.1,
+                            max_tokens=420,
+                        ),
+                        provider="auto",
+                        with_memory=False,
+                    )
+                    if not resp.is_fixture:
+                        cand_org = _extract_organism_block(clean_model_reply(resp.text))
+                        if cand_org:
+                            cand_slug = f"capture_llm_{source_sha256[:8]}"
+                            chk = compile_dna_circuit(repos, {"circuit": cand_slug, "source_dna": cand_org})
+                            if chk.get("ok"):
+                                source_dna = cand_org
+                                circuit_slug = cand_slug
+                                compile_res = chk
+                                synthesis_source = f"ollama_verified:{resp.model}"
+                except Exception:
+                    pass
+
+        # 3. Deterministic grammar-guaranteed fallback verified through dnalang-core
+        if not source_dna:
+            circuit_slug, fallback_dna = _synthesize_verified_dna_from_intent(raw_text)
+            chk = compile_dna_circuit(repos, {"circuit": circuit_slug, "source_dna": fallback_dna})
+            source_dna = fallback_dna
+            compile_res = chk
+            synthesis_source = "grammar_template"
+
+        if run_sim and compile_res.get("ok"):
+            sim_res = simulate_dna_circuit(
+                repos,
+                {
+                    "circuit": circuit_slug,
+                    "source_dna": source_dna,
+                    "shots": shots,
+                    "seed": seed,
+                    "question": raw_text[:240],
+                    "hypothesis": f"Captured from {source_surface} ({capture_id})",
+                },
+            )
+
+    if create_mission:
+        title_line = raw_text.splitlines()[0].strip()[:72] or f"HORUS Capture ({deduced_mode})"
+        mission_res = promote_to_mission(
+            conn,
+            session_service=session_service,
+            body={
+                "title": title_line,
+                "objective": raw_text,
+                "kind": "research" if deduced_mode in ("dna_circuit", "research") else "engineering",
+                "source_surface": source_surface,
+                "execute_now": bool(body.get("execute_now", False)),
+            },
+        )
+
+    record = {
+        "schema": "horus.capture.v1",
+        "ok": bool(compile_res.get("ok", True)) if deduced_mode in ("dna_circuit", "research") else True,
+        "capture_id": capture_id,
+        "created_at": now,
+        "source_surface": source_surface,
+        "source_sha256": source_sha256,
+        "source_text": raw_text,
+        "requested_mode": requested_mode,
+        "deduced_mode": deduced_mode,
+        "synthesis_source": synthesis_source,
+        "circuit_name": circuit_slug,
+        "source_dna": source_dna,
+        "compile": compile_res,
+        "simulation": sim_res if sim_res else None,
+        "experiment_id": sim_res.get("experiment_id") if sim_res else None,
+        "mission": mission_res if mission_res else None,
+        "mission_id": (mission_res.get("mission_id") or mission_res.get("task_id")) if mission_res else None,
+    }
+    (_captures_dir() / f"{capture_id}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return record

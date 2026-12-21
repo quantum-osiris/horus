@@ -1012,16 +1012,50 @@ fun ResearchScreen(
     var aiAnalysis by remember { mutableStateOf<String?>(null) }
     var analyzingAi by remember { mutableStateOf(false) }
     var recentExperiments by remember { mutableStateOf(listOf<JsonObject>()) }
+    var recentCaptures by remember { mutableStateOf(listOf<JsonObject>()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
 
+    fun compileTextToDna(rawPrompt: String) {
+        if (rawPrompt.isBlank()) return
+        busy = true
+        error = null
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val sdk = coordinator.sdkFor(WorkloadCapability.QUANTUM_SIMULATION).first
+                    if (sdk != null) {
+                        val cap = sdk.resolveCapture(
+                            text = rawPrompt,
+                            targetMode = "dna_circuit",
+                            sourceSurface = "horus_android_lab",
+                            simulate = false,
+                            model = coordinator.prefs.primaryModel,
+                        )
+                        val dna = cap.str("source_dna")
+                        if (dna.isNotBlank()) customDna = dna
+                        val comp = cap.obj("compile")
+                        if (comp.bool("ok")) compiledResult = comp
+                        reloadTick++
+                    } else {
+                        customDna = org.osiris.android.sdk.HorusRuntimeSdk.offlineSynthesizeDna(rawPrompt)
+                    }
+                }.onFailure { error = it.message }
+            }
+            busy = false
+        }
+    }
+
     LaunchedEffect(incomingDraft) {
         if (incomingDraft.isNotBlank()) {
-            if ("organism " in incomingDraft || "gene " in incomingDraft || "OPENQASM" in incomingDraft) {
-                customDna = incomingDraft
+            val autoCompile = incomingDraft.startsWith("__COMPILE_DNA__:")
+            val clean = incomingDraft.removePrefix("__COMPILE_DNA__:")
+            if ("organism " in clean || "gene " in clean || "OPENQASM" in clean) {
+                customDna = clean
             } else {
-                hypothesis = incomingDraft
+                hypothesis = clean
+                if (autoCompile) compileTextToDna(clean)
             }
             onConsumeIncomingDraft()
         }
@@ -1030,10 +1064,12 @@ fun ResearchScreen(
     LaunchedEffect(reloadTick) {
         withContext(Dispatchers.IO) {
             runCatching {
-                val res = coordinator.requireSdk(WorkloadCapability.QUANTUM_SIMULATION).researchExperiments()
+                val sdk = coordinator.requireSdk(WorkloadCapability.QUANTUM_SIMULATION)
+                val res = sdk.researchExperiments()
                 recentExperiments = res.arr("experiments")
                 val examples = res.strList("examples").filter { !it.startsWith("np0") }.take(10)
                 availablePresets = (listOf("bell", "ghz") + examples).distinct()
+                recentCaptures = runCatching { sdk.listCaptures(limit = 10).arr("captures") }.getOrDefault(emptyList())
             }
         }
     }
@@ -1053,14 +1089,21 @@ fun ResearchScreen(
                 OutlinedTextField(
                     value = hypothesis,
                     onValueChange = { hypothesis = it },
-                    label = { Text("Research hypothesis / experimental question") },
+                    label = { Text("Research hypothesis / natural-language circuit intent") },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    androidx.compose.material3.FilledTonalButton(
+                        enabled = !busy && hypothesis.isNotBlank(),
+                        onClick = { compileTextToDna(hypothesis) },
+                    ) {
+                        Text("🧬 Compile Text → DNA", fontSize = 11.5.sp)
+                    }
                     for (p in availablePresets) {
                         FilterChip(
                             selected = preset == p && customDna.isBlank(),
@@ -1077,6 +1120,31 @@ fun ResearchScreen(
                             )
                         )
                     }) { Text("→Research Mission") }
+                }
+                if (recentCaptures.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Captures:", fontSize = 11.sp, color = HorusPalette.TextMuted, fontFamily = FontFamily.Monospace)
+                        for (cap in recentCaptures.take(6)) {
+                            val cid = cap.str("capture_id")
+                            val cname = cap.str("circuit_name").ifBlank { cid.takeLast(8) }
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val dna = cap.str("source_dna")
+                                    if (dna.isNotBlank()) customDna = dna
+                                    val st = cap.str("source_text")
+                                    if (st.isNotBlank()) hypothesis = st
+                                    val comp = cap.obj("compile")
+                                    if (comp.bool("ok")) compiledResult = comp
+                                },
+                                label = { Text("📥 $cname", fontSize = 11.sp) },
+                            )
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = customDna,

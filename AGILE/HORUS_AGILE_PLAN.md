@@ -109,7 +109,7 @@ The story file holds exact acceptance behavior, adverse cases, candidate path sc
 | HA-07 · P1 | 3 | Preserve one circuit across tools | Compiler engineer · `dnalang-core` | 06 |
 | HA-08 · P1 | 3 | Review local evidence in the Lab | Workbench engineer · `quantum-ide` | 05, 07 |
 | HA-09 · P1 | 3 | Resume on the Fold without losing edits | Mobile engineer · `horus` | 05 |
-| HA-10 · P1 | 3 | Protect NEXUS and ISIS input | Android engineer · `osiris-android` | 09 |
+| HA-10 · P1 | 3 | Protect NEXUS and ISIS input | Android engineer · `horus` | 09 |
 | HA-11 · P1 | 4 | Replay an archived null result | Research analyst · `osiris-cli` | 06 |
 | HA-12 · P1 | 4 | Qualify the method on fresh tasks | THOTH evaluator · `horus` | 05, 08 |
 | HA-13 · P1 | 4 | Prepare a correction-aware public record | Claims reviewer · `quantumosiris-site` | 08, 11 |

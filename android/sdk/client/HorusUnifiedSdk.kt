@@ -650,6 +650,32 @@ class HorusRuntimeSdk(
             put("experiment_id", experimentId)
         }, readTimeoutMs = 90_000)
 
+    // -- System-Wide HORUS Capture & Text -> dna::}{::lang Compiler --
+
+    fun listCaptures(limit: Int = 20): JsonObject =
+        request("GET", "/api/capture/list?limit=$limit")
+
+    fun resolveCapture(
+        text: String,
+        targetMode: String = "dna_circuit",
+        sourceSurface: String = "horus_android",
+        simulate: Boolean = false,
+        createMission: Boolean = false,
+        shots: Int = 512,
+        seed: Int = 7,
+        model: String = "",
+    ): JsonObject = request("POST", "/api/capture/resolve", buildJsonObject {
+        put("text", text)
+        put("target_mode", targetMode)
+        put("source_surface", sourceSurface)
+        put("simulate", simulate)
+        put("create_mission", createMission)
+        put("shots", shots)
+        put("seed", seed)
+        val cleanModel = sanitizeModelTag(model)
+        if (cleanModel.isNotBlank()) put("model", cleanModel)
+    }, readTimeoutMs = 90_000)
+
     // -- Workforce, THOTH, EQD & Sandboxed Terminal --
 
     fun workforceOverview(): JsonObject = request("GET", "/api/workforce/overview")
@@ -723,6 +749,64 @@ class HorusRuntimeSdk(
                 return Json.parseToJsonElement(raw).jsonObject.str("response").trim()
             } finally {
                 conn.disconnect()
+            }
+        }
+
+        /** Offline deterministic natural-language -> valid `dna::}{::lang` organism generator. */
+        fun offlineSynthesizeDna(text: String): String {
+            val low = text.lowercase()
+            val cleanNote = text.lineSequence().firstOrNull().orEmpty().trim().take(72)
+            val qubitMatch = Regex("\\b(\\d{1,2})\\s*(?:-|\\s)?(?:qubit|qubits|wire|wires|q)\\b").find(low)
+            val n = qubitMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(2, 8)
+                ?: if ("ghz" in low) 4 else 2
+            return when {
+                "syndrome" in low || "repetition" in low || "qec" in low || "bit-flip" in low ->
+                    "// Offline dna::}{::lang synthesis: $cleanNote\n" +
+                        "organism CaptureRepSyndromeD3 {\n" +
+                        "  gene cycle() on d0, d1, d2, a0, a1 {\n" +
+                        "    helix d0;\n" +
+                        "    bond d0, d1;\n" +
+                        "    bond d0, d2;\n" +
+                        "    echo(X) d1;\n" +
+                        "    bond d0, a0;\n" +
+                        "    bond d1, a0;\n" +
+                        "    bond d1, a1;\n" +
+                        "    bond d2, a1;\n" +
+                        "    cleave a0 -> sa0;\n" +
+                        "    cleave a1 -> sa1;\n" +
+                        "    cleave d0 -> cd0;\n" +
+                        "    cleave d1 -> cd1;\n" +
+                        "    cleave d2 -> cd2;\n" +
+                        "  }\n" +
+                        "  genome { cycle() @ [0, 1, 2, 3, 4]; }\n" +
+                        "}"
+                "ghz" in low || n >= 3 -> {
+                    val k = maxOf(3, n)
+                    val wires = (0 until k).joinToString(", ") { "q$it" }
+                    val bonds = (0 until k - 1).joinToString("\n    ") { "bond q$it, q${it + 1};" }
+                    val cleaves = (0 until k).joinToString("\n    ") { "cleave q$it -> c$it;" }
+                    val idx = (0 until k).joinToString(", ")
+                    "// Offline dna::}{::lang synthesis: $cleanNote\n" +
+                        "organism CaptureGHZ$k {\n" +
+                        "  gene ghz() on $wires {\n" +
+                        "    helix q0;\n" +
+                        "    $bonds\n" +
+                        "    $cleaves\n" +
+                        "  }\n" +
+                        "  genome { ghz() @ [$idx]; }\n" +
+                        "}"
+                }
+                else ->
+                    "// Offline dna::}{::lang synthesis: $cleanNote\n" +
+                        "organism CaptureBell {\n" +
+                        "  gene bell_pair() on a, b {\n" +
+                        "    helix a;\n" +
+                        "    bond a, b;\n" +
+                        "    cleave a -> ca;\n" +
+                        "    cleave b -> cb;\n" +
+                        "  }\n" +
+                        "  genome { bell_pair() @ [0, 1]; }\n" +
+                        "}"
             }
         }
     }

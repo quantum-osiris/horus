@@ -281,6 +281,28 @@ def test_unified_workbench_brief_dual_missions_repo_and_checkpoint(tmp_path: Pat
             body={"text": "/checkpoint", "kind": "chat"},
         )
         assert code == 200 and cp2["checkpointed"] is True
+
+        # 7. System-wide Capture Broker -> verified dna::}{::lang circuit + OpenQASM 3 + Capture Inbox
+        code, cap_res = _http_json(
+            f"{base}/api/capture/resolve",
+            token=token,
+            body={
+                "text": "Create a 4-qubit GHZ entanglement chain in dna::}{::lang and verify parity.",
+                "target_mode": "dna_circuit",
+                "source_surface": "nexus_keyboard",
+                "use_llm": False,
+            },
+        )
+        assert code == 200 and cap_res["schema"] == "horus.capture.v1"
+        assert "organism CaptureGHZ4" in cap_res["source_dna"]
+        assert "dna::}{::lang" in cap_res["source_dna"]
+        if cap_res["compile"].get("code") != "UNAVAILABLE":
+            assert cap_res["compile"]["ok"] is True
+            assert "OPENQASM 3" in cap_res["compile"]["openqasm3"]
+
+        code, cap_list = _http_json(f"{base}/api/capture/list?limit=5", token=token)
+        assert code == 200 and cap_list["count"] >= 1
+        assert cap_list["captures"][0]["capture_id"] == cap_res["capture_id"]
     finally:
         srv.shutdown()
         srv.server_close()

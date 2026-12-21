@@ -599,7 +599,7 @@ class NexusKeyboardSurface(
         }
         row.addView(launcherBtn)
 
-        for ((label, method) in listOf("✨ Enhance" to "fix", "⚡ Advance" to "advance")) {
+        for ((label, method) in listOf("✨ Enhance" to "fix", "⚡ Advance" to "advance", "🧬 DNA" to "compile_dna")) {
             row.addView(createPillChip(label, theme, chipH, bold = true, accentFill = true).apply {
                 setOnClickListener { v -> hapticTap(v); assist.request(method) }
                 visibility = if (session.currentPrivacyAssessment.isRedactedSensitiveField) View.GONE else View.VISIBLE
@@ -1049,11 +1049,18 @@ class NexusKeyboardSurface(
         })
         row.addView(scroll)
         if (state.text != null) {
-            if (state.method == "fix" || state.method == "advance" || state.method == "research") {
-                row.addView(createPillChip("↻", theme, dp(32), bold = true).apply {
-                    contentDescription = "Recursively advance proposal"
-                    setOnClickListener { v -> hapticTap(v); assist.advanceAgain() }
-                })
+            if (state.method == "fix" || state.method == "advance" || state.method == "research" || state.method == "compile_dna") {
+                if (state.method == "compile_dna") {
+                    row.addView(createPillChip("Lab", theme, dp(32), bold = true).apply {
+                        contentDescription = "Open compiled circuit in HORUS Research Lab"
+                        setOnClickListener { v -> hapticTap(v); assist.launchHorusSurface("research"); assist.dismiss() }
+                    })
+                } else {
+                    row.addView(createPillChip("↻", theme, dp(32), bold = true).apply {
+                        contentDescription = "Recursively advance proposal"
+                        setOnClickListener { v -> hapticTap(v); assist.advanceAgain() }
+                    })
+                }
                 row.addView(createPillChip("→Task", theme, dp(32), bold = true).apply {
                     contentDescription = "Promote to HORUS engineering mission"
                     setOnClickListener { v -> hapticTap(v); assist.promotePreviewToTask() }

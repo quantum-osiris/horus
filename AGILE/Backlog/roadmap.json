@@ -336,13 +336,14 @@
       "priority": "P1",
       "title": "Protect NEXUS and ISIS input",
       "owner": "Android engineer",
-      "repo": "osiris-android",
+      "repo": "horus",
       "depends": [
         "HA-09"
       ],
       "scope": [
-        "app/src/",
-        "app/build.gradle.kts",
+        "android/keyboard/",
+        "android/app/",
+        "android/ime-contract/",
         "docs/"
       ],
       "outcome": "Typing stays usable offline and only the selected non-sensitive text can enter an explicit enhancement.",

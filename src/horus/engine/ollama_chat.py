@@ -20,7 +20,10 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
+from horus.assimilated.aider_reasoning import (
+    ReasoningStreamFilter,
+    strip_all_reasoning_blocks,
+)
 from horus.engine.recovery import backoff_delay, classify_tool_failure
 from horus.inference.base import ProviderUnavailableError
 from horus.inference.ollama import (
@@ -401,6 +404,7 @@ class OllamaChat:
         thinking_parts: list[str] = []
         tool_calls: list[dict[str, Any]] = []
         last_chunk: dict[str, Any] = {}
+        stream_filter = ReasoningStreamFilter()
         try:
             with self._opener.open(req, timeout=self.timeout_s) as resp:
                 resp_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
@@ -415,8 +419,12 @@ class OllamaChat:
                     msg = chunk.get("message") or {}
                     delta = str(msg.get("content") or "")
                     if delta:
-                        content_parts.append(delta)
-                        on_token(delta)
+                        filtered = stream_filter.feed(delta)
+                        if filtered.answer:
+                            content_parts.append(filtered.answer)
+                            on_token(filtered.answer)
+                        if filtered.reasoning:
+                            thinking_parts.append(filtered.reasoning)
                     t_delta = str(msg.get("thinking") or "")
                     if t_delta:
                         thinking_parts.append(t_delta)
@@ -426,6 +434,13 @@ class OllamaChat:
             raise OllamaChatError(_http_error_message(exc, "/api/chat")) from exc
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             raise OllamaChatError(f"Ollama unreachable at {url}: {exc}") from exc
+
+        tail = stream_filter.flush()
+        if tail.answer:
+            content_parts.append(tail.answer)
+            on_token(tail.answer)
+        if tail.reasoning:
+            thinking_parts.append(tail.reasoning)
 
         assembled = dict(last_chunk)
         assembled["message"] = {

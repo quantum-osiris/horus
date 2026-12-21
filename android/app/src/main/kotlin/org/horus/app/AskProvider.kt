@@ -41,6 +41,9 @@ class AskProvider : ContentProvider() {
         if (method == "task") {
             return handleTaskPromotion(coord, text)
         }
+        if (method == "compile_dna") {
+            return handleCompileDna(coord, text)
+        }
 
         val preset = extras?.getString("preset").orEmpty().lowercase()
         val instruction = extras?.getString("instruction").orEmpty().trim()
@@ -109,6 +112,39 @@ class AskProvider : ContentProvider() {
     private fun stripReasoningBlocks(raw: String): String {
         val stripped = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "").trim()
         return stripped.ifBlank { raw.trim() }
+    }
+
+    private fun handleCompileDna(coord: HorusWorkstationCoordinator, text: String): Bundle {
+        val (sdk, _) = coord.sdkFor(WorkloadCapability.QUANTUM_SIMULATION)
+        if (sdk != null) {
+            val resolved = runCatching {
+                sdk.resolveCapture(
+                    text = text,
+                    targetMode = "dna_circuit",
+                    sourceSurface = "nexus_keyboard",
+                    simulate = false,
+                    model = coord.prefs.primaryModel,
+                )
+            }.getOrNull()
+            val dna = resolved?.str("source_dna").orEmpty()
+            if (dna.isNotBlank()) {
+                val comp = resolved?.obj("compile")
+                val qubits = comp?.int("qubits", 0) ?: 0
+                val gates = comp?.int("gates", 0) ?: 0
+                val capId = resolved?.str("capture_id").orEmpty()
+                val header = if (comp?.bool("ok") == true) {
+                    "// OpenQASM 3 verified (${qubits}Q, $gates gates) • capture=$capId\n"
+                } else {
+                    ""
+                }
+                return Bundle().apply {
+                    putString("text", "$header$dna")
+                    putString("capture_id", capId)
+                }
+            }
+        }
+        val offlineDna = HorusRuntimeSdk.offlineSynthesizeDna(text)
+        return reply(text = offlineDna)
     }
 
     private fun handleTaskPromotion(coord: HorusWorkstationCoordinator, text: String): Bundle {
