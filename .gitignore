@@ -10,3 +10,4 @@ upstream/*/
 dist/
 build/
 *.egg-info/
+.env.local
