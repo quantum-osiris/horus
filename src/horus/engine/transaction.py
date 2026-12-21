@@ -23,6 +23,7 @@ import json
 import re
 import time
 
+from horus.workspace_scan import ScanError, WorkspaceScan
 from horus.missions.enforcement import MissionBoundary, MissionDenied
 import uuid
 from difflib import SequenceMatcher
@@ -288,12 +289,13 @@ def recover_incomplete_transactions(root: str | Path) -> list[dict[str, Any]]:
     """
     ws = Path(root).resolve()
     recovered: list[dict[str, Any]] = []
-    for manifest in sorted(ws.glob(".horus_tx_*.json")):
-        if manifest.is_symlink() or not manifest.is_file():
+    scan = WorkspaceScan(ws)
+    for manifest in scan.files(recursive=False):
+        if not manifest.match(".horus_tx_*.json"):
             continue
         try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            data = json.loads(scan.read(manifest))
+        except (OSError, ValueError, ScanError) as exc:
             recovered.append({"manifest": manifest.name, "status": "corrupt_skipped", "error": str(exc)})
             continue
         files = data.get("files") if isinstance(data, dict) else None

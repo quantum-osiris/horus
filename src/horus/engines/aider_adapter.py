@@ -23,6 +23,7 @@ from horus.engines.base import (
     run_contained_external_engine,
     sha256_file,
 )
+from horus.workspace_scan import WorkspaceScan
 
 DEFAULT_AIDER_BIN = "/home/osiris/src/upstream-agents/aider-venv/bin/aider"
 
@@ -83,7 +84,8 @@ class AiderEngine(EngineProvider):
         ws = Path(spec.workspace).expanduser().resolve()
         src_files = sorted(
             p.relative_to(ws).as_posix()
-            for p in ws.rglob("*.py")
+            for p in WorkspaceScan(ws).files(project=True)
+            if p.suffix == ".py"
             if "tests" not in p.parts and "__pycache__" not in p.parts
         )
         prompt = build_worker_prompt(spec)

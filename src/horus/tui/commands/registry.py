@@ -504,7 +504,9 @@ def execute_slash_command(
         for m in tel["models"]:
             mark = "*" if m["active"] else " "
             res_tag = "RESIDENT" if m["resident"] else "cold"
-            vram = "Unknown" if m["vram_mib"] is None else f"{m['vram_mib']}MiB"
+            if not m.get("residency_known", True):
+                res_tag = "Unknown"
+            vram = "Unknown" if m["vram_mib"] is None else f"{m['vram_mib']:.1f}MiB"
             lines.append(
                 f" {mark} {m['name']:<25} digest={m['digest']} ctx={m['context_used_tokens']}/{m['num_ctx']} "
                 f"tok/s={m['gen_tok_s'] or '-'} vram={vram} [{res_tag}] tools={m['native_tools']} "
@@ -825,16 +827,27 @@ def execute_slash_command(
             # Unfinished: say what its interrupted attempt already changed, instead of a blind rerun.
             open_req = last_request(controller.journal.load_durable_events())
             resumes = None
-            if open_req and open_req["state"] not in ("finished", "finished_unrecorded"):
+            if open_req and open_req["state"] in ("finished", "finished_unrecorded"):
+                return CommandResult(command=cmd, ok=True, text="Nothing to resume: this request already finished.")
+            if open_req:
                 resumes = open_req["resumes"] or open_req["request_id"] or None
-            res = controller.run_conversational_objective(last, resumes=resumes)
-            body = str(res.get("content") or res.get("error") or "")
+            if open_req and open_req["kind"] == "task":
+                tests = open_req["acceptance_tests"]
+                if not all(Path(t).is_absolute() and Path(t).is_file() for t in tests):
+                    return CommandResult(command=cmd, ok=False, code="TESTS_MISSING",
+                                         text="The original acceptance tests are unavailable.")
+                res = controller.dispatch_procedure_work(last, acceptance_tests=tests, resumes=resumes)
+                ok = res.get("outcome") == "VERIFIED_SUCCESS"
+            else:
+                res = controller.run_conversational_objective(last, resumes=resumes)
+                ok = bool(res.get("ok"))
+            body = str(res.get("content") or res.get("error") or res.get("outcome") or "")
             return CommandResult(
                 command=cmd,
-                ok=bool(res.get("ok")),
-                code="OK" if res.get("ok") else "ERROR",
+                ok=ok,
+                code="OK" if ok else str(res.get("code") or "ERROR"),
                 text=f"Resumed objective: {last}\n{body}",
-                data={"objective": last},
+                data={"objective": last, **{k: res[k] for k in ("mission_id", "assignment_id", "request_sha256") if k in res}},
             )
         row = controller.conn.execute(
             "SELECT * FROM tui_engineering_sessions WHERE session_id = ?",
@@ -855,10 +868,11 @@ def execute_slash_command(
                 text=f"That session belongs to {where}. Open it with: horus --repo {where} --session {row['session_id']}",
             )
         from horus.tui.runtime import _fast_workspace_fingerprint
+        from horus.workspace_scan import INCOMPLETE_TREE
 
         cur_sha = _fast_workspace_fingerprint(Path(str(row["workspace_path"])))
         saved_sha = str(row["latest_tree_sha256"] or "")
-        drift = bool(saved_sha and saved_sha != cur_sha)
+        drift = cur_sha == INCOMPLETE_TREE or bool(saved_sha and saved_sha != cur_sha)
         switched = row["session_id"] != controller.state.session_id
         if switched:
             controller.switch_session(str(row["session_id"]))

@@ -24,6 +24,7 @@ def run_headless_json(
     request_id: str | None = None,
     emit_fn: Callable[[str], None] | None = None,
     resumes: str | None = None,
+    accept_current_files: bool = False,
 ) -> int:
     """Execute a single command or engineering objective headlessly, streaming `horus.protocol.v1` JSONL."""
     controller.mode = "headless"
@@ -65,7 +66,8 @@ def run_headless_json(
 
     if procedure_mode:
         work_res = controller.dispatch_procedure_work(
-            text, acceptance_tests=acceptance_tests, request_id=request_id, resumes=resumes
+            objective, acceptance_tests=acceptance_tests, request_id=request_id, resumes=resumes,
+            accept_current_files=accept_current_files,
         )
         ok = work_res.get("outcome") == "VERIFIED_SUCCESS"
         summary = {
@@ -82,13 +84,15 @@ def run_headless_json(
             "acceptance_receipt_id": work_res.get("acceptance_receipt_id"),
             "changed_files": work_res.get("changed_files", []),
             "wall_s": work_res.get("wall_s"),
+            **{k: work_res[k] for k in ("mission_id", "assignment_id", "request_sha256", "duplicate", "code") if k in work_res},
         }
         out(json.dumps(summary, sort_keys=True))
         return 0 if ok else 1
 
     # Asking for deltas is what makes the model stream; the journal subscriber prints them.
     conv_res = controller.run_conversational_objective(
-        text, on_delta=lambda _d: None, request_id=request_id, resumes=resumes
+        objective, on_delta=lambda _d: None, request_id=request_id, resumes=resumes,
+        accept_current_files=accept_current_files,
     )
     ok = bool(conv_res.get("ok"))
     summary = {
@@ -102,6 +106,7 @@ def run_headless_json(
         "untrusted_proposal": True,
         "content": conv_res.get("content", ""),
         "error": conv_res.get("error", ""),
+        **{k: conv_res[k] for k in ("mission_id", "assignment_id", "request_sha256", "duplicate") if k in conv_res},
     }
     out(json.dumps(summary, sort_keys=True))
     return 0 if ok else 2

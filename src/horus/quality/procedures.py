@@ -10,12 +10,13 @@ import hashlib
 import re
 import subprocess
 import sys
+import time
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
-from horus.repository import TraversalLimits, TraversalResult, walk_repository
+from horus.repository import Coverage, TraversalLimits, TraversalResult, walk_repository
 from horus.quality.test_engineer import audit_test_quality
 from horus.quality.verifier import (
     _SECRET_PATTERNS,
@@ -24,12 +25,41 @@ from horus.quality.verifier import (
 )
 from horus.sandbox_os import host_test_env, run_in_os_sandbox
 from horus.security import is_forbidden_secret_name
+from horus.workspace_scan import ScanError, ScanLimit, WorkspaceScan
 
 _REQ_LINE_RE = re.compile(r"^\s*(?:[-*]|\d+[.)]|R\d+[:.)])\s+(.+?)\s*$")
 
 
 class WorkspaceSnapshotError(RuntimeError):
     """A rollback snapshot is incomplete and must not be used as a baseline."""
+
+
+def _bounded_precheck(
+    ws: Path, *, project: bool = True, python_bytes: bool = False,
+) -> tuple[list[tuple[str, Path]], ScanError | None]:
+    """Enumerate with the shared W3 scanner before the coverage walker runs.
+
+    The scanner enforces entry, file, directory, depth and byte budgets and stops
+    reading a directory at the first excess entry. Return what it listed and the
+    limit it hit, if any. With ``python_bytes`` charge indexed Python sources
+    against the byte budget before anything is read.
+    """
+    scan = WorkspaceScan(ws)
+    found: list[tuple[str, Path]] = []
+    try:
+        for path in scan.files(project=project):
+            found.append((path.relative_to(ws).as_posix(), path))
+        if python_bytes:
+            budget = scan.remaining
+            for _rel, path in found:
+                size = scan.info[path].st_size
+                if path.suffix == ".py" and size <= _INDEX_MAX_PY_BYTES:
+                    budget -= size
+                    if budget < 0:
+                        raise ScanLimit("workspace byte budget exceeded")
+    except ScanError as exc:
+        return found, exc
+    return found, None
 
 
 def _snapshot_workspace_bytes(
@@ -39,6 +69,9 @@ def _snapshot_workspace_bytes(
 ) -> dict[str, bytes]:
     """Capture a complete bounded snapshot or fail closed; never return a partial baseline."""
     ws = Path(workspace).expanduser().resolve()
+    _listed, limit = _bounded_precheck(ws, project=False)
+    if limit is not None:
+        raise limit
     result = walk_repository(ws, limits=limits or TraversalLimits())
     snap: dict[str, bytes] = {}
     expected = 0
@@ -81,7 +114,7 @@ def _python_outline(fpath: Path, rel: str, *, source: str | None = None) -> dict
             # Python warns about odd escapes in the files it parses; in a console that is noise.
             warnings.simplefilter("ignore")
             tree = ast.parse(source, filename=rel)
-    except (OSError, SyntaxError, ValueError):
+    except (OSError, SyntaxError, ValueError, RecursionError):
         return {"functions": [], "classes": [], "imports": [], "syntax_error": True}
     funcs: list[str] = []
     classes: list[str] = []
@@ -121,6 +154,10 @@ def list_project_files(
 ) -> tuple[list[tuple[str, Path]], bool]:
     """Return bounded project files and whether coverage was cut off."""
     ws = Path(workspace).expanduser().resolve()
+    if scan is None:
+        listed, limit = _bounded_precheck(ws)
+        if limit is not None:
+            return [(rel, p) for rel, p in listed if _normalize_rel_posix(rel) == rel][:max_files], True
     effective = limits or TraversalLimits()
     if limits is None or max_files != INDEX_MAX_FILES:
         effective = effective.with_overrides(max_files=max_files)
@@ -140,7 +177,14 @@ def index_repository(
     effective = limits or TraversalLimits()
     if limits is None or max_files != INDEX_MAX_FILES:
         effective = effective.with_overrides(max_files=max_files)
-    result = walk_repository(ws, limits=effective)
+    _pre, limit = _bounded_precheck(ws, python_bytes=True)
+    if limit is not None:
+        # Fail closed without a second, unbounded walk: report no files and partial coverage.
+        coverage = Coverage()
+        coverage.mark("workspace_scan_limit")
+        result = TraversalResult(ws, effective, coverage, time.monotonic, time.monotonic())
+    else:
+        result = walk_repository(ws, limits=effective)
     listed, _listed_truncated = list_project_files(
         ws, max_files=max_files, limits=effective, scan=result
     )

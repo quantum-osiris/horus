@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal, Protocol, Sequence
 
+from horus.workspace_scan import ScanError, WorkspaceScan
 from horus.assimilated.vibe_io import atomic_replace_bytes, decode_safe, encode_safe
 from horus.security import is_forbidden_secret_name
 
@@ -694,39 +695,44 @@ class VibeWorkspaceCheckpointer:
         self._tracked_paths: set[str] = set()
         self._next_turn = 1
 
-    def _scan_files(self) -> dict[str, Path]:
+    def _scan_files(self) -> dict[str, FileState]:
         from horus.quality.procedures import not_a_project
 
         if not_a_project(self.root):
             return {}
-        out: dict[str, Path] = {}
-        for cur_root, dirs, files in os.walk(self.root, topdown=True, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in _SKIP_SCAN_DIRS and not (Path(cur_root) / d).is_symlink())
-            for fn in sorted(files):
-                fp = Path(cur_root) / fn
-                if fp.is_symlink() or not fp.is_file():
+        # Complete the bounded read before changing history. A previously tracked
+        # path under a link must not be interpreted as a deleted regular file.
+        scan = WorkspaceScan(self.root)
+        states: dict[str, FileState] = {}
+        try:
+            for fp in scan.files(skip_dirs=_SKIP_SCAN_DIRS):
+                rel = fp.relative_to(self.root)
+                if any(is_forbidden_secret_name(part) for part in rel.parts):
                     continue
-                rel = fp.relative_to(self.root).as_posix()
-                if is_forbidden_secret_name(fn) or is_forbidden_secret_name(rel):
-                    continue
-                out[str(fp)] = fp
-        return out
+                states[str(fp)] = FileState(scan.read(fp))
+            for missing in self._tracked_paths - states.keys():
+                path = Path(missing)
+                if path.is_symlink() or path.resolve() != path:
+                    raise ScanError("tracked path became a link")
+        except (ScanError, OSError, RuntimeError) as exc:
+            raise FileStateError(f"incomplete workspace checkpoint: {exc}") from exc
+        return states
 
     @property
     def count(self) -> int:
         return len(self._checkpoints)
 
-    def _reconcile_workspace(self, scan_paths: dict[str, Path]) -> None:
+    def _reconcile_workspace(self, scan_paths: dict[str, FileState]) -> None:
         all_paths = sorted(self._tracked_paths | set(scan_paths))
         for abs_p in all_paths:
-            self.checkpointer.reconcile(abs_p, self.store.read(abs_p))
+            self.checkpointer.reconcile(abs_p, scan_paths.get(abs_p, FileState.absent()))
             self._tracked_paths.add(abs_p)
 
     def save_checkpoint(self, label: str = "") -> dict[str, Any]:
         """Record a reversible checkpoint turn using Checkpointer/History."""
+        snap_paths = self._scan_files()
         turn_id = self._next_turn
         self._next_turn += 1
-        snap_paths = self._scan_files()
         if self._baseline_paths is None:
             self._baseline_paths = set(snap_paths)
 
@@ -739,7 +745,7 @@ class VibeWorkspaceCheckpointer:
         self.checkpointer.begin_turn(turn_id)
         tracked_count = 0
         for abs_p in sorted(self._tracked_paths | set(snap_paths)):
-            st = self.store.read(abs_p)
+            st = snap_paths.get(abs_p, FileState.absent())
             self.checkpointer.record_pre_edit(abs_p, st)
             self._tracked_paths.add(abs_p)
             if st.exists:
@@ -753,8 +759,8 @@ class VibeWorkspaceCheckpointer:
         """Restore the workspace back to the most recent checkpoint via History.restore_plan_to_turn."""
         if not self._checkpoints:
             raise FileStateError("No checkpoints recorded in this session.")
-        turn_id, label = self._checkpoints.pop()
         cur_paths = self._scan_files()
+        turn_id, label = self._checkpoints.pop()
         self._reconcile_workspace(cur_paths)
 
         history = self.checkpointer.view()

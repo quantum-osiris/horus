@@ -33,9 +33,15 @@ if TYPE_CHECKING:
 
 
 def _np() -> Any:
-    import numpy as np
+    try:
+        import numpy as np
+        if np is None:
+            raise ModuleNotFoundError("numpy disabled")
+        return np
+    except ModuleNotFoundError:
+        from horus.research._pure_linalg import PureNumPy
 
-    return np
+        return PureNumPy
 
 FREE_BITSTRING_DEVICES = frozenset({"cpu", "mps.cpu"})
 METERED_BITSTRING_DEVICES = frozenset({"gpu", "mps.gpu"})

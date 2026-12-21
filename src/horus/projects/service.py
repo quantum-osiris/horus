@@ -9,7 +9,6 @@ import ast
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -18,14 +17,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from horus.workspace_scan import WorkspaceScan, copy_workspace, git_read
 from horus.db import record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
 from horus.memory.service import retrieve_memories
 from horus.security import is_forbidden_secret_name
+from horus.task_fence import StaleAssignment, TaskFence, atomic, invalidate_running
 from horus.thoth.audit import validate_exam_attempt_provenance
 from horus.verifier import run_independent_verification
-from horus.workforce.service import assign_agent, bind_assignment_execution, evaluate_assignment
+from horus.workforce.service import assign_agent, evaluate_assignment
 
 _SKIP_TREE_DIRS = frozenset({".git", ".hg", ".svn", ".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules"})
 
@@ -55,21 +56,12 @@ def _compute_repo_state(repo_path: Path) -> tuple[str, str]:
     head_sha = (rc.stdout or "").strip() if rc.returncode == 0 else "non-git"
 
     h = hashlib.sha256()
-    for cur_root, dirs, files in os.walk(repo, topdown=True, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_TREE_DIRS and not (Path(cur_root) / d).is_symlink())
-        for fname in sorted(files):
-            fpath = Path(cur_root) / fname
-            if fpath.is_symlink():
-                continue
-            rel = fpath.relative_to(repo).as_posix()
-            if is_forbidden_secret_name(fname) or is_forbidden_secret_name(rel):
-                continue
-            fh = hashlib.sha256()
-            try:
-                fh.update(fpath.read_bytes())
-            except OSError:
-                continue
-            h.update(f"{rel}:{fh.hexdigest()}\n".encode("utf-8"))
+    scan = WorkspaceScan(repo)
+    for fpath in scan.files(skip_dirs=_SKIP_TREE_DIRS):
+        rel = fpath.relative_to(repo).as_posix()
+        if is_forbidden_secret_name(fpath.name) or is_forbidden_secret_name(rel):
+            continue
+        h.update(f"{rel}:{hashlib.sha256(scan.read(fpath)).hexdigest()}\n".encode("utf-8"))
     return head_sha, h.hexdigest()
 
 
@@ -78,22 +70,12 @@ def _detect_changed_paths(repo_path: Path, prev_head: str, cur_head: str) -> lis
     repo = repo_path.resolve()
     changed: set[str] = set()
     if prev_head and cur_head and prev_head != "non-git" and cur_head != "non-git" and prev_head != cur_head:
-        diff = subprocess.run(
-            ["git", "-C", str(repo), "diff", "--name-only", f"{prev_head}..{cur_head}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        diff = git_read(repo, "diff", "--name-only", f"{prev_head}..{cur_head}")
         if diff.returncode == 0:
             for line in diff.stdout.splitlines():
                 if line.strip():
                     changed.add(line.strip())
-    stat = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    stat = git_read(repo, "status", "--porcelain", "--untracked-files=all")
     if stat.returncode == 0:
         for line in stat.stdout.splitlines():
             item = line[3:].strip()
@@ -111,15 +93,16 @@ def _impacted_tests_ast(repo_path: Path, changed_paths: list[str]) -> list[str]:
     if not changed_stems:
         return []
     impacted: set[str] = set()
-    for p in sorted(repo.rglob("test_*.py")):
-        rel = p.relative_to(repo).as_posix()
-        if any(part in _SKIP_TREE_DIRS for part in p.parts):
+    scan = WorkspaceScan(repo)
+    for p in scan.files(project=True):
+        if not p.match("test_*.py"):
             continue
+        rel = p.relative_to(repo).as_posix()
         if rel in changed_paths:
             impacted.add(rel)
             continue
         try:
-            tree = ast.parse(p.read_text(encoding="utf-8", errors="ignore"))
+            tree = ast.parse(scan.read(p, limit=1_000_000).decode("utf-8", "ignore"))
         except SyntaxError:
             continue
         for node in ast.walk(tree):
@@ -252,14 +235,21 @@ def list_projects(conn: sqlite3.Connection, *, status: str = "all") -> list[dict
 
 
 def pause_project(conn: sqlite3.Connection, project_ref: str) -> dict[str, Any]:
-    row = _resolve_project(conn, project_ref)
-    ts = utc_now_iso()
-    conn.execute(
-        "UPDATE managed_projects SET status = 'paused', updated_at = ? WHERE project_id = ?",
-        (ts, str(row["project_id"])),
-    )
-    conn.commit()
-    return _project_dict(_resolve_project(conn, str(row["project_id"])))
+    with atomic(conn) as tx:
+        pid = str(_resolve_project(tx, project_ref)["project_id"])
+        tx.execute(
+            "UPDATE managed_projects SET status = 'paused', updated_at = ? WHERE project_id = ?",
+            (utc_now_iso(), pid),
+        )
+        # Resuming the project cannot revive the attempt running before pause.
+        rows = tx.execute(
+            "SELECT task_id, assignment_id, claim_lease_expires_at FROM scheduled_tasks "
+            "WHERE project_id=? AND status IN ('claimed','running')", (pid,),
+        ).fetchall()
+        for row in rows:
+            status = "queued" if row["claim_lease_expires_at"] else "paused"
+            invalidate_running(tx, row["task_id"], row["assignment_id"], status)
+    return _project_dict(_resolve_project(conn, pid))
 
 
 def resume_project(conn: sqlite3.Connection, project_ref: str) -> dict[str, Any]:
@@ -614,7 +604,7 @@ def select_qualified_employee(
         perm = conn.execute(
             """
             SELECT permission_id FROM workforce_execution_permissions
-            WHERE agent_id = ? AND hire_id = ? AND scope = ? AND is_active = 1
+            WHERE agent_id = ? AND hire_id = ? AND scope = ? AND is_active = 1 AND revoked_at IS NULL
             """,
             (aid, str(h["hire_id"]), needed_perm),
         ).fetchone()
@@ -667,37 +657,40 @@ def select_qualified_employee(
 
 
 def _recover_expired_leases(conn: sqlite3.Connection, now_utc: datetime) -> list[str]:
-    rows = conn.execute(
-        "SELECT task_id, claim_lease_expires_at FROM scheduled_tasks WHERE status IN ('claimed','running')"
-    ).fetchall()
     recovered: list[str] = []
-    now_iso = now_utc.isoformat()
-    for r in rows:
-        exp = _parse_iso(r["claim_lease_expires_at"])
-        if exp is not None and exp <= now_utc:
-            tid = str(r["task_id"])
-            conn.execute(
-                """
-                UPDATE scheduled_tasks
-                SET status = 'queued', claim_owner = NULL, claim_lease_expires_at = NULL, updated_at = ?
-                WHERE task_id = ? AND status IN ('claimed','running')
-                """,
-                (now_iso, tid),
-            )
-            recovered.append(tid)
-    if recovered:
-        conn.commit()
+    # Do not select expired rows outside the transaction. The same owner can
+    # otherwise acquire a new lease between SELECT and UPDATE.
+    with atomic(conn) as tx:
+        rows = tx.execute(
+            "SELECT task_id, assignment_id, claim_lease_expires_at FROM scheduled_tasks "
+            "WHERE status IN ('claimed','running')"
+        ).fetchall()
+        for row in rows:
+            exp = _parse_iso(row["claim_lease_expires_at"])
+            if exp is not None and exp <= now_utc:
+                tid = str(row["task_id"])
+                invalidate_running(tx, tid, row["assignment_id"], "queued")
+                recovered.append(tid)
     return recovered
 
 
+def _overlaps(left: set[str], right: set[str]) -> bool:
+    # An empty allowlist represents the whole workspace in run_loop.
+    if not left or not right:
+        return True
+    for name in left:
+        a = Path(os.path.normpath(name))
+        for other in right:
+            b = Path(os.path.normpath(other))
+            if a.is_relative_to(b) or b.is_relative_to(a):
+                return True
+    return False
+
+
 def _clone_candidate_workspace(source_repo: Path, candidate_dir: Path) -> Path:
-    if candidate_dir.exists():
-        shutil.rmtree(candidate_dir, ignore_errors=True)
-    shutil.copytree(
-        source_repo,
-        candidate_dir,
-        symlinks=False,
-        ignore=shutil.ignore_patterns(".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "build", "*.egg-info"),
+    copy_workspace(
+        source_repo, candidate_dir,
+        ignore=(".venv", "venv", "__pycache__", ".pytest_cache", ".horus", "node_modules", "build", "*.egg-info"),
     )
     dot_git = candidate_dir / ".git"
     if dot_git.is_file():
@@ -751,255 +744,251 @@ def tick_scheduler(
     if not queued:
         return {"dormant": True, "recovered_leases": recovered, "executed": 0, "tasks": []}
 
-    active_rows = conn.execute(
-        "SELECT project_id, write_targets_json FROM scheduled_tasks WHERE status IN ('claimed','running')"
-    ).fetchall()
-    busy_targets_by_project: dict[str, set[str]] = {}
-    active_count_by_project: dict[str, int] = {}
-    for ar in active_rows:
-        apid = str(ar["project_id"])
-        active_count_by_project[apid] = active_count_by_project.get(apid, 0) + 1
-        busy_targets_by_project.setdefault(apid, set()).update(json.loads(str(ar["write_targets_json"] or "[]")))
-
     results: list[dict[str, Any]] = []
     for task in queued:
         if len(results) >= max(1, int(max_tasks)):
             break
         tid = str(task["task_id"])
         pid = str(task["project_id"])
-        targets = set(json.loads(str(task["write_targets_json"] or "[]")))
-        busy_targets = busy_targets_by_project.get(pid, set())
+        targets = set(json.loads(task["write_targets_json"]))
+        targets_list = sorted(targets) if targets else None
 
-        if active_count_by_project.get(pid, 0) >= int(task["max_concurrent_tasks"]):
-            continue
-        if targets and (targets & busy_targets):
-            continue
+        # Claim, assignment, permissions and resource checks share the same
+        # SQLite writer reservation. The earlier queue scan is advisory only.
+        with atomic(conn) as tx:
+            current = tx.execute(
+                """
+                SELECT t.*, p.slug AS project_slug, p.repo_path, p.max_turns_budget, p.max_concurrent_tasks
+                FROM scheduled_tasks t JOIN managed_projects p ON p.project_id = t.project_id
+                WHERE t.task_id = ? AND p.status = 'active' AND t.status = 'queued'
+                    AND t.authorization_state = 'standing_authorized'
+                """,
+                (tid,),
+            ).fetchone()
+            if current is None or dict(current) != dict(task):
+                continue
+            active = tx.execute(
+                "SELECT write_targets_json FROM scheduled_tasks "
+                "WHERE project_id = ? AND status IN ('claimed','running')", (pid,),
+            ).fetchall()
+            if len(active) >= int(task["max_concurrent_tasks"]) or any(
+                _overlaps(targets, set(json.loads(r["write_targets_json"]))) for r in active
+            ):
+                continue
+            cand = select_qualified_employee(
+                tx, json.loads(task["required_competencies_json"]),
+                allow_fixture_sandbox=allow_fixture_sandbox,
+                preferred_agent_id=str(task["assigned_agent_id"]) if task["assigned_agent_id"] else None,
+            )
+            if not cand["qualified"]:
+                esc_res = {
+                    "escalated_to_thoth": True,
+                    "missing_competencies": cand["missing_competencies"],
+                    "blocked_candidates": cand["blocked_candidates"],
+                }
+                tx.execute(
+                    "UPDATE scheduled_tasks SET status = 'escalated_to_thoth', result_json = ?, updated_at = ? "
+                    "WHERE task_id = ? AND status = 'queued'",
+                    (json.dumps(esc_res, sort_keys=True), utc_now_iso(), tid),
+                )
+                results.append({"task_id": tid, "status": "escalated_to_thoth", **esc_res})
+                continue
 
-        req_comp = json.loads(str(task["required_competencies_json"] or "[]"))
-        cand = select_qualified_employee(
-            conn,
-            req_comp,
-            allow_fixture_sandbox=allow_fixture_sandbox,
-            preferred_agent_id=str(task["assigned_agent_id"]) if task["assigned_agent_id"] else None,
-        )
-        if not cand["qualified"]:
-            ts = utc_now_iso()
-            esc_res = {
-                "escalated_to_thoth": True,
-                "missing_competencies": cand["missing_competencies"],
-                "blocked_candidates": cand["blocked_candidates"],
-            }
-            conn.execute(
+            source_repo = Path(str(task["repo_path"])).resolve()
+            cand_root = (
+                Path(candidate_base_dir).expanduser().resolve() / f"{tid}_{uuid.uuid4().hex}"
+                if candidate_base_dir
+                else Path(tempfile.mkdtemp(prefix=f"horus_cand_{tid}_")) / "candidate"
+            )
+            assign_obj = assign_agent(
+                tx, cand["hire_id"], str(task["project_slug"]), str(task["objective"]),
+                sandbox_only=allow_fixture_sandbox, task_id=tid, candidate_workspace=cand_root,
+                permitted_files=targets_list,
+            )
+            lease_exp = (datetime.now(timezone.utc) + timedelta(seconds=max(10, int(lease_seconds)))).isoformat()
+            tx.execute(
                 """
                 UPDATE scheduled_tasks
-                SET status = 'escalated_to_thoth', result_json = ?, updated_at = ?
-                WHERE task_id = ?
+                SET status = 'running', assigned_agent_id = ?, claim_owner = ?,
+                    claim_lease_expires_at = ?, assignment_id = ?, candidate_worktree = ?,
+                    verification_receipt_id = NULL, result_json = '{}', updated_at = ?
+                WHERE task_id = ? AND status = 'queued'
                 """,
-                (json.dumps(esc_res, sort_keys=True), ts, tid),
+                (cand["agent_id"], owner, lease_exp, assign_obj.assignment_id, str(cand_root), utc_now_iso(), tid),
             )
-            conn.commit()
-            results.append({"task_id": tid, "status": "escalated_to_thoth", **esc_res})
-            continue
+        fence = TaskFence(conn, tid, owner, assign_obj.assignment_id, str(cand_root), lease_exp)
+        try:
+            # Each attempt works in a disjoint candidate. No database writer
+            # lock is held across cloning, inference, testing or model review.
+            _clone_candidate_workspace(source_repo, cand_root)
+            fence.require_current()
+            from horus.quality.context import build_project_context, format_prompt_context
+            from horus.quality.service import bind_task_requirements, get_task_requirements, run_independent_qc_review
+            from horus.quality.verifier import run_deterministic_quality_checks
 
-        lease_exp = (datetime.now(timezone.utc) + timedelta(seconds=max(10, int(lease_seconds)))).isoformat()
-        claim_ts = utc_now_iso()
-        cur = conn.execute(
-            """
-            UPDATE scheduled_tasks
-            SET status = 'claimed', assigned_agent_id = ?, claim_owner = ?,
-                claim_lease_expires_at = ?, updated_at = ?
-            WHERE task_id = ? AND status = 'queued'
-            """,
-            (cand["agent_id"], owner, lease_exp, claim_ts, tid),
-        )
-        conn.commit()
-        if cur.rowcount != 1:
-            continue
+            existing_reqs = get_task_requirements(conn, tid)
+            if not existing_reqs:
+                with fence.guard() as tx:
+                    existing_reqs = bind_task_requirements(
+                        tx, tid, [{"id": "R1", "behavior": str(task["objective"]), "mandatory": True}],
+                    )
+            ctx = build_project_context(cand_root, str(task["objective"]), conn, project_ref=pid, requirements=existing_reqs)
+            mem_ids = [str(m["id"]) for m in ctx.get("memories", [])]
+            mem_ctx = format_prompt_context(ctx)
+            use_model = model or cand["base_model"] or "fixture"
+            eff_client = client
+            if eff_client is None and chat_fn is None:
+                from horus.engine.ollama_chat import OllamaChat
 
-        busy_targets_by_project.setdefault(pid, set()).update(targets)
-        active_count_by_project[pid] = active_count_by_project.get(pid, 0) + 1
-
-        assign_obj = assign_agent(
-            conn,
-            cand["hire_id"],
-            str(task["project_slug"]),
-            str(task["objective"]),
-            sandbox_only=allow_fixture_sandbox,
-        )
-        source_repo = Path(str(task["repo_path"])).resolve()
-        cand_root = (
-            Path(candidate_base_dir).expanduser().resolve() / f"{tid}_{uuid.uuid4().hex[:6]}"
-            if candidate_base_dir
-            else Path(tempfile.mkdtemp(prefix=f"horus_cand_{tid}_"))
-        )
-        _clone_candidate_workspace(source_repo, cand_root)
-
-        conn.execute(
-            """
-            UPDATE scheduled_tasks
-            SET status = 'running', assignment_id = ?, candidate_worktree = ?, updated_at = ?
-            WHERE task_id = ?
-            """,
-            (assign_obj.assignment_id, str(cand_root), utc_now_iso(), tid),
-        )
-        conn.commit()
-
-        from horus.quality.context import build_project_context, format_prompt_context
-        from horus.quality.service import bind_task_requirements, get_task_requirements, run_independent_qc_review
-        from horus.quality.verifier import run_deterministic_quality_checks
-
-        existing_reqs = get_task_requirements(conn, tid)
-        if not existing_reqs:
-            existing_reqs = bind_task_requirements(
-                conn,
-                tid,
-                [{"id": "R1", "behavior": str(task["objective"]), "mandatory": True}],
-            )
-        ctx = build_project_context(cand_root, str(task["objective"]), conn, project_ref=pid, requirements=existing_reqs)
-        mem_ids = [str(m["id"]) for m in ctx.get("memories", [])]
-        mem_ctx = format_prompt_context(ctx)
-        use_model = model or cand["base_model"] or "fixture"
-        eff_client = client
-        if eff_client is None and chat_fn is None:
-            from horus.engine.ollama_chat import OllamaChat
-
-            eff_client = OllamaChat(timeout_s=180.0)
-        sess_path = cand_root / ".horus_session.jsonl"
-        targets_list = sorted(targets) if targets else None
-        bind_assignment_execution(
-            conn,
-            assign_obj.assignment_id,
-            task_id=tid,
-            candidate_workspace=cand_root,
-            permitted_files=targets_list,
-        )
-        _, stats = run_loop(
-            repo=cand_root,
-            objective=str(task["objective"]),
-            model=use_model,
-            client=eff_client,
-            session=Session(sess_path, task=tid, model=use_model),
-            max_turns=int(task["max_turns_budget"]),
-            protect_tests=True,
-            allow_new_tests=False,
-            memory_context=mem_ctx,
-            chat_fn=chat_fn,
-            use_os_sandbox=use_os_sandbox,
-            require_os_sandbox=require_os_sandbox,
-            permitted_files=targets_list,
-        )
-        if sess_path.exists():
-            sess_path.unlink()
-
-        det_report = run_deterministic_quality_checks(
-            cand_root,
-            task_id=tid,
-            use_os_sandbox=use_os_sandbox,
-            require_os_sandbox=require_os_sandbox,
-            permitted_files=targets_list,
-        )
-        receipt = det_report.pop("receipt_obj")
-        record_verification_receipt(conn, receipt)
-
-        qc_review_id: str | None = None
-        qc_verdict = "accepted" if det_report["all_passed"] else "rejected"
-        if enable_qc_review:
-            qc_res = run_independent_qc_review(
-                conn,
-                workspace=cand_root,
-                task_id=tid,
-                project_id=pid,
+                eff_client = OllamaChat(timeout_s=180.0)
+            sess_path = cand_root / ".horus_session.jsonl"
+            _, stats = run_loop(
+                repo=cand_root,
+                task_fence=fence,
                 objective=str(task["objective"]),
-                requirements=get_task_requirements(conn, tid),
-                deterministic_report=det_report,
-                diff_sha256=receipt.source_diff_sha256,
-                model=use_model if (qca_chat_fn is not None or client is not None) else None,
-                client=client if qca_chat_fn is None and client is not None else None,
-                chat_fn=qca_chat_fn,
+                model=use_model,
+                client=eff_client,
+                session=Session(sess_path, task=tid, model=use_model),
+                max_turns=int(task["max_turns_budget"]),
+                protect_tests=True,
+                allow_new_tests=False,
+                memory_context=mem_ctx,
+                chat_fn=chat_fn,
+                use_os_sandbox=use_os_sandbox,
+                require_os_sandbox=require_os_sandbox,
+                permitted_files=targets_list,
             )
-            qc_review_id = qc_res["review_id"]
-            qc_verdict = qc_res["verdict"]
+            fence.require_current()
+            if sess_path.exists():
+                sess_path.unlink()
 
-        passed = bool(det_report["all_passed"] and qc_verdict == "accepted" and not receipt.protected_test_tampered)
-        no_change_verified = bool(passed and stats.edits_applied == 0)
-        cap_class = "fixture_driven" if allow_fixture_sandbox else "deterministic_verification"
-        score = 1.0 if passed else 0.0
-        evaluate_assignment(
-            conn,
-            assign_obj.assignment_id,
-            passed=passed,
-            score=score,
-            capability_class=cap_class,
-            feedback=f"outcome={receipt.outcome_class} qc={qc_verdict} collected={receipt.collected_tests} passed={receipt.passed_tests}",
-            artifact_digest=receipt.source_diff_sha256,
-            verification_receipt_id=receipt.receipt_id,
-            require_verifier_receipt=True,
-            require_os_sandbox=require_os_sandbox,
-            expected_task_id=tid,
-            expected_workspace=cand_root,
-        )
+            det_report = run_deterministic_quality_checks(
+                cand_root,
+                task_id=tid,
+                use_os_sandbox=use_os_sandbox,
+                require_os_sandbox=require_os_sandbox,
+                permitted_files=targets_list,
+            )
+            receipt = det_report.pop("receipt_obj")
+            fence.require_current()
+            review_writes: list[Callable[[sqlite3.Connection], None]] = []
 
-        prev_attempts = int(task["attempt_count"])
-        new_attempts = prev_attempts + 1
-        prev_sig = str(task["failure_signature"] or "")
-        sig = f"{stats.failure_class}:{receipt.outcome_class}"
+            qc_review_id: str | None = None
+            qc_verdict = "accepted" if det_report["all_passed"] else "rejected"
+            if enable_qc_review:
+                qc_res = run_independent_qc_review(
+                    conn,
+                    workspace=cand_root,
+                    deferred_writes=review_writes,
+                    task_id=tid,
+                    project_id=pid,
+                    objective=str(task["objective"]),
+                    requirements=get_task_requirements(conn, tid),
+                    deterministic_report=det_report,
+                    diff_sha256=receipt.source_diff_sha256,
+                    model=use_model if (qca_chat_fn is not None or client is not None) else None,
+                    client=client if qca_chat_fn is None and client is not None else None,
+                    chat_fn=qca_chat_fn,
+                )
+                qc_review_id = qc_res["review_id"]
+                qc_verdict = qc_res["verdict"]
 
-        repeated_stopped = False
-        remediation_hint = ""
-        if passed:
-            final_status = "completed"
-        else:
-            if prev_attempts >= 1 and prev_sig == sig:
-                final_status = "failed"
-                repeated_stopped = True
-                remediation_hint = f"Repeated identical failure ({sig}); escalate to THOTH remediation or propose alternative."
-            elif auto_retry_once and prev_attempts == 0:
-                final_status = "queued"
+            passed = bool(det_report["all_passed"] and qc_verdict == "accepted" and not receipt.protected_test_tampered)
+            no_change_verified = bool(passed and stats.edits_applied == 0)
+            cap_class = "fixture_driven" if allow_fixture_sandbox else "deterministic_verification"
+            score = 1.0 if passed else 0.0
+            prev_attempts = int(task["attempt_count"])
+            new_attempts = prev_attempts + 1
+            prev_sig = str(task["failure_signature"] or "")
+            sig = f"{stats.failure_class}:{receipt.outcome_class}"
+
+            repeated_stopped = False
+            remediation_hint = ""
+            if passed:
+                final_status = "completed"
             else:
-                final_status = "failed"
+                if prev_attempts >= 1 and prev_sig == sig:
+                    final_status = "failed"
+                    repeated_stopped = True
+                    remediation_hint = f"Repeated identical failure ({sig}); escalate to THOTH remediation or propose alternative."
+                elif auto_retry_once and prev_attempts == 0:
+                    final_status = "queued"
+                else:
+                    final_status = "failed"
 
-        if passed and task["gap_id"]:
-            conn.execute(
-                "UPDATE gap_proposals SET status = 'resolved', updated_at = ? WHERE gap_id = ?",
-                (utc_now_iso(), str(task["gap_id"])),
-            )
+            # Only a live assignment can make evidence visible. If any step
+            # fails, the entire receipt, QC, evaluation and task update roll back.
+            with fence.guard() as tx:
+                record_verification_receipt(tx, receipt)
+                for publish in review_writes:
+                    publish(tx)
+                evaluate_assignment(
+                    tx,
+                    assign_obj.assignment_id,
+                    passed=passed,
+                    score=score,
+                    capability_class=cap_class,
+                    feedback=f"outcome={receipt.outcome_class} qc={qc_verdict} collected={receipt.collected_tests} passed={receipt.passed_tests}",
+                    artifact_digest=receipt.source_diff_sha256,
+                    verification_receipt_id=receipt.receipt_id,
+                    require_verifier_receipt=True,
+                    require_os_sandbox=require_os_sandbox,
+                    expected_task_id=tid,
+                    expected_workspace=cand_root,
+                )
 
-        out_payload = {
-            "passed": passed,
-            "no_change_verified": no_change_verified,
-            "edits_applied": stats.edits_applied,
-            "turns": stats.turns,
-            "verifier_receipt_id": receipt.receipt_id,
-            "verifier_outcome_class": receipt.outcome_class,
-            "sandbox_mode": receipt.sandbox_mode,
-            "review_id": qc_review_id,
-            "qc_verdict": qc_verdict,
-            "source_diff_sha256": receipt.source_diff_sha256,
-            "candidate_worktree": str(cand_root),
-            "repeated_failure_stopped": repeated_stopped,
-            "remediation_hint": remediation_hint,
-            "memory_ids": mem_ids,
-        }
-        conn.execute(
-            """
-            UPDATE scheduled_tasks
-            SET status = ?, claim_owner = NULL, claim_lease_expires_at = NULL,
-                attempt_count = ?, failure_signature = ?, verification_receipt_id = ?,
-                result_json = ?, updated_at = ?
-            WHERE task_id = ?
-            """,
-            (
-                final_status,
-                new_attempts,
-                sig if not passed else "",
-                receipt.receipt_id,
-                json.dumps(out_payload, sort_keys=True),
-                utc_now_iso(),
-                tid,
-            ),
-        )
-        conn.commit()
-        results.append({"task_id": tid, "status": final_status, "attempt_count": new_attempts, **out_payload})
+                if passed and task["gap_id"]:
+                    tx.execute(
+                        "UPDATE gap_proposals SET status = 'resolved', updated_at = ? WHERE gap_id = ?",
+                        (utc_now_iso(), str(task["gap_id"])),
+                    )
+
+                out_payload = {
+                    "passed": passed,
+                    "no_change_verified": no_change_verified,
+                    "edits_applied": stats.edits_applied,
+                    "turns": stats.turns,
+                    "verifier_receipt_id": receipt.receipt_id,
+                    "verifier_outcome_class": receipt.outcome_class,
+                    "sandbox_mode": receipt.sandbox_mode,
+                    "review_id": qc_review_id,
+                    "qc_verdict": qc_verdict,
+                    "source_diff_sha256": receipt.source_diff_sha256,
+                    "candidate_worktree": str(cand_root),
+                    "repeated_failure_stopped": repeated_stopped,
+                    "remediation_hint": remediation_hint,
+                    "memory_ids": mem_ids,
+                }
+                done = tx.execute(
+                    """
+                    UPDATE scheduled_tasks
+                    SET status = ?, claim_owner = NULL, claim_lease_expires_at = NULL,
+                        attempt_count = ?, failure_signature = ?, verification_receipt_id = ?,
+                        result_json = ?, updated_at = ?
+                    WHERE task_id = ? AND status = 'running' AND assignment_id = ?
+                    """,
+                    (
+                        final_status,
+                        new_attempts,
+                        sig if not passed else "",
+                        receipt.receipt_id,
+                        json.dumps(out_payload, sort_keys=True),
+                        utc_now_iso(),
+                        tid,
+                        assign_obj.assignment_id,
+                    ),
+                )
+                if done.rowcount != 1:
+                    raise StaleAssignment(f"Lost task {tid} during completion")
+            results.append({"task_id": tid, "status": final_status, "attempt_count": new_attempts, **out_payload})
+        except StaleAssignment:
+            results.append({"task_id": tid, "status": "superseded", "passed": False})
+        except Exception:
+            try:
+                fence.fail_if_current()
+            except StaleAssignment:
+                pass
+            raise
 
     return {
         "dormant": len(results) == 0,
@@ -1042,37 +1031,42 @@ def inspect_queue(conn: sqlite3.Connection, *, project_ref: str | None = None, s
     return out
 
 
+def _operator_transition(
+    conn: sqlite3.Connection, task_id: str, status: str, *, agent_id: str | None = None
+) -> dict[str, Any]:
+    """An explicit operator action revokes the active attempt in one transaction."""
+    with atomic(conn) as tx:
+        row = tx.execute(
+            "SELECT status, assignment_id FROM scheduled_tasks WHERE task_id=?", (task_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown task_id: {task_id!r}")
+        if agent_id is not None and not tx.execute(
+            "SELECT 1 FROM workforce_agents WHERE agent_id=?", (agent_id,)
+        ).fetchone():
+            raise ValueError(f"Unknown agent_id: {agent_id!r}")
+        if row["status"] in ("claimed", "running"):
+            invalidate_running(tx, task_id, row["assignment_id"], status)
+        else:
+            tx.execute(
+                "UPDATE scheduled_tasks SET status=?, updated_at=? WHERE task_id=?",
+                (status, utc_now_iso(), task_id),
+            )
+        if agent_id is not None:
+            tx.execute(
+                "UPDATE scheduled_tasks SET assigned_agent_id=? WHERE task_id=?", (agent_id, task_id)
+            )
+    return {"task_id": task_id, "status": status}
+
+
 def pause_task(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
-    row = conn.execute("SELECT * FROM scheduled_tasks WHERE task_id = ?", (task_id,)).fetchone()
-    if row is None:
-        raise ValueError(f"Unknown task_id: {task_id!r}")
-    conn.execute("UPDATE scheduled_tasks SET status = 'paused', updated_at = ? WHERE task_id = ?", (utc_now_iso(), task_id))
-    conn.commit()
-    return {"task_id": task_id, "status": "paused"}
+    return _operator_transition(conn, task_id, "paused")
 
 
 def cancel_task(conn: sqlite3.Connection, task_id: str) -> dict[str, Any]:
-    row = conn.execute("SELECT * FROM scheduled_tasks WHERE task_id = ?", (task_id,)).fetchone()
-    if row is None:
-        raise ValueError(f"Unknown task_id: {task_id!r}")
-    conn.execute(
-        "UPDATE scheduled_tasks SET status = 'cancelled', claim_owner = NULL, claim_lease_expires_at = NULL, updated_at = ? WHERE task_id = ?",
-        (utc_now_iso(), task_id),
-    )
-    conn.commit()
-    return {"task_id": task_id, "status": "cancelled"}
+    return _operator_transition(conn, task_id, "cancelled")
 
 
 def manual_assign_task(conn: sqlite3.Connection, task_id: str, agent_id: str) -> dict[str, Any]:
-    row = conn.execute("SELECT * FROM scheduled_tasks WHERE task_id = ?", (task_id,)).fetchone()
-    if row is None:
-        raise ValueError(f"Unknown task_id: {task_id!r}")
-    ag = conn.execute("SELECT agent_id FROM workforce_agents WHERE agent_id = ?", (agent_id,)).fetchone()
-    if ag is None:
-        raise ValueError(f"Unknown agent_id: {agent_id!r}")
-    conn.execute(
-        "UPDATE scheduled_tasks SET assigned_agent_id = ?, status = 'queued', updated_at = ? WHERE task_id = ?",
-        (agent_id, utc_now_iso(), task_id),
-    )
-    conn.commit()
-    return {"task_id": task_id, "assigned_agent_id": agent_id, "status": "queued"}
+    result = _operator_transition(conn, task_id, "queued", agent_id=agent_id)
+    return {**result, "assigned_agent_id": agent_id}

@@ -20,6 +20,8 @@ BELL = "organism Bell {\n  genome { }\n}\n"
 def tc(tmp_path: Path) -> Toolchain:
     src = tmp_path / "dnalang-core"
     (src / "examples").mkdir(parents=True)
+    (src / "dnalang").mkdir()
+    (src / "dnalang/__init__.py").write_text("# mock compiler")
     (src / "examples" / "bell.dna").write_text(BELL, encoding="utf-8")
     return Toolchain(True, "", "/usr/bin/python3", "0.4.0", str(src), "abc1234", "3.14.4", "qiskit-aer 0.18.4", "/v", "/usr")
 
@@ -30,8 +32,12 @@ def _fake_runs(monkeypatch: pytest.MonkeyPatch, *, compile_rc: int = 0, counts: 
     def fake(_tc, command, circuit, options=None, *, timeout_s=300):
         calls.append((command, Path(circuit).name, list(options or [])))
         if command == "qasm":
-            output = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nh q[0];\n"
-            return (compile_rc, output if compile_rc == 0 else "", "error: 1:1: expected 'organism'", "bwrap_isolated")
+            qasm = ('OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nbit[2] c;\n'
+                    'h q[0];\ncx q[0], q[1];\nc[0] = measure q[0];\nc[1] = measure q[1];\n')
+            return (compile_rc, qasm if compile_rc == 0 else "", "error: 1:1: expected 'organism'", "bwrap_isolated")
+        if command == "ir":
+            ir = {"n_qubits": 2, "ops": 4, "sha256": "d79d986602a3599873eb71c5305b391911c7c9e8e4adaac29eee7ed64159c4de"}
+            return 0, json.dumps({"circuit": ir}), "", "bwrap_isolated"
         return 0, json.dumps(counts if counts is not None else {"00": 52, "11": 48}), "", "bwrap_isolated"
 
     monkeypatch.setattr(ex, "run_dnalang", fake)
@@ -65,7 +71,7 @@ def test_a_completed_run_keeps_every_manifest_field(tmp_path: Path, tc: Toolchai
     circuit = Path(tc.dnalang_source, "examples", "bell.dna")
     m = ex.simulate(circuit, shots=100, seed=7, question="Correlated?", hypothesis="only 00 and 11",
                     acceptance_criteria="P(01)+P(10)=0", disconfirming_outcomes="any 01 or 10", toolchain=tc)
-    assert calls == [("qasm", "bell.dna", []), ("run", "bell.dna", ["--shots", "100", "--seed", "7"])]
+    assert calls == [("qasm", "bell.dna", []), ("ir", "bell.dna", []), ("run", "bell.dna", ["--shots", "100", "--seed", "7"])]
     for field in ("experiment_id", "research_question", "hypothesis", "baseline", "independent_variables",
                   "dependent_variables", "controls", "experimental_unit", "randomization", "seed", "shots",
                   "execution_environment", "versions", "dataset_provenance", "acceptance_criteria",

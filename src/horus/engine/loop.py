@@ -19,6 +19,7 @@ import shlex
 import tempfile
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -32,6 +33,7 @@ from horus.assimilated.vibe_compaction import (
     reorder_for_tool_adjacency,
 )
 from horus.repository import TraversalLimits, TraversalResult
+from horus.task_fence import StaleAssignment, TaskFence
 from horus.verifier import run_independent_verification
 
 from .context import (
@@ -416,6 +418,7 @@ def run_loop(
     on_event: Callable[[dict[str, Any]], None] | None = None,
     on_token: Callable[[str], None] | None = None,
     repository_limits: TraversalLimits | None = None,
+    task_fence: TaskFence | None = None,
 ) -> tuple[list[dict[str, Any]], LoopStats]:
     """Run the agent loop. Returns (messages, stats). `chat_fn` allows fixture injection.
 
@@ -426,7 +429,8 @@ def run_loop(
     try:
         from .structured_tools import recover_incomplete_transactions
 
-        recover_incomplete_transactions(repo)
+        with task_fence.guard() if task_fence else nullcontext():
+            recover_incomplete_transactions(repo)
     except OSError:
         pass
     repository_scan = scan_repo_files(repo, limits=repository_limits)
@@ -781,7 +785,8 @@ def run_loop(
         failure = ""
         if all(ok for ok, _ in results):
             try:
-                written = tx.commit()
+                with task_fence.guard() if task_fence else nullcontext():
+                    written = tx.commit()
                 box.remember(*written)
                 if not written:
                     failure = "no change: the files already have exactly this content"
@@ -1242,7 +1247,8 @@ def run_loop(
                                 "change SEARCH/REPLACE before retrying."
                             )
                         try:
-                            output = box.dispatch(name, args)
+                            with task_fence.guard() if task_fence else nullcontext():
+                                output = box.dispatch(name, args)
                         except Exception as mut_exc:
                             after_parts: list[str] = []
                             for rp in rel_paths:
@@ -1275,7 +1281,8 @@ def run_loop(
                         session.record_applied_action(action_key, name, str(args.get("path", "")))
                         stats.edits_applied += 1
                 else:
-                    output = box.dispatch(name, args)
+                    with task_fence.guard() if task_fence else nullcontext():
+                        output = box.dispatch(name, args)
                     ok = True
                     if name == "check_behavior":
                         recent_read_calls.clear()
@@ -1311,6 +1318,8 @@ def run_loop(
                             recovery.record_read(entry)
                 success_state = _recovery_state(name, args) if name in _MUTATING_FILE_TOOLS else None
                 recovery.record_success(name, args, success_state)
+            except StaleAssignment:
+                raise
             except Exception as exc:
                 output = str(exc)
                 ok = False

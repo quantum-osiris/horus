@@ -19,12 +19,14 @@ from horus.github_ops.service import compare_local_vs_remote
 from horus.memory.service import retrieve_memories
 from horus.quality.verifier import discover_verification_tools
 from horus.self_state.snapshot import detect_runtime_identity
+from horus.workspace_scan import git_read
+
 
 def _git_quick_state(repo: Path) -> dict[str, Any]:
     rc_h = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     rc_b = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
-    rc_s = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True, check=False)
-    rc_d = subprocess.run(["git", "-C", str(repo), "diff", "--name-only"], capture_output=True, text=True, check=False)
+    rc_s = git_read(repo, "status", "--porcelain", "--untracked-files=all")
+    rc_d = git_read(repo, "diff", "--name-only")
     dirty_lines = [ln for ln in (rc_s.stdout or "").splitlines() if ln.strip()]
     return {
         "is_git": rc_h.returncode == 0,
@@ -129,12 +131,7 @@ def build_project_context(
 
     candidate_diff = ""
     if git_state.get("is_git"):
-        rc_diff = subprocess.run(
-            ["git", "-C", str(repo), "diff", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        rc_diff = git_read(repo, "diff", "HEAD")
         candidate_diff = (rc_diff.stdout or "")[:3000]
 
     open_gaps: list[dict[str, Any]] = []

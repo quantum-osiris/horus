@@ -20,7 +20,6 @@ import hashlib
 import os
 import platform
 import re
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -38,6 +37,7 @@ from horus.engine.bridge_receipts import jcs_dumps
 from horus.quality.diagnostics import is_adapter_pollution_path
 from horus.quality.procedures import _snapshot_hashes, _snapshot_workspace_bytes
 from horus.security import normalize_rel_posix
+from horus.workspace_scan import copy_workspace
 
 ACCEPTANCE_RECEIPT_SCHEMA = "horus.acceptance-receipt.v2"
 AUTHORITATIVE_VERIFIER_VERSION = "horus-authoritative-verifier/2.0"
@@ -754,8 +754,8 @@ def run_operator_acceptance_tests(
     ws = Path(workspace).expanduser().resolve()
     with tempfile.TemporaryDirectory(prefix="horus_accept_") as tmp:
         copy = Path(tmp) / "repo"
-        shutil.copytree(
-            ws, copy, symlinks=True, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "venv", "node_modules")
+        copy_workspace(
+            ws, copy, ignore=(".git", "__pycache__", ".venv", "venv", "node_modules")
         )
         # Under tests/ so the repository's own fixtures apply; a fresh name so nothing is replaced.
         folder = copy / "tests" / f"operator_acceptance_{uuid.uuid4().hex[:8]}"

@@ -20,8 +20,8 @@ _BAR = 28
 
 def _unavailable(tc: Toolchain) -> Result:
     return (False, "UNAVAILABLE",
-            f"DNA-Lang is UNAVAILABLE: {tc.reason}\n"
-            "Point HORUS at the environment that has it: /settings research.dnalang_env /path/to/venv",
+            (f"DNA-Lang is UNAVAILABLE: {tc.reason}\n"
+            "Point HORUS at the environment that has it: /settings research.dnalang_env /path/to/venv"),
             {"toolchain": tc.to_dict()})
 
 
@@ -163,8 +163,8 @@ def _show(m: dict[str, Any]) -> str:
         f"  shots {m['shots']} · seed {m['seed']} · {env['simulator']} · sandbox {env['sandbox']}",
         f"  dnalang {ver['dnalang']} ({ver['dnalang_revision'] or 'no git revision'}) · horus {ver['horus']}",
     ]
-    if m.get("reproduces"):
-        lines.append(f"  reproduces {m['reproduces']}: {'yes, identical counts' if m.get('reproduced') else 'NO'}")
+    if m.get("replay_status"):
+        lines.append(f"  replay {m['replay_status']} · parent {m.get('reproduces') or 'unknown'}")
     lines += render_counts(m) or [f"  no results: {m.get('error')}"]
     lines.append(f"  limitations: {' '.join(m['limitations'])}")
     lines.append(f"  manifest: {m.get('path') or ex.experiments_dir() / (m['experiment_id'] + '.json')}")
@@ -178,19 +178,19 @@ def experiments(arg: str) -> Result:
             rows = ex.list_experiments()
             if not rows:
                 return True, "OK", "No experiments yet. /simulate <circuit> runs one and saves it.", {"rows": []}
-            lines = [f"{'id':<28} {'status':<10} {'circuit':<22} {'shots':>7} {'seed':>11}  top"]
-            lines += [f"{r['experiment_id']:<28} {r['status']:<10} {r['circuit'][:22]:<22} {r['shots']!s:>7} {r['seed']!s:>11}  {r['top_outcome']}"
+            lines = [f"{'id':<28} {'status':<10} {'circuit':<22} {'shots':>7} {'seed':>11}  top  replay"]
+            lines += [f"{r['experiment_id']:<28} {r['status']:<10} {r['circuit'][:22]:<22} {r['shots']!s:>7} {r['seed']!s:>11}  {r['top_outcome']}  {r['replay_status'] or '-'}"
                       for r in rows[:30]]
             lines.append("/experiments <id> · rerun <id> · compare <id> <id> · export <id>")
             return True, "OK", "\n".join(lines), {"rows": rows}
         verb = words[0].lower()
         if verb == "rerun" and len(words) == 2:
             m = ex.rerun(words[1])
-            verdict = "REPRODUCED: identical counts" if m.get("reproduced") else "NOT REPRODUCED"
+            verdict = m["replay_status"]
             return bool(m.get("reproduced")), "OK" if m.get("reproduced") else "NOT_REPRODUCED", f"{verdict}\n{_show(m)}", {"experiment": m}
         if verb == "compare" and len(words) == 3:
             c = ex.compare(words[1], words[2])
-            lines = [f"total variation distance {c['total_variation_distance']:.4f} (0 identical · 1 disjoint)"
+            lines = [f"{c['comparison']} · total variation distance {c['total_variation_distance']:.4f} (0 identical · 1 disjoint)"
                      + ("" if c["same_circuit"] else " · DIFFERENT circuits"),
                      f"shots {c['shots'][0]} vs {c['shots'][1]} · seeds {c['seeds'][0]} vs {c['seeds'][1]}"]
             lines += [f"  {k}  {a:.3f}  {b:.3f}" for k, (a, b) in c["outcomes"].items()]

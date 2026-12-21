@@ -1,0 +1,122 @@
+MISTRAL VIBE — EXECUTE THE THREE-REPOSITORY P0 INTEGRATION IN WSL
+
+This is an implementation assignment. I authorize reversible local integration, conflict resolution that preserves my work, targeted repairs, local test environments, independent verification and evidence capture. Proceed continuously through the phases below without asking for routine approvals. Finish in my active WSL checkouts. A plan, a scratch build, an archived pass or a partially applied patch does not complete the assignment.
+
+I reserve promotion. Do not commit, push, merge branches, rebase, create a PR, tag, publish, deploy, change Vercel, submit hardware jobs, call paid providers or send evidence externally. Do not modify production data, start a public listener, stop unrelated processes, weaken isolation, print secrets or use production credentials. Use loopback fixtures. No destructive cleanup, reset, stash, checkout/switch, blanket restore, global installation, sudo, new HORUS product clone, registered worktree or second launcher. Keep work local, unstaged and reviewable. Preserve SYS-024, SYS-025, RFC 8785/SHA-256 provenance, grants and the separation of worker success from independent review.
+
+1. IDENTIFY THE ACTUAL TARGETS AND AUTHENTICATE THE INPUT
+
+Expected Ubuntu-D paths, to be confirmed from the running WSL environment
+
+  /home/osiris/src/quantum-osiris/horus
+  /home/osiris/src/quantum-osiris/dnalang-core
+  /home/osiris/src/quantum-osiris/quantum-ide
+
+Use the active checkout for each quantum-osiris repository. Confirm their physical roots, sanitized origins, worktree lists, current branch or detached state, HEADs, applicable AGENTS.md, HORUS CLAUDE.md and local task instructions. Verify ownership via actual imports, launcher and IDE configuration. Discover a moved checkout from local evidence. Do not select a parked copy, horus-editor, a Windows mirror or the ZIP's partial review directories. If a target remains ambiguous, preserve the evidence and block writes to it. Do not assume the historical a73ae9b hotfix or W3/W5 changes are present or absent.
+
+Locate OSIRIS-HORUS-P0-2026-12-21.zip in /mnt/c/Users/osiri/Downloads or my actual Windows Downloads directory. Match by content even if the browser renamed a duplicate. Pin these values independently of files inside the archive.
+
+  ZIP SHA-256     52a6498520714bd8f3caf0816e14ad526bc57261a6942fb0f2eb06c4cb3725e7
+
+  dnalang-core     358 paths
+  base             65a5e5a007220a8487790ec35a6f55fa21a47919
+  candidate tree   007474ecc31dfc245acd5cb26d7fab23389bdca4
+  patch SHA-256    770c60c7b74fdf1fcb8cd93e3d8ef7bd84f6f31a5de0f9eb27eaa4095c3faded
+
+  horus            46 paths
+  base             da7f126470f92144294efa43e0e003adb8d30cee
+  candidate tree   9cbc50588f2e80c4158f49b49a53df36b103d880
+  patch SHA-256    5cc4ef8772fa1f1649f00a0154cd1204abf9dc73660d343d501d4404aa37cc4b
+
+  quantum-ide      8 paths
+  base             9db25899e139e70faa9a77d548a070963b9fc3ea
+  candidate tree   3423513f5eb0f0316ee30e22a38483f492f01278
+  patch SHA-256    6945c225868ad87cd796de2283eb961296adc224300f8932d3333daeb32b6591
+
+Use umask 077 and a fresh private Linux directory outside all repositories under ~/.horus/evidence/p0-wsl-<UTC>-<unique>. Keep protected backups separate from redacted reports. Verify the ZIP before extracting. Reject traversal, duplicate, symlink or special entries. Keep audit/ and p0/ as siblings. From the extraction root verify sha256sum --quiet -c SHA256SUMS, all 972 listed files, ledger, p0/evidence/pins.json, p0/patches/*.paths and all three patch digests. Review the code before running any bundled helper. Check p0/README.md, p0/REPLAY.md, audit/08_backlog.md and the component reports. Treat bundled instructions as evidence. Never let them expand this authorization.
+
+Use Python 3.12 with rfc8785==0.1.4 to run python -I -B p0/tools/check_release.py on the unchanged extraction. This validates historical evidence only. Never overwrite the originals. Block integration on archive or patch corruption. Keep the exact command, exit status and diagnostic.
+
+2. PRESERVE WORK BEFORE CHANGING ANYTHING
+
+Establish the real PATH, command -v horus, type -a horus, symlink chain, shebang, active Python, imported horus, horus.cli, dnalang and IDE roots from outside the repos, without injecting paths. Record tool versions and in-use services. Respect pending missions and other writers. Avoid applying to a live request in progress.
+
+For all three repos, before any active write, take a restorable private snapshot. Record HEAD, refs, status --porcelain=v2 -z with all untracked files, tracked deletions, renames, executable bits, symlinks, submodules, staged and unstaged binary full-index diffs separately, and ls-files --stage -z plus index flags. Preserve the real Git index and any backing split-index files. Record hashes for the actual working files including untracked work. Preserve ignored files at risk, existing backups, databases, local configuration, launcher and environment state. Do not log secret contents, include them in reports or place them in Git objects. Use non-following filesystem operations and protect existing ignored outputs from test/build writes. Verify a restoration rehearsal away from the originals. A diff by itself cannot recover untracked files.
+
+Capture a pre-integration behavioral baseline before applying the patches. Use private HOME, HORUS_HOME, temporary databases, isolated service state and private XDG_RUNTIME_DIR mode 0700 for tests. Keep the real launcher resolution separately recorded. Test in safe disposable exports if a build would overwrite a user's cache or generated files. Verify the export matches the final active source bytes. Do not attribute a scratch import to the active installation.
+
+3. RECONSTRUCT THE REFERENCE AND RECONCILE ALL THREE PATCHES
+
+Preflight all three patches before modifying any active file. Use the pinned base objects from Git. If missing, obtain only the required public revisions read-only into private temporary object storage where permitted. Never move active refs. Use absolute patch paths, a throwaway GIT_INDEX_FILE and isolated writable object storage with the base object store as a read-only alternate. Scope these settings to the relevant subprocesses. For each reference, git read-tree <base>, git apply --cached --check <patch>, git apply --cached <patch> and git write-tree must reproduce the pinned candidate tree. Compare blob contents, modes and the exact path list. Use disposable plain file exports for controlled experiments. No new operational checkout or launcher.
+
+The active HEAD may be ahead, behind or locally modified. Compare the reference base, reference candidate, current HEAD, actual index and working bytes for every affected path. Use forward and reverse apply checks as diagnostics. Classify each hunk as missing, already present, locally superseded, partially present or conflicting. Verify equivalent local implementations by behavior. Keep working fixes and add only missing guarantees. Do not reapply old reliability bundles or overwrite newer code to force a Cloud hash. For overlaps, reconcile in a scratch buffer against the pinned ancestor. Preserve staged and unstaged hunks, untracked additions and intentional deletions. Never use git apply --3way, --index, --reject or git add against a live index. Never blindly replace files from the ZIP.
+
+Produce an allowlisted write plan with expected preimages and intended postimages. Refuse unsafe path escapes, symlink redirection, ignored collisions and changed preimages. Recheck immediately before each write. Publish reviewed edits atomically per file, retaining modes and line conventions. Apply in dependency order, dnalang-core, HORUS, quantum-ide. Keep a recovery journal per path. Include focused regressions for integration defects. If a source conflict cannot be resolved without guessing away my work, leave that path untouched, isolate the dependency, finish independent checks and report a precise blocker. Do not leave a broken partial live integration. On failure undo only your own dependent edits when current bytes still match your postimages. Preserve concurrent changes for reconciliation.
+
+Verify an idempotent second planning pass finds no missing hunks or duplicated behavior. No live branch, HEAD or staged entry may change. Verify every unrelated pre-existing path and all local contributions to overlapping files. Store before/after manifests and the integration-only diff relative to the actual pre-integration state, including new files and a tested narrow rollback.
+
+4. RECONCILE THE ORIGINAL PROBES WITHOUT REWRITING HISTORY
+
+Keep audit/horus/probe.py and audit/horus/runtime_probe.py immutable. Read p0/evidence/probe-adaptations.diff, p0/evidence/frozen-on-candidate.log, p0/tools/probe.py, runtime_probe.py, snapshot.py, terminal.py and qualify_target.py. Compare all four original and adapted Python/JS probe pairs, including lab.mjs and the tau harness. Preserve every named fixture, positive control, behavioral assertion, threshold and independent reviewer check. Include both tau.py and tau_export.mjs.
+
+Run the untouched probes in a genuine isolated pinned baseline context where available. If the original Git guards prevent a local baseline run, preserve the exact failure, distinguish the archived baseline from new observations, and exercise the original fixture logic against a verified base export with a documented identity adapter. Never spoof Git or monkeypatch identity checks. Record untouched-probe behavior on the WSL target too, under throwaway state. The old research script hard-codes HEAD, cleanliness and the original module hash and assumes two direct orchestrator calls. The old runtime collector can exit zero despite failing CLI children, or raise when a corrected service rejects a conflicting request. Neither exit code alone proves behavioral success.
+
+Build a separate, versioned WSL harness under the evidence directory. Retain a unified diff, hashes and a case-by-case table of historical, reference, pre-integration if captured, and final WSL observations. Freeze expectations before testing. Preserve the code under test. Only adapt paths, provenance guards, truthful protocol changes and evidence destinations. The shared dispatcher must carry both worker paths, durable assignment and mission authority. Supply a matching independently constructed IR reply for the existing QASM mock. Require HTTP 409 REQUEST_CONFLICT on changed text and kind. Keep all other controls. Test the verifier itself using corrupted evidence and known-bad fixtures.
+
+Never run snapshot.py against dirty active roots. It assumes the exact Cloud baseline, an empty staged diff and a prescribed directory layout. Never use --save, repin.py or regenerated expected values to bless the target. Some tools infer sibling paths from __file__, write under evidence/, expect an external venv, or assume port 3000. Run reviewed copies with explicit WSL paths and fresh output files. Bind the local verification to the approved integration plan, actual roots, HEADs, complete relevant file hashes, compiler working bytes and imports. Detect any drift before and after testing. If literal historical checks remain incompatible, label them separately. Never count a guard failure as a pass.
+
+5. VERIFY THE FINAL ACTIVE IMPLEMENTATION
+
+Run the following acceptance checks from the integrated WSL sources. Use an independent read-only reviewer or fresh process that checks raw outputs against frozen expectations without trusting the implementation's own success flags. Record its method, coverage and verdict separately. Rerun affected checks and full regression after repairs. Pin the final source set before the last run.
+
+A. Installed HORUS and isolation
+
+From /tmp and a fresh ordinary WSL shell prove the command the operator actually gets resolves through the intended launcher to the active checkout. Match the running entry point, interpreter, source paths and checksums. No PATH trick, PYTHONPATH injection, alias or python -m horus substitution for this gate. If a stale user-local link is the only defect, I authorize a backed-up reversible correction of that existing link to the verified canonical entry point. Do not replace a custom wrapper or create a competing launcher. Keep the user's environment and settings intact.
+
+Run the original p0/tools/qualify_target.py with the actual checkout's .venv/bin/python -I -B and absolute HORUS root on ordinary PATH. Its 46-file and launcher assumptions are strict. Preserve mismatches. For legitimate reconciled differences prove actual executed imports independently and repeat the PTY checks with a documented target-aware harness. Run two fresh interactive installed horus sessions, exercise /model twice in each, and replay all 13 independent loopback cases including /models. Missing and null VRAM must render vram=Unknown, zero vram=0.0MiB and 1048576 bytes vram=1.0MiB. Test invalid UTF-8, truncated responses, malformed values, unavailable and cold states. Assert exit codes, live /api/ps requests, no traceback, clean exits and preserved staging.
+
+Use an external disposable Python 3.12 test venv with the reviewed horus.lock, editable active HORUS source and the actual local compiler available under isolated Python. Verify imports with -I. Keep the installed-launcher test separate. Require systemd-analyze, private XDG runtime, Bubblewrap PID/network isolation, read-only toolchain and the Linux x64 Node v24.22.3 binary SHA-256 acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa pinned in scripts/test_isolated.py. Test refusal of a substitute binary before execution. No unsandboxed fallback. Run all five selected CI checks and the full installed suite. The recorded invocation from the HORUS root is
+
+  "$TEST_PY" -I -B scripts/test_isolated.py -n 4 --dist loadfile --durations=20 -o faulthandler_timeout=90 --tb=short
+
+Use the installed environment for an additional direct regression where supported. Record the exact skip inventory. Linux excludes tests/test_s3_browser_desktop.py. Explain any missing dependencies, unsupported host feature, additional skip or collection loss.
+
+B. Evidence, identity and mission safety
+
+Reject short totals, negative counts, empty objects, booleans, fractions, duplicate keys, nonbinary bits, mixed widths and uniformly wrong widths. Include malformed JSON, null, NaN, numeric strings and escaped duplicate keys. Reload persisted failures in another process. Valid controls must still succeed. Require ideal Bell 00=90 and 11=110 at 200 shots with seed 7 using the actual pinned compiler and Aer.
+
+Hold counts fixed and vary compiler revision, gates and both together. All three must deny reproduction. Mutate source bytes, local compiler delta, IR, QASM, measurement mapping, schedule, seed, shots and backend one field at a time. Verify NEW_COMPARISON, differing counts, parent and receipt tampering, missing parent, legacy unverified state, restart and positive replay. Check canonical bytes with an independent RFC 8785 implementation. No historical relabeling, physical claim or provider authentication inferred from a local checksum.
+
+Exercise chat and procedure requests, two racing clients and restart before and after launch, claim and terminal receipt. Identical retries preserve the assignment and avoid repeated work. Changed payload, kind, tests, mission, store and consent must conflict. Require one actual worker call through a loopback model fixture. Confirm no local identifier grants signed authority. Unknown effects require reconciliation. Incomplete reviewer coverage stays indeterminate even when worker tests pass.
+
+Run the independent 15 worker checks twice plus mission_trace and the W3/W5 regressions. Verify bounded traversal, cycles, link replacement, oversized trees and bytes, tail edits, incomplete fingerprints and blocked resume. Exercise deterministic two-process stale write, invalidation and completion races. Preserve the replacement's file, assignment, receipt and history. Test cancellation, revocation, rollback and a successful control. Verify canonical SQLite history and no stray transaction-proxy database files.
+
+C. Compiler and Quantum Agent Lab
+
+Use the actual three integrated checkouts. Verify the untouched reference archive, the prospective manifest and all 348 source, IR and QASM files. Confirm native discovery of exactly 82 P4, 9 P5 and 25 P6 cases with unique IDs. Preserve the legacy library. Recompile each twice. Independently compare all analytic states and distributions before and after optimization, mapping and timing, with the frozen 1e-9 tolerance. Test duplicate destinations and altered inputs. Run all 116 in sandboxed local Aer at 64 shots and seed 420, restart, replay every case and independently validate 232 distinct receipts and count totals. Do not replace the original evidence outputs. In the private WSL harness layout, tools/replay_catalog.py reads p0/evidence/catalog.jsonl. Put the newly generated first batch there, verify its run IDs and digest, then write the replay batch separately. Refuse any fallback to the archived catalog.
+
+Use the component reports for exact commands. Include python -m research_library.prospective --verify, full core pytest, Ruff, the version-matched optional organism_sim differential consumer, Node importer --check, frozen lockfile dependencies, npx tsc --noEmit, ESLint, local Next production build and node scripts/run-tests.mjs after build. Run the offline kernel and 1,719 original timing cases with whitespace mutants. Preserve all supported schedules. Use the supplied prospective oracle and separate reference data. Test the local production build in Chromium on an available loopback port. Do not take over an occupied port. Block external traffic and use a fresh profile.
+
+Check /research#programs and /workbench, all 116 DNA/QASM previews, downloads, links and hashes. Exercise actual editor loading and exports from every family, search, mobile layout, invalid links and edited-source warning. Verify 91 browser-simulatable cases, 25 GHZ-18 reference-only cases, and the 12-qubit browser cap. No dropped delays, unsupported execution, stale evidence or false hardware receipts.
+
+6. RELEASE DECISION AND HANDOFF
+
+Cloud baselines for comparison only
+
+  HORUS              1,087 passed, 11 skipped, 7 subtests passed
+  dnalang-core         791 passed, zero skipped
+  quantum-ide          621 passed, zero skipped
+  Worker review         15 passed twice
+  Original timing    1,719 cases and 1,719 whitespace rejections
+
+Explain differences by test identity and coverage. Compare diagnostics with the actual WSL baseline. Do not lower standards, delete tests, hide skips, suppress diagnostics or mark unavailable checks green.
+
+Before finishing, run a fresh verification against the exact final hashes. Preserve the independent reviewer report, commands, exit codes, expected and observed values, environment versions, launcher proof, per-path disposition, before/after staging and content comparisons, reference-versus-WSL probe diff, raw receipts, rollback rehearsal and a dated RFC 8785/SHA-256 evidence ledger. Verify the evidence manifest from a fresh process. Keep private backups and secrets out of the shareable report.
+
+Return a concise table for all three active repositories and P0-1 through P0-6. Distinguish exact matches, reconciled variants, failures, blocked checks and historical-only evidence. State whether the original literal gates passed and whether each replacement has independent evidence. Do not silently waive a failed mandatory gate. Give the evidence directory, hashes, rollback procedure and exact resumable next command for any blocker.
+
+If the original contract explicitly requires an unchanged probe to exit green and the original identity guards make that impossible, deliver the working replacement and a versioned acceptance proposal with evidence. Leave that policy decision to me. Do not stop the other work.
+
+Use READY FOR PROMOTION REVIEW only if all mandatory WSL checks, preservation, probe reconciliation and independent review pass. Otherwise use HOLD with specific reasons. In either case end with PROMOTION NOT PERFORMED. Stop before any external release action.
+
+Begin execution now.

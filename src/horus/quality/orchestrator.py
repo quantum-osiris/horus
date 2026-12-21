@@ -29,6 +29,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from horus.workspace_scan import git_read
+
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.assimilated.vibe_io import read_safe
 from horus.engine.ollama_chat import OllamaChat
@@ -50,6 +52,7 @@ from horus.missions.capabilities import (
 )
 from horus.missions.lifecycle import MissionState
 from horus.missions.manifest import validate_manifest
+from horus.protocol.assignments import Assignment
 from horus.quality.acceptance import (
     AcceptanceLifecycleState,
     LifecycleTracker,
@@ -1363,7 +1366,7 @@ def run_s10_independent_qca(
             (0, 0),
         )
 
-    diff_proc = subprocess.run(["git", "-C", str(ws), "diff", "HEAD"], capture_output=True, text=True, check=False)
+    diff_proc = git_read(ws, "diff", "HEAD")
     diff_text = (diff_proc.stdout or "")[:5000]
     files_blob = []
     for rel in clean_changed:
@@ -1865,6 +1868,7 @@ def orchestrate_engineering_task(
     acceptance_tests: Sequence[str | Path] = (),
     mission_id: str | None = None,
     mission_store: MissionStore | None = None,
+    session_assignment: Assignment | None = None,
     available_engines: Sequence[dict[str, Any]] | None = None,
     required_competencies: Sequence[str] | None = None,
     allowed_engines: Sequence[str] | None = None,
@@ -1890,6 +1894,16 @@ def orchestrate_engineering_task(
     t0 = time.monotonic()
     ws = Path(workspace).expanduser().resolve()
     mission_context: dict[str, Any] | None = None
+    if session_assignment is not None:
+        bound = session_assignment
+        signed_id = bound.mission_id if bound.mission_db else None
+        db = str(mission_store.path.resolve()) if mission_store is not None else ""
+        if (task_id, mission_id, db) != (bound.assignment_id, signed_id, bound.mission_db):
+            return _early_orchestration_denial(
+                task_id, None, "BLOCKED",
+                _act07_denial("ASSIGNMENT_MISMATCH", "Task or mission differs from the session assignment."),
+                mission_id=mission_id,
+            )
     if mission_id is not None:
         mission_context, mission_denial = _prepare_mission_context(
             mission_store=mission_store,

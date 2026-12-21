@@ -241,6 +241,9 @@ def extract_context_length(payload: dict[str, Any]) -> int | None:
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
+_PS_MAX_RESPONSE_BYTES = 64 * 1024
+
+
 class OllamaChatError(ProviderUnavailableError):
     pass
 
@@ -292,6 +295,8 @@ class OllamaChat:
         timeout_s: float | None = None,
         max_response_bytes: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, str]]:
+        if max_response_bytes is None and method == "GET" and path == "/api/ps":
+            max_response_bytes = _PS_MAX_RESPONSE_BYTES
         if max_response_bytes is not None and max_response_bytes < 0:
             raise ValueError("max_response_bytes must be non-negative")
         url = f"{self.base_url}{path}"
@@ -318,7 +323,7 @@ class OllamaChat:
                 return (parsed if isinstance(parsed, dict) else {"data": parsed}), resp_hdrs
         except urllib.error.HTTPError as exc:
             raise OllamaChatError(_http_error_message(exc, path)) from exc
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
             raise OllamaChatError(f"Ollama unreachable at {url}: {exc}") from exc
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -345,8 +350,11 @@ class OllamaChat:
         except OllamaChatError:
             return {}, {}
         out: dict[str, dict[str, Any]] = {}
-        for m in data.get("models", []):
-            if isinstance(m, dict) and m.get("name"):
+        models = data.get("models")
+        if not isinstance(models, list):
+            return {}, {}
+        for m in models:
+            if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]:
                 out[str(m["name"])] = {
                     "digest": m.get("digest"),
                     "size": m.get("size"),
@@ -360,18 +368,35 @@ class OllamaChat:
         """Return raw `/api/ps` model dictionaries for telemetry, or [] when unavailable."""
         try:
             data, _ = self._request_with_headers(
-                "GET", "/api/ps", timeout_s=5.0, max_response_bytes=64 * 1024
+                "GET", "/api/ps", timeout_s=5.0, max_response_bytes=_PS_MAX_RESPONSE_BYTES
             )
         except OllamaChatError:
             return []
-        models = data.get("models") or []
+        return self._ps_rows(data) or []
+
+    def probe_ps_live(self) -> list[dict[str, Any]] | None:
+        """Fetch live residency. None means unavailable or unusable, [] means no loaded models."""
+        try:
+            data, _ = self._request_with_headers("GET", "/api/ps", timeout_s=5.0)
+        except OllamaChatError:
+            return None
+        return self._ps_rows(data)
+
+    @staticmethod
+    def _ps_rows(data: Any) -> list[dict[str, Any]] | None:
+        if not isinstance(data, dict):
+            return None
+        models = data.get("models")
         if not isinstance(models, list):
-            return []
-        return [
-            dict(model)
-            for model in models
-            if isinstance(model, dict) and (model.get("name") or model.get("model"))
-        ]
+            return None
+        rows: list[dict[str, Any]] = []
+        for entry in models:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name") or entry.get("model")
+            if isinstance(name, str) and name.strip():
+                rows.append({**entry, "name": name})
+        return rows if rows or not models else None
 
     def list_models(self) -> list[str]:
         data, _ = self._request_with_headers("GET", "/api/tags", timeout_s=10.0)

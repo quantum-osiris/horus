@@ -28,6 +28,7 @@ from horus.quality.procedures import (
     index_repository,
     run_baseline_reproduction,
 )
+from horus.workspace_scan import git_read
 
 
 class EngineOutcome(StrEnum):
@@ -221,8 +222,8 @@ def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
 
 
 def _capture_git_diff(ws: Path) -> str:
-    p = subprocess.run(["git", "-C", str(ws), "diff", "HEAD"], capture_output=True, text=True, check=False)
-    st = subprocess.run(["git", "-C", str(ws), "status", "--porcelain"], capture_output=True, text=True, check=False)
+    p = git_read(ws, "diff", "HEAD")
+    st = git_read(ws, "status", "--porcelain")
     return ((p.stdout or "") + "\n# STATUS:\n" + (st.stdout or "")).strip()
 
 
@@ -372,6 +373,7 @@ def run_contained_external_engine(
 
     # Sweep ephemeral external-agent cache/history artifacts (e.g. .aider*, aider.tags.cache*) before verification
     import shutil as _shutil
+
     from horus.quality.diagnostics import is_adapter_pollution_path
 
     for entry in list(ws.iterdir()):

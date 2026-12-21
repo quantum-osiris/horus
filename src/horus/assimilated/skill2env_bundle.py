@@ -14,14 +14,15 @@
 
 from __future__ import annotations
 
-import codecs
 import hashlib
+import io
 import json
-import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
+
+from horus.workspace_scan import ScanError, WorkspaceScan
 
 ENTRY_DOCUMENTS: tuple[str, ...] = ("SKILL.md", "AGENTS.md", "skill-card.md")
 
@@ -141,39 +142,54 @@ def load_skill_bundle(skill_path: Path | str) -> SkillBundle:
     if not skill_root.is_dir():
         raise BundleError("skill_not_found", f"skill directory not found: {skill_root}")
 
-    entry_document = _find_entry_document(skill_root)
+    scan = WorkspaceScan(skill_root)
     records: list[FileRecord] = []
     aggregate = hashlib.sha256()
+    aliases: dict[Path, Path] = {}
 
-    for file_path in _walk_files(skill_root):
-        relative = file_path.relative_to(skill_root).as_posix()
-        if file_path.is_symlink():
-            try:
-                resolved = file_path.resolve(strict=True)
-                resolved.relative_to(skill_root)
-            except (OSError, RuntimeError, ValueError) as exc:
-                raise BundleError(
-                    "symlink_escape", f"unsafe or escaping skill symlink: {relative}"
-                ) from exc
+    def check_link(path: Path, reason: str) -> None:
+        if reason != "skipped_symlink":
+            raise BundleError("file_unreadable", f"special file in skill: {path.name}")
         try:
-            size, digest, kind, line_count = _inspect_file(file_path)
-        except OSError as exc:
-            raise BundleError("file_unreadable", f"cannot read {relative}: {exc}") from exc
-
-        aggregate.update(relative.encode("utf-8"))
-        aggregate.update(b"\0")
-        aggregate.update(bytes.fromhex(digest))
-        records.append(FileRecord(relative, size, digest, kind, line_count))
-
-    entry_rel = entry_document.relative_to(skill_root).as_posix()
-    entry_record = next((record for record in records if record.path == entry_rel), None)
-    if entry_record is None or entry_record.kind != "text":
-        raise BundleError("entry_not_text", f"entry document is not UTF-8 text: {entry_rel}")
+            target = path.resolve(strict=True)
+            target.relative_to(skill_root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise BundleError("symlink_escape", f"unsafe or escaping skill symlink: {path.name}") from exc
+        if target.is_file():
+            aliases[path] = target
 
     try:
-        metadata = _parse_frontmatter_file(entry_document)
-    except (OSError, UnicodeDecodeError) as exc:
-        raise BundleError("entry_not_text", f"cannot read entry document {entry_rel}: {exc}") from exc
+        paths = list(scan.files(on_skip=check_link))
+        if not set(aliases.values()) <= scan.info.keys():
+            raise BundleError("file_unreadable", "unverified skill symlink target")
+        paths.extend(aliases)
+        paths.sort(key=lambda path: path.relative_to(skill_root).as_posix())
+        entries = [path for path in paths if path.name in ENTRY_DOCUMENTS]
+        if not entries:
+            raise BundleError("entry_missing", f"no supported entry document under {skill_root}")
+        entry_document = min(entries, key=lambda p: (p.parent != skill_root, ENTRY_DOCUMENTS.index(p.name), p))
+        entry_rel = entry_document.relative_to(skill_root).as_posix()
+        metadata: dict[str, Any] = {}
+        for file_path in paths:
+            relative = file_path.relative_to(skill_root).as_posix()
+            content = scan.read(aliases.get(file_path, file_path))
+            digest = hashlib.sha256(content).digest()
+            try:
+                text = content.decode("utf-8") if b"\x00" not in content else None
+            except UnicodeDecodeError:
+                text = None
+            if file_path == entry_document:
+                if text is None:
+                    raise BundleError("entry_not_text", f"entry document is not UTF-8 text: {entry_rel}")
+                metadata = _parse_frontmatter(text)
+            kind = "text" if text is not None else "binary"
+            lines = sum(1 for _ in io.StringIO(text, newline=None)) if text is not None else 0
+            aggregate.update(relative.encode("utf-8"))
+            aggregate.update(b"\0")
+            aggregate.update(digest)
+            records.append(FileRecord(relative, len(content), digest.hex(), kind, lines))
+    except ScanError as exc:
+        raise BundleError("file_unreadable", f"cannot load complete skill: {exc}") from exc
 
     skill_id = str(metadata.get("name") or skill_root.name or "skill").strip() or "skill"
     return SkillBundle(
@@ -258,17 +274,21 @@ class TaskPostChecker:
             if not path.is_dir() or path.is_symlink():
                 errors.append(f"required regular directory missing: {directory}")
 
-        self._walk_and_check_tree(root, FORBIDDEN_PUBLIC_NAMES, errors, subtree_mode=True)
+        scan = self._walk_and_check_tree(root, FORBIDDEN_PUBLIC_NAMES, errors, subtree_mode=True)
         report.checks["structure"] = not errors
+        if scan is None:
+            report.errors = errors
+            report.checks["privacy"] = False
+            return report
 
         before = len(errors)
         dockerfile_path = root / "environment" / "Dockerfile"
         if dockerfile_path.is_file():
-            dockerfile = _read_text(dockerfile_path, errors)
+            dockerfile = _read_text(scan, dockerfile_path, errors)
             self._check_dockerfile_privacy(dockerfile, errors)
         if bundle is not None:
-            self._check_bundle_provenance_leak(root, bundle, errors)
-        self._check_credential_artifacts(root, errors)
+            self._check_bundle_provenance_leak(scan, bundle, errors)
+        self._check_credential_artifacts(scan, errors)
         report.checks["privacy"] = len(errors) == before
 
         report.errors = errors
@@ -294,25 +314,25 @@ class TaskPostChecker:
             return report
 
         blocked = frozenset(name.casefold() for name in blocked_names)
-        self._walk_and_check_tree(root, blocked, errors, subtree_mode=False)
+        scan = self._walk_and_check_tree(root, blocked, errors, subtree_mode=False)
         report.checks["structure"] = not errors
+        if scan is None:
+            report.errors = errors
+            report.checks["privacy"] = False
+            return report
 
         before = len(errors)
-        self._check_credential_artifacts(root, errors)
+        self._check_credential_artifacts(scan, errors)
         patterns = [
             (tok, re.compile(re.escape(tok), re.I))
             for tok in forbidden_substrings
             if tok
         ]
         if patterns:
-            for path in root.rglob("*"):
-                if not path.is_file() or path.is_symlink():
-                    continue
-                for tok, pat in patterns:
-                    if _text_file_matches(path, pat):
-                        rel = path.relative_to(root)
-                        errors.append(f"agent lab leaks forbidden token ({tok!r}): {rel}")
-                        break
+            for path in scan.info:
+                text = _read_text(scan, path, errors, allow_binary=True)
+                if any(pat.search(text) for _, pat in patterns):
+                    errors.append(f"agent lab leaks forbidden token: {path.relative_to(root)}")
         report.checks["privacy"] = len(errors) == before
 
         report.errors = errors
@@ -326,20 +346,34 @@ class TaskPostChecker:
         errors: list[str],
         *,
         subtree_mode: bool,
-    ) -> None:
-        for current, dirs, files in os.walk(root, followlinks=False):
-            current_path = Path(current)
-            for name in dirs + files:
-                path = current_path / name
-                relative = path.relative_to(root)
-                if path.name.casefold() in forbidden_names:
-                    errors.append(f"privileged/forbidden artifact exposed: {relative}")
-                if path.is_symlink():
-                    try:
-                        anchor = root / relative.parts[0] if subtree_mode else root
-                        path.resolve(strict=True).relative_to(anchor)
-                    except (OSError, RuntimeError, ValueError):
-                        errors.append(f"symlink escapes boundary or is broken: {relative}")
+    ) -> WorkspaceScan | None:
+        scan = WorkspaceScan(root)
+
+        def check_name(path: Path) -> None:
+            if path.name.casefold() in forbidden_names:
+                errors.append(f"privileged/forbidden artifact exposed: {path.relative_to(root)}")
+
+        def check_skip(path: Path, reason: str) -> None:
+            check_name(path)
+            relative = path.relative_to(root)
+            if reason != "skipped_symlink":
+                errors.append(f"unexpected special file: {relative}")
+                return
+            try:
+                anchor = root / relative.parts[0] if subtree_mode else root
+                path.resolve(strict=True).relative_to(anchor)
+            except (OSError, RuntimeError, ValueError):
+                errors.append(f"symlink escapes boundary or is broken: {relative}")
+
+        try:
+            for path in scan.files(on_skip=check_skip):
+                check_name(path)
+            for directory in scan.directories[1:]:
+                check_name(directory)
+        except ScanError as exc:
+            errors.append(f"cannot verify complete tree: {exc}")
+            return None
+        return scan
 
     @staticmethod
     def _check_dockerfile_privacy(dockerfile: str, errors: list[str]) -> None:
@@ -360,28 +394,23 @@ class TaskPostChecker:
 
     @staticmethod
     def _check_bundle_provenance_leak(
-        task_dir: Path, bundle: SkillBundle, errors: list[str]
+        scan: WorkspaceScan, bundle: SkillBundle, errors: list[str]
     ) -> None:
         private_patterns = [
             re.compile(re.escape(token), re.I)
             for token in (bundle.source_path, bundle.digest)
             if token
         ]
-        for path in task_dir.rglob("*"):
-            if not path.is_file() or path.is_symlink() or path.name == "task.toml":
-                continue
-            relative = path.relative_to(task_dir)
-            for pattern in private_patterns:
-                if _text_file_matches(path, pattern):
-                    errors.append(f"task contains private source provenance: {relative}")
-                    break
+        for path in scan.info:
+            if path.name != "task.toml":
+                text = _read_text(scan, path, errors, allow_binary=True)
+                if any(pattern.search(text) for pattern in private_patterns):
+                    errors.append(f"task contains private source provenance: {path.relative_to(scan.root)}")
 
     @staticmethod
-    def _check_credential_artifacts(root: Path, errors: list[str]) -> None:
-        for path in root.rglob("*"):
-            if not path.is_file() or path.is_symlink():
-                continue
-            relative = path.relative_to(root)
+    def _check_credential_artifacts(scan: WorkspaceScan, errors: list[str]) -> None:
+        for path in scan.info:
+            relative = path.relative_to(scan.root)
             if (
                 path.name.casefold() == "auth.json"
                 or ".codex" in path.parts
@@ -390,74 +419,10 @@ class TaskPostChecker:
                 errors.append(f"workspace may contain credentials: {relative}")
 
 
-def _find_entry_document(root: Path) -> Path:
-    for name in ENTRY_DOCUMENTS:
-        candidate = root / name
-        if candidate.is_file():
-            return candidate
-    for name in ENTRY_DOCUMENTS:
-        matches = sorted(root.rglob(name))
-        if matches:
-            return matches[0]
-    raise BundleError("entry_missing", f"no supported entry document under {root}")
-
-
-def _walk_files(root: Path) -> list[Path]:
-    paths: list[Path] = []
-    for current, dirs, files in os.walk(root, followlinks=False):
-        current_path = Path(current)
-        kept_dirs: list[str] = []
-        for name in sorted(dirs):
-            candidate = current_path / name
-            if candidate.is_symlink():
-                try:
-                    candidate.resolve(strict=True).relative_to(root)
-                except (OSError, RuntimeError, ValueError) as exc:
-                    relative = candidate.relative_to(root).as_posix()
-                    raise BundleError(
-                        "symlink_escape", f"unsafe or escaping skill symlink: {relative}"
-                    ) from exc
-                continue
-            kept_dirs.append(name)
-        dirs[:] = kept_dirs
-        for name in sorted(files):
-            paths.append(current_path / name)
-    return sorted(paths, key=lambda path: path.relative_to(root).as_posix())
-
-
-def _inspect_file(path: Path) -> tuple[int, str, str, int]:
-    digest = hashlib.sha256()
-    decoder = codecs.getincrementaldecoder("utf-8")()
-    size = 0
-    is_text = True
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            size += len(chunk)
-            digest.update(chunk)
-            if b"\x00" in chunk:
-                is_text = False
-            if is_text:
-                try:
-                    decoder.decode(chunk)
-                except UnicodeDecodeError:
-                    is_text = False
-        if is_text:
-            try:
-                decoder.decode(b"", final=True)
-            except UnicodeDecodeError:
-                is_text = False
-
-    line_count = 0
-    if is_text:
-        with path.open("r", encoding="utf-8", newline=None) as handle:
-            line_count = sum(1 for _ in handle)
-    return size, digest.hexdigest(), "text" if is_text else "binary", line_count
-
-
-def _parse_frontmatter_file(path: Path) -> dict[str, Any]:
+def _parse_frontmatter(text: str) -> dict[str, Any]:
     """Minimal zero-dependency YAML-subset frontmatter parser for SKILL.md metadata."""
     lines: list[str] = []
-    with path.open("r", encoding="utf-8") as handle:
+    with io.StringIO(text, newline=None) as handle:
         if handle.readline().strip() != "---":
             return {}
         for line in handle:
@@ -488,26 +453,13 @@ def _normalise_license(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False)
 
 
-def _read_text(path: Path, errors: list[str]) -> str:
+def _read_text(scan: WorkspaceScan, path: Path, errors: list[str], *, allow_binary: bool = False) -> str:
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        errors.append(f"cannot read {path.name}: {exc}")
+        return scan.read(path).decode("utf-8")
+    except (ScanError, UnicodeDecodeError) as exc:
+        if not (allow_binary and isinstance(exc, UnicodeDecodeError)):
+            errors.append(f"cannot read {path.name}: {exc}")
         return ""
-
-
-def _text_file_matches(path: Path, pattern: re.Pattern[str]) -> bool:
-    overlap = ""
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            while chunk := handle.read(64 * 1024):
-                value = overlap + chunk
-                if pattern.search(value):
-                    return True
-                overlap = value[-256:]
-    except (OSError, UnicodeDecodeError):
-        return False
-    return False
 
 
 def _dockerfile_logical_lines(value: str) -> list[str]:

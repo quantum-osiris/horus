@@ -18,6 +18,7 @@ import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from os import PathLike
 from pathlib import Path
 from typing import Any
 
@@ -66,7 +67,9 @@ class MemoryHistoryStore:
         db_path_or_conn: str | Path | sqlite3.Connection = ":memory:",
     ) -> None:
         self._lock = threading.RLock()
-        if isinstance(db_path_or_conn, sqlite3.Connection):
+        # Transaction wrappers are shared connections too. Never stringify a
+        # caller's connection as a filesystem path or split its audit trail.
+        if not isinstance(db_path_or_conn, (str, PathLike)):
             self._conn: sqlite3.Connection | None = db_path_or_conn
             self._owns_conn = False
         else:
