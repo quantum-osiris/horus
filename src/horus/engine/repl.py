@@ -70,7 +70,14 @@ def _expand_file_references(text: str, repo: Path) -> tuple[str, list[str]]:
             warnings.append(f"[missing file @{raw_rel}]")
             continue
         rel_disp = resolved.relative_to(repo.resolve()).as_posix()
-        content = resolved.read_text(encoding="utf-8", errors="replace")[:8000]
+        try:
+            content = resolved.read_text(encoding="utf-8", errors="replace")[:8000]
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                warnings.append(f"[missing file @{raw_rel}]")
+            else:
+                warnings.append(f"[blocked reference @{raw_rel}: {exc}]")
+            continue
         attached.append(f"## Referenced file: {rel_disp}\n```\n{content}\n```")
 
     expanded = text

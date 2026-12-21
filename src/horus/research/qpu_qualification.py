@@ -16,13 +16,26 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover
+    _fcntl = None  # type: ignore[assignment]
+
+if TYPE_CHECKING:
+    import numpy as np
+
+
+def _np() -> Any:
+    import numpy as np
+
+    return np
 
 FREE_BITSTRING_DEVICES = frozenset({"cpu", "mps.cpu"})
 METERED_BITSTRING_DEVICES = frozenset({"gpu", "mps.gpu"})
@@ -40,11 +53,18 @@ DEFAULT_METERED_RATE_TABLE_USD: Mapping[str, float] = {
 def _sanitize_jcs(obj: Any) -> Any:
     if obj is None or isinstance(obj, (bool, str)):
         return obj
-    if isinstance(obj, np.bool_):
-        return bool(obj)
-    if isinstance(obj, (int, np.integer)):
+    mod = type(obj).__module__
+    if mod.startswith("numpy"):
+        np = _np()
+        if isinstance(obj, np.bool_):
+            return bool(obj)
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            obj = float(obj)
+    if isinstance(obj, int):
         return int(obj)
-    if isinstance(obj, (float, np.floating)):
+    if isinstance(obj, float):
         val = float(obj)
         if math.isnan(val) or math.isinf(val):
             raise ValueError(f"Non-finite float {val!r} rejected by canonical JSON serializer")
@@ -77,6 +97,7 @@ class HeavyHexOp:
 
 
 def _single_qubit_matrix(op: HeavyHexOp) -> np.ndarray:
+    np = _np()
     if op.name == "sx":
         return 0.5 * np.array([[1.0 + 1.0j, 1.0 - 1.0j], [1.0 - 1.0j, 1.0 + 1.0j]], dtype=np.complex128)
     if op.name == "x":
@@ -96,6 +117,7 @@ class HeavyHexMPS:
     """Mixed-canonical Matrix Product State evaluator using Qiskit little-endian bitstrings ('b_{n-1}...b_0')."""
 
     def __init__(self, num_qubits: int, *, max_bond_dim: int = 256, svd_cutoff: float = 1e-13) -> None:
+        np = _np()
         if num_qubits < 1:
             raise ValueError("num_qubits must be >= 1")
         self.num_qubits = num_qubits
@@ -125,6 +147,7 @@ class HeavyHexMPS:
         return mps
 
     def move_center(self, target: int) -> None:
+        np = _np()
         if not (0 <= target < self.num_qubits):
             raise IndexError(f"target site {target} out of range [0, {self.num_qubits})")
         while self.center < target:
@@ -149,6 +172,7 @@ class HeavyHexMPS:
             self.center -= 1
 
     def apply_op(self, op: HeavyHexOp) -> None:
+        np = _np()
         if len(op.qubits) == 1:
             q = op.qubits[0]
             u_mat = _single_qubit_matrix(op)
@@ -160,6 +184,7 @@ class HeavyHexMPS:
         raise ValueError(f"Unsupported MPS operation: {op!r}")
 
     def _truncate_singular_values(self, s_vals: np.ndarray) -> tuple[int, np.ndarray]:
+        np = _np()
         keep = int(np.count_nonzero(s_vals > self.svd_cutoff))
         rank = max(1, min(keep, self.max_bond_dim))
         if rank < len(s_vals):
@@ -170,6 +195,7 @@ class HeavyHexMPS:
         return rank, s_vals[:rank] / kept_norm
 
     def apply_cz(self, u: int, v: int) -> None:
+        np = _np()
         if u == v:
             raise ValueError("CZ requires two distinct qubits")
         i, j = (u, v) if u < v else (v, u)
@@ -228,6 +254,7 @@ class HeavyHexMPS:
             self.peak_bond_dim = max(self.peak_bond_dim, rank)
 
     def evaluate_probabilities(self, bitstrings: Sequence[str]) -> dict[str, float]:
+        np = _np()
         unique_bs = list(dict.fromkeys(bitstrings))
         if not unique_bs:
             return {}
@@ -363,6 +390,44 @@ class HorusJobCardGate:
                     if rec.get("approval_nonce"):
                         self._consumed_nonces.add(str(rec["approval_nonce"]))
 
+    def _consume_nonce(self, job_card: HorusJobCard, expected_digest: str, now: datetime) -> None:
+        if self._nonce_ledger_path is None:
+            if job_card.approval_nonce in self._consumed_nonces:
+                raise JobCardDenialError("JOB_CARD_NONCE_REPLAY", f"Nonce '{job_card.approval_nonce}' was already consumed.")
+            self._consumed_nonces.add(job_card.approval_nonce)
+            return
+
+        self._nonce_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._nonce_ledger_path.open("a+b") as fh:
+            if _fcntl is not None:
+                _fcntl.flock(fh.fileno(), _fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                for line in fh.read().decode("utf-8", errors="replace").splitlines():
+                    if line.strip():
+                        rec = json.loads(line)
+                        if rec.get("approval_nonce"):
+                            self._consumed_nonces.add(str(rec["approval_nonce"]))
+                if job_card.approval_nonce in self._consumed_nonces:
+                    raise JobCardDenialError(
+                        "JOB_CARD_NONCE_REPLAY",
+                        f"Nonce '{job_card.approval_nonce}' was already consumed.",
+                    )
+                self._consumed_nonces.add(job_card.approval_nonce)
+                entry = {
+                    "card_id": job_card.card_id,
+                    "approval_nonce": job_card.approval_nonce,
+                    "action_digest_sha256": expected_digest,
+                    "consumed_at_utc": now.isoformat(),
+                }
+                fh.seek(0, os.SEEK_END)
+                fh.write((json.dumps(entry, sort_keys=True) + "\n").encode("utf-8"))
+                fh.flush()
+                os.fsync(fh.fileno())
+            finally:
+                if _fcntl is not None:
+                    _fcntl.flock(fh.fileno(), _fcntl.LOCK_UN)
+
     def authorize_batch(
         self,
         *,
@@ -418,15 +483,5 @@ class HorusJobCardGate:
                 f"Estimated ${est['estimated_total_usd']:.4f} exceeds card ceiling ${job_card.max_cost_usd:.4f}.",
             )
 
-        self._consumed_nonces.add(job_card.approval_nonce)
-        if self._nonce_ledger_path is not None:
-            self._nonce_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-            entry = {
-                "card_id": job_card.card_id,
-                "approval_nonce": job_card.approval_nonce,
-                "action_digest_sha256": expected_digest,
-                "consumed_at_utc": now.isoformat(),
-            }
-            with self._nonce_ledger_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry, sort_keys=True) + "\n")
+        self._consume_nonce(job_card, expected_digest, now)
         return {**est, "authorization": "JOB_CARD_CONSUMED", "card_id": job_card.card_id}
