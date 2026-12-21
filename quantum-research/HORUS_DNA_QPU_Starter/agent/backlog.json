@@ -1,0 +1,118 @@
+{
+  "kind": "review_only",
+  "owner_system": "HORUS",
+  "revision": 1,
+  "prohibited": [
+    "external dispatch",
+    "credentials",
+    "unapproved changes",
+    "self-certification",
+    "ledger promotion"
+  ],
+  "budget": {
+    "network": false,
+    "qpu_minutes": 0,
+    "authorized_spend_usd": 0
+  },
+  "stories": [
+    {
+      "id": "DNA-01",
+      "title": "Baseline and routing",
+      "revision": 1,
+      "state": "PROPOSED",
+      "owner_role": "Compiler maintainer",
+      "depends_on": [],
+      "proposed_scope": [
+        "candidate inventory",
+        "dialect classification tests"
+      ],
+      "acceptance": "Classify the existing circuit, document and regulator inputs. Record separate counts and package origins.",
+      "negative_control": "A rule-only organism must never reach the circuit lowerer. Reject a stale artifact digest.",
+      "output": "Inventory with exact revision, counts, warnings and negative diagnostics.",
+      "evidence_template": "<active-evidence-root>/DNA-01/<candidate-digest>/",
+      "rollback": "Discard only the isolated candidate, preserve the baseline and retain an auditable failure record.",
+      "next_action": "Resolve to existing backlog IDs and bind approved local paths, environment and frozen criteria before dispatch."
+    },
+    {
+      "id": "DNA-02",
+      "title": "Four-wire phase control",
+      "revision": 1,
+      "state": "PROPOSED",
+      "owner_role": "Circuit engineer",
+      "depends_on": [
+        "DNA-01"
+      ],
+      "proposed_scope": [
+        "new phase candidates",
+        "phase tests"
+      ],
+      "acceptance": "Recompile the four phase arms. Match both quadratures, identity readout and six logical CX per arm.",
+      "negative_control": "Negate the phase sign and show that Y detects the inversion while the 0 and pi X controls cannot.",
+      "output": "Source to emitted bytes, analytic distribution and ideal comparison per arm.",
+      "evidence_template": "<active-evidence-root>/DNA-02/<candidate-digest>/",
+      "rollback": "Discard only the isolated candidate, preserve the baseline and retain an auditable failure record.",
+      "next_action": "Resolve to existing backlog IDs and bind approved local paths, environment and frozen criteria before dispatch."
+    },
+    {
+      "id": "DNA-03",
+      "title": "Single-fault syndrome coverage",
+      "revision": 1,
+      "state": "PROPOSED",
+      "owner_role": "QEC engineer",
+      "depends_on": [
+        "DNA-01"
+      ],
+      "proposed_scope": [
+        "new syndrome candidates",
+        "syndrome tests"
+      ],
+      "acceptance": "Cross-check all three distances with clean controls and all single X positions. Recover the two complementary strings and adjacent XOR outputs.",
+      "negative_control": "Omit a parity edge and permute readout destinations. An error and its complement share a syndrome.",
+      "output": "Arm inventory and independent truth table. Keep the single-round interpretation.",
+      "evidence_template": "<active-evidence-root>/DNA-03/<candidate-digest>/",
+      "rollback": "Discard only the isolated candidate, preserve the baseline and retain an auditable failure record.",
+      "next_action": "Resolve to existing backlog IDs and bind approved local paths, environment and frozen criteria before dispatch."
+    },
+    {
+      "id": "DNA-04",
+      "title": "Proposed hardware run sheet",
+      "revision": 1,
+      "state": "PROPOSED",
+      "owner_role": "Hardware integration engineer",
+      "depends_on": [
+        "DNA-02",
+        "DNA-03"
+      ],
+      "proposed_scope": [
+        "candidate run sheet",
+        "offline placement fixtures"
+      ],
+      "acceptance": "Map to an identified offline target. Check calibrated edge availability, pulse feasibility, timing and surviving controls. Freeze the proposed analysis and resource estimate.",
+      "negative_control": "Unknown target, invalid dt, stale calibration or missing controls must block hardware readiness.",
+      "output": "Layout, schedule, cost assumptions and unresolved risks. No execution.",
+      "evidence_template": "<active-evidence-root>/DNA-04/<candidate-digest>/",
+      "rollback": "Discard only the isolated candidate, preserve the baseline and retain an auditable failure record.",
+      "next_action": "Resolve to existing backlog IDs and bind approved local paths, environment and frozen criteria before dispatch."
+    },
+    {
+      "id": "DNA-05",
+      "title": "Reproducibility and admission",
+      "revision": 1,
+      "state": "PROPOSED",
+      "owner_role": "Independent reviewer",
+      "depends_on": [
+        "DNA-01"
+      ],
+      "proposed_scope": [
+        "independent regression tests",
+        "review artifacts"
+      ],
+      "acceptance": "Reproduce each available result against a separately derived oracle. Audit identity, mapping, shots, review coverage and claim limits before reporting.",
+      "negative_control": "Reject duplicate IDs, stale approvals, malformed counts, mismatched compiler or measurement map, and NPY header contamination.",
+      "output": "Review matrix per candidate. Offline acceptance can proceed per case while physical readiness stays open.",
+      "evidence_template": "<active-evidence-root>/DNA-05/<candidate-digest>/",
+      "rollback": "Discard only the isolated candidate, preserve the baseline and retain an auditable failure record.",
+      "next_action": "Resolve to existing backlog IDs and bind approved local paths, environment and frozen criteria before dispatch."
+    }
+  ]
+}

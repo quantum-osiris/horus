@@ -1,0 +1,19 @@
+{
+  "dnalang-core": "65a5e5a007220a8487790ec35a6f55fa21a47919",
+  "osiris-cli": "283b51ad812e17fa658c7c1ecbb5dbc0b0e8525c",
+  "plan_id": "dna:sha256:e7e6c265e806c76aa508fc87f7be8a077ff66e576f098e9adbd19f4e00781336",
+  "modules": {
+    "dnalang/action_dsl.py": "946804fe7cc770033b765bbfd88fae9a51b62d32b0e1a0e57ba5c8da8e574308",
+    "dnalang/ast.py": "2c3dc1b5e967d3be4036487dcdc44da9e39213446d6845cf829336b2e89cf8ab",
+    "dnalang/lexer.py": "e24a28bbee112a46c0c4e9e95dc8827164d46db2fa4c6a2413a245ff2dcde4a4",
+    "dnalang/lower.py": "a88d118ea1c95bb6331371cb9232aa063fe4ad5b2e708372406dd8c707fa4af1",
+    "dnalang/parser.py": "beff1598c08c34a0d43fa26e50159bb9185a0ce7b6cf02874cb42febc6bd2f14",
+    "dnalang/qc_ir.py": "21c9cb594d409fbe4f0137b301d5367194d88d4b22930a4607d50632d578e42f",
+    "dnalang/regulation.py": "6087bc61e191c16a47dd2ccb17eb239fde2962d930b0f6fe2c1ff161c6b4bab1",
+    "dnalang/rules_ir.py": "93579c2899b4772c4c6d2da10a895b547531f4a9cb02f0ab0f6f11f2693d0b25",
+    "dnalang/sema.py": "1dbcff1b4990c851a7be777b88b98106a8f376ea482672854e03719aebc52a26",
+    "dnalang/semantics.py": "5f01aa1b0cb4fb57229e70fc000ea715d69dcf133615b8fc3903af908428e476",
+    "dnalang/timing.py": "be9c4c55e0fe3116d1f2b14759f2c47e64db5746d092e8f4752f46ae8938fe38",
+    "dna_lang.py": "3c98a4315867df69b89ecbb08b7c8ac0e7048533968c796807e8c54fb4f05fff"
+  }
+}

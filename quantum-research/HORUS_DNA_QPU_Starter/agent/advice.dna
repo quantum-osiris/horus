@@ -1,0 +1,9 @@
+lang dna 0.5;
+// Advisory signals only. Each supplied metric is a binary observation.
+organism review_queue {
+  gene decide {
+    id: "D0",
+    trigger: "continuous",
+    action: "(if (eq (var bound) 1) (if (eq (var inputs_ok) 1) (if (eq (var has_run) 1) (if (eq (var checks_ok) 1) (if (eq (var review_complete) 1) (if (eq (var review_passed) 1) (emit REPORT_OFFLINE) (emit REPAIR)) (emit REQUEST_REVIEW)) (emit REPAIR)) (emit RUN_OFFLINE)) (emit RECONCILE)) (emit INSPECT))"
+  }
+}

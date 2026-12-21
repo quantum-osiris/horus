@@ -165,6 +165,12 @@ def expand_safe_file_references(text: str, workspace: str | Path) -> tuple[str, 
         except SafePathError as exc:
             blocked.append(f"@{rel_part} ({exc})")
             continue
+        except OSError as exc:
+            # allow_nonexistent=False resolves strictly, so a missing path raises FileNotFoundError
+            # (an OSError, not SafePathError); report it as unavailable instead of raising.
+            reason = "not found" if isinstance(exc, FileNotFoundError) else str(exc)
+            blocked.append(f"@{rel_part} ({reason})")
+            continue
         if not resolved.is_file():
             blocked.append(f"@{rel_part} (not found)")
             continue

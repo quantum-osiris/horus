@@ -1,0 +1,32 @@
+// Dialect E. This planning document requests no execution capabilities.
+organism qpu_candidate_review {
+  meta {
+    schema "dna-lang/0.1"
+    title "HORUS circuit qualification sprint"
+    description "Use the circuit list and file digests in the adjacent evidence packet. Keep hardware acquisition separate."
+  }
+  identity {
+    organism_id "urn:osiris:experiment:qpu-candidate-review"
+    species "research_engineering"
+    generation 0
+  }
+  intent {
+    objective "Qualify the ideal outputs and measurement wiring of four phase controls and six repetition syndrome cases."
+    success [
+      "Each case has a source digest, compiler revision, emitted program, analytic expectation and independent comparison.",
+      "Sign reversal, swapped measurement destinations and missing parity couplings yield failing controls.",
+      "Unrun backend and device checks remain visible. Each requirement is tied to a candidate digest."
+    ]
+  }
+  constraints {
+    require ["offline_only", "independent_review", "preserve_raw_evidence", "current_candidate_binding"]
+    prohibit ["hardware_submission", "provider_network", "self_approval", "claim_promotion", "retroactive_threshold_changes"]
+    allowed_roots ["circuits", "agent", "observations"]
+    protected_paths ["expected"]
+  }
+  evidence scope_limit {
+    kind "failure_pattern"
+    statement "A correct output distribution can hide a missing delay, incorrect classical bit mapping or a different gate implementation."
+    refs []
+  }
+}

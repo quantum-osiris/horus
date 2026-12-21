@@ -1,0 +1,173 @@
+{
+  "evidence": "IDEAL_SIMULATION",
+  "hardware": false,
+  "shots": null,
+  "ideal_tvd_tolerance": 1e-10,
+  "max_tvd": 3.3306690738754696e-16,
+  "cases": {
+    "ghz4_phase_k0": {
+      "source_sha256": "1e8f1b5d3a1b6dc3ff4bcf1348f816c41565086e3e25d571c75f9f59a533625a",
+      "qasm_sha256": "81c3e3a98772a0ddc5ae44ec3a0cd24786b55101a4d261a042a85df51237672a",
+      "width": 4,
+      "logical_cx": 6,
+      "expected": {
+        "0000": 1.0
+      },
+      "observed": {
+        "0000": 0.9999999999999998,
+        "0001": 0.0
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "ghz4_phase_k1": {
+      "source_sha256": "1939fe82fdfced1d592185e2b627828cbb1c129ea8cc7c69a82c22ce0984e372",
+      "qasm_sha256": "f114cdb6145d72e15af7adac18bf8ace3d5a4f1bfdfa2888366487d9b96bcf17",
+      "width": 4,
+      "logical_cx": 6,
+      "expected": {
+        "0001": 1.0
+      },
+      "observed": {
+        "0000": 0.0,
+        "0001": 0.9999999999999993
+      },
+      "tvd": 3.3306690738754696e-16
+    },
+    "ghz4_phase_plus_y": {
+      "source_sha256": "75722d0269d8d94d1702e13816f88b5b3125ec5e10ee3eba5ff1cd5729f93211",
+      "qasm_sha256": "bce03e9b551ca14a0d4f36afd1cab2e97770ae69a9641c3466b45bcf76ed3be9",
+      "width": 4,
+      "logical_cx": 6,
+      "expected": {
+        "0000": 1.0
+      },
+      "observed": {
+        "0000": 0.9999999999999998,
+        "0001": 6.1629758220391534e-33
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "ghz4_phase_minus_y": {
+      "source_sha256": "82e40541070960313657710738237fe4f340c67e2f057c284ddd37a44780118e",
+      "qasm_sha256": "69ca8b906b4b82747bf4867b97abf51ccc8babbbc68d1becbcb8d0283e565365",
+      "width": 4,
+      "logical_cx": 6,
+      "expected": {
+        "0001": 1.0
+      },
+      "observed": {
+        "0000": 6.1629758220391534e-33,
+        "0001": 0.9999999999999998
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "rep5_syndrome_x1": {
+      "source_sha256": "e86be5db26a102d09c3703abf81d787a51e1662870c06275a7a66ed39a25d149",
+      "qasm_sha256": "1193c6c58b6470251e0c6efcf22002a70fb3db924197df065cb07f9be97c20ee",
+      "width": 9,
+      "logical_cx": 12,
+      "expected": {
+        "001100010": 0.5,
+        "001111101": 0.5
+      },
+      "observed": {
+        "001100010": 0.4999999999999999,
+        "001111101": 0.4999999999999999
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "rep5_syndrome_x3": {
+      "source_sha256": "10dc21d57f2472b80193b26df32fd948dc830021a3c6628fec299498e4cd3562",
+      "qasm_sha256": "649bf7475e4b19b4e4a8f6769695361d2f343761f52bb4986c196f8e3b81304e",
+      "width": 9,
+      "logical_cx": 12,
+      "expected": {
+        "110001000": 0.5,
+        "110010111": 0.5
+      },
+      "observed": {
+        "110001000": 0.4999999999999999,
+        "110010111": 0.4999999999999999
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "rep7_syndrome_x1": {
+      "source_sha256": "78c3de977be21f73528b9bd65642127d2b1ee680f4032e5bac354cc42d6330b2",
+      "qasm_sha256": "02acc19dae6448b8f7bcb516e4da3c846f99596a4da3bab6eb648115adc327ed",
+      "width": 13,
+      "logical_cx": 18,
+      "expected": {
+        "0000110000010": 0.5,
+        "0000111111101": 0.5
+      },
+      "observed": {
+        "0000110000010": 0.4999999999999999,
+        "0000111111101": 0.4999999999999999
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "rep7_syndrome_x2": {
+      "source_sha256": "d15df49889a0dfc43a7ecd07ce64f6668cd21326d627dbbfdfb97e63ffd7f443",
+      "qasm_sha256": "a09470451bcc880bc2c9d4443e40e5f3fd4ca15f6eb34f34d7e553789bd1139c",
+      "width": 13,
+      "logical_cx": 18,
+      "expected": {
+        "0001100000100": 0.5,
+        "0001101111011": 0.5
+      },
+      "observed": {
+        "0001100000100": 0.4999999999999999,
+        "0001101111011": 0.4999999999999999
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "rep7_syndrome_x4": {
+      "source_sha256": "3bac102a33e596084a1371fb0b0ef21f9300ad07f332cc4972bc2f8506adec30",
+      "qasm_sha256": "b1ddb5af1f81ccf97d2df47817851b4557ee192e7fb9424b61465f84ac299536",
+      "width": 13,
+      "logical_cx": 18,
+      "expected": {
+        "0110000010000": 0.5,
+        "0110001101111": 0.5
+      },
+      "observed": {
+        "0110000010000": 0.4999999999999999,
+        "0110001101111": 0.4999999999999999
+      },
+      "tvd": 1.1102230246251565e-16
+    },
+    "rep7_syndrome_x5": {
+      "source_sha256": "c42f1eefd27d6701426ecaac73f66e114a3de0e707bc1c5a4469c4e21e3dd9bd",
+      "qasm_sha256": "5f6485cc28078a3eb5ddc48a7d00c909911deb9e622ec32dbaa9e39b05dbd907",
+      "width": 13,
+      "logical_cx": 18,
+      "expected": {
+        "1100000100000": 0.5,
+        "1100001011111": 0.5
+      },
+      "observed": {
+        "1100000100000": 0.4999999999999999,
+        "1100001011111": 0.4999999999999999
+      },
+      "tvd": 1.1102230246251565e-16
+    }
+  },
+  "mutation_tvd": {
+    "phase_sign": 0.9999999999999999,
+    "readout_permutation": 0.9999999999999999,
+    "missing_coupling": 0.5
+  },
+  "compiler_and_policy": {
+    "compared_emissions": 10,
+    "plan_id": "dna:sha256:e7e6c265e806c76aa508fc87f7be8a077ff66e576f098e9adbd19f4e00781336",
+    "advice_rows": 64,
+    "actions": {
+      "INSPECT": 32,
+      "RECONCILE": 16,
+      "RUN_OFFLINE": 8,
+      "REPAIR": 5,
+      "REQUEST_REVIEW": 2,
+      "REPORT_OFFLINE": 1
+    }
+  }
+}

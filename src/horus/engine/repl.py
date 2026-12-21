@@ -58,6 +58,14 @@ def _expand_file_references(text: str, repo: Path) -> tuple[str, list[str]]:
         except SafePathError as exc:
             warnings.append(f"[blocked reference @{raw_rel}: {exc}]")
             continue
+        except OSError as exc:
+            # Strict resolve raises FileNotFoundError for a missing path (an OSError, not
+            # SafePathError); warn like the is_file() check below instead of crashing.
+            if isinstance(exc, FileNotFoundError):
+                warnings.append(f"[missing file @{raw_rel}]")
+            else:
+                warnings.append(f"[blocked reference @{raw_rel}: {exc}]")
+            continue
         if not resolved.is_file():
             warnings.append(f"[missing file @{raw_rel}]")
             continue
