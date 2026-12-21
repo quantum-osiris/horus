@@ -390,11 +390,11 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 "/api/research/experiments",
                 "/api/workforce/overview",
             ):
-                from horus import workbench_api as wb
-                from horus.research.experiments import ExperimentError
-
                 query = parse_qs(urlsplit(self.path).query)
                 try:
+                    from horus import workbench_api as wb
+                    from horus.research.experiments import ExperimentError
+
                     repos = self._require_workspace_auth()
                     if path == "/api/brief":
                         period = (query.get("period") or [None])[0]
@@ -436,6 +436,8 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "code": "NOT_FOUND"})
                 except (ValueError, ExperimentError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "code": "INTERNAL_ERROR"})
                 return
 
             self._send_json(
@@ -560,10 +562,10 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 "/api/research/simulate",
                 "/api/research/rerun",
             ):
-                from horus import workbench_api as wb
-                from horus.research.experiments import ExperimentError
-
                 try:
+                    from horus import workbench_api as wb
+                    from horus.research.experiments import ExperimentError
+
                     repos = self._require_workspace_auth()
                     if path == "/api/brief/summarize":
                         brief_payload = wb.build_daily_brief(
@@ -616,6 +618,8 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc), "code": "NOT_FOUND"})
                 except (ValueError, ExperimentError) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc), "code": "INVALID_REQUEST"})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc), "code": "INTERNAL_ERROR"})
                 return
 
             self._send_json(

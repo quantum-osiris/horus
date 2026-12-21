@@ -108,3 +108,37 @@ def only_asks(text: str) -> bool:
         if not (sentence.endswith("?") or _INFO_START.match(sentence)):
             return False
     return True
+
+
+_MUTATING_CODE_VERBS = (
+    "apply|bump|change|clean up|convert|correct|debug|delete|drop|edit|extract|fix|"
+    "handle|implement|install|migrate|modify|move|optimi[sz]e|patch|port|refactor|remove|rename|"
+    "repair|replace|rewrite|simplify|split|touch|update|upgrade|wire"
+)
+_EXPLICIT_MUTATION = re.compile(
+    rf"\b(?:{_MUTATING_CODE_VERBS})\b"
+    r"|\b(?:write|create|add)\s+(?:a\s+|an\s+|the\s+|new\s+)?(?:`[^`]+\.\w+`|[\w./-]+\.[A-Za-z0-9]{1,6})\b",
+    re.I,
+)
+_PLANNING_PHRASE = re.compile(
+    r"\b(?:develop|build|gain|get)\s+(?:a\s+|an\s+|the\s+)?(?:deep\s+|thorough\s+)?understanding\b"
+    r"|\b(?:develop|generate|create|draft|write|make|produce|propose|prepare|outline|formulate)\s+"
+    r"(?:a\s+|an\s+|the\s+)?(?:[\w-]+\s+){0,2}?"
+    r"(?:sprint\s+plan|roadmap|implementation\s+plan|architecture\s+plan|engineering\s+plan|project\s+plan|backlog|plan|audit|assessment)\b"
+    r"|^(?:plan|audit|inspect|survey|review|analy[sz]e|assess|understand|explore)\s+"
+    r"(?:the\s+|this\s+|tracked\s+|current\s+)?(?:code(?:base)?|repo(?:sitory)?|workspace|project|source(?:\s+files?)?|architecture|files?)\b",
+    re.I,
+)
+
+
+def is_planning_request(text: str) -> bool:
+    """True when the request asks for codebase understanding, audit, or a plan without code mutations."""
+    body = str(text or "").strip()
+    if not body:
+        return False
+    cleaned = body
+    for pat in _NO_CHANGES:
+        cleaned = pat.sub("", cleaned)
+    if _EXPLICIT_MUTATION.search(cleaned):
+        return False
+    return bool(_PLANNING_PHRASE.search(body))

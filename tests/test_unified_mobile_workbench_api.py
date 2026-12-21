@@ -195,6 +195,9 @@ def test_unified_workbench_brief_dual_missions_repo_and_checkpoint(tmp_path: Pat
         code, mlist = _http_json(f"{base}/api/missions", token=token)
         assert code == 200 and any(m["task_id"] == tid for m in mlist["missions"])
 
+        code, wf = _http_json(f"{base}/api/workforce/overview", token=token)
+        assert code == 200 and "agents" in wf and "thoth" in wf and "eqd" in wf and "validated_lessons" in wf
+
         # 5. Repo tree & file reader serve allowed source and block .env.local / traversal
         code, tree = _http_json(f"{base}/api/repos/tree", token=token)
         assert code == 200

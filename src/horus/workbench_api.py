@@ -1209,7 +1209,7 @@ def workforce_overview(conn: sqlite3.Connection) -> dict[str, Any]:
     ).fetchall()]
     lessons = [dict(r) for r in conn.execute(
         """
-        SELECT entry_id, content AS summary, capability_class, created_at
+        SELECT id, title, content AS summary, capability_class, created_at
         FROM memory_entries
         WHERE status = 'active' AND is_fixture = 0
           AND instr(tags_json, 'engineering-lesson') > 0

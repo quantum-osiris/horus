@@ -37,7 +37,15 @@ from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
 from .repomap import build_repo_map, read_relevant_files
 from .session import Session
-from .tools import ToolError_, Toolbox, safe_json, tool_result_message, _split_shell_segments, _is_test_runner_invocation
+from .tools import (
+    READ_ONLY_REFUSAL,
+    ToolError_,
+    Toolbox,
+    _is_test_runner_invocation,
+    _split_shell_segments,
+    safe_json,
+    tool_result_message,
+)
 from .transaction import EditTransaction, TransactionError
 from .verification import (
     CHECK_TIMEOUT_S,
@@ -93,8 +101,19 @@ _VERIFY_WITHOUT_TESTS = """3. Verify: this repository has no test suite, so do n
 """
 
 
-def build_system_prompt(plan: VerificationPlan) -> str:
+READ_ONLY_SYSTEM_PROMPT = """You are HORUS, a local coding and engineering assistant running on an on-device model.
+This request is READ-ONLY: inspect the repository and answer accurately from verified evidence without modifying any files.
+
+Workflow:
+1. Inspect: use list_files, grep, read_file, read_symbol, or locate_symbol to gather exact facts from the repository.
+2. Verify facts: cite real file paths, symbols, and line numbers you actually read; never invent files or symbols.
+3. Answer clearly and concisely once you have enough evidence. Do not propose or apply file edits."""
+
+
+def build_system_prompt(plan: VerificationPlan, *, read_only: bool = False) -> str:
     """System prompt whose verification step matches what the repository can actually run."""
+    if read_only:
+        return READ_ONLY_SYSTEM_PROMPT
     if not plan.has_tests:
         return SYSTEM_PROMPT.replace(_VERIFY_WITH_TESTS, _VERIFY_WITHOUT_TESTS).replace(
             "Do not claim success without a passing test run.",
@@ -285,7 +304,7 @@ def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) 
 
 
 def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "",
-                  plan: VerificationPlan | None = None) -> str:
+                  plan: VerificationPlan | None = None, *, read_only: bool = False) -> str:
     parts = [f"# Objective\n{objective}\n"]
     if memory_context.strip():
         parts.append(f"# Retrieved Verified Experience\n{memory_context.strip()}\n")
@@ -297,7 +316,12 @@ def _user_message(objective: str, repo: Path, with_files: bool, memory_context: 
             parts.append("# Most relevant file contents\n")
             for rel, content in files.items():
                 parts.append(f"## {rel}\n```\n{content}\n```\n")
-    if plan is not None and not plan.has_tests:
+    if read_only:
+        parts.append(
+            "# Instructions\nInspect the repository using read-only tools as needed and answer the "
+            "objective directly from verified repository facts. Do not modify any files."
+        )
+    elif plan is not None and not plan.has_tests:
         parts.append(
             "# Instructions\nExplore as needed and make the required changes. There is no test suite: "
             "check your code against every statement in the objective with check_behavior, and iterate "
@@ -474,11 +498,11 @@ def run_loop(
 
     messages: list[dict[str, Any]] = session.messages()
     if not any(m.get("role") == "system" for m in messages):
-        system_prompt = build_system_prompt(plan)
+        system_prompt = build_system_prompt(plan, read_only=read_only)
         messages.insert(0, {"role": "system", "content": system_prompt})
         session.event("system_message", content=system_prompt)
     if not any(m.get("role") == "user" for m in messages):
-        um = _user_message(objective, repo, with_files, memory_context=memory_context, plan=plan)
+        um = _user_message(objective, repo, with_files, memory_context=memory_context, plan=plan, read_only=read_only)
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
     elif append_user_turn:
@@ -504,6 +528,7 @@ def run_loop(
     seen_error_keys: set[tuple[str, str]] = set()
     loop_detector = LoopDetector(k1_threshold=3, cycle_threshold=5, max_period=5)
     recent_read_calls: list[tuple[str, str]] = []
+    failed_mutation_digests: dict[tuple[str, tuple[str, ...], str, str], str] = {}
     resumed_applied_actions = dict(session.applied_action_keys())
     edits_at_last_test = 0
     edited_files: set[str] = set()
@@ -730,12 +755,12 @@ def run_loop(
                 stats.failure_class = chant.loop_type
                 stats.errors.append(chant.detail)
                 break
-            proposed = _edits_in_reply(content)
+            proposed = [] if read_only else _edits_in_reply(content)
             refused = bool(REFUSAL_RE.search(content))
             if not proposed and not refused:
                 # Deterministic state decides whether the work is finished; the wording of the
                 # summary ("I will conclude ...") does not.
-                gap = _completion_gap()
+                gap = "" if read_only else _completion_gap()
                 if (completion_gate and gap and stats.completion_gate_nudges < 3
                         and stats.turns < max_turns and (edited_files or content.strip())):
                     stats.completion_gate_nudges += 1
@@ -752,7 +777,10 @@ def run_loop(
                 # reasoning models can burn the budget thinking and emit nothing; models also
                 # stop on promissory text ("I'll now ...") or spurious refusals without acting — nudge, don't accept
                 stall_nudges += 1
-                if refused:
+                if read_only:
+                    nudge = ("Inspect the relevant repository files with read_file / grep / list_files "
+                             "if needed, or answer the objective directly now without describing future steps.")
+                elif refused:
                     nudge = ("This is a routine, authorized local coding task in a disposable "
                              "workspace — no policy refusal applies. ACT now: call read_file / "
                              "apply_edit / write_file / run_command. Do not refuse.")
@@ -842,7 +870,37 @@ def run_loop(
                         rel_paths = [_note_edit_target(str(rp)) for rp in (named or [args.get("path", "")])]
                         rel_path = rel_paths[0]
                         before = None if named else _file_text(rel_path)
-                        output = box.dispatch(name, args)
+                        digest_parts: list[str] = []
+                        for rp in rel_paths:
+                            cur_txt = _file_text(rp)
+                            digest_parts.append(
+                                "<missing>"
+                                if cur_txt is None
+                                else hashlib.sha256(cur_txt.encode("utf-8", errors="replace")).hexdigest()
+                            )
+                        source_digest = "|".join(digest_parts)
+                        fail_sig = (name, tuple(rel_paths), source_digest, action_key)
+                        if fail_sig in failed_mutation_digests:
+                            stats.noop_calls_blocked += 1
+                            raise ToolError_(
+                                f"NO-OP BLOCKED: identical {name} already failed on unchanged {rel_path!r} "
+                                f"({failed_mutation_digests[fail_sig][:140]}). Read the exact target lines and "
+                                "change SEARCH/REPLACE before retrying."
+                            )
+                        try:
+                            output = box.dispatch(name, args)
+                        except Exception as mut_exc:
+                            after_parts: list[str] = []
+                            for rp in rel_paths:
+                                cur_txt = _file_text(rp)
+                                after_parts.append(
+                                    "<missing>"
+                                    if cur_txt is None
+                                    else hashlib.sha256(cur_txt.encode("utf-8", errors="replace")).hexdigest()
+                                )
+                            if "|".join(after_parts) == source_digest:
+                                failed_mutation_digests[fail_sig] = str(mut_exc)
+                            raise
                         if before is not None and _file_text(rel_path) == before:
                             raise ValueError(
                                 f"no change: {rel_path!r} already has exactly this content. If a check is "
@@ -905,7 +963,34 @@ def run_loop(
                     recent_read_calls.clear()
                 stats.errors.append(f"{name}: {exc}")
             if on_event is not None:
-                on_event({"event": "tool_result", "name": name, "ok": ok, "turn": stats.turns, "summary": output[:200]})
+                exit_code: int | None = None
+                if name in ("run_command", "check_behavior"):
+                    m_rc = re.match(r"^exit=(-?\d+)\b", output)
+                    if m_rc:
+                        exit_code = int(m_rc.group(1))
+                out_low = output.lower()
+                denied = bool(
+                    not ok
+                    and (
+                        READ_ONLY_REFUSAL in output
+                        or "mission boundary denied" in out_low
+                        or "not allowed" in out_low
+                        or "blocked by" in out_low
+                        or "rejected by" in out_low
+                        or "restricted" in out_low
+                    )
+                )
+                on_event(
+                    {
+                        "event": "tool_result",
+                        "name": name,
+                        "ok": ok,
+                        "denied": denied,
+                        "exit_code": exit_code,
+                        "turn": stats.turns,
+                        "summary": output[:200],
+                    }
+                )
             session.event("tool_result", name=name, call_id=call_id, ok=ok, content=output[:4000])
             messages.append(tool_result_message(name, call_id, ok, output))
             # One call repeated over and over gets a warning first (below); a cycle of several stops.

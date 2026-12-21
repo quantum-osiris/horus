@@ -62,7 +62,11 @@ def _generic_symbols(content: str) -> list[tuple[str, int]]:
 
 
 def iter_repo_files(root: Path, max_files: int = 2000) -> list[Path]:
+    from horus.quality.procedures import not_a_project
+
     root_resolved = Path(root).resolve()
+    if not_a_project(root_resolved):
+        return []
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root_resolved):
         dirnames[:] = [
@@ -100,7 +104,12 @@ def _terms(text: str) -> set[str]:
 
 def build_repo_map(root: Path, objective: str, max_files: int = 40, max_chars: int = 6000) -> str:
     """Return a compact ranked outline of the repository relevant to `objective`."""
+    from horus.quality.procedures import not_a_project
+
     root = Path(root)
+    reason = not_a_project(root)
+    if reason:
+        return f"(broad scan skipped: {reason})"
     query_terms = _terms(objective)
     scored: list[tuple[float, str, list[tuple[str, int]]]] = []
     for p in iter_repo_files(root):

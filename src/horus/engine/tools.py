@@ -689,10 +689,13 @@ class Toolbox:
         old = tx.read(p)
         content = old or ""
         if old is not None:
+            if not search.strip():
+                raise ToolError_(
+                    f"refused edit to {path!r}: empty SEARCH cannot overwrite an existing file. "
+                    "Provide exact SEARCH text from the file, or use write_file(..., overwrite=True) "
+                    "for explicit whole-file replacement."
+                )
             self._refuse_placeholders(path, replace)
-        if content.strip() and not search.strip():
-            # A missing SEARCH on an existing file is a whole-file overwrite; hold it to the same rule.
-            _refuse_truncating_overwrite(path, content, replace)
         search, replace = normalize_edit_strings(search, replace)
         try:
             new_content = apply_edit_to_content(content, search, replace)
@@ -704,6 +707,11 @@ class Toolbox:
                 f"edit failed for {path!r}: {exc}. Re-read the file with read_file and copy the "
                 f"exact text into SEARCH.{hint}"
             ) from exc
+        if old is not None and content.strip() and not new_content.strip():
+            raise ToolError_(
+                f"refused edit to {path!r}: apply_edit cannot erase all content of a non-empty file. "
+                "Keep the remaining lines or use write_file(..., content='', overwrite=True) if explicit erasure is intended."
+            )
         if old is not None and new_content == content:
             self._refuse_noop(path)
         try:
@@ -1030,7 +1038,7 @@ class Toolbox:
     # --- schema + dispatch ---
 
     def schemas(self) -> list[dict[str, Any]]:
-        return [
+        all_schemas: list[dict[str, Any]] = [
             {
                 "type": "function",
                 "function": {
@@ -1119,7 +1127,9 @@ class Toolbox:
                 "function": {
                     "name": "run_command",
                     "description": (
-                        "Run a shell command in the repo (e.g. 'python -m pytest tests -q'). "
+                        "Run a read-only inspection shell command in the repo (writes and destructive commands are rejected)."
+                        if self.read_only
+                        else "Run a shell command in the repo (e.g. 'python -m pytest tests -q'). "
                         "Bounded timeout. Destructive commands are rejected."
                     ),
                     "parameters": {
@@ -1131,6 +1141,23 @@ class Toolbox:
             },
             *self._extra_schemas,
         ]
+        if self.read_only:
+            mutating = {
+                "apply_edit",
+                "write_file",
+                "replace_symbol",
+                "insert_import",
+                "add_symbol",
+                "apply_multi_edit",
+                "generate_regression_tests",
+                "check_behavior",
+            }
+            return [
+                s
+                for s in all_schemas
+                if ((s.get("function") or {}).get("name") not in mutating)
+            ]
+        return all_schemas
 
     def dispatch(self, name: str, arguments: dict[str, Any]) -> str:
         fn: Callable[..., str]

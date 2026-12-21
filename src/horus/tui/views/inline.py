@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import select
 import shutil
 import signal
@@ -404,6 +405,25 @@ def run_interactive_session(
                                     emit(render_tool_card(controller.state.tool_cards[-1], profile))
                                 if sh_res.get("output"):
                                     say(str(sh_res["output"]))
+                            if frame_hook is not None:
+                                frame_hook(controller, profile)
+                            continue
+
+                        first_line = text.splitlines()[0].strip() if text else ""
+                        first_token = first_line.split()[0] if first_line else ""
+                        looks_like_slash = bool(re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_token))
+                        is_control_input = (
+                            ev.mode in ("slash", "shell")
+                            or first_line.startswith(("/approve", "/deny"))
+                            or ("\n" not in text and (looks_like_slash or text.startswith("!")))
+                        )
+                        if is_control_input:
+                            reason = (
+                                "pasted control commands are not auto-executed"
+                                if ev.transport_provenance != "typed"
+                                else "control commands must start at column 1 without leading whitespace"
+                            )
+                            say(profile.style("state_red", f"Refused control input ({reason}); not sent to model chat."))
                             if frame_hook is not None:
                                 frame_hook(controller, profile)
                             continue

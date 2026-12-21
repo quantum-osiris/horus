@@ -29,7 +29,7 @@ from horus.inference.ollama import (
 
 DEFAULT_HOST = "http://127.0.0.1:11434"
 
-_FENCED_BLOCK_RE = re.compile(r"```(?:json)?\s*\n(.*?)```", re.DOTALL)
+_FENCED_BLOCK_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\s*\n(.*?)```", re.DOTALL)
 _XML_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
 
 

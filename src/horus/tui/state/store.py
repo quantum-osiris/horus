@@ -156,6 +156,8 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         for card in reversed(state.tool_cards):
             if card.call_id == cid:
                 card.status = "DENIED" if denied else ("OK" if ok else "ERROR")
+                if denied:
+                    card.authorization_state = "DENIED"
                 card.duration_ms = int(p.get("duration_ms") or 0)
                 card.summary = summary[:200]
                 card.sanitized_output = out_full[:4000]
@@ -169,7 +171,7 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
                     tool_name=sanitize_terminal_output(str(p.get("tool_name") or "tool")),
                     target=sanitize_terminal_output(str(p.get("target") or "")),
                     status="DENIED" if denied else ("OK" if ok else "ERROR"),
-                    authorization_state="DENIED" if denied else "AUTHORIZED",
+                    authorization_state="DENIED" if denied else ("AUTHORIZED" if ok else "FAILED"),
                     duration_ms=int(p.get("duration_ms") or 0),
                     summary=summary[:200],
                     sanitized_output=out_full[:4000],

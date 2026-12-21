@@ -77,6 +77,10 @@ def record_request_original(workspace: str | Path, request_id: str) -> Path | No
     if target.exists():
         return target  # recorded when the request first started; a resume keeps that one
     ws = Path(workspace).expanduser().resolve()
+    from horus.quality.procedures import not_a_project
+
+    if not_a_project(ws):
+        return None
     _prune()
     head = _git(ws, "rev-parse", "--verify", "HEAD^{commit}")
     top = _git(ws, "rev-parse", "--show-toplevel")
@@ -94,6 +98,9 @@ def record_request_original(workspace: str | Path, request_id: str) -> Path | No
             continue
         path = ws / rel
         if path.is_file() and not path.is_symlink():
+            st_size = path.stat().st_size
+            if total + st_size > MAX_STORED_BYTES:
+                return None
             data = path.read_bytes()
             total += len(data)
             if total > MAX_STORED_BYTES:

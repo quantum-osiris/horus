@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
@@ -84,6 +85,9 @@ data class HorusNodeEndpoint(
         }
         conn.instanceFollowRedirects = false
         conn.connectTimeout = connectTimeoutMs
+        // Python's BaseHTTPRequestHandler uses single-request HTTP/1.0 connections; explicit close
+        // prevents Android's OkHttp pool from reusing a half-closed socket ("unexpected end of stream").
+        conn.setRequestProperty("Connection", "close")
         if (token.isNotBlank()) {
             conn.setRequestProperty("Authorization", "Bearer $token")
         }
@@ -402,12 +406,20 @@ class HorusRuntimeSdk(
     private fun request(method: String, path: String, body: JsonObject? = null, readTimeoutMs: Int = 45_000): JsonObject {
         return try {
             execute(method, path, body, readTimeoutMs)
+        } catch (e: EOFException) {
+            if (method == "GET") execute(method, path, body, readTimeoutMs) else throw e
         } catch (e: ConnectException) {
             retryAfterRediscovery(method, path, body, readTimeoutMs, e, neverDelivered = true)
         } catch (e: NoRouteToHostException) {
             retryAfterRediscovery(method, path, body, readTimeoutMs, e, neverDelivered = true)
         } catch (e: SocketTimeoutException) {
             retryAfterRediscovery(method, path, body, readTimeoutMs, e, neverDelivered = false)
+        } catch (e: IOException) {
+            if (method == "GET" && "unexpected end of stream" in (e.message ?: "").lowercase()) {
+                execute(method, path, body, readTimeoutMs)
+            } else {
+                throw e
+            }
         }
     }
 
