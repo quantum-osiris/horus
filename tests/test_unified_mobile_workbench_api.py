@@ -198,6 +198,64 @@ def test_unified_workbench_brief_dual_missions_repo_and_checkpoint(tmp_path: Pat
         code, wf = _http_json(f"{base}/api/workforce/overview", token=token)
         assert code == 200 and "agents" in wf and "thoth" in wf and "eqd" in wf and "validated_lessons" in wf
 
+        # 4b. Poisoned multi-line clipboard paste in model parameter heals automatically (Screenshot 1 regression)
+        poisoned_model = "Two local-model updates worth flagging for Node Beta:\n\n• Loyal 6GB (fits 12 GB VRAM)"
+        code, healed_inf = _http_json(
+            f"{base}/api/infer",
+            token=token,
+            body={"prompt": "Say ready.", "model": poisoned_model, "allow_gpu_contend": True},
+        )
+        assert code == 200 and healed_inf["model"] == "qwen2.5-coder:7b"
+
+        code, healed_dual = _http_json(
+            f"{base}/api/dual-infer",
+            token=token,
+            body={"prompt": "Check lease safety.", "model_a": poisoned_model, "model_b": "qwen3:8b"},
+        )
+        assert code == 200 and healed_dual["requested_models_healed"] is True
+        assert healed_dual["analyst_a"]["model"] == "qwen2.5-coder:7b"
+
+        # 4c. Workforce bootstrap, mission assignment, EQD deterministic check, mission lifecycle, and read-only terminal
+        code, wf_boot = _http_json(f"{base}/api/workforce/action", token=token, body={"action": "bootstrap"})
+        assert code == 200 and len(wf_boot["overview"]["agents"]) >= 4 and len(wf_boot["overview"]["courses"]) >= 2
+        first_agent = wf_boot["overview"]["agents"][0]["agent_id"]
+
+        code, wf_asgn = _http_json(
+            f"{base}/api/workforce/action",
+            token=token,
+            body={"action": "assign_mission", "agent_id": first_agent, "task_id": tid},
+        )
+        assert code == 200 and len(wf_asgn["overview"]["assignments"]) == 1
+
+        code, wf_eqd = _http_json(
+            f"{base}/api/workforce/action",
+            token=token,
+            body={"action": "eqd_check", "repo": "sample_repo", "task_id": tid},
+        )
+        assert code == 200 and wf_eqd["verdict"] in ("accepted", "needs_evidence", "rejected")
+        assert len(wf_eqd["overview"]["eqd_reviews"]) >= 1
+
+        code, m_done = _http_json(
+            f"{base}/api/missions/action",
+            token=token,
+            body={"mission_id": tid, "action": "complete"},
+        )
+        assert code == 200 and m_done["status"] == "completed"
+
+        code, term_ok = _http_json(
+            f"{base}/api/terminal/exec",
+            token=token,
+            body={"command": "horus status", "repo": "sample_repo"},
+        )
+        assert code == 200 and term_ok["ok"] is True and "sample_repo" in term_ok["output"]
+
+        code, term_deny = _http_json(
+            f"{base}/api/terminal/exec",
+            token=token,
+            body={"command": "echo hacked > pwn.txt", "repo": "sample_repo"},
+        )
+        assert code == 200 and term_deny["ok"] is False and not (repo / "pwn.txt").exists()
+
         # 5. Repo tree & file reader serve allowed source and block .env.local / traversal
         code, tree = _http_json(f"{base}/api/repos/tree", token=token)
         assert code == 200

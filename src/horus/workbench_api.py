@@ -26,26 +26,107 @@ from pathlib import Path
 from typing import Any
 
 from horus import __version__
+from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.config import get_horus_home
-from horus.db import sha256_text, utc_now_iso
+from horus.db import record_verification_receipt, sha256_text, utc_now_iso
+from horus.engine.tools import ToolError_, Toolbox
 from horus.inference.base import InferenceRequest
 from horus.inference.litert import LiteRTLMProvider
-from horus.inference.ollama import OllamaInferenceProvider
+from horus.inference.ollama import OllamaInferenceProvider, resolve_model_tag
 from horus.inference.router import InferenceRouter
 from horus.projects.service import enqueue_operator_task, register_project
-from horus.quality.service import bind_task_requirements, get_task_requirements
+from horus.protocol.events import SessionEventJournal
+from horus.quality.service import bind_task_requirements, get_task_requirements, seed_eqd_roles_and_qualifications
+from horus.quality.verifier import run_deterministic_quality_checks
 from horus.research import commands as research_commands
 from horus.research import experiments as research_experiments
 from horus.research.toolchain import discover as discover_dnalang
 from horus.research.toolchain import run_dnalang
 from horus.sandbox_os import probe_bwrap_sandbox
 from horus.security import is_forbidden_secret_name, normalize_rel_posix
+from horus.sessions import last_request
+from horus.thoth.catalog import seed_python_foundations
+from horus.workforce.service import recruit_agent
 
 _SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", ".venv", "venv", "__pycache__",
     ".pytest_cache", ".horus", "node_modules", ".next", "build", ".gradle",
 })
 _SAFE_CIRCUIT_SLUG = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
+_MODEL_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,71}$")
+_HEAVY_MODEL_TOKENS = ("70b", "34b", "32b", "27b", "22b", "14b")
+_PREFERRED_FAST_ORDER = (
+    "qwen25c-7b-16k:latest",
+    "qwen2.5-coder:7b",
+    "agy-qwen2.5-coder-7b:16k",
+    "agy-qwen25c-7b-16k:16k",
+    "gemma3:4b",
+    "agy-gemma3-4b:16k",
+    "llama3.2:3b",
+    "agy-llama3.2-3b:32k",
+    "qwen3:8b",
+    "mistral:7b",
+    "agy-mistral-7b:16k",
+    "nemotron-mini:4b",
+    "gemma3:1b",
+)
+
+
+def is_plausible_model_tag(name: str | None) -> bool:
+    clean = (name or "").strip()
+    return bool(clean and _MODEL_TAG_RE.match(clean))
+
+
+def is_heavy_vram_model(name: str) -> bool:
+    low = (name or "").lower()
+    return any(tok in low for tok in _HEAVY_MODEL_TOKENS)
+
+
+def rank_models_for_workstation(installed: Sequence[str], resident: Sequence[str] = ()) -> list[str]:
+    """Order installed Ollama chat models so resident & 12GB-VRAM-friendly models come first."""
+    res_set = set(resident or ())
+    chat_models = [m for m in installed if m and "embed" not in m.lower()]
+    if not chat_models:
+        return list(installed)
+    pref_rank = {name: idx for idx, name in enumerate(_PREFERRED_FAST_ORDER)}
+
+    def _sort_key(m: str) -> tuple[int, int, int, str]:
+        heavy = 1 if is_heavy_vram_model(m) else 0
+        is_res = 0 if (m in res_set and not heavy) else 1
+        return (heavy, is_res, pref_rank.get(m, 999), m.lower())
+
+    return sorted(dict.fromkeys(chat_models), key=_sort_key)
+
+
+def sanitize_and_resolve_model(
+    requested: str | None,
+    installed: Sequence[str],
+    resident: Sequence[str] = (),
+    *,
+    exclude: str | None = None,
+) -> tuple[str | None, bool]:
+    """Validate a client-supplied model name against installed tags, healing poisoned/stale values."""
+    ranked = rank_models_for_workstation(installed, resident)
+    raw = (requested or "").strip()
+    if not raw:
+        chosen = next((m for m in ranked if m != exclude), ranked[0] if ranked else None)
+        return chosen, False
+    if not is_plausible_model_tag(raw):
+        chosen = next((m for m in ranked if m != exclude), ranked[0] if ranked else None)
+        return chosen, True
+    if not ranked:
+        return raw, False
+    tags_map = {m: {} for m in installed}
+    resolved = resolve_model_tag(raw, tags_map)
+    if resolved in tags_map:
+        return resolved, False
+    chosen = next((m for m in ranked if m != exclude), ranked[0])
+    return chosen, True
+
+
+def clean_model_reply(raw: str) -> str:
+    cleaned = strip_all_reasoning_blocks(raw or "").strip()
+    return cleaned if cleaned else (raw or "").strip()
 
 
 def _period_for_hour(hour: int) -> str:
@@ -271,8 +352,55 @@ def _inspect_tasks_md(repos: Sequence[Path]) -> dict[str, Any]:
     }
 
 
-def list_missions(conn: sqlite3.Connection, *, repos: Sequence[Path] = ()) -> list[dict[str, Any]]:
+def _extract_latest_session_output(journal_path: str | None) -> tuple[str, dict[str, Any] | None]:
+    if not journal_path:
+        return "", None
+    jpath = Path(journal_path)
+    if not jpath.is_file():
+        return "", None
+    try:
+        events = SessionEventJournal(jpath).load_durable_events()
+    except OSError:
+        return "", None
+    last_req = last_request(events)
+    latest_text = ""
+    for ev in reversed(events):
+        p = ev.payload or {}
+        if ev.event_type == "stream.completed":
+            cand = clean_model_reply(str(p.get("content") or ""))
+            if cand:
+                latest_text = cand[:600]
+                break
+        elif ev.event_type == "verification.completed":
+            cand = f"{p.get('qca_verdict', '')}: {p.get('verification_note', '')}".strip(": ")
+            if cand:
+                latest_text = cand[:600]
+                break
+        elif ev.event_type == "error.structured":
+            cand = str(p.get("message") or "").strip()
+            if cand:
+                latest_text = cand[:600]
+                break
+    return latest_text, last_req
+
+
+def list_missions(
+    conn: sqlite3.Connection,
+    *,
+    repos: Sequence[Path] = (),
+    session_service: Any = None,
+    include_archived: bool = False,
+) -> list[dict[str, Any]]:
     allowed = {str(r.resolve()) for r in repos} if repos else None
+    running_session_ids: set[str] = set()
+    if session_service is not None:
+        try:
+            for s in (session_service.list_sessions().get("sessions") or []):
+                if s.get("running"):
+                    running_session_ids.add(str(s.get("session_id") or ""))
+        except Exception:
+            pass
+
     rows = conn.execute(
         """
         SELECT t.*, p.slug AS project_slug, p.repo_path AS project_repo_path
@@ -283,9 +411,13 @@ def list_missions(conn: sqlite3.Connection, *, repos: Sequence[Path] = ()) -> li
         """
     ).fetchall()
     missions: list[dict[str, Any]] = []
+    reconciled_updates: list[tuple[str, str, str]] = []
     for r in rows:
         repo_path = str(r["project_repo_path"])
         if allowed is not None and repo_path not in allowed:
+            continue
+        raw_status = str(r["status"])
+        if raw_status == "cancelled" and not include_archived:
             continue
         task_id = str(r["task_id"])
         reqs = get_task_requirements(conn, task_id)
@@ -301,22 +433,60 @@ def list_missions(conn: sqlite3.Connection, *, repos: Sequence[Path] = ()) -> li
         ).fetchone()
         session_id = str(meta.get("session_id") or "")
         session_state = None
+        latest_output = ""
+        last_req_info = None
         if session_id:
             srow = conn.execute(
-                "SELECT acceptance_state, verification_receipt_id, updated_at FROM tui_engineering_sessions WHERE session_id = ?",
+                "SELECT acceptance_state, verification_receipt_id, journal_path, updated_at FROM tui_engineering_sessions WHERE session_id = ?",
                 (session_id,),
             ).fetchone()
             if srow is not None:
                 session_state = dict(srow)
+                latest_output, last_req_info = _extract_latest_session_output(session_state.get("journal_path"))
+
+        effective_status = raw_status
+        display_status = raw_status.upper()
+        is_actively_running = bool(session_id and session_id in running_session_ids)
+        acc = str((session_state or {}).get("acceptance_state") or "").upper()
+        is_verified = acc == "VERIFIED_SUCCESS" or (review_row and str(review_row["verdict"]).lower() == "accepted")
+        if raw_status == "running" and session_id and not is_actively_running:
+            lstate = str((last_req_info or {}).get("state") or "")
+            lout = str((last_req_info or {}).get("outcome") or "").upper()
+            if is_verified or lout == "VERIFIED_SUCCESS":
+                effective_status = "completed"
+                display_status = "VERIFIED"
+            elif lstate == "interrupted" or acc == "INTERRUPTED":
+                effective_status = "paused"
+                display_status = "INTERRUPTED"
+            elif lstate in ("failed", "cancelled") or acc in ("FAILED", "BLOCKED") or latest_output.startswith("[Stopped without a final answer"):
+                effective_status = "failed"
+                display_status = "FAILED"
+            elif lstate in ("finished", "finished_unrecorded") or (latest_output and acc in ("PROPOSED", "COMPLETED", "IDLE")):
+                effective_status = "completed"
+                display_status = "COMPLETED"
+            if effective_status != raw_status and session_service is not None:
+                reconciled_updates.append((effective_status, utc_now_iso(), task_id))
+        elif effective_status == "completed" and is_verified:
+            display_status = "VERIFIED"
+        elif effective_status == "paused" and acc == "INTERRUPTED":
+            display_status = "INTERRUPTED"
+
+        clean_title = str(r["title"])
+        if clean_title.startswith("[Stopped without a final answer"):
+            clean_title = f"Unfinished turn ({task_id[-6:]})"
+
         missions.append({
             "mission_id": task_id,
             "task_id": task_id,
             "project_id": str(r["project_id"]),
             "project_slug": str(r["project_slug"]),
             "repo_path": repo_path,
-            "title": str(r["title"]),
+            "title": clean_title,
             "objective": str(r["objective"]),
-            "status": str(r["status"]),
+            "status": effective_status,
+            "display_status": display_status,
+            "actively_running": is_actively_running,
+            "latest_output": latest_output,
             "priority": int(r["priority"]),
             "intent_class": str(r["intent_class"]),
             "authorization_state": str(r["authorization_state"]),
@@ -337,6 +507,12 @@ def list_missions(conn: sqlite3.Connection, *, repos: Sequence[Path] = ()) -> li
             "created_at": str(r["created_at"]),
             "updated_at": str(r["updated_at"]),
         })
+    if reconciled_updates:
+        conn.executemany(
+            "UPDATE scheduled_tasks SET status = ?, updated_at = ? WHERE task_id = ?",
+            reconciled_updates,
+        )
+        conn.commit()
     return missions
 
 
@@ -505,7 +681,7 @@ def promote_to_mission(
         )
         conn.commit()
 
-    missions = [m for m in list_missions(conn, repos=repos) if m["task_id"] == task_id]
+    missions = [m for m in list_missions(conn, repos=repos, session_service=session_service) if m["task_id"] == task_id]
     mission_obj = missions[0] if missions else {"mission_id": task_id, "task_id": task_id, "title": title, "session_id": exec_session_id}
     return {
         "mission_id": task_id,
@@ -514,6 +690,101 @@ def promote_to_mission(
         "deduplicated": queued["deduplicated"],
         "dispatched": dispatch_result,
     }
+
+
+def mission_action(
+    conn: sqlite3.Connection,
+    *,
+    repos: Sequence[Path],
+    session_service: Any,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute, re-run, complete, or archive an existing persistent HORUS mission."""
+    task_id = str(body.get("mission_id") or body.get("task_id") or "").strip()
+    action = str(body.get("action") or "").strip().lower()
+    if not task_id:
+        raise ValueError("'mission_id' is required")
+    if action not in ("execute", "rerun", "complete", "archive", "reopen"):
+        raise ValueError("Unsupported mission action; expected execute, rerun, complete, archive, or reopen")
+
+    row = conn.execute(
+        """
+        SELECT t.*, p.repo_path AS project_repo_path
+        FROM scheduled_tasks t
+        JOIN managed_projects p ON p.project_id = t.project_id
+        WHERE t.task_id = ?
+        """,
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        raise FileNotFoundError(f"Unknown mission: {task_id}")
+    repo_path = str(row["project_repo_path"])
+    allowed = {str(r.resolve()) for r in repos} if repos else None
+    if allowed is not None and repo_path not in allowed:
+        raise PermissionError("Mission repository is outside allowed server scope")
+
+    now = utc_now_iso()
+    if action == "archive":
+        conn.execute("UPDATE scheduled_tasks SET status = 'cancelled', updated_at = ? WHERE task_id = ?", (now, task_id))
+        conn.commit()
+        return {"ok": True, "mission_id": task_id, "status": "cancelled"}
+    if action == "complete":
+        conn.execute("UPDATE scheduled_tasks SET status = 'completed', updated_at = ? WHERE task_id = ?", (now, task_id))
+        conn.commit()
+        return {"ok": True, "mission_id": task_id, "status": "completed"}
+    if action == "reopen":
+        conn.execute("UPDATE scheduled_tasks SET status = 'queued', updated_at = ? WHERE task_id = ?", (now, task_id))
+        conn.commit()
+        return {"ok": True, "mission_id": task_id, "status": "queued"}
+
+    if session_service is None:
+        raise ValueError("SessionService is not active on this server")
+    try:
+        meta = json.loads(str(row["result_json"] or "{}"))
+        if not isinstance(meta, dict):
+            meta = {}
+    except ValueError:
+        meta = {}
+    kind = str(meta.get("kind") or "engineering").lower()
+    constraints = meta.get("constraints") if isinstance(meta.get("constraints"), list) else []
+    reqs = get_task_requirements(conn, task_id)
+    sid = str(meta.get("session_id") or "").strip()
+    if not sid:
+        created = session_service.create_session({"repo": repo_path})
+        sid = str(created["session_id"])
+        meta["session_id"] = sid
+        conn.execute("UPDATE scheduled_tasks SET result_json = ? WHERE task_id = ?", (json.dumps(meta, sort_keys=True), task_id))
+    else:
+        try:
+            session_service.get_session(sid)
+        except Exception:
+            created = session_service.create_session({"repo": repo_path})
+            sid = str(created["session_id"])
+            meta["session_id"] = sid
+            conn.execute("UPDATE scheduled_tasks SET result_json = ? WHERE task_id = ?", (json.dumps(meta, sort_keys=True), task_id))
+
+    spec_lines = [
+        f"Mission {task_id}: {row['title']}",
+        f"Objective: {row['objective']}",
+    ]
+    if constraints:
+        spec_lines.append("Constraints:\n" + "\n".join(f"- {c}" for c in constraints))
+    if kind == "research":
+        spec_lines.append("Read-only research inquiry: do NOT modify or create source files.")
+    if reqs:
+        spec_lines.append("Acceptance Criteria:\n" + "\n".join(f"- [{r['id']}] {r['behavior']}" for r in reqs))
+
+    dispatched = session_service.submit(
+        sid,
+        {
+            "text": "\n\n".join(spec_lines),
+            "kind": "task" if kind == "engineering" else "chat",
+            "request_id": f"mission_{task_id}_{uuid.uuid4().hex[:6]}",
+        },
+    )
+    conn.execute("UPDATE scheduled_tasks SET status = 'running', updated_at = ? WHERE task_id = ?", (now, task_id))
+    conn.commit()
+    return {"ok": True, "mission_id": task_id, "session_id": sid, "status": "running", "dispatched": dispatched}
 
 
 def list_models_overview(
@@ -526,14 +797,36 @@ def list_models_overview(
     litert = litert_provider or LiteRTLMProvider()
     oh = dataclasses.asdict(ollama.health())
     lh = dataclasses.asdict(litert.health())
-    models = list(oh.get("models") or [])
-    primary = models[0] if models else ""
-    secondary = next((m for m in models if m != primary), primary)
+    raw_models = list(oh.get("models") or [])
+    resident = list(oh.get("resident_models") or [])
+    models = rank_models_for_workstation(raw_models, resident)
+    fast_models = [m for m in models if not is_heavy_vram_model(m)]
+    pool = fast_models if fast_models else models
+    def _family(tag: str) -> str:
+        stripped = re.sub(r"^agy-", "", tag.lower())
+        m_alpha = re.match(r"^[a-z]+", stripped)
+        return m_alpha.group(0) if m_alpha else stripped[:4]
+
+    primary = pool[0] if pool else ""
+    primary_family = _family(primary) if primary else ""
+    secondary = next(
+        (m for m in pool if m != primary and _family(m) != primary_family),
+        next((m for m in pool if m != primary), primary),
+    )
+    model_catalog = [
+        {
+            "name": m,
+            "resident": m in resident,
+            "vram_tier": "heavy_swap" if is_heavy_vram_model(m) else "fast_12gb",
+        }
+        for m in models
+    ]
     return {
         "ollama": oh,
         "litert_lm": lh,
         "models": models,
-        "resident_models": oh.get("resident_models") or [],
+        "model_catalog": model_catalog,
+        "resident_models": resident,
         "recommended_dual_pair": [primary, secondary] if primary else [],
         "cloud_fallback": False,
     }
@@ -568,7 +861,7 @@ def build_daily_brief(
     git_cards = [_inspect_git_repo(r) for r in repos if r.is_dir()]
     agile = _inspect_agile(repos)
     tasks_ledger = _inspect_tasks_md(repos)
-    missions = list_missions(conn, repos=repos)
+    missions = list_missions(conn, repos=repos, session_service=session_service)
 
     sessions_payload = session_service.list_sessions() if session_service is not None else {"repos": [str(r) for r in repos], "sessions": []}
     sessions_list = sessions_payload.get("sessions", [])
@@ -837,10 +1130,12 @@ def summarize_daily_brief(
     }
     ollama = ollama_provider or OllamaInferenceProvider(allow_gpu_contend=True)
     litert = litert_provider or LiteRTLMProvider()
+    oh = ollama.health()
+    resolved_model, healed = sanitize_and_resolve_model(model, oh.models or [], oh.resident_models or [])
     router = InferenceRouter(conn, ollama_provider=ollama, litert_provider=litert, allow_gpu_contend=True)
     req = InferenceRequest(
         prompt="Summarize this deterministic HORUS engineering state in 4 concise operational bullets:\n" + json.dumps(facts, indent=2),
-        model=model,
+        model=resolved_model,
         system_prompt=(
             "You are HORUS Daily Brief. Report only the exact numbers and facts supplied in JSON. "
             "Never invent tasks, metrics, or cloud state. Output 4 short bullet lines."
@@ -850,8 +1145,9 @@ def summarize_daily_brief(
     )
     resp = router.infer(req, provider="auto", with_memory=False)
     return {
-        "summary": resp.text.strip(),
+        "summary": clean_model_reply(resp.text),
         "model": resp.model,
+        "requested_model_healed": healed,
         "provider": resp.provider,
         "capability_class": resp.capability_class,
         "is_fixture": resp.is_fixture,
@@ -888,15 +1184,14 @@ def dual_intelligence_compare(
     litert = litert_provider or LiteRTLMProvider()
     health = ollama.health()
     installed = list(health.models or [])
+    resident = list(health.resident_models or [])
 
-    chosen_a = (model_a or "").strip() or (installed[0] if installed else None)
-    chosen_b = (model_b or "").strip() or (
-        next((m for m in installed if m != chosen_a), chosen_a) if installed else None
-    )
+    chosen_a, healed_a = sanitize_and_resolve_model(model_a, installed, resident)
+    chosen_b, healed_b = sanitize_and_resolve_model(model_b, installed, resident, exclude=chosen_a)
 
     router = InferenceRouter(conn, ollama_provider=ollama, litert_provider=litert, allow_gpu_contend=True)
     base_sys = system_prompt or (
-        "Analyze the engineering objective carefully. State: "
+        "Analyze the engineering objective carefully. State concise bullet points covering: "
         "(1) Recommended approach, (2) Key risks/constraints, (3) Concrete acceptance checks."
     )
 
@@ -925,8 +1220,10 @@ def dual_intelligence_compare(
     )
     elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
 
-    bullets_a = _extract_bullets(resp_a.text)
-    bullets_b = _extract_bullets(resp_b.text)
+    text_a = clean_model_reply(resp_a.text)
+    text_b = clean_model_reply(resp_b.text)
+    bullets_a = _extract_bullets(text_a)
+    bullets_b = _extract_bullets(text_b)
     tokens_a = [set(re.findall(r"[a-z0-9_]{4,}", b.lower())) for b in bullets_a]
     tokens_b = [set(re.findall(r"[a-z0-9_]{4,}", b.lower())) for b in bullets_b]
 
@@ -965,6 +1262,7 @@ def dual_intelligence_compare(
     return {
         "schema": "horus.dual-intelligence.v1",
         "same_model_shared_weights": same_model_warning,
+        "requested_models_healed": bool(healed_a or healed_b),
         "elapsed_ms": elapsed_ms,
         "analyst_a": {
             "model": resp_a.model,
@@ -973,8 +1271,8 @@ def dual_intelligence_compare(
             "is_fixture": resp_a.is_fixture,
             "receipt_id": resp_a.receipt_id,
             "latency_ms": resp_a.latency_ms,
-            "text": resp_a.text.strip(),
-            "response": resp_a.text.strip(),
+            "text": text_a,
+            "response": text_a,
         },
         "analyst_b": {
             "model": resp_b.model,
@@ -983,8 +1281,8 @@ def dual_intelligence_compare(
             "is_fixture": resp_b.is_fixture,
             "receipt_id": resp_b.receipt_id,
             "latency_ms": resp_b.latency_ms,
-            "text": resp_b.text.strip(),
-            "response": resp_b.text.strip(),
+            "text": text_b,
+            "response": text_b,
         },
         "agreements": agreements[:6],
         "disagreements": disagreements,
@@ -1183,6 +1481,31 @@ def workforce_overview(conn: sqlite3.Connection) -> dict[str, Any]:
         FROM workforce_assignments ORDER BY assigned_at DESC LIMIT 100
         """
     ).fetchall()]
+    assigned_task_ids = {str(a.get("task_id") or "") for a in assignments if a.get("task_id")}
+    scheduled_assigned = conn.execute(
+        """
+        SELECT t.task_id, t.assigned_agent_id AS agent_id, t.title AS task_description,
+               t.status, t.updated_at AS assigned_at, p.slug AS project_slug
+        FROM scheduled_tasks t
+        JOIN managed_projects p ON p.project_id = t.project_id
+        WHERE t.assigned_agent_id IS NOT NULL AND t.status != 'cancelled'
+        ORDER BY t.updated_at DESC LIMIT 50
+        """
+    ).fetchall()
+    for sr in scheduled_assigned:
+        stid = str(sr["task_id"])
+        if stid not in assigned_task_ids:
+            assignments.append({
+                "assignment_id": f"task_claim_{stid[-8:]}",
+                "hire_id": None,
+                "agent_id": str(sr["agent_id"]),
+                "project_slug": str(sr["project_slug"]),
+                "task_description": str(sr["task_description"]),
+                "task_id": stid,
+                "status": str(sr["status"]),
+                "assigned_at": str(sr["assigned_at"]),
+                "completed_at": None,
+            })
     courses = [dict(r) for r in conn.execute(
         "SELECT id, slug, title, description, compiled_digest, created_at FROM thoth_courses ORDER BY created_at DESC"
     ).fetchall()]
@@ -1226,4 +1549,311 @@ def workforce_overview(conn: sqlite3.Connection) -> dict[str, Any]:
         "validated_lessons": lessons,
         "thoth": {"courses": courses, "qualifications": qualifications},
         "eqd": {"component_reviews": [{**rv, "component_id": rv.get("task_id", "")} for rv in reviews]},
+    }
+
+
+def workforce_action(
+    conn: sqlite3.Connection,
+    *,
+    repos: Sequence[Path],
+    body: dict[str, Any],
+    ollama_provider: OllamaInferenceProvider | None = None,
+) -> dict[str, Any]:
+    """Initialize local HORUS workforce & THOTH catalog, assign missions, or run an EQD check."""
+    action = str(body.get("action") or "").strip().lower()
+    if action == "bootstrap":
+        seed_python_foundations(conn)
+        seed_eqd_roles_and_qualifications(conn)
+        ollama = ollama_provider or OllamaInferenceProvider(allow_gpu_contend=True, timeout_s=2.0)
+        oh = ollama.health()
+        ranked = rank_models_for_workstation(oh.models or [], oh.resident_models or [])
+        fast = [m for m in ranked if not is_heavy_vram_model(m)] or ranked
+        primary = fast[0] if fast else "qwen2.5-coder:7b"
+        secondary = next((m for m in fast if m != primary), primary)
+
+        existing_names = {
+            str(r["name"])
+            for r in conn.execute("SELECT name FROM workforce_agents").fetchall()
+        }
+        roster_specs = [
+            ("HORUS-Architect", "Systems Architecture & Specification Lead", primary),
+            ("HORUS-Implementer", "Kotlin / Python / TypeScript Software Engineer", primary),
+            ("HORUS-QCA-Verifier", "Independent EQD Quality Control & Verification Analyst", secondary),
+            ("HORUS-Quantum-Analyst", "DNA-Lang & Classical Simulation Research Specialist", secondary),
+        ]
+        created: list[str] = []
+        for name, role, base_model in roster_specs:
+            if name not in existing_names:
+                ag = recruit_agent(conn, name=name, role_specialization=role, base_model=base_model, provider_hint="ollama")
+                created.append(ag.agent_id)
+        conn.commit()
+        return {"ok": True, "action": "bootstrap", "created_agents": created, "overview": workforce_overview(conn)}
+
+    if action == "assign_mission":
+        agent_id = str(body.get("agent_id") or "").strip()
+        task_id = str(body.get("task_id") or body.get("mission_id") or "").strip()
+        if not agent_id or not task_id:
+            raise ValueError("'agent_id' and 'task_id' are required")
+        ag_row = conn.execute("SELECT * FROM workforce_agents WHERE agent_id = ?", (agent_id,)).fetchone()
+        if ag_row is None:
+            raise FileNotFoundError(f"Unknown workforce agent: {agent_id}")
+        t_row = conn.execute(
+            "SELECT t.*, p.slug AS project_slug FROM scheduled_tasks t JOIN managed_projects p ON p.project_id = t.project_id WHERE t.task_id = ?",
+            (task_id,),
+        ).fetchone()
+        if t_row is None:
+            raise FileNotFoundError(f"Unknown mission: {task_id}")
+        now = utc_now_iso()
+        hire_row = conn.execute("SELECT hire_id FROM workforce_hires WHERE agent_id = ? AND status = 'active' LIMIT 1", (agent_id,)).fetchone()
+        assignment_id: str | None = None
+        if hire_row is not None:
+            assignment_id = f"asgn_{uuid.uuid4().hex[:12]}"
+            conn.execute(
+                """
+                INSERT INTO workforce_assignments (
+                    assignment_id, hire_id, agent_id, project_slug, task_description,
+                    task_id, pre_work_memory_ids_json, status, assigned_at
+                ) VALUES (?, ?, ?, ?, ?, ?, '[]', 'assigned', ?)
+                """,
+                (assignment_id, str(hire_row["hire_id"]), agent_id, str(t_row["project_slug"]), str(t_row["title"]), task_id, now),
+            )
+        conn.execute(
+            """
+            UPDATE scheduled_tasks
+            SET assigned_agent_id = ?,
+                assignment_id = COALESCE(?, assignment_id),
+                status = CASE WHEN status = 'queued' THEN 'claimed' ELSE status END,
+                updated_at = ?
+            WHERE task_id = ?
+            """,
+            (agent_id, assignment_id, now, task_id),
+        )
+        conn.commit()
+        return {"ok": True, "action": "assign_mission", "assignment_id": assignment_id or f"task_claim_{task_id[-8:]}", "overview": workforce_overview(conn)}
+
+    if action == "eqd_check":
+        repo = _resolve_allowed_repo(repos, str(body.get("repo") or "") or None)
+        project = register_project(conn, repo.name, repo)
+        targets: list[str] | None = None
+        if (repo / "tests/test_p0_planning_approval_memory_regressions.py").is_file():
+            targets = ["tests/test_p0_planning_approval_memory_regressions.py"]
+        elif (repo / "tests").is_dir():
+            targets = ["tests"]
+
+        req_task_id = str(body.get("task_id") or body.get("mission_id") or "").strip()
+        if req_task_id:
+            t_exists = conn.execute("SELECT task_id FROM scheduled_tasks WHERE task_id = ?", (req_task_id,)).fetchone()
+            if t_exists is None:
+                req_task_id = ""
+        if not req_task_id:
+            latest_t = conn.execute(
+                "SELECT task_id FROM scheduled_tasks WHERE project_id = ? ORDER BY updated_at DESC LIMIT 1",
+                (project["project_id"],),
+            ).fetchone()
+            if latest_t is not None:
+                req_task_id = str(latest_t["task_id"])
+            else:
+                queued_audit = enqueue_operator_task(
+                    conn,
+                    project["project_id"],
+                    title=f"EQD Independent Quality Check ({repo.name})",
+                    objective=f"Run deterministic AST, secret, and regression verification for {repo.name}.",
+                    priority=20,
+                )
+                req_task_id = str(queued_audit["task_id"])
+
+        checks = run_deterministic_quality_checks(
+            repo,
+            task_id=req_task_id,
+            run_optional_linters=False,
+            verification_targets=targets,
+        )
+        receipt_obj = checks.pop("receipt_obj")
+        receipt_id = record_verification_receipt(conn, receipt_obj)
+
+        def _is_untracked_gitignored(rel_path: str) -> bool:
+            ig = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--", rel_path], capture_output=True, check=False)
+            if ig.returncode != 0:
+                return False
+            tr = subprocess.run(["git", "-C", str(repo), "ls-files", "--error-unmatch", "--", rel_path], capture_output=True, check=False)
+            return tr.returncode != 0
+
+        raw_secrets = list(checks.get("secret_hits") or [])
+        effective_secrets = [
+            hit for hit in raw_secrets
+            if not (hit.get("reason") == "forbidden_secret_filename" and _is_untracked_gitignored(str(hit.get("path") or "")))
+        ]
+        checks["secret_hits"] = effective_secrets
+        tests_ok = checks["receipt"]["outcome_class"] == "passed" and int(checks["receipt"]["passed_tests"] or 0) > 0
+        static_clean = not checks.get("ast_errors") and not effective_secrets
+        if static_clean and (checks.get("all_passed") or tests_ok):
+            verdict = "accepted"
+        elif static_clean and checks["receipt"]["outcome_class"] == "zero_tests_collected":
+            verdict = "needs_evidence"
+        else:
+            verdict = "rejected"
+
+        now = utc_now_iso()
+        head_proc = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+        rev = head_proc.stdout.strip() or "working-tree"
+        reviewer_row = conn.execute("SELECT agent_id FROM workforce_agents ORDER BY created_at ASC LIMIT 1").fetchone()
+        if reviewer_row is None:
+            ag = recruit_agent(conn, name="HORUS-QCA-Verifier", role_specialization="Independent EQD Quality Control & Verification Analyst", base_model="qwen2.5-coder:7b", provider_hint="ollama")
+            reviewer_id = ag.agent_id
+        else:
+            reviewer_id = str(reviewer_row["agent_id"])
+        review_id = f"rev_{uuid.uuid4().hex[:12]}"
+        findings = [
+            *checks.get("ast_errors", []),
+            *checks.get("secret_hits", []),
+        ]
+        summary_checks = {
+            "py_file_count": checks.get("py_file_count", 0),
+            "ast_errors_count": len(checks.get("ast_errors") or []),
+            "secret_hits_count": len(checks.get("secret_hits") or []),
+            "outcome_class": checks["receipt"]["outcome_class"],
+            "passed_tests": checks["receipt"]["passed_tests"],
+            "failed_tests": checks["receipt"]["failed_tests"],
+        }
+        conn.execute(
+            """
+            INSERT INTO eqd_reviews (
+                review_id, task_id, project_id, reviewer_agent_id, source_revision,
+                diff_sha256, verdict, findings_json, deterministic_checks_json, verifier_receipt_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                review_id,
+                req_task_id,
+                project["project_id"],
+                reviewer_id,
+                rev,
+                str(checks["receipt"]["source_diff_sha256"]),
+                verdict,
+                json.dumps(findings),
+                json.dumps(summary_checks),
+                receipt_id,
+                now,
+            ),
+        )
+        conn.commit()
+        return {
+            "ok": True,
+            "action": "eqd_check",
+            "review_id": review_id,
+            "verdict": verdict,
+            "repo": repo.name,
+            "checks": summary_checks,
+            "receipt_id": receipt_id,
+            "overview": workforce_overview(conn),
+        }
+
+    raise ValueError(f"Unsupported workforce action: {action!r}")
+
+
+_SAFE_TERMINAL_PRESETS: dict[str, list[str]] = {
+    "horus status": ["git", "status", "-sb"],
+    "git status": ["git", "status", "-sb"],
+    "git status -sb": ["git", "status", "-sb"],
+    "git log": ["git", "log", "-n", "10", "--oneline"],
+    "git log -n 8 --oneline": ["git", "log", "-n", "8", "--oneline"],
+    "git diff --stat": ["git", "diff", "--stat"],
+    "git branch -a": ["git", "branch", "-a"],
+    "agile check": ["python3", "-I", "AGILE/plan.py", "check"],
+    "agile next": ["python3", "-I", "AGILE/plan.py", "next"],
+}
+
+
+def execute_workbench_terminal(
+    repos: Sequence[Path],
+    *,
+    session_service: Any = None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """Execute read-only diagnostic commands or session slash commands with inline stdout/stderr."""
+    raw_cmd = str(body.get("command") or "").strip()
+    if not raw_cmd or len(raw_cmd) > 500:
+        raise ValueError("'command' must be 1 to 500 characters")
+    repo = _resolve_allowed_repo(repos, str(body.get("repo") or "") or None)
+    session_id = str(body.get("session_id") or "").strip()
+
+    t0 = time.monotonic()
+    if raw_cmd in ("/checkpoint", "/resume") and session_service is not None and session_id:
+        if raw_cmd == "/checkpoint":
+            res = session_service.checkpoint(session_id, {"label": "terminal_mobile"})
+            out_txt = f"Checkpoint recorded on session {session_id}: {json.dumps(res)}"
+        else:
+            res = session_service.resume(session_id, {"request_id": f"term_{uuid.uuid4().hex[:8]}", "accept_current_files": True})
+            out_txt = f"Resumed session {session_id}: {json.dumps(res)}"
+        return {
+            "ok": True,
+            "command": raw_cmd,
+            "repo": repo.name,
+            "exit_code": 0,
+            "output": out_txt,
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    if raw_cmd == "horus status":
+        lines = [
+            f"HORUS v{__version__} • Workspace: {repo}",
+            f"Sandbox bwrap: {'READY' if probe_bwrap_sandbox().get('available') else 'degraded'}",
+        ]
+        for r in repos:
+            info = _inspect_git_repo(r)
+            lines.append(f"  {info['name']}: {info['branch']} @ {info['head_short']} (modified={info['dirty_count']})")
+        return {
+            "ok": True,
+            "command": raw_cmd,
+            "repo": repo.name,
+            "exit_code": 0,
+            "output": "\n".join(lines),
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    preset_argv = _SAFE_TERMINAL_PRESETS.get(raw_cmd.lower())
+    if preset_argv is not None:
+        if preset_argv[0] == "python3" and not (repo / preset_argv[2]).is_file():
+            return {
+                "ok": False,
+                "command": raw_cmd,
+                "repo": repo.name,
+                "exit_code": 2,
+                "output": f"{preset_argv[2]} not present in {repo.name}.",
+                "duration_ms": int((time.monotonic() - t0) * 1000),
+            }
+        proc = subprocess.run(preset_argv, cwd=str(repo), capture_output=True, text=True, timeout=15, check=False)
+        combined = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+        return {
+            "ok": proc.returncode == 0,
+            "command": raw_cmd,
+            "repo": repo.name,
+            "exit_code": proc.returncode,
+            "output": combined[:8000] or "(no output)",
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    # Sandboxed read-only Toolbox command execution (rejects any write/mutation/secret access fail-closed!)
+    box = Toolbox(repo, use_os_sandbox=True, read_only=True, question_runs_tests=False, cmd_timeout_s=15)
+    try:
+        raw_out = box.run_command(raw_cmd)
+    except ToolError_ as exc:
+        return {
+            "ok": False,
+            "command": raw_cmd,
+            "repo": repo.name,
+            "exit_code": 126,
+            "output": str(exc),
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }
+    m_rc = re.match(r"^exit=(-?\d+)\n?(.*)", raw_out, re.DOTALL)
+    rc = int(m_rc.group(1)) if m_rc else 0
+    body_out = (m_rc.group(2) if m_rc else raw_out).strip()
+    return {
+        "ok": rc == 0,
+        "command": raw_cmd,
+        "repo": repo.name,
+        "exit_code": rc,
+        "output": body_out[:8000] or "(exit 0, no output)",
+        "duration_ms": int((time.monotonic() - t0) * 1000),
     }

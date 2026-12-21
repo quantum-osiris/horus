@@ -414,7 +414,15 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                             allow_gpu_contend=srv.allow_gpu_contend,
                         ))
                     elif path == "/api/missions":
-                        self._send_json(HTTPStatus.OK, {"missions": wb.list_missions(conn, repos=repos)})
+                        inc_arch = ((query.get("include_archived") or ["0"])[0]).lower() in ("1", "true", "yes")
+                        self._send_json(HTTPStatus.OK, {
+                            "missions": wb.list_missions(
+                                conn,
+                                repos=repos,
+                                session_service=srv.sessions,
+                                include_archived=inc_arch,
+                            )
+                        })
                     elif path == "/api/repos/tree":
                         raw_repo = (query.get("repo") or [None])[0]
                         rel_dir = (query.get("dir") or [""])[0]
@@ -519,9 +527,22 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                     litert_provider=litert,
                     allow_gpu_contend=allow_gpu_contend,
                 )
+                from horus import workbench_api as wb
+
+                raw_model_str = str(model).strip() if model is not None else ""
+                if raw_model_str and not wb.is_plausible_model_tag(raw_model_str):
+                    # Heal poisoned multi-line/prose clipboard pastes sent as model tag; default to top ranked model.
+                    oh_local = ollama.health()
+                    safe_model, _ = wb.sanitize_and_resolve_model(None, oh_local.models or [], oh_local.resident_models or [])
+                elif not raw_model_str:
+                    oh_local = ollama.health()
+                    safe_model, _ = wb.sanitize_and_resolve_model(None, oh_local.models or [], oh_local.resident_models or [])
+                else:
+                    safe_model = raw_model_str
+
                 req = InferenceRequest(
                     prompt=prompt,
-                    model=str(model) if model is not None else None,
+                    model=safe_model,
                     system_prompt=str(system_prompt) if system_prompt is not None else None,
                     temperature=temperature,
                     max_tokens=max_tokens,
@@ -546,7 +567,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                         "model": resp.model,
                         "capability_class": resp.capability_class,
                         "is_fixture": resp.is_fixture,
-                        "text": resp.text,
+                        "text": wb.clean_model_reply(resp.text),
                         "latency_ms": resp.latency_ms,
                         "metadata": resp.metadata,
                     },
@@ -558,9 +579,12 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                 "/api/brief/notes",
                 "/api/dual-infer",
                 "/api/missions/promote",
+                "/api/missions/action",
                 "/api/research/circuit",
                 "/api/research/simulate",
                 "/api/research/rerun",
+                "/api/workforce/action",
+                "/api/terminal/exec",
             ):
                 try:
                     from horus import workbench_api as wb
@@ -602,12 +626,32 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                             session_service=srv.sessions,
                             body=body,
                         ))
+                    elif path == "/api/missions/action":
+                        self._send_json(HTTPStatus.OK, wb.mission_action(
+                            conn,
+                            repos=repos,
+                            session_service=srv.sessions,
+                            body=body,
+                        ))
                     elif path == "/api/research/circuit":
                         self._send_json(HTTPStatus.OK, wb.compile_dna_circuit(repos, body))
                     elif path == "/api/research/simulate":
                         self._send_json(HTTPStatus.OK, wb.simulate_dna_circuit(repos, body))
                     elif path == "/api/research/rerun":
                         self._send_json(HTTPStatus.OK, wb.rerun_dna_experiment(body))
+                    elif path == "/api/workforce/action":
+                        self._send_json(HTTPStatus.OK, wb.workforce_action(
+                            conn,
+                            repos=repos,
+                            body=body,
+                            ollama_provider=srv.ollama_provider,
+                        ))
+                    elif path == "/api/terminal/exec":
+                        self._send_json(HTTPStatus.OK, wb.execute_workbench_terminal(
+                            repos,
+                            session_service=srv.sessions,
+                            body=body,
+                        ))
                 except SessionError as exc:
                     self._send_json(exc.status, {"error": str(exc), "code": exc.code})
                 except ProviderUnavailableError as exc:

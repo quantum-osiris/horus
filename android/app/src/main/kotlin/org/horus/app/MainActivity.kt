@@ -181,31 +181,49 @@ private fun HorusWorkstationShell(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = if (unfoldedWide) "HORUS • ${activeTab.label}" else "HORUS",
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 14.sp,
-                            color = HorusPalette.TextPrimary,
+                        Icon(
+                            imageVector = iconForTab(activeTab),
+                            contentDescription = null,
+                            tint = HorusPalette.AccentCyan,
                         )
-                        Spacer(Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (unfoldedWide) "HORUS • ${activeTab.label}" else activeTab.label,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.sp,
+                                color = HorusPalette.TextPrimary,
+                            )
+                            val activeModelLabel = coordinator.prefs.primaryModel.ifBlank { "auto-12gb" }
+                            Text(
+                                text = "Local model: $activeModelLabel",
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = HorusPalette.TextMuted,
+                            )
+                        }
                         val betaUp = connectivity?.betaOnline == true
                         val alphaUp = connectivity?.alphaOllamaOnline == true || connectivity?.alphaHorusOnline == true
-                        StatusBadge(
-                            text = when {
-                                betaUp && alphaUp -> "β•α ONLINE"
-                                betaUp -> "β PC LINK"
-                                alphaUp -> "α LOCAL"
-                                else -> "OFFLINE"
-                            },
-                            color = if (betaUp || alphaUp) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
-                        )
+                        TextButton(onClick = { probeTick++ }) {
+                            StatusBadge(
+                                text = when {
+                                    betaUp && alphaUp -> "β•α ONLINE"
+                                    betaUp -> "β PC LINK"
+                                    alphaUp -> "α LOCAL"
+                                    else -> "OFFLINE"
+                                },
+                                color = if (betaUp || alphaUp) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
+                                showDot = true,
+                            )
+                        }
                         if ((connectivity?.offlineQueueCount ?: 0) > 0) {
                             StatusBadge("${connectivity?.offlineQueueCount}Q", HorusPalette.WarningAmber)
                         }
-                        TextButton(onClick = {
-                            promoteSeed = MissionDraftSeed(title = "", objective = incomingDraft)
-                        }) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = {
+                                promoteSeed = MissionDraftSeed(title = "", objective = incomingDraft)
+                            },
+                        ) {
                             Text("+ Mission", fontSize = 12.sp)
                         }
                     }

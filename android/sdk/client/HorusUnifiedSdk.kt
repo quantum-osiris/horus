@@ -526,7 +526,8 @@ class HorusRuntimeSdk(
     fun summarizeBrief(period: String = "", model: String = ""): JsonObject =
         request("POST", "/api/brief/summarize", buildJsonObject {
             if (period.isNotBlank()) put("period", period)
-            if (model.isNotBlank()) put("model", model)
+            val cleanModel = sanitizeModelTag(model)
+            if (cleanModel.isNotBlank()) put("model", cleanModel)
         }, readTimeoutMs = 90_000)
 
     fun upsertBriefNote(title: String, kind: String = "priority", due: String = "", done: Boolean = false, id: String = ""): JsonObject =
@@ -552,7 +553,8 @@ class HorusRuntimeSdk(
         request("POST", "/api/infer", buildJsonObject {
             put("prompt", prompt)
             if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt)
-            if (model.isNotBlank()) put("model", model)
+            val cleanModel = sanitizeModelTag(model)
+            if (cleanModel.isNotBlank()) put("model", cleanModel)
             put("max_tokens", maxTokens)
             put("allow_gpu_contend", true)
         }, readTimeoutMs = 120_000)
@@ -560,14 +562,25 @@ class HorusRuntimeSdk(
     fun dualInfer(prompt: String, modelA: String = "", modelB: String = "", systemPrompt: String = ""): JsonObject =
         request("POST", "/api/dual-infer", buildJsonObject {
             put("prompt", prompt)
-            if (modelA.isNotBlank()) put("model_a", modelA)
-            if (modelB.isNotBlank()) put("model_b", modelB)
+            val cleanA = sanitizeModelTag(modelA)
+            val cleanB = sanitizeModelTag(modelB)
+            if (cleanA.isNotBlank()) put("model_a", cleanA)
+            if (cleanB.isNotBlank()) put("model_b", cleanB)
             if (systemPrompt.isNotBlank()) put("system_prompt", systemPrompt)
         }, readTimeoutMs = 180_000)
 
     // -- Missions (Conversation -> Persistent Execution Pipeline) --
 
-    fun missions(): JsonObject = request("GET", "/api/missions")
+    fun missions(includeArchived: Boolean = false): JsonObject {
+        val q = if (includeArchived) "?include_archived=1" else ""
+        return request("GET", "/api/missions$q")
+    }
+
+    fun missionAction(missionId: String, action: String): JsonObject =
+        request("POST", "/api/missions/action", buildJsonObject {
+            put("mission_id", missionId)
+            put("action", action)
+        })
 
     fun promoteMission(
         title: String,
@@ -637,13 +650,34 @@ class HorusRuntimeSdk(
             put("experiment_id", experimentId)
         }, readTimeoutMs = 90_000)
 
-    // -- Workforce, THOTH & EQD --
+    // -- Workforce, THOTH, EQD & Sandboxed Terminal --
 
     fun workforceOverview(): JsonObject = request("GET", "/api/workforce/overview")
+
+    fun workforceAction(action: String, repo: String = "", agentId: String = "", taskId: String = ""): JsonObject =
+        request("POST", "/api/workforce/action", buildJsonObject {
+            put("action", action)
+            if (repo.isNotBlank()) put("repo", repo)
+            if (agentId.isNotBlank()) put("agent_id", agentId)
+            if (taskId.isNotBlank()) put("task_id", taskId)
+        }, readTimeoutMs = 90_000)
+
+    fun terminalExec(command: String, repo: String = "", sessionId: String = ""): JsonObject =
+        request("POST", "/api/terminal/exec", buildJsonObject {
+            put("command", command)
+            if (repo.isNotBlank()) put("repo", repo)
+            if (sessionId.isNotBlank()) put("session_id", sessionId)
+        }, readTimeoutMs = 30_000)
 
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 
     companion object {
+        private val MODEL_TAG_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._:/-]{0,71}$")
+
+        fun sanitizeModelTag(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            return if (trimmed.isNotEmpty() && MODEL_TAG_REGEX.matches(trimmed)) trimmed else ""
+        }
         /** Direct loopback Termux Ollama helper on Fold 8 (127.0.0.1:11434; zero external network). */
         fun localAlphaOllamaTags(port: Int = OLLAMA_LOCAL_PORT): List<String> = runCatching {
             val conn = URL("http://$LOOPBACK_IPV4:$port/api/tags").openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -665,7 +699,8 @@ class HorusRuntimeSdk(
             model: String = "",
             port: Int = OLLAMA_LOCAL_PORT,
         ): String {
-            val chosen = model.ifBlank { localAlphaOllamaTags(port).firstOrNull().orEmpty() }
+            val safeModel = sanitizeModelTag(model)
+            val chosen = safeModel.ifBlank { localAlphaOllamaTags(port).firstOrNull().orEmpty() }
             if (chosen.isBlank()) throw IOException("No local Ollama model is running in Termux on this phone.")
             val conn = URL("http://$LOOPBACK_IPV4:$port/api/generate").openConnection(Proxy.NO_PROXY) as HttpURLConnection
             conn.connectTimeout = 2_000

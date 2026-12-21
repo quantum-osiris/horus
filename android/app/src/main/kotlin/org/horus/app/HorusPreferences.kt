@@ -107,12 +107,26 @@ class HorusPreferences(private val prefs: SharedPreferences) {
         set(value) = prefs.edit().putString("routing_mode", value.name).apply()
 
     var primaryModel: String
-        get() = prefs.getString("primary_model", "").orEmpty()
-        set(value) = prefs.edit().putString("primary_model", value.trim()).apply()
+        get() {
+            val raw = prefs.getString("primary_model", "").orEmpty()
+            val clean = HorusRuntimeSdk.sanitizeModelTag(raw)
+            if (raw.isNotBlank() && clean.isEmpty()) {
+                prefs.edit().putString("primary_model", "").apply()
+            }
+            return clean
+        }
+        set(value) = prefs.edit().putString("primary_model", HorusRuntimeSdk.sanitizeModelTag(value)).apply()
 
     var secondaryModel: String
-        get() = prefs.getString("secondary_model", "").orEmpty()
-        set(value) = prefs.edit().putString("secondary_model", value.trim()).apply()
+        get() {
+            val raw = prefs.getString("secondary_model", "").orEmpty()
+            val clean = HorusRuntimeSdk.sanitizeModelTag(raw)
+            if (raw.isNotBlank() && clean.isEmpty()) {
+                prefs.edit().putString("secondary_model", "").apply()
+            }
+            return clean
+        }
+        set(value) = prefs.edit().putString("secondary_model", HorusRuntimeSdk.sanitizeModelTag(value)).apply()
 
     var termuxRepoFolder: String
         get() = prefs.getString("termux_repo_folder", "horus") ?: "horus"

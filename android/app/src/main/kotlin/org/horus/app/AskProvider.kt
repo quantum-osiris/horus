@@ -42,15 +42,29 @@ class AskProvider : ContentProvider() {
             return handleTaskPromotion(coord, text)
         }
 
+        val preset = extras?.getString("preset").orEmpty().lowercase()
+        val instruction = extras?.getString("instruction").orEmpty().trim()
+        val extraDir = if (instruction.isNotBlank()) " Additional direction: $instruction" else ""
+
         val systemPrompt = when (method) {
             "ask" ->
-                "Answer concisely and accurately for an engineer. Reply with the answer only."
-            "fix" ->
-                "Refine spelling, grammar, clarity, code, or shell commands while strictly preserving intent, identifiers, and technical meaning. Reply with the refined text only."
+                "Answer concisely and accurately for an engineer. Reply with the answer only.$extraDir"
+            "fix" -> when (preset) {
+                "grammar_fix" ->
+                    "Fix spelling, punctuation, and grammar while preserving original tone, technical terms, and identifiers. Reply with the corrected text only.$extraDir"
+                "concise", "concise_technical" ->
+                    "Tighten and shorten this text for maximum technical clarity while preserving all facts and identifiers. Reply with the concise text only.$extraDir"
+                "outreach_exec" ->
+                    "Polish into clear, executive-ready professional prose without exaggerated claims. Reply with the polished text only.$extraDir"
+                "code_qasm_dna" ->
+                    "Refine this code, shell command, OpenQASM 3, or DNA-Lang snippet while preserving exact identifiers and valid syntax. Reply with the code/text only.$extraDir"
+                else ->
+                    "Refine spelling, grammar, clarity, code, or shell commands while strictly preserving intent, identifiers, and technical meaning. Reply with the refined text only.$extraDir"
+            }
             "advance" ->
-                "Recursively advance this technical objective (Pass $iteration): tighten architectural scope, explicit constraints, edge cases, and verifiable acceptance criteria. Reply with the refined specification only."
+                "Recursively advance this technical objective (Pass $iteration): tighten architectural scope, explicit constraints, edge cases, and verifiable acceptance criteria. Reply with the refined specification only.$extraDir"
             "research" ->
-                "Transform this text into a concise, falsifiable scientific research objective with hypothesis, control/simulation parameters (CLASSICAL_SIMULATION), and measurable acceptance metric. Reply with the structured proposal only."
+                "Transform this text into a concise, falsifiable scientific research objective with hypothesis, control/simulation parameters (CLASSICAL_SIMULATION), and measurable acceptance metric. Reply with the structured proposal only.$extraDir"
             else -> return reply(error = "Unknown keyboard action: $method")
         }
 
@@ -63,16 +77,23 @@ class AskProvider : ContentProvider() {
                     model = coord.prefs.primaryModel,
                     maxTokens = 520,
                 )
+                val cleaned = stripReasoningBlocks(res.str("text"))
                 when {
                     res.bool("is_fixture") -> reply(error = "No local Ollama model is active on HORUS")
-                    res.str("text").isBlank() -> reply(error = "Local model returned an empty response")
-                    else -> reply(text = res.str("text").trim())
+                    cleaned.isBlank() -> reply(error = "Local model returned an empty response")
+                    else -> Bundle().apply {
+                        putString("text", cleaned)
+                        putString("model", res.str("model"))
+                        putString("receipt_id", res.str("receipt_id"))
+                    }
                 }
             } else if (decision.useDirectLocalOllama) {
-                val out = HorusRuntimeSdk.localAlphaOllamaGenerate(
-                    prompt = text,
-                    systemPrompt = systemPrompt,
-                    model = coord.prefs.primaryModel,
+                val out = stripReasoningBlocks(
+                    HorusRuntimeSdk.localAlphaOllamaGenerate(
+                        prompt = text,
+                        systemPrompt = systemPrompt,
+                        model = coord.prefs.primaryModel,
+                    )
                 )
                 if (out.isBlank()) reply(error = "Local Termux Ollama returned nothing") else reply(text = out)
             } else {
@@ -83,6 +104,11 @@ class AskProvider : ContentProvider() {
         } catch (e: Exception) {
             reply(error = e.message ?: e.javaClass.simpleName)
         }
+    }
+
+    private fun stripReasoningBlocks(raw: String): String {
+        val stripped = raw.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "").trim()
+        return stripped.ifBlank { raw.trim() }
     }
 
     private fun handleTaskPromotion(coord: HorusWorkstationCoordinator, text: String): Bundle {

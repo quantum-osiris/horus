@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,14 +19,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,9 +55,12 @@ import kotlinx.serialization.json.JsonObject
 import org.osiris.android.sdk.HORUS_LOCAL_PORT
 import org.osiris.android.sdk.HorusDiscovery
 import org.osiris.android.sdk.HorusNodeEndpoint
+import org.osiris.android.sdk.HorusRuntimeSdk
 import org.osiris.android.sdk.SubstrateRoutingMode
 import org.osiris.android.sdk.WorkloadCapability
 import org.osiris.android.sdk.arr
+import org.osiris.android.sdk.bool
+import org.osiris.android.sdk.int
 import org.osiris.android.sdk.obj
 import org.osiris.android.sdk.str
 import org.osiris.android.sdk.strList
@@ -64,8 +70,12 @@ import org.osiris.android.sdk.strList
  */
 @Composable
 fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
+    val scope = rememberCoroutineScope()
     var payload by remember { mutableStateOf<JsonObject?>(null) }
+    var missions by remember { mutableStateOf(listOf<JsonObject>()) }
     var loading by remember { mutableStateOf(false) }
+    var actionBusy by remember { mutableStateOf(false) }
+    var actionFeedback by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadTick by remember { mutableIntStateOf(0) }
 
@@ -73,7 +83,9 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
         loading = true
         withContext(Dispatchers.IO) {
             runCatching {
-                payload = coordinator.requireSdk().workforceOverview()
+                val sdk = coordinator.requireSdk()
+                payload = sdk.workforceOverview()
+                missions = sdk.missions().arr("missions")
                 error = null
             }.onFailure { error = it.message }
         }
@@ -85,35 +97,154 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
     val thothCourses = payload?.obj("thoth")?.arr("courses").orEmpty()
     val eqdReviews = payload?.obj("eqd")?.arr("component_reviews").orEmpty()
     val lessons = payload?.arr("validated_lessons").orEmpty()
+    val openMissions = missions.filter { it.str("status") in setOf("queued", "claimed", "running", "paused") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("HORUS Workforce, THOTH & EQD", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { reloadTick++ }, enabled = !loading) { Text("Refresh") }
+            KpiMetricRow(
+                metrics = listOf(
+                    KpiMetric("Specialists", "${agents.size}", HorusPalette.AccentCyan),
+                    KpiMetric("Assignments", "${assignments.size}", HorusPalette.WarningAmber),
+                    KpiMetric("THOTH Courses", "${thothCourses.size}", HorusPalette.ResearchViolet),
+                    KpiMetric("EQD Reviews", "${eqdReviews.size}", HorusPalette.VerifiedGreen),
+                )
+            )
+        }
+
+        item {
+            SectionCard(
+                title = "HORUS Workforce, THOTH & EQD Operations",
+                subtitle = "Recruit local specialists, seed THOTH courses & run independent EQD checks",
+                badge = if (actionBusy || loading) "SYNCING" else "ONLINE",
+                badgeColor = HorusPalette.VerifiedGreen,
+                accentBorder = HorusPalette.BorderAccent,
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        enabled = !actionBusy,
+                        onClick = {
+                            actionBusy = true
+                            error = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val res = coordinator.requireSdk().workforceAction("bootstrap")
+                                        payload = res.obj("overview")
+                                        val added = res.strList("created_agents").size
+                                        actionFeedback = if (added > 0) {
+                                            "Recruited $added local HORUS specialist(s) and seeded THOTH courses."
+                                        } else {
+                                            "Workforce roster & THOTH catalog verified up to date."
+                                        }
+                                    }.onFailure { error = it.message }
+                                }
+                                actionBusy = false
+                            }
+                        },
+                    ) {
+                        Text(if (agents.isEmpty()) "⚡ Initialize Workforce & THOTH" else "Sync Roster & THOTH")
+                    }
+
+                    OutlinedButton(
+                        enabled = !actionBusy,
+                        onClick = {
+                            actionBusy = true
+                            error = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val res = coordinator.requireSdk().workforceAction("eqd_check")
+                                        payload = res.obj("overview")
+                                        val checks = res.obj("checks")
+                                        actionFeedback = "EQD Verdict: ${res.str("verdict").uppercase()} • " +
+                                            "${checks.int("py_file_count")} Python files scanned • " +
+                                            "${checks.int("passed_tests")} tests passed"
+                                    }.onFailure { error = it.message }
+                                }
+                                actionBusy = false
+                            }
+                        },
+                    ) { Text("✓ Run Independent EQD Check") }
+
+                    TextButton(onClick = { reloadTick++ }, enabled = !loading && !actionBusy) { Text("Refresh") }
+                }
+                if (loading || actionBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                actionFeedback?.let { Text(it, color = HorusPalette.VerifiedGreen, fontSize = 12.sp) }
+                error?.let { Text(it, color = HorusPalette.ErrorRose, fontSize = 12.sp) }
             }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, color = HorusPalette.WarningAmber, fontSize = 12.sp) }
         }
 
         item {
             SectionCard(
                 title = "Qualified HORUS Employees",
-                subtitle = "Persistent identities, responsibilities & competency records",
+                subtitle = "Persistent local identities bound to on-device Ollama models",
                 badge = "${agents.size} employees",
             ) {
                 if (agents.isEmpty()) {
-                    Text("No registered workforce agents in the current database.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
+                    Text(
+                        "Tap 'Initialize Workforce & THOTH' above to enlist HORUS-Architect, HORUS-Implementer, HORUS-QCA-Verifier, and HORUS-Quantum-Analyst.",
+                        fontSize = 12.5.sp,
+                        color = HorusPalette.TextSecondary,
+                    )
                 }
                 for (ag in agents) {
-                    Text(
-                        "• ${ag.str("display_name").ifBlank { ag.str("agent_id") }} (${ag.str("role", "engineer")}) — ${ag.str("status", "ready")}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    val agId = ag.str("agent_id")
+                    val targetMission = openMissions.firstOrNull()
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = HorusPalette.BgElevated,
+                        border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    ag.str("display_name").ifBlank { agId },
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatusBadge(ag.str("status", "ready").uppercase(), HorusPalette.AccentCyan)
+                            }
+                            Text(
+                                "${ag.str("role", "engineer")} • Model: ${ag.str("base_model", "local")}",
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = HorusPalette.TextMuted,
+                            )
+                            if (targetMission != null) {
+                                val tid = targetMission.str("task_id")
+                                TextButton(
+                                    enabled = !actionBusy,
+                                    onClick = {
+                                        actionBusy = true
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    val res = coordinator.requireSdk().workforceAction(
+                                                        action = "assign_mission",
+                                                        agentId = agId,
+                                                        taskId = tid,
+                                                    )
+                                                    payload = res.obj("overview")
+                                                    actionFeedback = "Assigned ${targetMission.str("title")} to ${ag.str("display_name")}."
+                                                }.onFailure { error = it.message }
+                                            }
+                                            actionBusy = false
+                                        }
+                                    },
+                                ) {
+                                    Text("Assign: ${targetMission.str("title").take(38)}", fontSize = 11.5.sp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -125,11 +256,11 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
                 badge = "${assignments.size} records",
             ) {
                 if (assignments.isEmpty()) {
-                    Text("No workforce assignments dispatched yet.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
+                    Text("No mission assignments recorded yet.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
                 }
                 for (a in assignments.take(8)) {
                     Text(
-                        "• ${a.str("assignment_id").ifBlank { a.str("task_id") }} → ${a.str("agent_id")} [${a.str("status")}]",
+                        "• ${a.str("task_description").ifBlank { a.str("task_id") }} → ${a.str("agent_id")} [${a.str("status").uppercase()}]",
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                     )
@@ -144,14 +275,14 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
                 badge = "${thothCourses.size} courses • ${lessons.size} lessons",
                 badgeColor = HorusPalette.ResearchViolet,
             ) {
-                for (c in thothCourses.take(5)) {
-                    Text("• Course: ${c.str("title").ifBlank { c.str("course_id") }} (${c.str("domain")})", fontSize = 12.5.sp)
+                for (c in thothCourses.take(6)) {
+                    Text("• ${c.str("title").ifBlank { c.str("slug") }} (${c.str("slug")})", fontSize = 12.5.sp)
                 }
                 for (l in lessons.take(5)) {
                     Text("✓ Lesson: ${l.str("summary").ifBlank { l.str("title") }}", fontSize = 12.5.sp, color = HorusPalette.VerifiedGreen)
                 }
                 if (thothCourses.isEmpty() && lessons.isEmpty()) {
-                    Text("THOTH qualification tables online and ready for new course completions.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
+                    Text("Initialize Workforce & THOTH above to seed HORUS-PQE, HORUS-QCA, and Python Foundations courses.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
                 }
             }
         }
@@ -159,19 +290,24 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
         item {
             SectionCard(
                 title = "EQD Independent Acceptance Evaluations",
-                subtitle = "Engineering Quality Directorate receipts (horus.component-review.v1)",
+                subtitle = "Engineering Quality Directorate receipts (implementing models never self-certify)",
                 badge = "${eqdReviews.size} reviews",
                 badgeColor = HorusPalette.VerifiedGreen,
             ) {
                 if (eqdReviews.isEmpty()) {
-                    Text("EQD independent evaluator active; implementing models never self-certify completion.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
+                    Text("Tap 'Run Independent EQD Check' above to verify workspace AST, secret hygiene, and regression tests.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
                 }
                 for (r in eqdReviews.take(6)) {
-                    Text(
-                        "• ${r.str("component_id")}: ${r.str("verdict", r.str("status"))} (${r.str("review_id")})",
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    val v = r.str("verdict", r.str("status")).uppercase()
+                    val vCol = if (v == "ACCEPTED") HorusPalette.VerifiedGreen else HorusPalette.WarningAmber
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusBadge(v, vCol)
+                        Text(
+                            "${r.str("component_id")} @ ${r.str("source_revision").take(8)} (${r.str("review_id").takeLast(8)})",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
             }
         }
@@ -179,7 +315,7 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
 }
 
 /**
- * Phase F: Terminal Mode (Termux-backed interactive sessions + remote HORUS session command console & history).
+ * Phase F: Terminal Mode (Live inline sandboxed HORUS workspace console + Termux ARM64 shell launcher).
  */
 @Composable
 fun TerminalScreen(
@@ -189,9 +325,44 @@ fun TerminalScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var repoFolder by rememberSaveable { mutableStateOf(coordinator.prefs.termuxRepoFolder) }
-    var command by rememberSaveable { mutableStateOf("") }
+    var command by rememberSaveable { mutableStateOf("horus status") }
+    var terminalOutput by rememberSaveable { mutableStateOf("") }
+    var lastExitCode by rememberSaveable { mutableIntStateOf(0) }
+    var running by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(coordinator.prefs.loadTerminalHistory()) }
     var feedback by remember { mutableStateOf<String?>(null) }
+
+    fun executeInline(cmdText: String) {
+        val clean = cmdText.trim()
+        if (clean.isBlank() || running) return
+        running = true
+        feedback = null
+        coordinator.prefs.recordTerminalCommand(clean)
+        history = coordinator.prefs.loadTerminalHistory()
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val res = coordinator.requireSdk().terminalExec(
+                        command = clean,
+                        sessionId = activeSessionId.orEmpty(),
+                    )
+                    lastExitCode = res.int("exit_code", 0)
+                    val header = "$ $clean  [${res.str("repo", "horus")} • exit=$lastExitCode • ${res.int("duration_ms")}ms]"
+                    terminalOutput = "$header\n${res.str("output")}"
+                }.onFailure { err ->
+                    lastExitCode = 1
+                    terminalOutput = "$ $clean\nERROR: ${err.message}"
+                }
+            }
+            running = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (terminalOutput.isBlank()) {
+            executeInline("horus status")
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(12.dp),
@@ -199,8 +370,85 @@ fun TerminalScreen(
     ) {
         item {
             SectionCard(
-                title = "Node Alpha Termux Workstation",
-                subtitle = "Launch interactive ARM64 shell or local HORUS service on Fold 8",
+                title = "Live HORUS Sandboxed Workspace Console",
+                subtitle = if (activeSessionId != null) "Bound session: $activeSessionId • Read-only bwrap containment" else "Connected to active HORUS node • Read-only bwrap containment",
+                badge = if (running) "RUNNING" else "EXIT $lastExitCode",
+                badgeColor = if (lastExitCode == 0) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
+                accentBorder = HorusPalette.BorderAccent,
+            ) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (preset in listOf(
+                        "horus status",
+                        "git status -sb",
+                        "git log -n 8 --oneline",
+                        "git diff --stat",
+                        "agile check",
+                        "agile next",
+                        "/checkpoint",
+                    )) {
+                        FilterChip(
+                            selected = command == preset,
+                            onClick = {
+                                command = preset
+                                executeInline(preset)
+                            },
+                            label = { Text(preset, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp) },
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = command,
+                        onValueChange = { command = it },
+                        label = { Text("Workspace inspection or /checkpoint command") },
+                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = command.isNotBlank() && !running,
+                        onClick = { executeInline(command) },
+                    ) { Text("Run") }
+                }
+                if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+                if (terminalOutput.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = HorusPalette.BgCode,
+                        border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("STDOUT / STDERR", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.AccentCyan, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { copyToClipboard(context, "Terminal Output", terminalOutput) }) {
+                                    Text("Copy", fontSize = 11.sp)
+                                }
+                            }
+                            SelectionContainer {
+                                Text(
+                                    text = terminalOutput,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = if (lastExitCode == 0) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionCard(
+                title = "Node Alpha Termux ARM64 Shell (Fold 8)",
+                subtitle = "Open full interactive local shell or start Termux HORUS service",
                 badge = "TERMUX",
             ) {
                 OutlinedTextField(
@@ -216,68 +464,10 @@ fun TerminalScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         feedback = openTermuxInteractive(context, repoFolder) ?: "Opened Termux."
-                    }) { Text("Open Termux") }
+                    }) { Text("Open Termux App") }
                     OutlinedButton(onClick = {
                         feedback = startServerInTermux(context, repoFolder) ?: "Dispatched horus serve in Termux."
                     }) { Text("Start Local HORUS") }
-                }
-            }
-        }
-
-        item {
-            SectionCard(
-                title = "Command Dispatch & Persistent History",
-                subtitle = if (activeSessionId != null) "Connected session: $activeSessionId" else "Run in Termux or select a Developer session",
-            ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (preset in listOf("/checkpoint", "/resume", "horus status", "git status -sb", "pytest -q")) {
-                        FilterChip(
-                            selected = command == preset,
-                            onClick = { command = preset },
-                            label = { Text(preset, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp) },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = { command = it },
-                    label = { Text("Shell or HORUS slash command") },
-                    textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = command.isNotBlank(),
-                        onClick = {
-                            val cmd = command.trim()
-                            coordinator.prefs.recordTerminalCommand(cmd)
-                            history = coordinator.prefs.loadTerminalHistory()
-                            feedback = openTermuxInteractive(context, repoFolder, cmd) ?: "Sent '$cmd' to Termux."
-                        },
-                    ) { Text("Run in Termux") }
-
-                    if (activeSessionId != null) {
-                        OutlinedButton(
-                            enabled = command.isNotBlank(),
-                            onClick = {
-                                val cmd = command.trim()
-                                coordinator.prefs.recordTerminalCommand(cmd)
-                                history = coordinator.prefs.loadTerminalHistory()
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            coordinator.requireSdk().sendMessage(activeSessionId, cmd, task = !cmd.startsWith("/"))
-                                            feedback = "Submitted to HORUS session $activeSessionId."
-                                        }.onFailure { feedback = it.message }
-                                    }
-                                }
-                            },
-                        ) { Text("Send to Session") }
-                    }
                 }
                 feedback?.let { Text(it, color = HorusPalette.AccentCyan, fontSize = 12.sp) }
             }
@@ -285,10 +475,18 @@ fun TerminalScreen(
 
         if (history.isNotEmpty()) {
             item {
-                SectionCard(title = "Recent Commands", badge = "${history.size}") {
-                    for (h in history.take(12)) {
-                        TextButton(onClick = { command = h }) {
-                            Text(h, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
+                SectionCard(title = "Command History", badge = "${history.size}") {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (h in history.take(12)) {
+                            OutlinedButton(onClick = {
+                                command = h
+                                executeInline(h)
+                            }) {
+                                Text(h, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
+                            }
                         }
                     }
                 }
@@ -307,10 +505,12 @@ fun IsisScreen(
     onRouteDraftToTab: (HorusModeTab, String) -> Unit,
     onPromoteSeed: (MissionDraftSeed) -> Unit,
 ) {
+    val context = LocalContext.current
     val voiceState by isis.state.collectAsState()
     val scope = rememberCoroutineScope()
     var transcriptDraft by rememberSaveable { mutableStateOf("") }
     var spokenAnswer by rememberSaveable { mutableStateOf("") }
+    var answerModel by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -328,11 +528,15 @@ fun IsisScreen(
         item {
             SectionCard(
                 title = "ISIS Spoken Engineering Interface",
-                subtitle = "On-device speech recognition & spoken synthesis • Never executes unreviewed mutations",
+                subtitle = "On-device speech recognition & local Ollama synthesis • Never executes unreviewed edits",
                 badge = if (voiceState.listening) "LISTENING" else if (voiceState.speaking) "SPEAKING" else "READY",
                 badgeColor = if (voiceState.listening) HorusPalette.VerifiedGreen else HorusPalette.ResearchViolet,
+                accentBorder = HorusPalette.BorderAccent,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Button(
                         onClick = {
                             if (voiceState.listening) {
@@ -342,10 +546,10 @@ fun IsisScreen(
                             }
                         },
                     ) {
-                        Text(if (voiceState.listening) "Stop Microphone" else "Tap to Speak (ISIS)")
+                        Text(if (voiceState.listening) "■ Stop Microphone" else "🎤 Tap to Speak")
                     }
                     if (voiceState.speaking) {
-                        OutlinedButton(onClick = { isis.stopSpeaking() }) { Text("Stop Audio") }
+                        OutlinedButton(onClick = { isis.stopSpeaking() }) { Text("Mute Audio") }
                     }
                     OutlinedButton(onClick = {
                         scope.launch {
@@ -355,14 +559,25 @@ fun IsisScreen(
                                 }.getOrNull() ?: coordinator.prefs.loadCachedBrief().first
                                 val cards = brief?.obj("cards") ?: JsonObject(emptyMap())
                                 val mCount = cards.obj("missions").arr("items").size
+                                val modelsCount = cards.obj("local_models").int("count")
                                 val agile = cards.obj("agile_backlog")
-                                "HORUS status nominal. $mCount active missions. Sprint progress is ${agile.str("done_count", "0")} of ${agile.str("total_count", "0")} stories completed."
+                                "HORUS workstation nominal with $modelsCount local Ollama models online. $mCount tracked missions. Sprint progress is ${agile.int("done_count")} of ${agile.int("total_count")} items complete."
                             }
                             spokenAnswer = text
+                            answerModel = "deterministic-brief"
                             isis.speak(text)
                         }
-                    }) { Text("Read Brief") }
+                    }) { Text("🔊 Read Operations Brief") }
                 }
+
+                QuickPromptRow(
+                    prompts = listOf(
+                        "Status summary" to "Give me a 3-sentence spoken status briefing on dual-substrate Node Alpha and Node Beta capabilities.",
+                        "Explain bwrap" to "Explain in 3 concise spoken sentences how HORUS isolates tool execution using bubblewrap.",
+                        "Bell circuit check" to "State in 3 spoken sentences what a 1,000-shot Bell pair parity histogram verifies.",
+                    ),
+                    onSelect = { transcriptDraft = it },
+                )
 
                 if (voiceState.partialTranscript.isNotBlank()) {
                     Text("Hearing: ${voiceState.partialTranscript}…", color = HorusPalette.AccentCyan, fontSize = 13.sp)
@@ -372,7 +587,7 @@ fun IsisScreen(
                 OutlinedTextField(
                     value = transcriptDraft,
                     onValueChange = { transcriptDraft = it },
-                    label = { Text("Editable ISIS voice transcript") },
+                    label = { Text("Editable ISIS voice transcript or question") },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
@@ -393,12 +608,13 @@ fun IsisScreen(
                                         val res = coordinator.requireSdk(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
                                             .infer(
                                                 prompt = q,
-                                                systemPrompt = "Answer concisely in 2-4 sentences suitable for spoken engineering readout.",
+                                                systemPrompt = "Answer concisely in 2-4 clear sentences suitable for spoken engineering readout.",
                                                 model = coordinator.prefs.primaryModel,
                                                 maxTokens = 320,
                                             )
                                         val ans = res.str("text")
                                         spokenAnswer = ans
+                                        answerModel = res.str("model")
                                         if (coordinator.prefs.isisAutoSpeak) {
                                             isis.speak(ans)
                                         }
@@ -407,7 +623,16 @@ fun IsisScreen(
                                 busy = false
                             }
                         },
-                    ) { Text("Ask ISIS") }
+                    ) { Text(if (busy) "Thinking…" else "✨ Ask ISIS") }
+
+                    OutlinedButton(
+                        enabled = transcriptDraft.isNotBlank(),
+                        onClick = {
+                            val d = transcriptDraft
+                            transcriptDraft = ""
+                            onRouteDraftToTab(HorusModeTab.INTELLIGENCE, d)
+                        },
+                    ) { Text("→ Intelligence") }
 
                     OutlinedButton(
                         enabled = transcriptDraft.isNotBlank(),
@@ -428,7 +653,15 @@ fun IsisScreen(
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (spokenAnswer.isNotBlank()) {
                     HorizontalDivider(color = HorusPalette.BorderSubtle)
-                    Text(spokenAnswer, fontSize = 13.5.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (answerModel.isNotBlank()) {
+                            StatusBadge("ISIS • $answerModel", HorusPalette.ResearchViolet)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { isis.speak(spokenAnswer) }) { Text("Replay Audio") }
+                        TextButton(onClick = { copyToClipboard(context, "ISIS Reply", spokenAnswer) }) { Text("Copy") }
+                    }
+                    FormattedAiMessage(spokenAnswer)
                 }
             }
         }
@@ -437,7 +670,7 @@ fun IsisScreen(
 
 /**
  * Phase F, J & K: Unified Settings for Dual-Substrate Routing, Workstation Pairing, Termux Node Alpha,
- * Local Models, NEXUS Keyboard, Ambient Screen Saver, and Privacy Controls.
+ * Safe Chip-Based Local Model Selection, Live AI Self-Test, NEXUS Keyboard, and Ambient Display.
  */
 @Composable
 fun SettingsScreen(
@@ -457,14 +690,28 @@ fun SettingsScreen(
     var liveNotif by remember { mutableStateOf(coordinator.prefs.liveMissionNotification) }
     var autoSpeak by remember { mutableStateOf(coordinator.prefs.isisAutoSpeak) }
     var knownModels by remember { mutableStateOf(listOf<String>()) }
+    var recommendedPair by remember { mutableStateOf(listOf<String>()) }
     var busy by remember { mutableStateOf(false) }
+    var testingAi by remember { mutableStateOf(false) }
+    var aiTestReport by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
-                knownModels = coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
-                    .first?.models()?.strList("models").orEmpty()
+                val res = coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT).first?.models()
+                knownModels = res?.strList("models").orEmpty()
+                recommendedPair = res?.strList("recommended_dual_pair").orEmpty()
+                if (knownModels.isNotEmpty()) {
+                    if (primaryModel.isBlank() || primaryModel !in knownModels) {
+                        primaryModel = recommendedPair.firstOrNull() ?: knownModels.first()
+                        coordinator.prefs.primaryModel = primaryModel
+                    }
+                    if (secondaryModel.isBlank() || secondaryModel !in knownModels) {
+                        secondaryModel = recommendedPair.getOrNull(1) ?: knownModels.first()
+                        coordinator.prefs.secondaryModel = secondaryModel
+                    }
+                }
             }
         }
     }
@@ -496,10 +743,11 @@ fun SettingsScreen(
     ) {
         item {
             SectionCard(
-                title = "Dual-Substrate Routing (Node Alpha ↔ Node Beta)",
+                title = "Dual-Substrate Routing & Live AI Self-Test",
                 subtitle = connectivity?.activeDecision?.reason ?: "Capability-based local routing • Zero cloud fallback",
                 badge = if (connectivity?.betaOnline == true) "BETA ONLINE" else "ALPHA LOCAL",
                 badgeColor = if (connectivity?.betaOnline == true) HorusPalette.VerifiedGreen else HorusPalette.AccentCyan,
+                accentBorder = HorusPalette.BorderAccent,
             ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -527,15 +775,106 @@ fun SettingsScreen(
                         "Offline queue: ${connectivity?.offlineQueueCount ?: 0} draft(s)",
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
+                    color = HorusPalette.TextSecondary,
                 )
-                if ((connectivity?.offlineQueueCount ?: 0) > 0) {
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            val synced = withContext(Dispatchers.IO) { coordinator.flushOfflineDrafts() }
-                            message = "Synchronized $synced queued offline mission draft(s)."
-                            onConnectivityChanged()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = !testingAi,
+                        onClick = {
+                            testingAi = true
+                            aiTestReport = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val res = coordinator.requireSdk(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
+                                            .infer(
+                                                prompt = "Reply with exact text: HORUS LOCAL AI READY.",
+                                                model = primaryModel,
+                                                maxTokens = 32,
+                                            )
+                                        aiTestReport = "✓ Verified ${res.str("model")} (${res.int("latency_ms")} ms • ${res.str("capability_class")}) → ${res.str("text").take(80)}"
+                                    }.onFailure { err ->
+                                        aiTestReport = "✗ Failed: ${err.message}"
+                                    }
+                                }
+                                testingAi = false
+                            }
+                        },
+                    ) { Text(if (testingAi) "Pinging Local Ollama…" else "⚡ Test Local AI Now") }
+
+                    if ((connectivity?.offlineQueueCount ?: 0) > 0) {
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                val synced = withContext(Dispatchers.IO) { coordinator.flushOfflineDrafts() }
+                                message = "Synchronized $synced queued offline mission draft(s)."
+                                onConnectivityChanged()
+                            }
+                        }) { Text("Sync Queue") }
+                    }
+                }
+                if (testingAi) LinearProgressIndicator(Modifier.fillMaxWidth())
+                aiTestReport?.let { rep ->
+                    Text(
+                        rep,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = if (rep.startsWith("✓")) HorusPalette.VerifiedGreen else HorusPalette.ErrorRose,
+                    )
+                }
+            }
+        }
+
+        item {
+            SectionCard(
+                title = "Local Ollama Model Selection (12 GB VRAM Optimized)",
+                subtitle = "Tap chips to pin Analyst A & Analyst B • Never downloads automatically",
+                trailing = {
+                    if (recommendedPair.isNotEmpty()) {
+                        TextButton(onClick = {
+                            primaryModel = recommendedPair.first()
+                            secondaryModel = recommendedPair.getOrElse(1) { primaryModel }
+                            coordinator.prefs.primaryModel = primaryModel
+                            coordinator.prefs.secondaryModel = secondaryModel
+                            message = "Pinned recommended 12GB pair: $primaryModel + $secondaryModel"
+                        }) { Text("Reset Pair") }
+                    }
+                },
+            ) {
+                Text("Primary Model (Analyst A & Keyboard Assist): ${primaryModel.ifBlank { "auto" }}", fontSize = 12.5.sp, color = HorusPalette.AccentCyan)
+                if (knownModels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (m in knownModels) {
+                            FilterChip(
+                                selected = m == primaryModel,
+                                onClick = {
+                                    primaryModel = m
+                                    coordinator.prefs.primaryModel = m
+                                },
+                                label = { Text(m, fontSize = 11.sp) },
+                            )
                         }
-                    }) { Text("Sync Offline Queue Now") }
+                    }
+                }
+                Text("Comparison Model (Analyst B): ${secondaryModel.ifBlank { "auto" }}", fontSize = 12.5.sp, color = HorusPalette.ResearchViolet)
+                if (knownModels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (m in knownModels) {
+                            FilterChip(
+                                selected = m == secondaryModel,
+                                onClick = {
+                                    secondaryModel = m
+                                    coordinator.prefs.secondaryModel = m
+                                },
+                                label = { Text(m, fontSize = 11.sp) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -601,42 +940,6 @@ fun SettingsScreen(
                         message = startServerInTermux(context, coordinator.prefs.termuxRepoFolder)
                             ?: "Started HORUS server in Termux."
                     }) { Text("Start in Termux") }
-                }
-            }
-        }
-
-        item {
-            SectionCard(
-                title = "Local Ollama Model Preferences",
-                subtitle = "Default models for Single & Dual Intelligence (never downloads automatically)",
-            ) {
-                OutlinedTextField(
-                    value = primaryModel,
-                    onValueChange = {
-                        primaryModel = it
-                        coordinator.prefs.primaryModel = it
-                    },
-                    label = { Text("Primary local model (Analyst A)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = secondaryModel,
-                    onValueChange = {
-                        secondaryModel = it
-                        coordinator.prefs.secondaryModel = it
-                    },
-                    label = { Text("Comparison local model (Analyst B)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (knownModels.isNotEmpty()) {
-                    Text(
-                        "Installed: ${knownModels.take(8).joinToString(", ")}",
-                        fontSize = 11.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = HorusPalette.TextMuted,
-                    )
                 }
             }
         }

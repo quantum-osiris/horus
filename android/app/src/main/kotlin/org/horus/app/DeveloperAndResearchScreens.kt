@@ -1,8 +1,10 @@
 package org.horus.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -17,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -24,10 +28,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,8 +47,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -65,10 +72,18 @@ import org.osiris.android.sdk.strList
 
 private enum class DevPane { CONSOLE, MISSIONS, FILES }
 
+private fun sessionBadgeColor(state: String, running: Boolean): Color = when {
+    running -> HorusPalette.AccentCyan
+    state == "VERIFIED_SUCCESS" -> HorusPalette.VerifiedGreen
+    state in setOf("FAILED", "ERROR") -> HorusPalette.ErrorRose
+    state in setOf("INTERRUPTED", "BLOCKED") -> HorusPalette.WarningAmber
+    else -> HorusPalette.TextMuted
+}
+
 /**
  * Phase F & G: Developer Mode.
  * Adaptive Fold 8 coding workbench supporting live HORUS sessions, 1-tap `/checkpoint` and `/resume`,
- * persistent missions, repository file navigation, code inspection, and unified diffs.
+ * persistent missions with live lifecycle actions, repository file navigation, and unified diffs.
  */
 @Composable
 fun DeveloperScreen(
@@ -84,6 +99,7 @@ fun DeveloperScreen(
     var missionsPayload by remember { mutableStateOf<JsonObject?>(null) }
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedRepo by rememberSaveable { mutableStateOf("") }
+    var hideEmptySessions by rememberSaveable { mutableStateOf(true) }
     var reloadTick by remember { mutableIntStateOf(0) }
     var problem by remember { mutableStateOf<String?>(null) }
 
@@ -99,7 +115,10 @@ fun DeveloperScreen(
                     val repos = s.strList("repos")
                     if (selectedRepo.isBlank() && repos.isNotEmpty()) selectedRepo = repos.first()
                     if (selectedSessionId == null) {
-                        val firstId = s.arr("sessions").firstOrNull()?.str("session_id").orEmpty()
+                        val allSessions = s.arr("sessions")
+                        val preferred = allSessions.firstOrNull { it.str("last_objective").isNotBlank() }
+                            ?: allSessions.firstOrNull()
+                        val firstId = preferred?.str("session_id").orEmpty()
                         if (firstId.isNotBlank()) {
                             selectedSessionId = firstId
                             onActiveSessionChanged(firstId)
@@ -110,12 +129,18 @@ fun DeveloperScreen(
                     problem = err.message
                 }
             }
-            delay(6_000)
+            delay(5_000)
         }
     }
 
     val repos = sessionsPayload?.strList("repos").orEmpty()
-    val sessions = sessionsPayload?.arr("sessions").orEmpty()
+    val allSessions = sessionsPayload?.arr("sessions").orEmpty()
+    val visibleSessions = remember(allSessions, hideEmptySessions, selectedSessionId) {
+        if (!hideEmptySessions) allSessions
+        else allSessions.filter { s ->
+            s.str("last_objective").isNotBlank() || s.str("session_id") == selectedSessionId
+        }
+    }
     val missions = missionsPayload?.arr("missions").orEmpty()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -124,12 +149,29 @@ fun DeveloperScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(selected = pane == DevPane.CONSOLE, onClick = { pane = DevPane.CONSOLE }, label = { Text("Sessions (${sessions.size})") })
-            FilterChip(selected = pane == DevPane.MISSIONS, onClick = { pane = DevPane.MISSIONS }, label = { Text("Missions (${missions.size})") })
-            FilterChip(selected = pane == DevPane.FILES, onClick = { pane = DevPane.FILES }, label = { Text("Repo Files") })
-            TextButton(onClick = {
-                onPromoteSeed(MissionDraftSeed(title = "Engineering Task", objective = "", repo = selectedRepo))
-            }) { Text("+ Mission") }
+            FilterChip(
+                selected = pane == DevPane.CONSOLE,
+                onClick = { pane = DevPane.CONSOLE },
+                label = { Text("Sessions (${visibleSessions.size})") },
+            )
+            FilterChip(
+                selected = pane == DevPane.MISSIONS,
+                onClick = { pane = DevPane.MISSIONS },
+                label = { Text("Missions (${missions.size})") },
+            )
+            FilterChip(
+                selected = pane == DevPane.FILES,
+                onClick = { pane = DevPane.FILES },
+                label = { Text("Repo Files") },
+            )
+            if (pane == DevPane.CONSOLE && allSessions.size > visibleSessions.size || !hideEmptySessions) {
+                FilterChip(
+                    selected = hideEmptySessions,
+                    onClick = { hideEmptySessions = !hideEmptySessions },
+                    label = { Text(if (hideEmptySessions) "Non-empty" else "All (${allSessions.size})", fontSize = 11.sp) },
+                )
+            }
+            TextButton(onClick = { reloadTick++ }) { Text("Refresh", fontSize = 12.sp) }
         }
         problem?.let { Text(it, color = HorusPalette.WarningAmber, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) }
 
@@ -140,58 +182,82 @@ fun DeveloperScreen(
                     Row(Modifier.fillMaxSize()) {
                         if (wide || selectedSessionId == null) {
                             LazyColumn(
-                                modifier = if (wide) Modifier.width(260.dp).fillMaxHeight().padding(end = 8.dp) else Modifier.fillMaxSize(),
+                                modifier = if (wide) Modifier.width(275.dp).fillMaxHeight().padding(end = 10.dp) else Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                items(repos) { repo ->
-                                    OutlinedButton(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    runCatching {
-                                                        val created = coordinator.requireSdk().createSession(repo = repo)
-                                                        val sid = created.str("session_id")
-                                                        selectedRepo = repo
-                                                        selectedSessionId = sid
-                                                        onActiveSessionChanged(sid)
-                                                        reloadTick++
-                                                    }.onFailure { problem = it.message }
-                                                }
-                                            }
-                                        },
+                                item {
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Text("+ Session in ${repo.substringAfterLast('/')}", fontSize = 12.sp)
+                                        for (repo in repos) {
+                                            Button(
+                                                onClick = {
+                                                    scope.launch {
+                                                        withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                val created = coordinator.requireSdk().createSession(repo = repo)
+                                                                val sid = created.str("session_id")
+                                                                selectedRepo = repo
+                                                                selectedSessionId = sid
+                                                                onActiveSessionChanged(sid)
+                                                                reloadTick++
+                                                            }.onFailure { problem = it.message }
+                                                        }
+                                                    }
+                                                },
+                                            ) {
+                                                Text("+ ${repo.substringAfterLast('/')}", fontSize = 12.sp)
+                                            }
+                                        }
                                     }
                                 }
-                                items(sessions) { s ->
+                                items(visibleSessions) { s ->
                                     val sid = s.str("session_id")
                                     val active = sid == selectedSessionId
                                     val running = s["running"] != null && s.str("running").isNotBlank() && s.str("running") != "null"
-                                    val stateLabel = if (running) "WORKING…" else s.str("acceptance_state", "IDLE")
-                                    ListItem(
-                                        headlineContent = {
-                                            Text(
-                                                s.str("last_objective").ifBlank { "Interactive session" },
-                                                maxLines = 2,
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                            )
-                                        },
-                                        supportingContent = {
-                                            Text("${s.str("workspace_path").substringAfterLast('/')} • $stateLabel", fontSize = 11.5.sp)
-                                        },
-                                        modifier = Modifier.clickable {
+                                    val accState = s.str("acceptance_state", "IDLE")
+                                    val stateLabel = if (running) "WORKING" else accState
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (active) HorusPalette.BgElevated else HorusPalette.BgCard,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (active) HorusPalette.AccentCyan else HorusPalette.BorderSubtle,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth().clickable {
                                             selectedSessionId = sid
                                             selectedRepo = s.str("workspace_path")
                                             onActiveSessionChanged(sid)
                                         },
-                                    )
+                                    ) {
+                                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = s.str("last_objective").ifBlank { "New interactive session" },
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = HorusPalette.TextPrimary,
+                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = s.str("workspace_path").substringAfterLast('/'),
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = HorusPalette.TextMuted,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                StatusBadge(stateLabel, sessionBadgeColor(accState, running))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                         val activeId = selectedSessionId
                         if (activeId != null) {
-                            val meta = sessions.firstOrNull { it.str("session_id") == activeId }
+                            val meta = allSessions.firstOrNull { it.str("session_id") == activeId }
                             key(activeId) {
                                 SessionConsolePane(
                                     coordinator = coordinator,
@@ -214,6 +280,7 @@ fun DeveloperScreen(
 
             DevPane.MISSIONS -> {
                 MissionsListPane(
+                    coordinator = coordinator,
                     missions = missions,
                     offlineDrafts = coordinator.prefs.loadOfflineDrafts(),
                     onSyncOffline = {
@@ -230,6 +297,7 @@ fun DeveloperScreen(
                     onCreateMission = {
                         onPromoteSeed(MissionDraftSeed(title = "", objective = "", repo = selectedRepo))
                     },
+                    onRefreshMissions = { reloadTick++ },
                 )
             }
 
@@ -238,6 +306,7 @@ fun DeveloperScreen(
                     coordinator = coordinator,
                     repos = repos,
                     initialRepo = selectedRepo,
+                    onPromoteSeed = onPromoteSeed,
                 )
             }
         }
@@ -256,6 +325,7 @@ private fun SessionConsolePane(
     onPromoteSeed: (MissionDraftSeed) -> Unit,
     onRefreshSessions: () -> Unit,
 ) {
+    val context = LocalContext.current
     val lines = remember { mutableStateListOf<TranscriptLine>() }
     var liveText by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
@@ -302,87 +372,212 @@ private fun SessionConsolePane(
     val needsCheckpoint = lines.lastOrNull()?.needsCheckpoint == true
     val isInterrupted = sessionMeta?.str("acceptance_state") == "INTERRUPTED"
 
-    Column(Modifier.fillMaxSize().imePadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (showBackButton) {
-                TextButton(onClick = onBack) { Text("← Sessions") }
-            }
-            Text(
-                text = sessionMeta?.str("workspace_path")?.substringAfterLast('/')?.ifBlank { sessionId } ?: sessionId,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.5.sp,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            coordinator.requireSdk().checkpoint(sessionId)
-                            statusBanner = "Workspace checkpoint accepted."
-                            onRefreshSessions()
-                        }.onFailure { statusBanner = it.message }
-                    }
+    Column(Modifier.fillMaxSize().imePadding(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = HorusPalette.BgCard,
+            border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                if (showBackButton) {
+                    TextButton(onClick = onBack) { Text("← List") }
                 }
-            }) { Text("Checkpoint") }
-            if (isInterrupted) {
-                Button(onClick = {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = sessionMeta?.str("workspace_path")?.substringAfterLast('/')?.ifBlank { sessionId } ?: sessionId,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                    )
+                    Text(
+                        text = "$sessionId • ${sessionMeta?.str("model")?.ifBlank { "local-ollama" } ?: "local-ollama"}",
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = HorusPalette.TextMuted,
+                    )
+                }
+                OutlinedButton(onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             runCatching {
-                                coordinator.requireSdk().resume(sessionId, acceptCurrentFiles = true)
-                                statusBanner = "Resumed interrupted work."
+                                coordinator.requireSdk().checkpoint(sessionId)
+                                statusBanner = "Checkpoint accepted — repository state synced."
                                 onRefreshSessions()
                             }.onFailure { statusBanner = it.message }
                         }
                     }
-                }) { Text("Resume") }
+                }) { Text("Checkpoint", fontSize = 11.5.sp) }
+                if (isInterrupted) {
+                    Button(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    coordinator.requireSdk().resume(sessionId, acceptCurrentFiles = true)
+                                    statusBanner = "Resumed interrupted work."
+                                    onRefreshSessions()
+                                }.onFailure { statusBanner = it.message }
+                            }
+                        }
+                    }) { Text("Resume", fontSize = 11.5.sp) }
+                }
             }
         }
 
         if (needsCheckpoint) {
             SectionCard(
                 title = "Workspace Changed Outside Session",
-                subtitle = "Accept current repository files to unblock source edits",
+                subtitle = "Accept current repository files before applying source mutations",
                 badge = "DRIFT",
                 badgeColor = HorusPalette.WarningAmber,
+                accentBorder = HorusPalette.WarningAmber.copy(alpha = 0.5f),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    coordinator.requireSdk().checkpoint(sessionId, label = "accept_outside_edits")
-                                    statusBanner = "Checkpoint recorded — session unblocked."
-                                    onRefreshSessions()
-                                }.onFailure { statusBanner = it.message }
-                            }
+                Button(onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                coordinator.requireSdk().checkpoint(sessionId, label = "accept_outside_edits")
+                                statusBanner = "Checkpoint recorded — session unblocked."
+                                onRefreshSessions()
+                            }.onFailure { statusBanner = it.message }
                         }
-                    }) { Text("Accept Current Files (/checkpoint)") }
-                }
+                    }
+                }) { Text("Accept Current Files (/checkpoint)") }
             }
         }
 
-        SelectionContainer(Modifier.weight(1f)) {
-            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(lines) { line ->
-                    val color = when (line.who) {
-                        TranscriptLine.Who.YOU -> HorusPalette.AccentCyan
-                        TranscriptLine.Who.VERIFY -> HorusPalette.VerifiedGreen
-                        TranscriptLine.Who.ERROR -> HorusPalette.ErrorRose
-                        TranscriptLine.Who.TOOL, TranscriptLine.Who.NOTE -> HorusPalette.TextMuted
-                        TranscriptLine.Who.HORUS -> HorusPalette.TextPrimary
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (lines.isEmpty() && liveText.isEmpty() && !running) {
+                item {
+                    SectionCard(
+                        title = "HORUS Engineering Session Ready",
+                        subtitle = "Read-only questions inspect code safely; toggle Engineering Task to edit & verify",
+                        badge = "READY",
+                        badgeColor = HorusPalette.VerifiedGreen,
+                    ) {
+                        QuickPromptRow(
+                            prompts = listOf(
+                                "Summarize repo" to "In 3 concise bullet points, summarize the architecture and test layout of this repository. Do not modify files.",
+                                "Inspect recent changes" to "What changed in the working tree and latest commit? Do not modify files.",
+                                "Check sprint focus" to "Inspect AGILE/Backlog/roadmap.json and summarize the top priority story. Do not modify files.",
+                            ),
+                            onSelect = { draft = it },
+                        )
                     }
-                    Text(
-                        text = line.text,
-                        color = color,
-                        fontFamily = if (line.who == TranscriptLine.Who.TOOL) FontFamily.Monospace else FontFamily.Default,
-                        fontSize = if (line.who == TranscriptLine.Who.TOOL) 12.sp else 14.5.sp,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    )
                 }
-                if (liveText.isNotEmpty()) {
-                    item {
-                        Text(liveText, color = HorusPalette.TextPrimary, fontSize = 14.5.sp)
+            }
+            items(lines) { line ->
+                when (line.who) {
+                    TranscriptLine.Who.YOU -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = HorusPalette.BgElevated,
+                            border = BorderStroke(1.dp, HorusPalette.AccentCyan.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("OPERATOR", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.AccentCyan)
+                                SelectionContainer {
+                                    Text(line.text, fontSize = 13.5.sp, color = HorusPalette.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+
+                    TranscriptLine.Who.HORUS -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = HorusPalette.BgCard,
+                            border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    StatusBadge("HORUS", HorusPalette.VerifiedGreen)
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { copyToClipboard(context, "HORUS Session", line.text) }) {
+                                        Text("Copy", fontSize = 11.sp)
+                                    }
+                                    if (!line.text.startsWith("[Stopped without a final answer")) {
+                                        TextButton(onClick = {
+                                            onPromoteSeed(
+                                                MissionDraftSeed(
+                                                    title = line.text.lineSequence().firstOrNull()?.take(64).orEmpty(),
+                                                    objective = line.text,
+                                                    originSessionId = sessionId,
+                                                    repo = sessionMeta?.str("workspace_path").orEmpty(),
+                                                )
+                                            )
+                                        }) { Text("→Mission", fontSize = 11.sp) }
+                                    }
+                                }
+                                FormattedAiMessage(line.text)
+                            }
+                        }
+                    }
+
+                    TranscriptLine.Who.TOOL -> {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = HorusPalette.BgCode,
+                            border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = line.text,
+                                color = HorusPalette.TextSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
+                    TranscriptLine.Who.VERIFY -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = HorusPalette.VerifiedGreen.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, HorusPalette.VerifiedGreen.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(line.text, color = HorusPalette.VerifiedGreen, fontSize = 12.5.sp, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+
+                    TranscriptLine.Who.ERROR -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = HorusPalette.ErrorRose.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, HorusPalette.ErrorRose.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(line.text, color = HorusPalette.ErrorRose, fontSize = 12.5.sp, modifier = Modifier.padding(10.dp))
+                        }
+                    }
+
+                    TranscriptLine.Who.NOTE -> {
+                        Text(line.text, color = HorusPalette.TextMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                }
+            }
+            if (liveText.isNotEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = HorusPalette.BgCard,
+                        border = BorderStroke(1.dp, HorusPalette.AccentCyan),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusBadge("STREAMING LIVE…", HorusPalette.AccentCyan, showDot = true)
+                            FormattedAiMessage(liveText)
+                        }
                     }
                 }
             }
@@ -395,14 +590,19 @@ private fun SessionConsolePane(
             FilterChip(
                 selected = engineeringTaskMode,
                 onClick = { engineeringTaskMode = !engineeringTaskMode },
-                label = { Text(if (engineeringTaskMode) "Engineering Task" else "Chat") },
+                label = { Text(if (engineeringTaskMode) "Engineering Edit Task" else "Chat / Inspect") },
             )
             TextButton(onClick = {
-                val latestText = draft.ifBlank { lines.lastOrNull()?.text.orEmpty() }
+                val validCandidate = draft.ifBlank {
+                    lines.lastOrNull {
+                        it.who in setOf(TranscriptLine.Who.HORUS, TranscriptLine.Who.YOU) &&
+                            !it.text.startsWith("[Stopped without a final answer")
+                    }?.text.orEmpty()
+                }
                 onPromoteSeed(
                     MissionDraftSeed(
-                        title = latestText.lineSequence().firstOrNull()?.take(64).orEmpty(),
-                        objective = latestText,
+                        title = validCandidate.lineSequence().firstOrNull()?.take(64).orEmpty(),
+                        objective = validCandidate,
                         originSessionId = sessionId,
                         repo = sessionMeta?.str("workspace_path").orEmpty(),
                     )
@@ -423,9 +623,9 @@ private fun SessionConsolePane(
                         }.onFailure { statusBanner = it.message }
                     }
                 }
-            }) { Text("Changes") }
+            }) { Text("Diff") }
             if (running) {
-                TextButton(onClick = {
+                OutlinedButton(onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { coordinator.requireSdk().cancel(sessionId) } }
                     }
@@ -437,7 +637,7 @@ private fun SessionConsolePane(
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = { Text("Instruct HORUS or type /checkpoint…") },
+                placeholder = { Text(if (engineeringTaskMode) "Specify code change & verification…" else "Ask about code or type /checkpoint…") },
                 maxLines = 5,
                 modifier = Modifier.weight(1f),
             )
@@ -451,6 +651,7 @@ private fun SessionConsolePane(
                             runCatching {
                                 coordinator.requireSdk().sendMessage(sessionId, sent, task = engineeringTaskMode)
                                 statusBanner = null
+                                onRefreshSessions()
                             }.onFailure { err ->
                                 draft = sent
                                 statusBanner = err.message
@@ -482,12 +683,42 @@ private fun SessionConsolePane(
 
 @Composable
 private fun MissionsListPane(
+    coordinator: HorusWorkstationCoordinator,
     missions: List<JsonObject>,
     offlineDrafts: List<org.osiris.android.sdk.OfflineMissionDraft>,
     onSyncOffline: () -> Unit,
     onOpenSession: (String) -> Unit,
     onCreateMission: () -> Unit,
+    onRefreshMissions: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var filter by rememberSaveable { mutableStateOf("all") }
+    var actionFeedback by remember { mutableStateOf<String?>(null) }
+
+    val filtered = remember(missions, filter) {
+        when (filter) {
+            "active" -> missions.filter { it.str("status") in setOf("queued", "claimed", "running", "paused") }
+            "done" -> missions.filter { it.str("status") == "completed" }
+            else -> missions
+        }
+    }
+
+    fun triggerMissionAction(missionId: String, action: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val res = coordinator.requireSdk().missionAction(missionId, action)
+                    val newSid = res.str("session_id")
+                    actionFeedback = "Mission $missionId → ${res.str("status").uppercase()}"
+                    onRefreshMissions()
+                    if (action == "execute" && newSid.isNotBlank()) {
+                        withContext(Dispatchers.Main) { onOpenSession(newSid) }
+                    }
+                }.onFailure { actionFeedback = it.message }
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -508,33 +739,90 @@ private fun MissionsListPane(
             }
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Persistent HORUS Missions", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Button(onClick = onCreateMission) { Text("+ Promote Objective") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = filter == "all", onClick = { filter = "all" }, label = { Text("All (${missions.size})") })
+                FilterChip(selected = filter == "active", onClick = { filter = "active" }, label = { Text("Active") })
+                FilterChip(selected = filter == "done", onClick = { filter = "done" }, label = { Text("Completed") })
+                Spacer(Modifier.weight(1f))
+                Button(onClick = onCreateMission) { Text("+ New Mission") }
             }
+            actionFeedback?.let { Text(it, color = HorusPalette.AccentCyan, fontSize = 12.sp) }
         }
-        if (missions.isEmpty()) {
+        if (filtered.isEmpty()) {
             item {
-                Text("No missions created yet. Promote any conversation, brief story, or keyboard selection.", color = HorusPalette.TextMuted)
+                SectionCard(
+                    title = "No Matching Missions",
+                    subtitle = "Promote any Intelligence conclusion, Brief story, or NEXUS selection",
+                ) {
+                    Text("Persistent missions track requirements, assigned HORUS specialists, execution sessions, and EQD verification receipts.", fontSize = 13.sp, color = HorusPalette.TextSecondary)
+                }
             }
         }
-        items(missions) { m ->
+        items(filtered) { m ->
             val mid = m.str("mission_id").ifBlank { m.str("task_id") }
             val status = m.str("status", "queued")
+            val disp = m.str("display_status").ifBlank { status.uppercase() }
+            val activelyRunning = m.bool("actively_running")
             val sid = m.str("execution_session_id").ifBlank { m.str("origin_session_id") }
+            val latestOutput = m.str("latest_output")
+            val badgeCol = when (disp) {
+                "VERIFIED" -> HorusPalette.VerifiedGreen
+                "COMPLETED" -> HorusPalette.AccentCyan
+                "RUNNING" -> if (activelyRunning) HorusPalette.AccentCyan else HorusPalette.WarningAmber
+                "FAILED" -> HorusPalette.ErrorRose
+                else -> HorusPalette.WarningAmber
+            }
             SectionCard(
                 title = m.str("title").ifBlank { mid },
-                subtitle = "$mid • Surface: ${m.str("source_surface", "horus")} • Kind: ${m.str("kind", "engineering")}",
-                badge = status.uppercase(),
-                badgeColor = if (status in setOf("completed", "verified", "done")) HorusPalette.VerifiedGreen else HorusPalette.AccentCyan,
+                subtitle = "$mid • ${m.str("project_slug", "horus")} • Kind: ${m.str("kind", "engineering")}",
+                badge = disp,
+                badgeColor = badgeCol,
             ) {
-                Text(m.str("objective"), fontSize = 13.sp, maxLines = 4)
+                Text(m.str("objective"), fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = HorusPalette.TextSecondary)
+                val assigned = m.str("assigned_agent_id")
+                if (assigned.isNotBlank() && assigned != "null") {
+                    Text("Assigned specialist: $assigned", fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.ResearchViolet)
+                }
+                if (latestOutput.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = HorusPalette.BgCode,
+                        border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("LATEST SESSION OUTPUT", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.AccentCyan)
+                            Text(latestOutput, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, color = HorusPalette.TextPrimary)
+                        }
+                    }
+                }
                 val criteria = m.strList("acceptance_criteria")
                 if (criteria.isNotEmpty()) {
-                    Text("EQD gates: ${criteria.joinToString(" • ")}", fontSize = 11.5.sp, color = HorusPalette.TextMuted)
+                    Text("EQD gates: ${criteria.joinToString(" • ")}", fontSize = 11.5.sp, color = HorusPalette.TextMuted, maxLines = 2)
                 }
-                if (sid.isNotBlank()) {
-                    TextButton(onClick = { onOpenSession(sid) }) { Text("Inspect Session ($sid)") }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        enabled = !activelyRunning,
+                        onClick = { triggerMissionAction(mid, "execute") },
+                    ) {
+                        Text(if (status == "queued") "▶ Execute" else "↻ Re-run", fontSize = 12.sp)
+                    }
+                    if (sid.isNotBlank()) {
+                        OutlinedButton(onClick = { onOpenSession(sid) }) {
+                            Text("Inspect Session", fontSize = 12.sp)
+                        }
+                    }
+                    if (status != "completed") {
+                        TextButton(onClick = { triggerMissionAction(mid, "complete") }) {
+                            Text("✓ Mark Done", fontSize = 12.sp)
+                        }
+                    }
+                    TextButton(onClick = { triggerMissionAction(mid, "archive") }) {
+                        Text("Archive", fontSize = 12.sp, color = HorusPalette.TextMuted)
+                    }
                 }
             }
         }
@@ -546,7 +834,9 @@ private fun RepoInspectorPane(
     coordinator: HorusWorkstationCoordinator,
     repos: List<String>,
     initialRepo: String,
+    onPromoteSeed: (MissionDraftSeed) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeRepo by rememberSaveable { mutableStateOf(initialRepo.ifBlank { repos.firstOrNull().orEmpty() }) }
     var currentDir by rememberSaveable { mutableStateOf("") }
@@ -577,21 +867,31 @@ private fun RepoInspectorPane(
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "/${currentDir}",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.5.sp,
-                modifier = Modifier.weight(1f),
-            )
-            if (currentDir.isNotEmpty() || fileView != null) {
-                TextButton(onClick = {
-                    if (fileView != null) {
-                        fileView = null
-                    } else {
-                        currentDir = currentDir.substringBeforeLast('/', "")
-                    }
-                }) { Text("↑ Up") }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = HorusPalette.BgCard,
+            border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "${activeRepo.substringAfterLast('/')}/${currentDir}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.5.sp,
+                    color = HorusPalette.AccentCyan,
+                    modifier = Modifier.weight(1f),
+                )
+                if (currentDir.isNotEmpty() || fileView != null) {
+                    TextButton(onClick = {
+                        if (fileView != null) {
+                            fileView = null
+                        } else {
+                            currentDir = currentDir.substringBeforeLast('/', "")
+                        }
+                    }) { Text("↑ Up") }
+                }
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
@@ -602,34 +902,56 @@ private fun RepoInspectorPane(
                 title = opened.str("path"),
                 subtitle = "${opened.int("total_lines")} lines • SHA-256: ${opened.str("sha256").take(12)}",
                 badge = if (opened.bool("truncated")) "TRUNCATED" else "SOURCE",
+                trailing = {
+                    Row {
+                        TextButton(onClick = { copyToClipboard(context, opened.str("path"), opened.str("content")) }) {
+                            Text("Copy")
+                        }
+                        TextButton(onClick = {
+                            onPromoteSeed(
+                                MissionDraftSeed(
+                                    title = "Review ${opened.str("path").substringAfterLast('/')}",
+                                    objective = "Inspect and audit ${opened.str("path")} in ${activeRepo.substringAfterLast('/')}.",
+                                    repo = activeRepo,
+                                    kind = "research",
+                                )
+                            )
+                        }) { Text("→Mission") }
+                    }
+                },
             ) {
-                SelectionContainer {
-                    Text(
-                        text = opened.str("content"),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        softWrap = false,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState()),
-                    )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = HorusPalette.BgCode,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = opened.str("content"),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            softWrap = false,
+                            color = HorusPalette.TextPrimary,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState()),
+                        )
+                    }
                 }
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(entries) { entry ->
                     val name = entry.str("name")
                     val path = entry.str("path")
                     val isDir = entry.str("kind") == "dir"
-                    ListItem(
-                        headlineContent = {
-                            Text(if (isDir) "📁 $name/" else "📄 $name", fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                        },
-                        supportingContent = if (!isDir) {
-                            { Text("${entry.int("size_bytes")} bytes", fontSize = 11.sp) }
-                        } else null,
-                        modifier = Modifier.clickable {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = HorusPalette.BgCard,
+                        border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth().clickable {
                             if (isDir) {
                                 currentDir = path
                             } else {
@@ -642,8 +964,23 @@ private fun RepoInspectorPane(
                                 }
                             }
                         },
-                    )
-                    HorizontalDivider(color = HorusPalette.BorderSubtle)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = if (isDir) "📁 $name/" else "📄 $name",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = if (isDir) HorusPalette.AccentCyan else HorusPalette.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!isDir) {
+                                Text("${entry.int("size_bytes")} B", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.TextMuted)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -653,7 +990,7 @@ private fun RepoInspectorPane(
 /**
  * Phase F: Research Mode.
  * DNA-Lang circuit editor, OpenQASM 3 compilation, Qiskit-Aer simulation (`CLASSICAL_SIMULATION`),
- * deterministic replay verification, and saved experiment receipts (`horus.experiment.v1`).
+ * visual shot-distribution histograms, deterministic replay verification, and local AI analysis.
  */
 @Composable
 fun ResearchScreen(
@@ -662,14 +999,18 @@ fun ResearchScreen(
     onConsumeIncomingDraft: () -> Unit,
     onPromoteSeed: (MissionDraftSeed) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var preset by rememberSaveable { mutableStateOf("bell") }
     var customDna by rememberSaveable { mutableStateOf("") }
     var hypothesis by rememberSaveable { mutableStateOf("Bell state yields ~50/50 |00> and |11> parity under ideal Aer simulation") }
     var shotsRaw by rememberSaveable { mutableStateOf("1000") }
     var seedRaw by rememberSaveable { mutableStateOf("7") }
+    var availablePresets by remember { mutableStateOf(listOf("bell", "ghz")) }
     var compiledResult by remember { mutableStateOf<JsonObject?>(null) }
     var simResult by remember { mutableStateOf<JsonObject?>(null) }
+    var aiAnalysis by remember { mutableStateOf<String?>(null) }
+    var analyzingAi by remember { mutableStateOf(false) }
     var recentExperiments by remember { mutableStateOf(listOf<JsonObject>()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -691,6 +1032,8 @@ fun ResearchScreen(
             runCatching {
                 val res = coordinator.requireSdk(WorkloadCapability.QUANTUM_SIMULATION).researchExperiments()
                 recentExperiments = res.arr("experiments")
+                val examples = res.strList("examples").filter { !it.startsWith("np0") }.take(10)
+                availablePresets = (listOf("bell", "ghz") + examples).distinct()
             }
         }
     }
@@ -705,6 +1048,7 @@ fun ResearchScreen(
                 subtitle = "Sandboxed bwrap execution • Qiskit-Aer simulator (hardware: false)",
                 badge = "CLASSICAL_SIMULATION",
                 badgeColor = HorusPalette.ResearchViolet,
+                accentBorder = HorusPalette.BorderAccent,
             ) {
                 OutlinedTextField(
                     value = hypothesis,
@@ -713,9 +1057,17 @@ fun ResearchScreen(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = preset == "bell" && customDna.isBlank(), onClick = { preset = "bell"; customDna = "" }, label = { Text("Bell Pair") })
-                    FilterChip(selected = preset == "ghz" && customDna.isBlank(), onClick = { preset = "ghz"; customDna = "" }, label = { Text("3-Qubit GHZ") })
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (p in availablePresets) {
+                        FilterChip(
+                            selected = preset == p && customDna.isBlank(),
+                            onClick = { preset = p; customDna = "" },
+                            label = { Text(p, fontSize = 11.5.sp) },
+                        )
+                    }
                     TextButton(onClick = {
                         onPromoteSeed(
                             MissionDraftSeed(
@@ -729,7 +1081,7 @@ fun ResearchScreen(
                 OutlinedTextField(
                     value = customDna,
                     onValueChange = { customDna = it },
-                    label = { Text("Optional custom dna::}{::lang circuit source (leave empty for preset)") },
+                    label = { Text("Optional custom dna::}{::lang source (leave empty for selected preset)") },
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                     minLines = 3,
                     maxLines = 7,
@@ -760,8 +1112,12 @@ fun ResearchScreen(
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     runCatching {
-                                        compiledResult = coordinator.requireSdk(WorkloadCapability.QUANTUM_SIMULATION)
+                                        val res = coordinator.requireSdk(WorkloadCapability.QUANTUM_SIMULATION)
                                             .compileDna(circuit = preset, sourceDna = customDna)
+                                        if (!res.bool("ok", true)) {
+                                            throw IllegalStateException(res.str("error", "DNA-Lang compile error"))
+                                        }
+                                        compiledResult = res
                                     }.onFailure { error = it.message }
                                 }
                                 busy = false
@@ -774,6 +1130,7 @@ fun ResearchScreen(
                         onClick = {
                             busy = true
                             error = null
+                            aiAnalysis = null
                             val shots = shotsRaw.toIntOrNull()?.coerceIn(10, 20000) ?: 1000
                             val seed = seedRaw.toIntOrNull()
                             scope.launch {
@@ -794,7 +1151,7 @@ fun ResearchScreen(
                                 busy = false
                             }
                         },
-                    ) { Text("Simulate on Aer") }
+                    ) { Text("▶ Simulate on Aer") }
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
@@ -803,14 +1160,16 @@ fun ResearchScreen(
 
         compiledResult?.let { comp ->
             item {
+                val qasm = comp.str("qasm3").ifBlank { comp.str("openqasm3") }
                 SectionCard(
                     title = "Compiled OpenQASM 3 (${comp.str("name", preset)})",
                     subtitle = "${comp.int("qubits")} qubits • ${comp.int("gates")} gates • DNA-Lang ${comp.str("dnalang_version")}",
                     badge = "QASM 3.0",
+                    trailing = {
+                        TextButton(onClick = { copyToClipboard(context, "OpenQASM 3", qasm) }) { Text("Copy") }
+                    },
                 ) {
-                    SelectionContainer {
-                        Text(comp.str("qasm3"), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                    }
+                    FormattedAiMessage("```qasm\n$qasm\n```")
                 }
             }
         }
@@ -824,15 +1183,62 @@ fun ResearchScreen(
                 ?: sim.obj("counts")
             val expId = record.str("experiment_id").ifBlank { sim.str("experiment_id") }
             val envObj = record.obj("execution_environment").takeIf { it.isNotEmpty() } ?: record.obj("environment")
+            val reproduced = sim["reproduced"] != null && sim.bool("reproduced", false)
+            val totalShots = counts.entries.sumOf { (_, v) -> (v as? JsonPrimitive)?.intOrNull ?: 0 }.coerceAtLeast(1)
+
             item {
                 SectionCard(
                     title = "Simulation Receipt • $expId",
-                    subtitle = "Backend: ${envObj.str("simulator", envObj.str("backend", "aer_simulator"))} • Hardware: false",
-                    badge = "VERIFIED",
+                    subtitle = "Backend: ${envObj.str("simulator", envObj.str("backend", "aer_simulator"))} • $totalShots shots • Hardware: false",
+                    badge = if (reproduced) "REPRODUCED ✓" else "SIMULATED",
                     badgeColor = HorusPalette.VerifiedGreen,
-                    trailing = {
+                    accentBorder = HorusPalette.VerifiedGreen.copy(alpha = 0.4f),
+                ) {
+                    val sortedCounts = counts.entries
+                        .map { (k, v) -> k to ((v as? JsonPrimitive)?.intOrNull ?: 0) }
+                        .sortedByDescending { it.second }
+
+                    for ((bitstring, count) in sortedCounts) {
+                        val frac = count.toFloat() / totalShots.toFloat()
+                        val pct = "%.1f%%".format(frac * 100f)
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "|$bitstring⟩",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = HorusPalette.AccentCyan,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "$count shots ($pct)",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    color = HorusPalette.TextSecondary,
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { frac.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(7.dp),
+                                color = HorusPalette.AccentCyan,
+                                trackColor = HorusPalette.BgCode,
+                            )
+                        }
+                    }
+
+                    val sha = record.obj("dataset_provenance").str("openqasm3_sha256")
+                        .ifBlank { record.obj("artifact").str("qasm3_sha256") }
+                    if (sha.isNotBlank()) {
+                        Text("QASM3 SHA-256: $sha", fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.TextMuted)
+                    }
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (expId.isNotBlank()) {
-                            TextButton(
+                            OutlinedButton(
                                 enabled = !busy,
                                 onClick = {
                                     busy = true
@@ -847,23 +1253,37 @@ fun ResearchScreen(
                                         busy = false
                                     }
                                 },
-                            ) { Text("Replay") }
+                            ) { Text("↻ Deterministic Replay") }
                         }
-                    },
-                ) {
-                    for ((bitstring, rawVal) in counts.entries) {
-                        val c = (rawVal as? JsonPrimitive)?.intOrNull ?: 0
-                        Text(
-                            "|$bitstring⟩ : $c",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp,
-                            color = HorusPalette.AccentCyan,
-                        )
+                        Button(
+                            enabled = !analyzingAi,
+                            onClick = {
+                                analyzingAi = true
+                                val histSummary = sortedCounts.joinToString(", ") { "|${it.first}>=${it.second}" }
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val res = coordinator.requireSdk(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
+                                                .infer(
+                                                    prompt = "Hypothesis: $hypothesis\nCircuit: $preset\nTotal shots: $totalShots (CLASSICAL_SIMULATION, hardware=false)\nMeasured counts: $histSummary\n\nEvaluate in 3 concise bullets whether the measured counts support or refute the hypothesis, including shot conservation and statistical margin.",
+                                                    systemPrompt = "You are a quantum simulation verification analyst. Use only the measured classical simulation counts provided; never claim physical QPU execution.",
+                                                    model = coordinator.prefs.primaryModel,
+                                                    maxTokens = 400,
+                                                )
+                                            aiAnalysis = res.str("text")
+                                        }.onFailure { error = it.message }
+                                    }
+                                    analyzingAi = false
+                                }
+                            },
+                        ) { Text(if (analyzingAi) "Analyzing…" else "✨ AI Interpret Histogram") }
                     }
-                    val sha = record.obj("dataset_provenance").str("openqasm3_sha256")
-                        .ifBlank { record.obj("artifact").str("qasm3_sha256") }
-                    if (sha.isNotBlank()) {
-                        Text("QASM3 SHA-256: $sha", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.TextMuted)
+
+                    if (analyzingAi) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    aiAnalysis?.let { analysisText ->
+                        HorizontalDivider(color = HorusPalette.BorderSubtle)
+                        StatusBadge("LOCAL AI STATISTICAL INTERPRETATION", HorusPalette.ResearchViolet)
+                        FormattedAiMessage(analysisText)
                     }
                 }
             }
@@ -892,6 +1312,7 @@ fun ResearchScreen(
                                             val detail = coordinator.requireSdk(WorkloadCapability.QUANTUM_SIMULATION)
                                                 .researchExperiments(eid)
                                             simResult = detail
+                                            aiAnalysis = null
                                         }
                                     }
                                 }

@@ -1,5 +1,6 @@
 package org.horus.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,15 +13,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ fun DailyBriefScreen(
     var brief by remember { mutableStateOf(coordinator.prefs.loadCachedBrief().first) }
     var summaryText by rememberSaveable { mutableStateOf("") }
     var summaryModel by rememberSaveable { mutableStateOf("") }
+    var summaryLatencyMs by rememberSaveable { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var summarizing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -102,17 +104,33 @@ fun DailyBriefScreen(
     val cards = brief?.obj("cards") ?: JsonObject(emptyMap())
     val generatedAt = brief?.str("generated_at").orEmpty()
     val activePeriod = brief?.str("period")?.ifBlank { "daily" }.orEmpty()
+    val modelsCard = cards.obj("local_models")
+    val agileCard = cards.obj("agile_backlog")
+    val missionsList = cards.obj("missions").arr("items")
+    val quantumCard = cards.obj("quantum_research")
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
+            KpiMetricRow(
+                metrics = listOf(
+                    KpiMetric("Local Models", "${modelsCard.int("count")}", HorusPalette.VerifiedGreen),
+                    KpiMetric("Sprint", "${agileCard.int("done_count")}/${agileCard.int("total_count")}", HorusPalette.AccentCyan),
+                    KpiMetric("Missions", "${missionsList.size}", HorusPalette.WarningAmber),
+                    KpiMetric("Quantum Lab", "${quantumCard.arr("recent_experiments").size}", HorusPalette.ResearchViolet),
+                )
+            )
+        }
+
+        item {
             SectionCard(
-                title = "HORUS ${activePeriod.replaceFirstChar { it.uppercase() }} Brief",
+                title = "HORUS ${activePeriod.replaceFirstChar { it.uppercase() }} Operations Brief",
                 subtitle = if (generatedAt.isNotBlank()) "Deterministic state • Freshness: $generatedAt" else "Cached local snapshot",
                 badge = coordinator.prefs.routingMode.name.replace("NODE_", "").replace("_", " "),
                 badgeColor = HorusPalette.VerifiedGreen,
+                accentBorder = HorusPalette.BorderAccent,
             ) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -132,7 +150,10 @@ fun DailyBriefScreen(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedButton(onClick = { reloadTick++ }, enabled = !loading) {
                         Text(if (loading) "Refreshing…" else "Refresh")
                     }
@@ -140,14 +161,18 @@ fun DailyBriefScreen(
                         enabled = !summarizing,
                         onClick = {
                             summarizing = true
+                            error = null
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     runCatching {
-                                        val (sdk, _) = coordinator.sdkFor(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
+                                        val (sdk, decision) = coordinator.sdkFor(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
                                         if (sdk != null) {
                                             val res = sdk.summarizeBrief(period, coordinator.prefs.primaryModel)
                                             summaryText = res.str("summary")
                                             summaryModel = res.str("model")
+                                            summaryLatencyMs = res.int("latency_ms")
+                                        } else {
+                                            throw IllegalStateException(decision.reason)
                                         }
                                     }.onFailure { error = it.message }
                                 }
@@ -155,27 +180,34 @@ fun DailyBriefScreen(
                             }
                         },
                     ) {
-                        Text(if (summarizing) "Summarizing…" else "Local Synthesis")
+                        Text(if (summarizing) "Synthesizing locally…" else "✨ Local AI Synthesis")
                     }
                     if (summaryText.isNotBlank()) {
                         TextButton(onClick = { isis.speak(summaryText) }) { Text("Read Aloud") }
+                        TextButton(onClick = { copyToClipboard(context, "HORUS Brief", summaryText) }) { Text("Copy") }
                     }
                 }
                 if (loading || summarizing) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                error?.let { Text(it, color = HorusPalette.WarningAmber, fontSize = 12.sp) }
+                error?.let {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = HorusPalette.ErrorRose.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, HorusPalette.ErrorRose.copy(alpha = 0.4f)),
+                    ) {
+                        Text(it, color = HorusPalette.ErrorRose, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+                    }
+                }
                 if (summaryText.isNotBlank()) {
                     HorizontalDivider(color = HorusPalette.BorderSubtle)
-                    Text(
-                        "Local Ollama Synthesis ($summaryModel)",
-                        fontSize = 11.5.sp,
-                        color = HorusPalette.AccentCyan,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    SelectionContainer {
-                        Text(summaryText, fontSize = 13.5.sp, color = HorusPalette.TextPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusBadge("LOCAL OLLAMA • $summaryModel", HorusPalette.AccentCyan)
+                        if (summaryLatencyMs > 0) {
+                            Text("${summaryLatencyMs}ms", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.TextMuted)
+                        }
                     }
+                    FormattedAiMessage(summaryText)
                 }
             }
         }
@@ -183,25 +215,34 @@ fun DailyBriefScreen(
         // 1. Node Alpha & Beta Health + Local Models
         item {
             val health = cards.obj("node_health")
-            val models = cards.obj("local_models")
-            val modelNames = models.strList("models")
+            val modelNames = modelsCard.strList("models")
+            val residentNames = modelsCard.strList("resident_models")
             SectionCard(
-                title = "Node Alpha & Beta Health • Local Models",
+                title = "Dual-Substrate Nodes & Local Models",
                 subtitle = "Source: ${health.str("source", "substrate_probe")} • Load: ${health.str("load_avg", "nominal")}",
-                badge = "${models.int("count")} models",
+                badge = "${modelsCard.int("count")} models",
                 badgeColor = HorusPalette.VerifiedGreen,
-                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.SETTINGS) }) { Text("Nodes") } },
+                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.SETTINGS) }) { Text("Configure") } },
             ) {
                 Text(
                     "Host: ${health.str("hostname", "workstation")} (${health.str("arch", "local")}) • " +
                         "RAM Free: ${health.str("mem_available_mb", "?")} / ${health.str("mem_total_mb", "?")} MB • " +
                         "Sandbox bwrap: ${if (health.obj("sandbox").bool("available", true)) "READY" else "degraded"}",
                     fontSize = 12.5.sp,
+                    color = HorusPalette.TextSecondary,
                 )
+                if (residentNames.isNotEmpty()) {
+                    Text(
+                        "VRAM Resident: ${residentNames.joinToString(", ")}",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = HorusPalette.VerifiedGreen,
+                    )
+                }
                 if (modelNames.isNotEmpty()) {
                     Text(
-                        "Ollama tags: ${modelNames.take(6).joinToString(", ")}${if (modelNames.size > 6) " (+${modelNames.size - 6})" else ""}",
-                        fontSize = 12.sp,
+                        "Ready tags: ${modelNames.take(6).joinToString(", ")}${if (modelNames.size > 6) " (+${modelNames.size - 6})" else ""}",
+                        fontSize = 11.5.sp,
                         fontFamily = FontFamily.Monospace,
                         color = HorusPalette.TextMuted,
                     )
@@ -220,47 +261,52 @@ fun DailyBriefScreen(
                 for (note in priorities) {
                     val nid = note.str("id")
                     val done = note.bool("done")
+                    val isPersistedNote = !nid.startsWith("auto_")
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Checkbox(
-                            checked = done,
-                            onCheckedChange = { checked ->
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            coordinator.requireSdk(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
-                                                .upsertBriefNote(
-                                                    id = nid,
-                                                    title = note.str("title"),
-                                                    kind = note.str("kind", "priority"),
-                                                    due = note.str("due"),
-                                                    done = checked,
-                                                )
+                        if (isPersistedNote) {
+                            Checkbox(
+                                checked = done,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            runCatching {
+                                                coordinator.requireSdk(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
+                                                    .upsertBriefNote(
+                                                        id = nid,
+                                                        title = note.str("title"),
+                                                        kind = note.str("kind", "priority"),
+                                                        due = note.str("due"),
+                                                        done = checked,
+                                                    )
+                                            }
                                         }
+                                        reloadTick++
                                     }
-                                    reloadTick++
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                         Text(
                             text = note.str("title"),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).padding(start = if (isPersistedNote) 0.dp else 4.dp),
                             fontSize = 13.sp,
                             color = if (done) HorusPalette.TextMuted else HorusPalette.TextPrimary,
                         )
                         TextButton(onClick = {
-                            onPromoteSeed(MissionDraftSeed(title = note.str("title"), objective = note.str("title")))
+                            onPromoteSeed(MissionDraftSeed(title = note.str("title").take(64), objective = note.str("title")))
                         }) { Text("→Mission", fontSize = 11.sp) }
-                        TextButton(onClick = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        coordinator.requireSdk(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
-                                            .deleteBriefNote(nid)
+                        if (isPersistedNote) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            coordinator.requireSdk(WorkloadCapability.DAILY_BRIEF_TELEMETRY)
+                                                .deleteBriefNote(nid)
+                                        }
                                     }
+                                    reloadTick++
                                 }
-                                reloadTick++
-                            }
-                        }) { Text("✕", fontSize = 11.sp) }
+                            }) { Text("✕", fontSize = 11.sp) }
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -293,12 +339,11 @@ fun DailyBriefScreen(
 
         // 3. Engineering Sprint & AGILE Backlog
         item {
-            val agile = cards.obj("agile_backlog")
-            val stories = agile.arr("ready_stories")
+            val stories = agileCard.arr("ready_stories")
             SectionCard(
                 title = "Engineering Sprint & AGILE Backlog",
                 subtitle = "Source: AGILE/Backlog/roadmap.json",
-                badge = "${agile.int("done_count")}/${agile.int("total_count")} done",
+                badge = "${agileCard.int("done_count")}/${agileCard.int("total_count")} done",
                 badgeColor = HorusPalette.AccentCyan,
                 trailing = { TextButton(onClick = { onNavigate(HorusModeTab.DEVELOPER) }) { Text("Open Dev") } },
             ) {
@@ -314,7 +359,7 @@ fun DailyBriefScreen(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                "Priority: ${story.str("priority", "P1")} • Scope: ${story.strList("files").take(2).joinToString(", ")}",
+                                "Priority: ${story.str("priority", "P1")} • Repo: ${story.strList("files").take(2).joinToString(", ")}",
                                 fontSize = 11.5.sp,
                                 color = HorusPalette.TextMuted,
                             )
@@ -336,52 +381,65 @@ fun DailyBriefScreen(
         item {
             val projects = cards.obj("active_projects").arr("items")
             SectionCard(
-                title = "Active Repositories, Git & Verification State",
+                title = "Active Repositories & Git State",
                 subtitle = "Source: registered HORUS repositories",
                 badge = "${projects.size} repos",
+                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.TERMINAL) }) { Text("Console") } },
             ) {
                 for (proj in projects) {
-                    Text(
-                        "${proj.str("name")} (${proj.str("branch")} @ ${proj.str("head_sha")}) • " +
-                            "${if (proj.bool("dirty")) "${proj.int("changed_count")} modified" else "clean"}",
-                        fontSize = 12.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    val dirty = proj.bool("dirty")
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "${proj.str("name")} (${proj.str("branch")} @ ${proj.str("head_sha")})",
+                            fontSize = 12.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatusBadge(
+                            text = if (dirty) "${proj.int("changed_count")} Δ" else "CLEAN",
+                            color = if (dirty) HorusPalette.WarningAmber else HorusPalette.VerifiedGreen,
+                        )
+                    }
                 }
             }
         }
 
-        // 5. Active, Completed & Failed Missions + Pending Decisions
+        // 5. Missions & Workforce
         item {
-            val missions = cards.obj("missions").arr("items")
             val pending = cards.obj("pending_decisions")
             val workforce = cards.obj("workforce")
             SectionCard(
-                title = "Missions, Workforce & Pending Decisions",
-                subtitle = "Source: HORUS mission ledger & workforce dispatcher",
-                badge = "${pending.int("total_pending")} pending",
+                title = "Missions, Workforce & Governance",
+                subtitle = "Source: HORUS mission ledger & EQD",
+                badge = "${missionsList.size} missions",
                 badgeColor = if (pending.int("total_pending") > 0) HorusPalette.WarningAmber else HorusPalette.VerifiedGreen,
-                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.WORKFORCE) }) { Text("Workforce") } },
+                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.DEVELOPER) }) { Text("Missions") } },
             ) {
                 Text(
-                    "Workforce: ${workforce.int("agent_count")} qualified agents • " +
-                        "${workforce.int("running_count")} running • ${workforce.int("completed_count")} completed • " +
-                        "${workforce.int("failed_count")} failed",
+                    "Workforce: ${workforce.int("agent_count")} specialists • " +
+                        "${workforce.int("completed_count")} completed • ${workforce.int("failed_count")} failed",
                     fontSize = 12.5.sp,
+                    color = HorusPalette.TextSecondary,
                 )
-                for (m in missions.take(5)) {
-                    Text(
-                        "• [${m.str("status").uppercase()}] ${m.str("title")} (${m.str("mission_id").ifBlank { m.str("task_id") }})",
-                        fontSize = 12.5.sp,
-                    )
+                for (m in missionsList.take(5)) {
+                    val disp = m.str("display_status").ifBlank { m.str("status").uppercase() }
+                    val col = when (disp) {
+                        "VERIFIED", "COMPLETED" -> HorusPalette.VerifiedGreen
+                        "RUNNING" -> HorusPalette.AccentCyan
+                        "FAILED" -> HorusPalette.ErrorRose
+                        else -> HorusPalette.WarningAmber
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusBadge(disp, col)
+                        Text(m.str("title"), fontSize = 12.5.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
 
-        // 6. Quantum Research & Literature
+        // 6. Quantum Research
         item {
-            val quantum = cards.obj("quantum_research")
-            val exps = quantum.arr("recent_experiments")
+            val exps = quantumCard.arr("recent_experiments")
             SectionCard(
                 title = "Research Campaigns & Quantum Experiments",
                 subtitle = "Source: horus.experiment.v1 • CLASSICAL_SIMULATION",
@@ -408,12 +466,19 @@ data class IntelExchange(
     val prompt: String,
     val singleReply: String? = null,
     val modelUsed: String = "",
+    val latencyMs: Int = 0,
+    val receiptId: String = "",
     val dualResult: JsonObject? = null,
 )
 
+private fun isHeavyModelName(name: String): Boolean {
+    val low = name.lowercase()
+    return listOf("70b", "34b", "32b", "27b", "22b", "14b").any { it in low }
+}
+
 /**
- * Phase F & G: Single Intelligence & Dual Intelligence (with explicit visible disagreements
- * and 1-tap promotion into an executable HORUS mission).
+ * Phase F & G: Single Intelligence & Dual Intelligence (with 12GB-VRAM-aware model selector,
+ * explicit visible disagreements, Markdown/code formatting, and 1-tap mission promotion).
  */
 @Composable
 fun IntelligenceScreen(
@@ -423,9 +488,12 @@ fun IntelligenceScreen(
     onConsumeIncomingDraft: () -> Unit,
     onPromoteSeed: (MissionDraftSeed) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var dualMode by rememberSaveable { mutableStateOf(false) }
     var availableModels by remember { mutableStateOf(listOf<String>()) }
+    var residentModels by remember { mutableStateOf(setOf<String>()) }
+    var recommendedPair by remember { mutableStateOf(listOf<String>()) }
     var modelA by rememberSaveable { mutableStateOf(coordinator.prefs.primaryModel) }
     var modelB by rememberSaveable { mutableStateOf(coordinator.prefs.secondaryModel) }
     var prompt by rememberSaveable { mutableStateOf("") }
@@ -442,14 +510,83 @@ fun IntelligenceScreen(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            val remoteModels = runCatching {
-                coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT).first?.models()?.strList("models").orEmpty()
-            }.getOrDefault(emptyList())
+            val modelsPayload = runCatching {
+                coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT).first?.models()
+            }.getOrNull()
+            val remoteModels = modelsPayload?.strList("models").orEmpty()
+            val recPair = modelsPayload?.strList("recommended_dual_pair").orEmpty()
+            val resSet = modelsPayload?.strList("resident_models").orEmpty().toSet()
             val alphaModels = HorusRuntimeSdk.localAlphaOllamaTags()
-            val merged = (remoteModels + alphaModels).distinct()
+            val merged = (remoteModels + alphaModels).filter { "embed" !in it.lowercase() }.distinct()
+
             availableModels = merged
-            if (modelA.isBlank() && merged.isNotEmpty()) modelA = merged.first()
-            if (modelB.isBlank() && merged.size >= 2) modelB = merged[1] else if (modelB.isBlank() && merged.isNotEmpty()) modelB = merged.first()
+            residentModels = resSet
+            recommendedPair = recPair
+
+            if (merged.isNotEmpty()) {
+                val safeA = HorusRuntimeSdk.sanitizeModelTag(modelA)
+                if (safeA.isBlank() || safeA !in merged) {
+                    modelA = recPair.firstOrNull { it in merged } ?: merged.first()
+                    coordinator.prefs.primaryModel = modelA
+                }
+                val safeB = HorusRuntimeSdk.sanitizeModelTag(modelB)
+                if (safeB.isBlank() || safeB !in merged || (merged.size > 1 && safeB == modelA)) {
+                    modelB = recPair.getOrNull(1)?.takeIf { it in merged && it != modelA }
+                        ?: merged.firstOrNull { it != modelA && !isHeavyModelName(it) }
+                        ?: merged.firstOrNull { it != modelA }
+                        ?: modelA
+                    coordinator.prefs.secondaryModel = modelB
+                }
+            }
+        }
+    }
+
+    fun submitQuery(queryText: String) {
+        val asked = queryText.trim()
+        if (asked.isBlank() || busy) return
+        prompt = ""
+        busy = true
+        error = null
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (dualMode) {
+                        val sdk = coordinator.requireSdk(WorkloadCapability.DUAL_MODEL_ANALYSIS)
+                        val res = sdk.dualInfer(prompt = asked, modelA = modelA, modelB = modelB)
+                        exchanges.add(0, IntelExchange(prompt = asked, dualResult = res))
+                    } else {
+                        val (sdk, decision) = coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
+                        if (sdk != null) {
+                            val res = sdk.infer(
+                                prompt = asked,
+                                systemPrompt = "You are HORUS, a senior systems, software, and quantum engineering assistant running locally. Answer clearly with concrete technical substance and concise markdown structure.",
+                                model = modelA,
+                                maxTokens = 900,
+                            )
+                            val txt = res.str("text")
+                            exchanges.add(
+                                0,
+                                IntelExchange(
+                                    prompt = asked,
+                                    singleReply = txt,
+                                    modelUsed = res.str("model", modelA),
+                                    latencyMs = res.int("latency_ms"),
+                                    receiptId = res.str("receipt_id"),
+                                )
+                            )
+                        } else if (decision.useDirectLocalOllama) {
+                            val txt = HorusRuntimeSdk.localAlphaOllamaGenerate(prompt = asked, model = modelA)
+                            exchanges.add(0, IntelExchange(prompt = asked, singleReply = txt, modelUsed = "alpha:$modelA"))
+                        } else {
+                            throw IllegalStateException(decision.reason)
+                        }
+                    }
+                }.onFailure { err ->
+                    prompt = asked
+                    error = err.message
+                }
+            }
+            busy = false
         }
     }
 
@@ -465,36 +602,125 @@ fun IntelligenceScreen(
                 onClick = { dualMode = true },
                 label = { Text("Dual Intelligence (A vs B)") },
             )
+            Spacer(Modifier.weight(1f))
+            if (exchanges.isNotEmpty()) {
+                TextButton(onClick = { exchanges.clear() }) { Text("Clear", fontSize = 12.sp) }
+            }
         }
 
         if (availableModels.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = HorusPalette.BgCard,
+                border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
             ) {
-                for (m in availableModels.take(8)) {
-                    val selected = if (!dualMode) m == modelA else (m == modelA || m == modelB)
-                    val prefix = when {
-                        dualMode && m == modelA && m == modelB -> "[A+B] "
-                        dualMode && m == modelA -> "[A] "
-                        dualMode && m == modelB -> "[B] "
-                        else -> ""
-                    }
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            if (!dualMode) {
-                                modelA = m
-                                coordinator.prefs.primaryModel = m
-                            } else if (m != modelA) {
-                                modelB = modelA
-                                modelA = m
+                Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (dualMode) "Analyst A: $modelA" else "Active Model: $modelA",
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = HorusPalette.AccentCyan,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (dualMode && recommendedPair.size >= 2) {
+                            TextButton(onClick = {
+                                modelA = recommendedPair[0]
+                                modelB = recommendedPair[1]
                                 coordinator.prefs.primaryModel = modelA
                                 coordinator.prefs.secondaryModel = modelB
+                            }) { Text("⚡ 12GB Pair", fontSize = 11.sp) }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (m in availableModels) {
+                            val resDot = if (m in residentModels) "● " else ""
+                            val tierTag = if (isHeavyModelName(m)) " (Heavy)" else ""
+                            FilterChip(
+                                selected = m == modelA,
+                                onClick = {
+                                    modelA = m
+                                    coordinator.prefs.primaryModel = m
+                                },
+                                label = { Text("$resDot$m$tierTag", fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                    if (dualMode) {
+                        Text(
+                            text = "Analyst B (Independent Comparison): $modelB",
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = HorusPalette.ResearchViolet,
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (m in availableModels) {
+                                val resDot = if (m in residentModels) "● " else ""
+                                val tierTag = if (isHeavyModelName(m)) " (Heavy)" else ""
+                                FilterChip(
+                                    selected = m == modelB,
+                                    onClick = {
+                                        modelB = m
+                                        coordinator.prefs.secondaryModel = m
+                                    },
+                                    label = { Text("$resDot$m$tierTag", fontSize = 11.sp) },
+                                )
                             }
-                        },
-                        label = { Text("$prefix$m", fontSize = 11.5.sp) },
-                    )
+                        }
+                    }
+                }
+            }
+        }
+
+        QuickPromptRow(
+            prompts = listOf(
+                "Audit sprint priorities" to "Summarize the highest-leverage engineering priorities and key architectural invariants for HORUS dual-substrate execution.",
+                "Fencing & worklocks" to "Compare optimistic generation fencing vs file worklocks for concurrent Android + TUI session safety.",
+                "Bell parity receipt" to "Outline a reproducible 1,000-shot Qiskit-Aer Bell state verification plan with deterministic replay gates.",
+                "Kotlin IME latency" to "List the top 4 techniques to keep an Android InputMethodService key-commit path under 2ms while supporting async local LLM assist.",
+            ),
+            onSelect = { selected -> prompt = selected },
+        )
+
+        if (busy) {
+            SectionCard(
+                title = if (dualMode) "Running Dual Local Ollama Comparison…" else "Generating Local Response…",
+                subtitle = if (dualMode) "Analyst A ($modelA) → Analyst B ($modelB) • Zero cloud calls" else "Model: $modelA • Loopback local inference",
+                badge = "WORKING",
+                badgeColor = HorusPalette.AccentCyan,
+                accentBorder = HorusPalette.BorderAccent,
+            ) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+
+        error?.let { errText ->
+            SectionCard(
+                title = "Local Inference Issue",
+                subtitle = "Verified fail-closed • No silent cloud fallback",
+                badge = "CHECK",
+                badgeColor = HorusPalette.ErrorRose,
+                accentBorder = HorusPalette.ErrorRose.copy(alpha = 0.5f),
+            ) {
+                Text(errText, color = HorusPalette.ErrorRose, fontSize = 12.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (availableModels.isNotEmpty()) {
+                        OutlinedButton(onClick = {
+                            val fast = availableModels.firstOrNull { !isHeavyModelName(it) } ?: availableModels.first()
+                            modelA = fast
+                            coordinator.prefs.primaryModel = fast
+                            error = null
+                        }) { Text("Switch to Fast Model") }
+                    }
+                    if (prompt.isNotBlank()) {
+                        Button(onClick = { submitQuery(prompt) }) { Text("Retry") }
+                    }
                 }
             }
         }
@@ -503,7 +729,7 @@ fun IntelligenceScreen(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (exchanges.isEmpty()) {
+            if (exchanges.isEmpty() && !busy) {
                 item {
                     SectionCard(
                         title = if (dualMode) "Dual-Model Independent Analysis" else "Local Conversational Intelligence",
@@ -511,12 +737,12 @@ fun IntelligenceScreen(
                     ) {
                         Text(
                             if (dualMode) {
-                                "Two local models analyze your objective independently. Explicit disagreements remain visible alongside a consolidated engineering proposal."
+                                "Two independent local models analyze your objective sequentially. Convergent conclusions and explicit divergences remain visible side-by-side before you promote a consolidated HORUS mission."
                             } else {
-                                "Ask architectural, scientific, or coding questions locally. Promote any refined conclusion into an executable HORUS mission."
+                                "Tap any quick prompt chip above or ask an architectural, coding, or scientific question. Any answer can be spoken via ISIS, copied, or promoted directly into an executable HORUS mission."
                             },
                             fontSize = 13.sp,
-                            color = HorusPalette.TextMuted,
+                            color = HorusPalette.TextSecondary,
                         )
                     }
                 }
@@ -524,23 +750,36 @@ fun IntelligenceScreen(
             items(exchanges) { ex ->
                 SectionCard(
                     title = ex.prompt,
-                    subtitle = if (ex.dualResult != null) "Dual Analysis" else "Model: ${ex.modelUsed}",
-                    badge = if (ex.dualResult != null) "A vs B" else "LOCAL",
+                    subtitle = if (ex.dualResult != null) {
+                        "Dual Analysis • ${ex.dualResult.int("elapsed_ms")} ms total"
+                    } else {
+                        buildString {
+                            append("Model: ${ex.modelUsed}")
+                            if (ex.latencyMs > 0) append(" • ${ex.latencyMs} ms")
+                            if (ex.receiptId.isNotBlank()) append(" • ${ex.receiptId.takeLast(8)}")
+                        }
+                    },
+                    badge = if (ex.dualResult != null) "A vs B" else "VERIFIED LOCAL",
+                    badgeColor = if (ex.dualResult != null) HorusPalette.ResearchViolet else HorusPalette.VerifiedGreen,
+                    accentBorder = HorusPalette.BorderAccent,
                 ) {
                     if (ex.singleReply != null) {
-                        SelectionContainer {
-                            Text(ex.singleReply, fontSize = 13.5.sp)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FormattedAiMessage(ex.singleReply)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(onClick = { copyToClipboard(context, "HORUS Response", ex.singleReply) }) { Text("Copy") }
                             TextButton(onClick = { isis.speak(ex.singleReply) }) { Text("Speak") }
-                            TextButton(onClick = {
+                            TextButton(onClick = { submitQuery(ex.prompt) }) { Text("Re-run") }
+                            Button(onClick = {
                                 onPromoteSeed(
                                     MissionDraftSeed(
-                                        title = ex.prompt.take(64),
+                                        title = ex.prompt.lineSequence().firstOrNull()?.take(64).orEmpty(),
                                         objective = "${ex.prompt}\n\nRefined specification:\n${ex.singleReply}",
                                     )
                                 )
-                            }) { Text("Promote to Mission") }
+                            }) { Text("→ Promote Mission") }
                         }
                     }
                     ex.dualResult?.let { dual ->
@@ -552,11 +791,27 @@ fun IntelligenceScreen(
                         val agreements = dual.strList("agreements")
                         val consolidated = dual.str("consolidated_proposal")
 
-                        Text("Analyst A (${a.str("model")})", fontWeight = FontWeight.SemiBold, color = HorusPalette.AccentCyan, fontSize = 12.5.sp)
-                        SelectionContainer { Text(a.str("response"), fontSize = 13.sp) }
-                        Spacer(Modifier.height(4.dp))
-                        Text("Analyst B (${b.str("model")})", fontWeight = FontWeight.SemiBold, color = HorusPalette.ResearchViolet, fontSize = 12.5.sp)
-                        SelectionContainer { Text(b.str("response"), fontSize = 13.sp) }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = HorusPalette.BgElevated,
+                            border = BorderStroke(1.dp, HorusPalette.AccentCyan.copy(alpha = 0.35f)),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatusBadge("Analyst A • ${a.str("model")} (${a.int("latency_ms")} ms)", HorusPalette.AccentCyan)
+                                FormattedAiMessage(a.str("response"))
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = HorusPalette.BgElevated,
+                            border = BorderStroke(1.dp, HorusPalette.ResearchViolet.copy(alpha = 0.35f)),
+                        ) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                StatusBadge("Analyst B • ${b.str("model")} (${b.int("latency_ms")} ms)", HorusPalette.ResearchViolet)
+                                FormattedAiMessage(b.str("response"))
+                            }
+                        }
 
                         if (disagreements.isNotEmpty()) {
                             HorizontalDivider(color = HorusPalette.BorderSubtle)
@@ -573,27 +828,26 @@ fun IntelligenceScreen(
                         }
                         if (consolidated.isNotBlank()) {
                             HorizontalDivider(color = HorusPalette.BorderSubtle)
-                            Text("Consolidated Proposal", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
-                            SelectionContainer { Text(consolidated, fontSize = 13.sp) }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                TextButton(onClick = { copyToClipboard(context, "Dual Proposal", consolidated) }) { Text("Copy Proposal") }
                                 TextButton(onClick = { isis.speak(consolidated) }) { Text("Speak Proposal") }
                                 Button(onClick = {
                                     onPromoteSeed(
                                         MissionDraftSeed(
-                                            title = ex.prompt.take(64),
+                                            title = ex.prompt.lineSequence().firstOrNull()?.take(64).orEmpty(),
                                             objective = consolidated,
                                         )
                                     )
-                                }) { Text("Promote Consolidated Mission") }
+                                }) { Text("→ Promote Consolidated Mission") }
                             }
                         }
                     }
                 }
             }
         }
-
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
 
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -605,39 +859,7 @@ fun IntelligenceScreen(
             )
             Button(
                 enabled = !busy && prompt.isNotBlank(),
-                onClick = {
-                    val asked = prompt.trim()
-                    prompt = ""
-                    busy = true
-                    error = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                if (dualMode) {
-                                    val sdk = coordinator.requireSdk(WorkloadCapability.DUAL_MODEL_ANALYSIS)
-                                    val res = sdk.dualInfer(prompt = asked, modelA = modelA, modelB = modelB)
-                                    exchanges.add(IntelExchange(prompt = asked, dualResult = res))
-                                } else {
-                                    val (sdk, decision) = coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
-                                    if (sdk != null) {
-                                        val res = sdk.infer(prompt = asked, model = modelA, maxTokens = 800)
-                                        val txt = res.str("text")
-                                        exchanges.add(IntelExchange(prompt = asked, singleReply = txt, modelUsed = res.str("model", modelA)))
-                                    } else if (decision.useDirectLocalOllama) {
-                                        val txt = HorusRuntimeSdk.localAlphaOllamaGenerate(prompt = asked, model = modelA)
-                                        exchanges.add(IntelExchange(prompt = asked, singleReply = txt, modelUsed = "alpha:$modelA"))
-                                    } else {
-                                        throw IllegalStateException(decision.reason)
-                                    }
-                                }
-                            }.onFailure { err ->
-                                prompt = asked
-                                error = err.message
-                            }
-                        }
-                        busy = false
-                    }
-                },
+                onClick = { submitQuery(prompt) },
             ) {
                 Text(if (dualMode) "Compare" else "Ask")
             }
