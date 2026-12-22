@@ -37,6 +37,7 @@ SubparserBuilder = Callable[[Any], None]
 _SUBPARSER_BUILDERS: dict[str, SubparserBuilder] = {}
 
 _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
+    "horus.capture",
     "horus.link.cli",
     "horus.thoth.cli",
     "horus.workforce.cli",

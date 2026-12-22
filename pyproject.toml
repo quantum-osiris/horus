@@ -15,6 +15,7 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
+capture-pdf = ["pypdf>=6.21.4"]
 # cryptography: tests/test_mission_enforcement.py signs and verifies Ed25519 mission grants.
 dev = ["pytest>=8.0", "cryptography>=41"]
 yaml = ["PyYAML>=6.0"]
@@ -33,6 +34,9 @@ horus = "horus.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+horus = ["studio_core.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
