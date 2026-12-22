@@ -16,17 +16,33 @@ class ResearchIntegrityTests(unittest.TestCase):
     def setUp(self):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {"HORUS_HOME": tmp}))
+        root = Path(tmp) / "core"
+        (root / "dnalang").mkdir(parents=True)
+        (root / "dnalang/__init__.py").write_text("# fixture\n", encoding="utf-8")
         self.circuit = Path(tmp) / "bell.dna"
         self.circuit.write_text("fixture", encoding="utf-8")
         self.tc = Toolchain(True, dnalang_version="0.4", dnalang_revision="rev-a",
-                            simulator="fixture-a", python_version="3.12")
-        self.qasm = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\nc[0] = measure q[0];\n"
+                            dnalang_source=str(root), simulator="fixture-a",
+                            python_version="3.12")
+        self.qasm = (
+            'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nbit[2] c;\n'
+            'h q[0];\ncx q[0], q[1];\nc[0] = measure q[0];\nc[1] = measure q[1];\n'
+        )
+        self.ir = json.dumps({"circuit": {
+            "n_qubits": 2,
+            "ops": 4,
+            "sha256": "d79d986602a3599873eb71c5305b391911c7c9e8e4adaac29eee7ed64159c4de",
+        }})
         self.raw = '{"00":489,"11":511}'
         self.inputs = []
+        self.ir_inputs = []
         self.edit = False
         self.enterContext(patch.object(ex, "run_dnalang", self.adapter))
 
     def adapter(self, tc, command, path, options=None):
+        if command == "ir":
+            self.ir_inputs.append(path.read_bytes())
+            return 0, self.ir, "", "fixture"
         self.inputs.append(path.read_bytes())
         if self.edit and command == "qasm":
             self.circuit.write_bytes(b"external edit")
@@ -79,6 +95,11 @@ class ResearchIntegrityTests(unittest.TestCase):
         old = json.loads(path.read_text(encoding="utf-8"))
         old["results"]["counts"]["00"] = True
         path.write_text(json.dumps(old), encoding="utf-8")
+        with self.assertRaises(ex.ExperimentError):
+            ex.rerun(first["experiment_id"], toolchain=self.tc)
+        old.pop("execution_identity_sha256", None)
+        old.pop("receipt_sha256", None)
+        path.write_text(json.dumps(old), encoding="utf-8")
         self.assertFalse(ex.rerun(first["experiment_id"], toolchain=self.tc)["reproduced"])
 
     def test_compile_and_run_share_the_source_snapshot(self):
@@ -86,5 +107,6 @@ class ResearchIntegrityTests(unittest.TestCase):
         first = self.simulate()
         self.assertEqual(first["status"], "completed")
         self.assertEqual(self.inputs, [b"fixture", b"fixture"])
+        self.assertEqual(self.ir_inputs[0], b"fixture")
         self.assertEqual(self.circuit.read_bytes(), b"external edit")
         self.assertFalse(ex.rerun(first["experiment_id"], toolchain=self.tc)["reproduced"])
