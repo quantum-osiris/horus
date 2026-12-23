@@ -1,0 +1,8 @@
+OSIRIS NEXUS IME English Frequency Lexicon
+License: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+Derived offline from:
+1. Android Open Source Project (AOSP) SDK Platform English UI string resources
+   (Copyright (C) The Android Open Source Project, Apache License 2.0).
+2. OSIRIS / DNA-Lang Apache-2.0 repository documentation vocabulary and curated
+   conversational English core word/bigram lists.

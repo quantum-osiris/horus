@@ -1,3 +1,24 @@
+import java.util.Properties
+
+/**
+ * Gemini/Mistral keys for the HORUS keyboard are read at build time from a local env file
+ * (default ~/.env.local, override with -Phorus.envFile=...). They are never committed; an absent
+ * file or key compiles to an empty string and the keyboard falls back to keys typed in Settings.
+ */
+fun horusLocalKey(name: String): String {
+    val path = (project.findProperty("horus.envFile") as String?)
+        ?: "${System.getProperty("user.home")}/.env.local"
+    val f = file(path)
+    if (!f.isFile) return ""
+    val props = Properties()
+    f.readLines().forEach { line ->
+        val t = line.trim().removePrefix("export ").trim()
+        val i = t.indexOf('=')
+        if (i > 0 && !t.startsWith("#")) props[t.substring(0, i).trim()] = t.substring(i + 1).trim().trim('"', '\'')
+    }
+    return (props[name] as String?).orEmpty().replace("\\", "").replace("\"", "")
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -12,13 +33,15 @@ android {
         minSdk = 33
         targetSdk = 37
         versionCode = 2
-        versionName = "0.2.0-unified"
+        versionName = "0.3.0-horus-keyboard"
+        buildConfigField("String", "HORUS_GEMINI_KEY", "\"${horusLocalKey("GEMINI_API_KEY")}\"")
+        buildConfigField("String", "HORUS_MISTRAL_KEY", "\"${horusLocalKey("MISTRAL_API_KEY")}\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -41,5 +64,14 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation(project(":governance"))
+    implementation(project(":execution"))
+    implementation(project(":ime-contract"))
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.litertlm.android)
+    implementation(libs.bouncycastle.bcprov)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

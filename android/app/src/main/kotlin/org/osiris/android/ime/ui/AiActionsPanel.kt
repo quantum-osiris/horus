@@ -1,0 +1,247 @@
+package org.osiris.android.ime.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.view.inputmethod.InputConnection
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import org.osiris.android.ime.ai.AiAction
+import org.osiris.android.ime.hud.DualSubstrateHudController
+import org.osiris.android.ime.prefs.ImeThemePalette
+import org.osiris.android.ime.privacy.PrivacyDecision
+import org.osiris.android.ime.voice.VoiceInput
+
+/**
+ * ✨ actions on the selected text, or the whole message: pick an action, review the result,
+ * then Replace. Nothing changes in the field until Replace is tapped.
+ */
+@Composable
+fun AiActionsPanel(
+    controller: DualSubstrateHudController,
+    privacyDecision: PrivacyDecision,
+    palette: ImeThemePalette,
+    inputConnectionProvider: () -> InputConnection?,
+    onClose: () -> Unit
+) {
+    val state by controller.state.collectAsState()
+    val context = LocalContext.current
+    val proposal = state.activeDiff?.takeIf { it.action != null }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.ribbonBackground)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AiAction.entries.forEach { action ->
+                PanelButton(
+                    label = action.label,
+                    palette = palette,
+                    highlighted = state.pendingOffHandsetConfirm == "ai:${action.name}"
+                ) {
+                    controller.submitAiAction(inputConnectionProvider(), privacyDecision, action)
+                }
+            }
+            PanelButton(label = "→ Task", palette = palette) {
+                val payload = proposal?.proposedText?.takeIf { it.isNotBlank() }
+                    ?: HorusAppHandoff.extractEditorOrSelection(inputConnectionProvider())
+                HorusAppHandoff.launch(context, privacyDecision, "missions", payload)
+            }
+            PanelButton(label = "→ Research", palette = palette) {
+                val payload = proposal?.proposedText?.takeIf { it.isNotBlank() }
+                    ?: HorusAppHandoff.extractEditorOrSelection(inputConnectionProvider())
+                HorusAppHandoff.launch(context, privacyDecision, "research", payload)
+            }
+            PanelButton(label = "→ ISIS", palette = palette) {
+                val payload = proposal?.proposedText?.takeIf { it.isNotBlank() }
+                    ?: HorusAppHandoff.extractEditorOrSelection(inputConnectionProvider())
+                HorusAppHandoff.launch(context, privacyDecision, "isis", payload)
+            }
+            PanelButton(label = "✕", palette = palette) {
+                controller.discardProposal()
+                onClose()
+            }
+        }
+
+        state.errorBanner?.let {
+            Text(text = it, color = palette.bypassBadgeTint, fontSize = 12.sp)
+        }
+
+        if (proposal != null) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = palette.keyboardBackground,
+                border = BorderStroke(1.dp, palette.actionKeyContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${proposal.action?.label} • ${proposal.sourceBadge}" +
+                            if (proposal.isStreaming) " • working…" else "",
+                        color = palette.keyLabelSecondary,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = proposal.proposedText.ifEmpty { "…" },
+                        color = palette.keyLabelPrimary,
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 150.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (proposal.isStreaming) {
+                            PanelButton(label = "Cancel", palette = palette) {
+                                controller.discardProposal()
+                            }
+                        } else {
+                            PanelButton(label = "Replace", palette = palette, highlighted = true) {
+                                controller.insertExplicitlySelectedResult(
+                                    ic = inputConnectionProvider(),
+                                    currentPackage = privacyDecision.targetPackage,
+                                    terminalContext = false
+                                )
+                            }
+                            PanelButton(label = "Advance ↻", palette = palette) {
+                                controller.submitAiAction(
+                                    ic = inputConnectionProvider(),
+                                    privacyDecision = privacyDecision,
+                                    action = AiAction.ADVANCE,
+                                    overrideSourceText = proposal.proposedText
+                                )
+                            }
+                            PanelButton(label = "→ Mission", palette = palette) {
+                                HorusAppHandoff.launch(context, privacyDecision, "missions", proposal.proposedText)
+                            }
+                            PanelButton(label = "Copy", palette = palette) {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                    as ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText("HORUS", proposal.proposedText)
+                                )
+                            }
+                            PanelButton(label = "Discard", palette = palette) {
+                                controller.discardProposal()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Shows that the mic is listening, with what has been heard so far. */
+@Composable
+fun VoiceStatusBar(
+    state: VoiceInput.State,
+    palette: ImeThemePalette,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (state is VoiceInput.State.Idle) return
+    if (state is VoiceInput.State.Message) {
+        LaunchedEffect(state) {
+            delay(4_000L)
+            onDismiss()
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.ribbonBackground)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val listening = state is VoiceInput.State.Listening
+        Icon(
+            imageVector = Icons.Default.Mic,
+            contentDescription = null,
+            tint = if (listening) Color(0xFFEF4444) else palette.keyLabelSecondary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = when (state) {
+                is VoiceInput.State.Listening -> state.partial.ifEmpty { "Listening…" }
+                is VoiceInput.State.Message -> state.text
+                VoiceInput.State.Idle -> ""
+            },
+            color = palette.keyLabelPrimary,
+            fontSize = 13.sp,
+            maxLines = 2,
+            overflow = TextOverflow.StartEllipsis,
+            modifier = Modifier.weight(1f)
+        )
+        PanelButton(label = if (listening) "Done" else "OK", palette = palette) {
+            if (listening) onDone() else onDismiss()
+        }
+    }
+}
+
+@Composable
+private fun PanelButton(
+    label: String,
+    palette: ImeThemePalette,
+    highlighted: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (highlighted) palette.actionKeyContainer else palette.modifierKeyContainer,
+        border = BorderStroke(1.dp, palette.keyBorder),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = if (highlighted) palette.actionKeyLabel else palette.keyLabelPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+        )
+    }
+}

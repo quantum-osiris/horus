@@ -10,4 +10,4 @@ plugins {
 }
 
 rootProject.name = "horus-android"
-include(":app", ":keyboard", ":ime-contract", ":sdk", ":governance", ":dnalang-adapter")
+include(":app", ":keyboard", ":ime-contract", ":sdk", ":governance", ":dnalang-adapter", ":execution", ":evidence", ":evaluation", ":runtime-bridge")

@@ -7,4 +7,5 @@
     <string name="scorecard_yaml_save_cancelled">YAML file download cancelled.</string>
     <string name="scorecard_yaml_save_error_format">Failed to write YAML file: %1$s</string>
     <string name="scorecard_gate_documentation_updated">Documentation &amp; operational runbook updated</string>
+    <string name="horus_subtype_en_us">English (US) • HORUS</string>
 </resources>
