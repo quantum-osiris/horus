@@ -55,13 +55,13 @@ object PrivacyInputFilter {
     )
 
     private val trustedOsirisPackages = setOf(
-        "org.osiris.android",
-        "org.osiris.android.app",
         "org.horus.app",
-        "org.horus.keyboard"
+        "org.osiris.android",
+        "org.osiris.android.app"
     )
 
     fun isSensitiveInputType(inputType: Int): Boolean {
+        if (inputType == 0) return true
         val clazz = inputType and TYPE_MASK_CLASS
         val variation = inputType and TYPE_MASK_VARIATION
         if (clazz == TYPE_CLASS_TEXT) {
@@ -83,6 +83,7 @@ object PrivacyInputFilter {
      */
     fun mustBypassCapture(metadata: EditorFieldMetadata?): Pair<Boolean, String> {
         if (metadata == null) return true to "no_editor_info"
+        if (metadata.inputTypeFlags == 0) return true to "type_null_untyped_fail_closed"
         val clazz = metadata.inputTypeFlags and TYPE_MASK_CLASS
         val variation = metadata.inputTypeFlags and TYPE_MASK_VARIATION
         if (clazz == TYPE_CLASS_TEXT && (

@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">HORUS</string>
+    <string name="scorecard_download_yaml">Download YAML</string>
+    <string name="scorecard_download_yaml_file">Save .yaml File</string>
+    <string name="scorecard_open_yaml_file">Open .yaml / .json</string>
+    <string name="scorecard_yaml_saved_format">Exported schema-compliant YAML (%1$d bytes) to %2$s.</string>
+    <string name="scorecard_yaml_save_cancelled">YAML file download cancelled.</string>
+    <string name="scorecard_yaml_save_error_format">Failed to write YAML file: %1$s</string>
+    <string name="scorecard_gate_documentation_updated">Documentation &amp; operational runbook updated</string>
+    <string name="horus_subtype_en_us">English (US) • HORUS</string>
+</resources>

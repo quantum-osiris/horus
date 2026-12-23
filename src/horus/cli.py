@@ -42,6 +42,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.workforce.cli",
     "horus.memory.cli",
     "horus.datasets.cli",
+    "horus.flight.cli",
     "horus.demo.cli",
     "horus.engine.cli",
     "horus.self_state.cli",
@@ -292,6 +293,11 @@ def _cmd_tui(args: argparse.Namespace) -> int:
     for problem in settings.problems:
         print(f"settings: {problem}", file=sys.stderr)
     engine_id, model = _console_worker(getattr(args, "engine", None), getattr(args, "model", None), settings)
+    try:
+        policy = _console_policy(getattr(args, "policy", None), team=bool(getattr(args, "team", False)), settings=settings)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     session_id = getattr(args, "session", None)
     resume = bool(getattr(args, "resume", False)) or (
         session_id is None and bool(settings.get("general.resume_last_session"))
@@ -302,6 +308,7 @@ def _cmd_tui(args: argparse.Namespace) -> int:
         model=model,
         provider=getattr(args, "provider", "ollama"),
         engine_id=engine_id,
+        policy=policy,
         db_path=getattr(args, "db", None),
         session_id=session_id,
         resume_last=resume,
@@ -349,6 +356,11 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
 
     settings = load_settings(getattr(args, "repo", "."))
     engine_id, model = _console_worker(getattr(args, "engine", None), getattr(args, "model", None), settings)
+    try:
+        policy = _console_policy(getattr(args, "policy", None), team=bool(getattr(args, "team", False)), settings=settings)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     gen = _generation_settings(settings)
     gen.pop("tool_details")
     ctrl = HorusRuntimeController(
@@ -356,6 +368,9 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
         model=model,
         provider=getattr(args, "provider", "ollama"),
         engine_id=engine_id,
+        policy=policy,
+        explicit_engine=getattr(args, "engine", None) is not None,
+        explicit_policy=(getattr(args, "policy", None) is not None or bool(getattr(args, "team", False))),
         mode="headless",
         db_path=getattr(args, "db", None),
         session_id=getattr(args, "session", None),
@@ -427,6 +442,8 @@ def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", default=None, help="Local inference model tag")
     p.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"), help="Local inference provider")
     p.add_argument("--engine", default=None, help="Engine for engineering tasks (default: native_horus; upstream adapters stay fail-closed when unavailable)")
+    p.add_argument("--policy", default=None, choices=("single", "heterogeneous", "team"), help="Execution policy (single, heterogeneous, team)")
+    p.add_argument("--team", action="store_true", help="Alias for --policy team")
     p.add_argument("--db", default=None, help="Path to HORUS SQLite database")
     p.add_argument("--session", default=None, help="Explicit TUI session ID to open or resume")
     p.add_argument("--resume", action="store_true", help="Resume latest engineering session for repository")
@@ -468,6 +485,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--model", default=None, help="Local inference model tag (default: setting models.default)")
     p_run.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"))
     p_run.add_argument("--engine", default=None, help="Qualified engineering execution engine (default: setting engineering.engine)")
+    p_run.add_argument("--policy", default=None, choices=("single", "heterogeneous", "team"), help="Execution policy (single, heterogeneous, team)")
+    p_run.add_argument("--team", action="store_true", help="Alias for --policy team")
     p_run.add_argument("--db", default=None, help="Path to HORUS SQLite database")
     p_run.add_argument("--session", default=None, help="Explicit session ID")
     p_run.add_argument("--request-id", default=None, help="Your own ID for this request, recorded in the session journal")
@@ -548,6 +567,8 @@ _TUI_ROOT_FLAGS: frozenset[str] = frozenset(
         "--model",
         "--provider",
         "--engine",
+        "--policy",
+        "--team",
         "--db",
         "--session",
         "--resume",
@@ -580,6 +601,24 @@ def _console_worker(engine: str | None, model: str | None, settings: Any = None)
     if engine == "opencode" and settings.is_default("models.default"):
         return engine, "qwen3-8b-16k:latest"  # the measured OpenCode tool-calling model
     return engine, str(settings.get("models.default"))
+
+
+def _console_policy(policy: str | None = None, *, team: bool = False, settings: Any = None) -> str:
+    """Resolve active execution policy: `--team` / `--policy` > `engineering.policy` setting."""
+    if team:
+        if policy is not None and policy != "team":
+            raise ValueError(f"--team cannot be combined with --policy {policy}")
+        return "team"
+    if policy is not None:
+        clean = str(policy).strip().lower()
+        if clean not in {"single", "heterogeneous", "team"}:
+            raise ValueError(f"Unknown policy {policy!r}; expected one of single, heterogeneous, team")
+        return clean
+    if settings is None:
+        from horus.configuration.settings import load_settings
+
+        settings = load_settings()
+    return str(settings.get("engineering.policy"))
 
 
 def _console_defaults() -> argparse.Namespace:

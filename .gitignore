@@ -17,3 +17,9 @@ build/
 vscode-app-*.log
 AGILE/llm-chat-devlogs/
 AGILE/HORUS_AGILE.zip
+
+# build caches
+.gradle/
+.kotlin/
+**/build/
+.venv

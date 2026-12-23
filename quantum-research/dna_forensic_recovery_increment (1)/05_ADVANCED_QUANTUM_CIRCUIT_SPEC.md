@@ -1,3 +1,0 @@
-# Circuit specifications
-
-GHZ phase interferometry: Uprep† product RZ(kπ/n) Uprep on zero state, k=0 control, k=1 phase arm. Expected integer outcome k, n=4,8,12. Repetition syndrome: inject X_j into all-zero n-data register, measure neighboring ZZ checks via n−1 ancillas. Expected data bit j and syndrome bits j−1,j where valid. n=4,6,8; all single-error positions. This tests syndrome extraction, not logical correction or preservation of superpositions. Little endian. Terminal measurement only. No noise or hardware. Resource counts and source hashes in new_circuit_results.json. Remaining requested families are not newly implemented in this pass; recovered circuits include Floquet, Ising, echo and DD.

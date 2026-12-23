@@ -1881,6 +1881,7 @@ def orchestrate_engineering_task(
     cancel_event: threading.Event | None = None,
     on_event: Callable[[Any], None] | None = None,
     original_files: Mapping[str, bytes] | None = None,
+    resumes_task_id: str | None = None,
 ) -> dict[str, Any]:
     """HORUS S10.1 Engineering Quality Dispatcher with authoritative acceptance contract, QCA work orders & bounded redispatch.
 
@@ -2001,6 +2002,72 @@ def orchestrate_engineering_task(
     qualification_conn = conn
     if qualification_conn is None and mission_context is not None:
         qualification_conn = mission_context["store"].connection
+
+    if str(policy or "").strip().lower() == "team":
+        from horus.quality.team_orchestrator import run_team_engineering_task
+
+        if mission_context is not None:
+            _, team_auth, team_disp = _dispatch_mission_attempt(
+                mission_context, 1, "team", preferred_model or "qwen25c-7b-16k:latest"
+            )
+            if not team_auth.allowed:
+                return _early_orchestration_denial(
+                    task_id, pid, proc_engine.load(pid).current_state.value, team_auth, mission_id=mission_id
+                )
+            if not team_disp:
+                return _early_orchestration_replay(
+                    task_id, pid, proc_engine.load(pid).current_state.value, team_auth, mission_id=mission_id
+                )
+        team_res = run_team_engineering_task(
+            workspace=ws,
+            task_id=task_id,
+            objective=objective,
+            baseline_idx=baseline_idx,
+            baseline_rep=baseline,
+            baseline_tree_sha=baseline_tree_sha,
+            initial_jcs_workspace_sha=initial_jcs_workspace_sha,
+            proc_engine=proc_engine,
+            proc_id=pid,
+            reqs=reqs,
+            protected_tests=protected_tests,
+            required_new_tests=required_new_tests,
+            permitted_files=permitted_files,
+            available_engines=available_engines,
+            available_models=available_models,
+            preferred_engine=preferred_engine,
+            preferred_model=preferred_model,
+            allowed_engines=eff_allowed,
+            timeout_s=timeout_s,
+            use_os_sandbox=use_os_sandbox,
+            conn=qualification_conn,
+            engine_factory=engine_factory,
+            reviewer_chat_fn=reviewer_chat_fn,
+            operator_tests=operator_tests,
+            external_verification_required=external_verification_required,
+            cancel_event=cancel_event,
+            on_event=on_event,
+            original_files=original_files,
+            resumes_task_id=resumes_task_id,
+        )
+        if mission_context is not None:
+            final_auth = _authorize_mission_request(
+                mission_context, _mission_request(mission_context, "verification", cost_usd=0.0)
+            )
+            if not final_auth.allowed:
+                return _early_orchestration_denial(
+                    task_id, pid, str(team_res.get("procedure_state") or "BLOCKED"), final_auth, mission_id=mission_id
+                )
+            _finalize_mission_after_run(
+                mission_context,
+                accepted=bool(team_res.get("accepted")),
+                revisions_exhausted=not bool(team_res.get("accepted")),
+            )
+            team_res["mission_id"] = mission_id
+            team_res["mission_authorization"] = mission_context["authorization"].to_dict()
+            mrow = mission_store.get(mission_id) if mission_store is not None else None
+            team_res["mission_status"] = mrow["status"] if mrow else None
+        return team_res
+
     sel = select_qualified_worker(
         task_info["task_class"],
         task_info["primary_language"],

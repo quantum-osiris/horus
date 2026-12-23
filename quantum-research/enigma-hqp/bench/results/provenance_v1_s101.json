@@ -1,0 +1,112 @@
+{
+  "n_qubits": 52,
+  "stages": [
+    {
+      "stage": "input",
+      "cz": {
+        "COUPLE": 426,
+        "BLOCK_A": 578,
+        "SWAP_A": 78,
+        "CORE": 97,
+        "BLOCK_B": 578,
+        "SWAP_B": 78
+      }
+    },
+    {
+      "stage": "undo+fold",
+      "cz": {
+        "BLOCK_A": 576,
+        "COUPLE": 2,
+        "SWAP_A": 78,
+        "CORE": 84,
+        "BLOCK_B": 577,
+        "SWAP_B": 78
+      },
+      "removed": {
+        "COUPLE": 424,
+        "BLOCK_A": 2,
+        "CORE": 13,
+        "BLOCK_B": 1
+      },
+      "snapped_u": {
+        "COUPLE": 412,
+        "CORE": 27,
+        "BLOCK_B": 2
+      },
+      "pairs": 220,
+      "non_couple_pairs": 9
+    },
+    {
+      "stage": "round 0",
+      "kind": "net",
+      "centre": 1045,
+      "window": 1200,
+      "model_err": 1.343728885930267e-14,
+      "excised_cz": {
+        "BLOCK_A": 510,
+        "COUPLE": 2,
+        "SWAP_A": 78
+      },
+      "cz": {
+        "BLOCK_A": 66,
+        "CORE": 84,
+        "BLOCK_B": 577,
+        "SWAP_B": 78
+      },
+      "twin_pairs": 290,
+      "twin_pairs_inside": 257,
+      "twin_pairs_left_outside": 33,
+      "evidence_all": {
+        "1": 119,
+        "0": 97,
+        "2": 56,
+        "3": 17,
+        "4": 1
+      },
+      "evidence_left_outside": {
+        "0": 15,
+        "1": 11,
+        "2": 7
+      },
+      "correction_gates": 52
+    },
+    {
+      "stage": "round 1",
+      "kind": "net-whole",
+      "centre": 1743,
+      "window": 3058,
+      "model_err": 9.025332682613308e-15,
+      "excised_cz": {
+        "BLOCK_B": 488,
+        "SWAP_B": 78
+      },
+      "cz": {
+        "BLOCK_A": 66,
+        "CORE": 84,
+        "BLOCK_B": 89
+      },
+      "twin_pairs": 278,
+      "twin_pairs_inside": 235,
+      "twin_pairs_left_outside": 43,
+      "evidence_all": {
+        "2": 61,
+        "0": 77,
+        "1": 123,
+        "3": 15,
+        "4": 2
+      },
+      "evidence_left_outside": {
+        "0": 17,
+        "1": 19,
+        "2": 7
+      },
+      "correction_gates": 52
+    }
+  ],
+  "final_cz": {
+    "BLOCK_A": 66,
+    "CORE": 84,
+    "BLOCK_B": 89
+  },
+  "leaked_cz": 155
+}

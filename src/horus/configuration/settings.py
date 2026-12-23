@@ -43,6 +43,7 @@ CATEGORIES = ("General", "Appearance", "Models", "Engineering", "Security", "Res
 THEMES = ("horus-dark", "horus-light", "high-contrast", "oled-black", "gruvbox")
 ACCENTS = ("gold", "blue", "green", "violet", "cyan")
 ENGINES = ("native_horus", "aider", "opencode", "vibe", "pi", "codex", "antigravity", "goose")
+POLICIES = ("single", "heterogeneous", "team")
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
@@ -136,6 +137,11 @@ _REGISTRY: tuple[Setting, ...] = (
         "engineering.engine", "enum", "native_horus", "Engineering",
         "Engine that carries out engineering tasks.",
         "horus.cli:_console_worker", choices=ENGINES, project=True,
+    ),
+    Setting(
+        "engineering.policy", "enum", "single", "Engineering",
+        "Execution policy for engineering tasks (single worker, heterogeneous fallback, or collaborative team).",
+        "horus.cli:_console_policy", choices=POLICIES, project=True, applies="next turn",
     ),
     Setting(
         "engineering.task_timeout_s", "int", 180, "Engineering",

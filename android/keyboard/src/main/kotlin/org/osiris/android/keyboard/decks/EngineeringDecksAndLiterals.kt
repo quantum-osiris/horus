@@ -322,8 +322,179 @@ object EngineeringDeckCatalog {
         DeckId.DEVOPS -> DEVOPS_ROWS
     }
 
+    /**
+     * NEXUS-IME-001 NK-003 & NK-004: Full Esc, F1–F12 function bar, and dedicated navigation cluster.
+     */
+    val FUNCTION_AND_NAV_ROWS: List<List<DeckKeySpec>> = listOf(
+        listOf(
+            DeckKeySpec.HardwareKeyChord("Esc", KeyEvent.KEYCODE_ESCAPE, spokenDescription = "Escape"),
+            DeckKeySpec.HardwareKeyChord("F1", KeyEvent.KEYCODE_F1, spokenDescription = "Function 1"),
+            DeckKeySpec.HardwareKeyChord("F2", KeyEvent.KEYCODE_F2, spokenDescription = "Function 2"),
+            DeckKeySpec.HardwareKeyChord("F3", KeyEvent.KEYCODE_F3, spokenDescription = "Function 3"),
+            DeckKeySpec.HardwareKeyChord("F4", KeyEvent.KEYCODE_F4, spokenDescription = "Function 4"),
+            DeckKeySpec.HardwareKeyChord("F5", KeyEvent.KEYCODE_F5, spokenDescription = "Function 5"),
+            DeckKeySpec.HardwareKeyChord("F6", KeyEvent.KEYCODE_F6, spokenDescription = "Function 6"),
+            DeckKeySpec.HardwareKeyChord("F7", KeyEvent.KEYCODE_F7, spokenDescription = "Function 7"),
+            DeckKeySpec.HardwareKeyChord("F8", KeyEvent.KEYCODE_F8, spokenDescription = "Function 8"),
+            DeckKeySpec.HardwareKeyChord("F9", KeyEvent.KEYCODE_F9, spokenDescription = "Function 9"),
+            DeckKeySpec.HardwareKeyChord("F10", KeyEvent.KEYCODE_F10, spokenDescription = "Function 10"),
+            DeckKeySpec.HardwareKeyChord("F11", KeyEvent.KEYCODE_F11, spokenDescription = "Function 11"),
+            DeckKeySpec.HardwareKeyChord("F12", KeyEvent.KEYCODE_F12, spokenDescription = "Function 12")
+        ),
+        listOf(
+            DeckKeySpec.HardwareKeyChord("Ins", KeyEvent.KEYCODE_INSERT, spokenDescription = "Insert"),
+            DeckKeySpec.HardwareKeyChord("Del", KeyEvent.KEYCODE_FORWARD_DEL, spokenDescription = "Forward Delete"),
+            DeckKeySpec.HardwareKeyChord("Home", KeyEvent.KEYCODE_MOVE_HOME, spokenDescription = "Home"),
+            DeckKeySpec.HardwareKeyChord("End", KeyEvent.KEYCODE_MOVE_END, spokenDescription = "End"),
+            DeckKeySpec.HardwareKeyChord("PgUp", KeyEvent.KEYCODE_PAGE_UP, spokenDescription = "Page Up"),
+            DeckKeySpec.HardwareKeyChord("PgDn", KeyEvent.KEYCODE_PAGE_DOWN, spokenDescription = "Page Down"),
+            DeckKeySpec.HardwareKeyChord("←", KeyEvent.KEYCODE_DPAD_LEFT, spokenDescription = "Left arrow"),
+            DeckKeySpec.HardwareKeyChord("↑", KeyEvent.KEYCODE_DPAD_UP, spokenDescription = "Up arrow"),
+            DeckKeySpec.HardwareKeyChord("↓", KeyEvent.KEYCODE_DPAD_DOWN, spokenDescription = "Down arrow"),
+            DeckKeySpec.HardwareKeyChord("→", KeyEvent.KEYCODE_DPAD_RIGHT, spokenDescription = "Right arrow")
+        )
+    )
+
+    val PYTHON_PROFILE_ROWS: List<List<DeckKeySpec>> = listOf(
+        listOf(
+            DeckKeySpec.LiteralToken("    ", "    ", "Four space indent"),
+            DeckKeySpec.LiteralToken("def "),
+            DeckKeySpec.LiteralToken("class "),
+            DeckKeySpec.LiteralToken("self"),
+            DeckKeySpec.LiteralToken("->"),
+            DeckKeySpec.LiteralToken(":"),
+            DeckKeySpec.SymmetricPair("()", "(", ")"),
+            DeckKeySpec.SymmetricPair("[]", "[", "]"),
+            DeckKeySpec.SymmetricPair("{}", "{", "}")
+        ),
+        listOf(
+            DeckKeySpec.LiteralToken("async "),
+            DeckKeySpec.LiteralToken("await "),
+            DeckKeySpec.LiteralToken("return "),
+            DeckKeySpec.LiteralToken("import "),
+            DeckKeySpec.LiteralToken("from "),
+            DeckKeySpec.LiteralToken("None"),
+            DeckKeySpec.LiteralToken("=="),
+            DeckKeySpec.LiteralToken("!="),
+            DeckKeySpec.SymmetricPair("f\"\"", "f\"", "\"")
+        ),
+        PROGRAMMING_ROWS[2]
+    )
+
+    val RUST_PROFILE_ROWS: List<List<DeckKeySpec>> = listOf(
+        listOf(
+            DeckKeySpec.LiteralToken("fn "),
+            DeckKeySpec.LiteralToken("let mut "),
+            DeckKeySpec.LiteralToken("&mut "),
+            DeckKeySpec.LiteralToken("impl "),
+            DeckKeySpec.LiteralToken("match "),
+            DeckKeySpec.LiteralToken("::"),
+            DeckKeySpec.LiteralToken("->"),
+            DeckKeySpec.LiteralToken("=>"),
+            DeckKeySpec.SymmetricPair("{}", "{", "}")
+        ),
+        listOf(
+            DeckKeySpec.SymmetricPair("Result<>", "Result<", ", Error>"),
+            DeckKeySpec.SymmetricPair("Option<>", "Option<", ">"),
+            DeckKeySpec.SymmetricPair("vec![]", "vec![", "]"),
+            DeckKeySpec.LiteralToken(".unwrap_or("),
+            DeckKeySpec.LiteralToken("pub "),
+            DeckKeySpec.LiteralToken("struct "),
+            DeckKeySpec.LiteralToken("?"),
+            DeckKeySpec.LiteralToken("'a")
+        ),
+        PROGRAMMING_ROWS[2]
+    )
+
+    val TYPESCRIPT_PROFILE_ROWS: List<List<DeckKeySpec>> = listOf(
+        listOf(
+            DeckKeySpec.LiteralToken("const "),
+            DeckKeySpec.LiteralToken("async "),
+            DeckKeySpec.LiteralToken("await "),
+            DeckKeySpec.LiteralToken("=>"),
+            DeckKeySpec.LiteralToken("interface "),
+            DeckKeySpec.LiteralToken("type "),
+            DeckKeySpec.SymmetricPair("{}", "{", "}"),
+            DeckKeySpec.SymmetricPair("()", "(", ")"),
+            DeckKeySpec.SymmetricPair("<>", "<", ">")
+        ),
+        listOf(
+            DeckKeySpec.LiteralToken("export "),
+            DeckKeySpec.LiteralToken("import "),
+            DeckKeySpec.LiteralToken("==="),
+            DeckKeySpec.LiteralToken("!=="),
+            DeckKeySpec.LiteralToken("?."),
+            DeckKeySpec.LiteralToken("??"),
+            DeckKeySpec.SymmetricPair("``", "`", "`"),
+            DeckKeySpec.SymmetricPair("\${}", "\${", "}")
+        ),
+        PROGRAMMING_ROWS[2]
+    )
+
+    val BASH_PROFILE_ROWS: List<List<DeckKeySpec>> = listOf(
+        TERMINAL_ROWS[0],
+        listOf(
+            DeckKeySpec.LiteralToken("#!/usr/bin/env bash"),
+            DeckKeySpec.LiteralToken("set -euo pipefail"),
+            DeckKeySpec.LiteralToken(" | "),
+            DeckKeySpec.LiteralToken(" && "),
+            DeckKeySpec.LiteralToken(" || "),
+            DeckKeySpec.LiteralToken("2>&1"),
+            DeckKeySpec.SymmetricPair("\${}", "\${", "}"),
+            DeckKeySpec.SymmetricPair("\$()", "\$(", ")")
+        ),
+        TERMINAL_ROWS[2]
+    )
+
+    val POWERSHELL_PROFILE_ROWS: List<List<DeckKeySpec>> = listOf(
+        listOf(
+            DeckKeySpec.LiteralToken("\$_"),
+            DeckKeySpec.LiteralToken("\$env:"),
+            DeckKeySpec.LiteralToken(" | "),
+            DeckKeySpec.LiteralToken("Where-Object "),
+            DeckKeySpec.LiteralToken("ForEach-Object "),
+            DeckKeySpec.LiteralToken("Select-Object "),
+            DeckKeySpec.SymmetricPair("@{}", "@{", "}"),
+            DeckKeySpec.SymmetricPair("@()", "@(", ")")
+        ),
+        listOf(
+            DeckKeySpec.LiteralToken("Get-ChildItem "),
+            DeckKeySpec.LiteralToken("Invoke-RestMethod "),
+            DeckKeySpec.LiteralToken("-ErrorAction Stop"),
+            DeckKeySpec.LiteralToken("-eq "),
+            DeckKeySpec.LiteralToken("-ne "),
+            DeckKeySpec.LiteralToken("-match "),
+            DeckKeySpec.SymmetricPair("\$()", "\$(", ")")
+        ),
+        PROGRAMMING_ROWS[2]
+    )
+
+    fun rowsForProfile(
+        profile: org.osiris.android.keyboard.devdeck.NexusDeveloperProfile
+    ): List<List<DeckKeySpec>> = when (profile) {
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.PYTHON -> PYTHON_PROFILE_ROWS
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.RUST -> RUST_PROFILE_ROWS
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.TYPESCRIPT -> TYPESCRIPT_PROFILE_ROWS
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.BASH -> BASH_PROFILE_ROWS
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.POWERSHELL -> POWERSHELL_PROFILE_ROWS
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.QUANTUM -> QUANTUM_ROWS
+        org.osiris.android.keyboard.devdeck.NexusDeveloperProfile.DNALANG -> DNALANG_ROWS
+    }
+
     fun allLiteralSnippets(): List<String> =
-        listOf(TERMINAL_ROWS, PROGRAMMING_ROWS, QUANTUM_ROWS, DNALANG_ROWS, DEVOPS_ROWS)
+        listOf(
+            TERMINAL_ROWS,
+            PROGRAMMING_ROWS,
+            PYTHON_PROFILE_ROWS,
+            RUST_PROFILE_ROWS,
+            TYPESCRIPT_PROFILE_ROWS,
+            BASH_PROFILE_ROWS,
+            POWERSHELL_PROFILE_ROWS,
+            QUANTUM_ROWS,
+            DNALANG_ROWS,
+            DEVOPS_ROWS,
+            FUNCTION_AND_NAV_ROWS
+        )
             .flatten()
             .flatten()
             .filterIsInstance<DeckKeySpec.LiteralToken>()

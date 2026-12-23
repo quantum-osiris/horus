@@ -15,7 +15,7 @@ import textwrap
 from pathlib import Path
 from typing import Any, Sequence
 
-from horus.engine.tools import ToolError_, Toolbox, _ALLOWED_ENV_KEYS, _refuse_truncating_overwrite
+from horus.engine.tools import READ_ONLY_REFUSAL, ToolError_, Toolbox, _ALLOWED_ENV_KEYS, _refuse_truncating_overwrite
 from horus.engine.transaction import EditTransaction, TransactionError, recover_incomplete_transactions as recover_incomplete_transactions
 from horus.repository import TraversalLimits, walk_repository
 _TERMINATING_STMTS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
@@ -550,7 +550,24 @@ def register_structured_tools(toolbox: Toolbox) -> None:
         rel_target = resolved.relative_to(toolbox.root).as_posix() or "."
         env = toolbox._sanitized_env()
         cmd = f"python3 -m pytest -p no:cacheprovider -v --tb=short {shlex.quote(rel_target)}"
-        rc, out = toolbox._run_shell_bounded(cmd, env)
+        if toolbox.read_only:
+            if not toolbox.question_runs_tests:
+                raise ToolError_(
+                    f"{READ_ONLY_REFUSAL} This question is not about tests or a failure, so "
+                    "running them will not answer it."
+                )
+            if not toolbox.use_os_sandbox:
+                raise ToolError_(
+                    f"{READ_ONLY_REFUSAL} Running tests in a question needs the OS sandbox, which "
+                    "keeps the files unchanged; it is off here."
+                )
+        restrictions = toolbox.restrictions
+        if restrictions.active:
+            toolbox._refuse_if_restricted("bash", rel_target, command=cmd, restrictions=restrictions)
+            refusal = restrictions.refusal(tool="bash", containment=toolbox.use_os_sandbox)
+            if refusal:
+                raise ToolError_(f"{refusal}. Nothing was run.")
+        rc, out = toolbox._run_shell_bounded(cmd, env, require_sandbox=restrictions.active)
         failed_tests = [
             ln.strip()
             for ln in out.splitlines()

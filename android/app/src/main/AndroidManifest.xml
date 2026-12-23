@@ -26,7 +26,9 @@
 
     <application
         android:allowBackup="false"
-        android:label="HORUS"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
@@ -104,6 +106,28 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
+        </service>
+
+        <!-- HORUS Keyboard (Sovereign layout, migrated from osiris-android) settings -->
+        <activity
+            android:name="org.osiris.android.ime.settings.OsirisImeSettingsActivity"
+            android:exported="true"
+            android:label="HORUS Keyboard Settings"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <!-- The one HORUS keyboard -->
+        <service
+            android:name="org.osiris.android.ime.OsirisSmartKeyboardService"
+            android:exported="true"
+            android:label="HORUS Keyboard"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/horus_method" />
         </service>
     </application>
 </manifest>

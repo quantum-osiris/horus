@@ -192,7 +192,7 @@ class SessionService:
         job = self._running(row["session_id"])
         keep = ("session_id", "workspace_path", "repo_branch", "model", "engine_id", "last_objective",
                 "acceptance_state", "verification_receipt_id", "created_at", "updated_at")
-        return {**{k: row[k] for k in keep}, "running": job.request_id if job else None}
+        return {**{k: row[k] for k in keep}, "policy": row.get("policy") or "single", "running": job.request_id if job else None}
 
     def list_sessions(self) -> dict[str, Any]:
         return {"repos": [str(r) for r in self.repos], "sessions": [self._public(r) for r in self._rows()]}
@@ -251,14 +251,25 @@ class SessionService:
             repo = self.repos[0]
         if repo not in self.repos:
             raise SessionError(403, "REPO_NOT_ALLOWED", "Name one of the repositories this server was started with.")
-        options = {
-            key: str(body[name]) for name, key in (("model", "model"), ("engine", "engine_id")) if body.get(name)
+        options: dict[str, Any] = {
+            key: str(body[name]) for name, key in (("model", "model"), ("engine", "engine_id"), ("policy", "policy")) if body.get(name)
         }
-        # A session started here gets the same worker and model as one started in the console.
-        from horus.cli import _console_worker
+        # A session started here gets the same worker, model and policy as one started in the console.
+        from horus.cli import _console_policy, _console_worker
 
         options["engine_id"], options["model"] = _console_worker(options.get("engine_id"), options.get("model"))
-        controller = HorusRuntimeController(repo=repo, db_path=self.db_path, mode="service", **options)
+        try:
+            options["policy"] = _console_policy(options.get("policy"), team=bool(body.get("team", False)))
+        except ValueError as exc:
+            raise SessionError(400, "INVALID_POLICY", str(exc)) from exc
+        controller = HorusRuntimeController(
+            repo=repo,
+            db_path=self.db_path,
+            mode="service",
+            explicit_engine=bool(body.get("engine")),
+            explicit_policy=bool(body.get("policy") or body.get("team")),
+            **options,
+        )
         session_id = controller.state.session_id
         controller.close()
         return self.get_session(session_id)
@@ -291,8 +302,22 @@ class SessionService:
             raise SessionError(400, "INVALID_TESTS", "'acceptance_tests' must be a list of absolute paths.")
         if tests and kind != "task":
             raise SessionError(400, "INVALID_TESTS", "Acceptance tests need kind 'task'.")
+        extra_args: list[str] = []
+        if body.get("policy") or body.get("team"):
+            from horus.cli import _console_policy
 
-        return self._spawn(session_id, row, text, kind=kind, request_id=request_id, tests=tests)
+            try:
+                pol = _console_policy(
+                    str(body["policy"]) if body.get("policy") else None,
+                    team=bool(body.get("team", False)),
+                )
+            except ValueError as exc:
+                raise SessionError(400, "INVALID_POLICY", str(exc)) from exc
+            extra_args.extend(["--policy", pol])
+        if body.get("engine"):
+            extra_args.extend(["--engine", str(body["engine"]).strip()])
+
+        return self._spawn(session_id, row, text, kind=kind, request_id=request_id, tests=tests, extra_args=extra_args)
 
     def checkpoint(self, session_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         """Accept outside working-tree edits as the new baseline for this session (`/checkpoint`)."""

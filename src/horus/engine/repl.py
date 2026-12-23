@@ -13,7 +13,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from horus.assimilated.vibe_checkpoints import VibeWorkspaceCheckpointer
+from horus.assimilated.vibe_checkpoints import FileStateError, VibeWorkspaceCheckpointer
+from horus.workspace_scan import ScanError
 from horus.config import get_horus_home
 from horus.engine.loop import _compact_messages, run_loop
 from horus.engine.ollama_chat import OllamaChat, OllamaChatError
@@ -236,8 +237,11 @@ def run_interactive_repl(
                 )
                 continue
             if cmd == "/checkpoint":
-                ck = ckpt_mgr.save_checkpoint(arg or f"manual-{ckpt_mgr.count + 1}")
-                emit(f"Checkpoint #{ckpt_mgr.count} saved ({ck['tracked_files']} tracked paths via vibe checkpointer).")
+                try:
+                    ck = ckpt_mgr.save_checkpoint(arg or f"manual-{ckpt_mgr.count + 1}")
+                    emit(f"Checkpoint #{ckpt_mgr.count} saved ({ck['tracked_files']} tracked paths via vibe checkpointer).")
+                except (FileStateError, ScanError, OSError) as exc:
+                    emit(f"[checkpoint refused: {exc}]")
                 continue
             if cmd == "/undo":
                 if ckpt_mgr.count == 0:
@@ -272,9 +276,16 @@ def run_interactive_repl(
             emit(f"Unknown command: {cmd}. Try /help")
             continue
 
-        # Ordinary prompt: auto-capture reversible checkpoint, expand @files, stream output
-        ckpt_mgr.save_checkpoint(f"pre-turn-{commands_run}")
-        expanded_obj, _ = _expand_file_references(line, ws)
+        # Ordinary prompt: auto-capture reversible checkpoint unless read-only `?`, expand @files, stream output
+        is_ro = line.lstrip().startswith("?")
+        if not is_ro:
+            try:
+                ckpt_mgr.save_checkpoint(f"pre-turn-{commands_run}")
+            except (FileStateError, ScanError, OSError) as exc:
+                emit(f"[checkpoint refused: {exc}. Prefix read-only queries with `?`.]")
+                continue
+        prompt_text = line.lstrip().removeprefix("?").lstrip() if is_ro else line
+        expanded_obj, _ = _expand_file_references(prompt_text, ws)
 
         streamed_any = False
 
@@ -304,6 +315,7 @@ def run_interactive_repl(
                 protect_tests=True,
                 allow_new_tests=allow_new_tests,
                 use_os_sandbox=use_os_sandbox,
+                read_only=is_ro,
                 append_user_turn=True,
                 tool_registrars=list(tool_registrars) if tool_registrars else None,
                 chat_fn=chat_fn,

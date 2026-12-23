@@ -293,9 +293,64 @@ class ImeCompositionSession(
         currentPrivacyAssessment = PrivacyInputFilter.evaluateField(metadata)
         if (currentPrivacyAssessment.isRedactedSensitiveField) {
             clearBuffer()
-            developerDeck.dismissPreview()
+            developerDeck.clearSensitiveSessionState()
         }
         return currentPrivacyAssessment
+    }
+
+    /**
+     * NEXUS-IME-001 Section 2: Fold / unfold / tabletop / floating / rotation transition handler.
+     * Adapts layout mode while strictly preserving active composing text, cursor offset,
+     * and staged intent previews with zero unintended keystrokes.
+     */
+    fun onFoldPostureTransition(
+        isInnerDisplayUnfolded: Boolean,
+        screenWidthDp: Int,
+        isHalfOpenedTabletop: Boolean = false,
+        isLandscape: Boolean = false,
+        isFloating: Boolean = false,
+        oneHandedSide: String? = null,
+        isExternalDisplay: Boolean = false
+    ): org.osiris.android.keyboard.devdeck.KeyboardFoldLayoutMode {
+        return developerDeck.updatePosture(
+            isInnerDisplayUnfolded = isInnerDisplayUnfolded,
+            screenWidthDp = screenWidthDp,
+            isHalfOpenedTabletop = isHalfOpenedTabletop,
+            isLandscape = isLandscape,
+            isFloating = isFloating,
+            oneHandedSide = oneHandedSide,
+            isExternalDisplay = isExternalDisplay
+        )
+    }
+
+    /**
+     * Executes a registered NEXUS macro without ever bypassing HORUS governance (`NK-005`, `NK-012`):
+     * - Blocked on redacted sensitive fields (`TYPE_NULL`, password, PIN, incognito).
+     * - `INSERT` macros commit exact literal text with zero trailing submission newline.
+     * - `SUGGEST` / `EXECUTE` / `APPROVE` macros stage into `DeveloperDeck.openIntentPreview` (`PREVIEW_STAGED`).
+     */
+    fun triggerNexusMacro(macroId: String, explicitUserTap: Boolean = true): IntentPreviewCardState? {
+        if (!explicitUserTap || currentPrivacyAssessment.isRedactedSensitiveField) return null
+        val macro = developerDeck.getMacro(macroId) ?: return null
+        val safePayload = LiteralIdentifierGuard.sanitizeNoAutoNewline(macro.payload)
+        return when (macro.category) {
+            org.osiris.android.keyboard.devdeck.NexusActionCategory.INSERT -> {
+                commitLiteralToken(safePayload, 1)
+                null
+            }
+            org.osiris.android.keyboard.devdeck.NexusActionCategory.SUGGEST,
+            org.osiris.android.keyboard.devdeck.NexusActionCategory.EXECUTE,
+            org.osiris.android.keyboard.devdeck.NexusActionCategory.APPROVE -> {
+                val validated = submitSelectedTextForProcessing(safePayload, explicitUserTap = true)
+                developerDeck.openIntentPreview(
+                    draftText = validated,
+                    fieldMetadata = activeFieldMetadata,
+                    explicitUserTap = true,
+                    adapterTarget = preferredAdapterTarget,
+                    actionCategory = macro.category
+                )
+            }
+        }
     }
 
     fun onSelectionUpdated(newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int) {
@@ -903,7 +958,7 @@ class OsirisSmartKeyboardService : InputMethodService() {
 
         session.bindHostConnection(AndroidInputConnectionAdapter { currentInputConnection })
         val pkg = attribute?.packageName ?: "unknown"
-        val inputType = attribute?.inputType ?: PrivacyInputFilter.TYPE_CLASS_TEXT
+        val inputType = attribute?.inputType ?: 0
         val imeOptions = attribute?.imeOptions ?: 0
         val noPersonalizedLearning =
             (imeOptions and PrivacyInputFilter.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0

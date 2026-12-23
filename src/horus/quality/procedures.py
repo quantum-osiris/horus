@@ -12,11 +12,12 @@ import subprocess
 import sys
 import time
 import warnings
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
-from horus.repository import Coverage, TraversalLimits, TraversalResult, walk_repository
+from horus.repository import Coverage, DEFAULT_SKIP_DIRS, TraversalLimits, TraversalResult, walk_repository
 from horus.quality.test_engineer import audit_test_quality
 from horus.quality.verifier import (
     _SECRET_PATTERNS,
@@ -35,7 +36,7 @@ class WorkspaceSnapshotError(RuntimeError):
 
 
 def _bounded_precheck(
-    ws: Path, *, project: bool = True, python_bytes: bool = False,
+    ws: Path, *, project: bool = True, python_bytes: bool = False, skip_dirs: Collection[str] = (),
 ) -> tuple[list[tuple[str, Path]], ScanError | None]:
     """Enumerate with the shared W3 scanner before the coverage walker runs.
 
@@ -47,7 +48,7 @@ def _bounded_precheck(
     scan = WorkspaceScan(ws)
     found: list[tuple[str, Path]] = []
     try:
-        for path in scan.files(project=project):
+        for path in scan.files(skip_dirs=skip_dirs, project=project):
             found.append((path.relative_to(ws).as_posix(), path))
         if python_bytes:
             budget = scan.remaining
@@ -69,7 +70,7 @@ def _snapshot_workspace_bytes(
 ) -> dict[str, bytes]:
     """Capture a complete bounded snapshot or fail closed; never return a partial baseline."""
     ws = Path(workspace).expanduser().resolve()
-    _listed, limit = _bounded_precheck(ws, project=False)
+    _listed, limit = _bounded_precheck(ws, project=False, skip_dirs=DEFAULT_SKIP_DIRS)
     if limit is not None:
         raise limit
     result = walk_repository(ws, limits=limits or TraversalLimits())

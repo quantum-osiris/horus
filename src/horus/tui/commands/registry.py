@@ -203,6 +203,12 @@ def _settings_command(arg: str, controller: HorusRuntimeController) -> CommandRe
         now = load_settings(controller.repo)
         if setting.key == "models.temperature":
             controller.temperature = float(now.get(setting.key))
+        elif setting.key == "engineering.engine":
+            controller.engine_id = str(now.get(setting.key))
+            controller.state.engine_id = controller.engine_id
+            controller._sync_session_row()
+        elif setting.key == "engineering.policy":
+            controller.switch_policy(str(now.get(setting.key)))
         shown = now.rows(search=setting.key)
         display = next((r["display"] for r in shown if r["key"] == setting.key), str(now.get(setting.key)))
         text = f"{setting.key} = {display}  (saved to {path}; applies: {setting.applies})"
@@ -282,6 +288,62 @@ def palette_text(typed: str, controller: HorusRuntimeController | None, profile:
     return text
 
 
+def _parse_dispatch_flags(raw_arg: str) -> tuple[str, str | None, str | None]:
+    """Parse leading `--team`, `--policy[=]<p>`, `--engine[=]<e>` flags before objective text."""
+    text = (raw_arg or "").strip()
+    if not text:
+        return "", None, None
+    engine_ov: str | None = None
+    policy_ov: str | None = None
+    tokens = text.split()
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if tok == "--team":
+            if policy_ov is not None and policy_ov != "team":
+                raise ValueError(f"--team cannot be combined with --policy={policy_ov}")
+            policy_ov = "team"
+            idx += 1
+            continue
+        if tok.startswith("--policy="):
+            val = tok.split("=", 1)[1].strip().lower()
+            if val not in {"single", "heterogeneous", "team"}:
+                raise ValueError(f"Unknown policy {val!r}; expected single, heterogeneous, or team")
+            policy_ov = val
+            idx += 1
+            continue
+        if tok == "--policy":
+            if idx + 1 >= len(tokens):
+                raise ValueError("--policy requires a value (single, heterogeneous, or team)")
+            val = tokens[idx + 1].strip().lower()
+            if val not in {"single", "heterogeneous", "team"}:
+                raise ValueError(f"Unknown policy {val!r}; expected single, heterogeneous, or team")
+            policy_ov = val
+            idx += 2
+            continue
+        if tok.startswith("--engine="):
+            val = tok.split("=", 1)[1].strip()
+            if not val:
+                raise ValueError("--engine requires a non-empty engine_id")
+            engine_ov = val
+            idx += 1
+            continue
+        if tok == "--engine":
+            if idx + 1 >= len(tokens):
+                raise ValueError("--engine requires a value")
+            val = tokens[idx + 1].strip()
+            if not val:
+                raise ValueError("--engine requires a non-empty value")
+            engine_ov = val
+            idx += 2
+            continue
+        break
+    return " ".join(tokens[idx:]).strip(), engine_ov, policy_ov
+
+
 def execute_slash_command(
     raw_line: str,
     controller: HorusRuntimeController,
@@ -344,7 +406,19 @@ def execute_slash_command(
         return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"count": len(COMMAND_SPECS)})
 
     if cmd == "/plan":
-        obj = arg or "Inspect current repository requirements and verification obligations"
+        obj, eng_ov, pol_ov = _parse_dispatch_flags(arg)
+        if pol_ov == "team" or (pol_ov is None and controller.policy == "team" and "--single" not in arg):
+            from horus.quality.team_orchestrator import preview_team_plan
+
+            plan_res = preview_team_plan(
+                obj or "Inspect current repository requirements and verification obligations",
+                workspace=controller.repo,
+                model=controller.model,
+                planner_engine=eng_ov or "pi",
+                conn=controller.conn,
+            )
+            return CommandResult(command=cmd, ok=bool(plan_res.get("ok")), text=str(plan_res.get("summary") or ""), data=plan_res)
+        obj = obj or "Inspect current repository requirements and verification obligations"
         reqs = extract_requirement_checklist(obj)
         workspace = Path(controller.repo).expanduser().resolve()
         too_broad = not_a_project(workspace)
@@ -392,12 +466,17 @@ def execute_slash_command(
         return CommandResult(command=cmd, ok=True, text=txt, data=plan)
 
     if cmd in ("/work", "/dispatch"):
-        if not arg:
-            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Usage: `{cmd} <engineering objective>`")
-        res = controller.dispatch_procedure_work(arg)
+        try:
+            obj, eng_ov, pol_ov = _parse_dispatch_flags(arg)
+        except ValueError as exc:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=str(exc))
+        if not obj:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Usage: `{cmd} [--team|--policy <p>|--engine <e>] <engineering objective>`")
+        res = controller.dispatch_procedure_work(obj, engine=eng_ov, policy=pol_ov)
         ok = res.get("outcome") == "VERIFIED_SUCCESS"
         txt = (
             f"[{cmd[1:].upper()}] task={res.get('task_id')} outcome={res.get('outcome')} "
+            f"policy={pol_ov or controller.policy} engine={eng_ov or controller.engine_id} "
             f"procedure_state={res.get('procedure_state')} transitions={res.get('procedure_transitions')} "
             f"receipt={res.get('acceptance_receipt_id') or 'none'} changed={res.get('changed_files')} wall={res.get('wall_s')}s"
         )
@@ -454,8 +533,22 @@ def execute_slash_command(
         return CommandResult(command=cmd, ok=bool(vrep["accepted"]), text=txt, data=vrep)
 
     if cmd == "/checkpoint":
-        ck = controller.checkpointer.save_checkpoint(arg or f"manual-{controller.checkpointer.count + 1}")
-        sha = controller.reconcile_workspace_baseline()
+        import sqlite3
+        from horus.assimilated.vibe_checkpoints import FileStateError
+        from horus.workspace_scan import ScanError
+
+        try:
+            ck, sha = controller.save_workspace_checkpoint(arg or f"manual-{controller.checkpointer.count + 1}")
+        except (FileStateError, ScanError, OSError, sqlite3.Error) as exc:
+            return CommandResult(
+                command=cmd,
+                ok=False,
+                code="ERROR",
+                text=(
+                    f"Checkpoint refused ({exc}). Move oversized archives (>16 MiB file or >64 MiB total, "
+                    "e.g. .zip files) to ~/_osiris_attic/, or prefix read-only queries with `?`."
+                ),
+            )
         controller.journal.emit(
             "checkpoint.created",
             producer="horus.checkpoints",
@@ -533,8 +626,8 @@ def execute_slash_command(
             if not res_e.get("ok"):
                 return CommandResult(command=cmd, ok=False, code="UNAVAILABLE", text=str(res_e.get("message")))
             return CommandResult(command=cmd, ok=True, text=(
-                f"Active engineering engine switched to `{controller.engine_id}`."
-                + ("" if controller.engine_id == "native_horus" else " It does `/work` and `/dispatch`; plain messages still use native HORUS.")
+                f"Active engineering engine switched to `{controller.engine_id}` (policy={controller.policy}). "
+                "Applies to `/work`, `/dispatch`, and coding tasks."
             ), data=res_e)
         engines = controller.workforce_snapshot()["engines"]
         lines = ["Engineering Execution Engines:"]
@@ -716,6 +809,7 @@ def execute_slash_command(
             "provider": controller.provider,
             "model": controller.model,
             "engine": controller.engine_id,
+            "policy": controller.policy,
             "procedure_state": controller.state.procedure_state,
             "acceptance_state": controller.state.acceptance_state.value,
             "prompt_tokens": controller.state.prompt_tokens_used,

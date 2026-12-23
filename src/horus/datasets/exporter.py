@@ -594,6 +594,50 @@ def _collect_sft_rl_candidates(conn: sqlite3.Connection) -> list[NeMoRolloutReco
             )
         )
 
+    # 6. Verified collaborative TEAM runs (withhold failed, fixture, or unverified runs).
+    try:
+        team_rows = conn.execute(
+            """
+            SELECT task_id, plan_digest, objective, outcome, accepted, capability_class,
+                   is_fixture, verification_receipt_id, acceptance_receipt_id,
+                   summary_text, wall_s, recorded_at
+            FROM team_mission_runs
+            ORDER BY recorded_at ASC, task_id ASC
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        team_rows = []
+
+    for row in team_rows:
+        vrid = str(row["verification_receipt_id"] or "").strip() or None
+        is_fix = bool(int(row["is_fixture"]))
+        cap = "fixture_driven" if is_fix else str(row["capability_class"])
+        if cap == "live_inference":
+            if int(row["accepted"]) != 1 or not (vrid and vrid.startswith("vrcpt_") and _verified_receipt_passes(conn, vrid)):
+                cap = "unverified"
+        candidates.append(
+            NeMoRolloutRecord(
+                task_id=f"team_mission:{row['task_id']}",
+                messages=[
+                    {"role": "user", "content": str(row["objective"] or "").strip()},
+                    {"role": "assistant", "content": str(row["summary_text"] or row["outcome"])},
+                ],
+                verifier_reward=1.0 if int(row["accepted"]) == 1 and cap == "live_inference" else 0.0,
+                capability_class=cap,
+                is_fixture=is_fix,
+                provenance={
+                    "learning_mode": "parameter_adaptation",
+                    "source_table": "team_mission_runs",
+                    "task_id": str(row["task_id"]),
+                    "plan_digest": str(row["plan_digest"]),
+                    "verification_receipt_id": vrid,
+                    "acceptance_receipt_id": row["acceptance_receipt_id"],
+                    "accepted": bool(int(row["accepted"])),
+                    "recorded_at": str(row["recorded_at"]),
+                },
+            )
+        )
+
     return candidates
 
 

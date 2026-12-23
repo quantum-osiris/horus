@@ -718,6 +718,23 @@ class VibeWorkspaceCheckpointer:
             raise FileStateError(f"incomplete workspace checkpoint: {exc}") from exc
         return states
 
+    @contextmanager
+    def atomic(self) -> Iterator[None]:
+        """Snapshot and restore checkpointer metadata and event history on failure."""
+        checkpoints = list(self._checkpoints)
+        baseline_paths = None if self._baseline_paths is None else set(self._baseline_paths)
+        tracked_paths = set(self._tracked_paths)
+        next_turn = self._next_turn
+        with self.checkpointer.atomic():
+            try:
+                yield
+            except BaseException:
+                self._checkpoints = checkpoints
+                self._baseline_paths = baseline_paths
+                self._tracked_paths = tracked_paths
+                self._next_turn = next_turn
+                raise
+
     @property
     def count(self) -> int:
         return len(self._checkpoints)
@@ -731,48 +748,49 @@ class VibeWorkspaceCheckpointer:
     def save_checkpoint(self, label: str = "") -> dict[str, Any]:
         """Record a reversible checkpoint turn using Checkpointer/History."""
         snap_paths = self._scan_files()
-        turn_id = self._next_turn
-        self._next_turn += 1
-        if self._baseline_paths is None:
-            self._baseline_paths = set(snap_paths)
+        clean_label = label.strip() or f"turn-{self._next_turn}"
+        with self.atomic():
+            turn_id = self._next_turn
+            self._next_turn += 1
+            if self._baseline_paths is None:
+                self._baseline_paths = set(snap_paths)
 
-        # Reconcile any workspace mutations since the previous checkpoint into History
-        # BEFORE opening the new turn marker so History.restore_plan_to_turn(turn_id)
-        # projects the exact state at this checkpoint.
-        if self._checkpoints:
-            self._reconcile_workspace(snap_paths)
+            # Reconcile any workspace mutations since the previous checkpoint into History
+            # BEFORE opening the new turn marker so History.restore_plan_to_turn(turn_id)
+            # projects the exact state at this checkpoint.
+            if self._checkpoints:
+                self._reconcile_workspace(snap_paths)
 
-        self.checkpointer.begin_turn(turn_id)
-        tracked_count = 0
-        for abs_p in sorted(self._tracked_paths | set(snap_paths)):
-            st = snap_paths.get(abs_p, FileState.absent())
-            self.checkpointer.record_pre_edit(abs_p, st)
-            self._tracked_paths.add(abs_p)
-            if st.exists:
-                tracked_count += 1
-        self.checkpointer.seal_turn()
-        clean_label = label.strip() or f"turn-{turn_id}"
-        self._checkpoints.append((turn_id, clean_label))
-        return {"turn_id": turn_id, "label": clean_label, "tracked_files": tracked_count}
+            self.checkpointer.begin_turn(turn_id)
+            tracked_count = 0
+            for abs_p in sorted(self._tracked_paths | set(snap_paths)):
+                st = snap_paths.get(abs_p, FileState.absent())
+                self.checkpointer.record_pre_edit(abs_p, st)
+                self._tracked_paths.add(abs_p)
+                if st.exists:
+                    tracked_count += 1
+            self.checkpointer.seal_turn()
+            self._checkpoints.append((turn_id, clean_label))
+            return {"turn_id": turn_id, "label": clean_label, "tracked_files": tracked_count}
 
     def undo_last(self) -> dict[str, Any]:
         """Restore the workspace back to the most recent checkpoint via History.restore_plan_to_turn."""
         if not self._checkpoints:
             raise FileStateError("No checkpoints recorded in this session.")
         cur_paths = self._scan_files()
-        turn_id, label = self._checkpoints.pop()
-        self._reconcile_workspace(cur_paths)
+        with self.atomic():
+            turn_id, label = self._checkpoints.pop()
+            self._reconcile_workspace(cur_paths)
 
-        history = self.checkpointer.view()
-        plan = history.restore_plan_to_turn(turn_id)
-        for abs_p in cur_paths:
-            if abs_p not in plan and abs_p not in history.tracked_paths:
-                plan[abs_p] = FileState.absent()
-        for abs_p in self._tracked_paths:
-            if abs_p not in plan and abs_p in cur_paths:
-                plan[abs_p] = history.project(abs_p, only_kept=False)
+            history = self.checkpointer.view()
+            plan = history.restore_plan_to_turn(turn_id)
+            for abs_p in cur_paths:
+                if abs_p not in plan and abs_p not in history.tracked_paths:
+                    plan[abs_p] = FileState.absent()
+            for abs_p in self._tracked_paths:
+                if abs_p not in plan and abs_p in cur_paths:
+                    plan[abs_p] = history.project(abs_p, only_kept=False)
 
-        with self.checkpointer.atomic():
             errors, restored_abs = self.store.apply(plan)
             self.checkpointer.drop_turns_from(turn_id)
 

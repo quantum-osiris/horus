@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -260,9 +261,12 @@ def _isolated_verifier_env(workspace: Path, python_exe: str) -> dict[str, str]:
         "PYTHONNOUSERSITE": "1",
         "LANG": "C.UTF-8",
     }
+    py_paths: list[str] = []
     src_dir = workspace / "src"
     if src_dir.is_dir():
-        env["PYTHONPATH"] = str(src_dir.resolve())
+        py_paths.append(str(src_dir.resolve()))
+    py_paths.append(str(workspace.resolve()))
+    env["PYTHONPATH"] = os.pathsep.join(py_paths)
     return env
 
 
