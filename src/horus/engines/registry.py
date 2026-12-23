@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
+import threading
 import time
 from typing import Any
 
@@ -27,7 +29,6 @@ _ENGINE_FACTORIES: dict[str, type[EngineProvider]] = {
     "vibe": MistralVibeEngine,
     "pi": PiEngine,
     "codex": CodexEngine,
-    "antigravity": AntigravityEngine,
     "goose": GooseEngine,
 }
 
@@ -44,6 +45,7 @@ def get_engine(engine_id: str) -> EngineProvider:
     return cls()
 
 
+_CACHE_LOCK = threading.Lock()
 _ENGINES_CACHE: tuple[float, list[dict[str, Any]]] | None = None
 
 
@@ -51,11 +53,12 @@ def discover_all_engines(*, refresh: bool = False, cache_ttl_s: float = 120.0) -
     """Probe capabilities of every registered engineering engine without throwing on missing tools."""
     global _ENGINES_CACHE
     now = time.monotonic()
-    if not refresh and _ENGINES_CACHE is not None and (now - _ENGINES_CACHE[0]) < cache_ttl_s:
-        return [dict(item) for item in _ENGINES_CACHE[1]]
-    out: list[dict[str, Any]] = []
-    for eid in _ENGINE_FACTORIES:
-        caps: EngineCapabilities = get_engine(eid).probe_capabilities()
-        out.append(asdict(caps))
-    _ENGINES_CACHE = (now, out)
-    return [dict(item) for item in out]
+    with _CACHE_LOCK:
+        if not refresh and _ENGINES_CACHE is not None and (now - _ENGINES_CACHE[0]) < cache_ttl_s:
+            return [dict(item) for item in _ENGINES_CACHE[1]]
+    ordered_eids = list(_ENGINE_FACTORIES.keys())
+    with ThreadPoolExecutor(max_workers=max(1, len(ordered_eids))) as pool:
+        results = list(pool.map(lambda eid: asdict(get_engine(eid).probe_capabilities()), ordered_eids))
+    with _CACHE_LOCK:
+        _ENGINES_CACHE = (time.monotonic(), results)
+    return [dict(item) for item in results]

@@ -100,6 +100,16 @@ READ_ONLY_REFUSAL = (
     "refused: this request is read-only (the operator asked a question, or asked for no file changes). "
     "Answer from what you have read; the operator can ask for the change next."
 )
+_READ_ONLY_FORBIDDEN_TOOLS = frozenset({
+    "apply_edit",
+    "write_file",
+    "replace_symbol",
+    "insert_import",
+    "add_symbol",
+    "apply_multi_edit",
+    "generate_regression_tests",
+    "check_behavior",
+})
 
 
 def _python_syntax_note(path: Path, text: str) -> str:
@@ -419,6 +429,10 @@ class Toolbox:
             )
         except SafePathError as exc:
             raise ToolError_(str(exc)) from exc
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                raise ToolError_(f"not found: {rel!r}") from exc
+            raise ToolError_(str(exc)) from exc
 
     def _initial_test_files(self) -> set[Path]:
         """The test files that existed before this toolbox changed anything, listed once.
@@ -620,7 +634,10 @@ class Toolbox:
         p = self._resolve(path, allow_nonexistent=False)
         if not p.is_file():
             raise ToolError_(f"not a file: {path!r}")
-        res = read_lines_safe(p, start_line=max(1, offset + 1), limit=max(1, limit), max_bytes=262_144)
+        try:
+            res = read_lines_safe(p, start_line=max(1, offset + 1), limit=max(1, limit), max_bytes=262_144)
+        except OSError as exc:
+            raise ToolError_(str(exc)) from exc
         total_desc = str(res.total_lines) if res.total_lines is not None else "truncated"
         end_line = offset + len(res.lines)
         start_disp = offset + 1 if res.lines else offset
@@ -647,7 +664,11 @@ class Toolbox:
         result = scan_repo_files(self.root, limits=limits)
         if base.is_file():
             relative = base.relative_to(self.root).as_posix()
-            candidates = [RepositoryFile(relative, base, base.stat().st_size)]
+            try:
+                size = base.stat().st_size
+            except OSError as exc:
+                raise ToolError_(str(exc)) from exc
+            candidates = [RepositoryFile(relative, base, size)]
         else:
             candidates = [
                 file for file in result.files
@@ -1212,25 +1233,17 @@ class Toolbox:
             *self._extra_schemas,
         ]
         if self.read_only:
-            mutating = {
-                "apply_edit",
-                "write_file",
-                "replace_symbol",
-                "insert_import",
-                "add_symbol",
-                "apply_multi_edit",
-                "generate_regression_tests",
-                "check_behavior",
-            }
             return [
                 s
                 for s in all_schemas
-                if ((s.get("function") or {}).get("name") not in mutating)
+                if ((s.get("function") or {}).get("name") not in _READ_ONLY_FORBIDDEN_TOOLS)
             ]
         return all_schemas
 
     def dispatch(self, name: str, arguments: dict[str, Any]) -> str:
         fn: Callable[..., str]
+        if self.read_only and name in _READ_ONLY_FORBIDDEN_TOOLS:
+            raise ToolError_(f"{READ_ONLY_REFUSAL} Tool {name!r} is not permitted in read-only mode.")
         if name == "list_files":
             return self.list_files(arguments.get("pattern", ""))
         if name == "read_file":

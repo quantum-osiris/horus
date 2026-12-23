@@ -44,11 +44,16 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
     cols = profile.columns
     st = controller.state
     badge = profile.state_badge(st.acceptance_state.value)
+    pol_tag = f"/{st.policy}" if st.policy != "single" else ""
+    running_part = next(
+        (f" [{pid}:{info.get('engine')}]" for pid, info in st.team_parts.items() if info.get("status") == "RUNNING"),
+        "",
+    )
     if cols <= 60 or st.mode == "compact":
-        txt = f"[{Path(st.repo_path).name}:{st.repo_branch}] {st.model.split(':')[0]} · {st.procedure_state}"
+        txt = f"[{Path(st.repo_path).name}:{st.repo_branch}] {st.model.split(':')[0]}{pol_tag} · {st.procedure_state}"
         return f"{profile.style('fg_muted', clip_to_width(txt, max(20, cols - 18)))} {badge}"
     meta = (
-        f"{Path(st.repo_path).name} ({st.repo_branch}) · {st.model} · {st.engine_id}"
+        f"{Path(st.repo_path).name} ({st.repo_branch}) · {st.model} · {st.engine_id}{pol_tag}{running_part}"
         f"{'' if st.procedure_state == 'IDLE' else ' · ' + st.procedure_state} · ctx:{100 * controller.context_tokens() // max(1, controller.num_ctx)}%"
     )
     return f"{profile.style('fg_muted', clip_to_width(meta, max(28, cols - 22)))}  {badge}"
@@ -232,6 +237,10 @@ def run_interactive_session(
         return live
 
     def _on_event(ev: ProtocolEvent) -> None:
+        if ev.event_type in ("team.planned", "team.part.updated", "team.review.completed"):
+            if frame_hook is not None:
+                frame_hook(controller, profile)
+            return
         if ev.event_type != "tool.completed" or live is None:
             return
         if frame_hook is not None:

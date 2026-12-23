@@ -1,0 +1,16 @@
+
+=== P200: 8085 rotations, lost 0.0049
+bucket size -> count: {1: 8041, 2: 8, 3: 4, 4: 4}
+rotations in a bucket of size >= 2: 44 / 8085 (0.5%)
+unambiguous pairs (bucket size == 2): 8
+sign-opposite pairs: 4 / 8
+top centre bins (width 50): [(4750, 4), (4650, 1), (5700, 1), (5750, 1), (5850, 1)]
+pair separation: min 5, median 2009, max 2200
+
+=== P201: 8049 rotations, lost 0.0036
+bucket size -> count: {1: 7978, 2: 9, 3: 8, 4: 4, 6: 1, 7: 1}
+rotations in a bucket of size >= 2: 71 / 8049 (0.9%)
+unambiguous pairs (bucket size == 2): 9
+sign-opposite pairs: 5 / 9
+top centre bins (width 50): [(4700, 3), (5750, 3), (4800, 2), (4650, 1)]
+pair separation: min 76, median 2046, max 2224
