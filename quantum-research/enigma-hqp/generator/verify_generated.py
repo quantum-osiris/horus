@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Exact whole-circuit check for generated HQP circuits (small n only).
 
-``hqp_gen`` computes its label from the *core* alone, which factorises. The
-obfuscation layers are only approximately identity, so the label is a prediction
-about the full circuit. This simulates the full circuit and checks it.
+Simulates the emitted QASM as a full statevector and compares it with the label
+file. Schema v3 labels are exact: the argmax must equal the label and the top-1
+and top-2 probabilities must agree with the recorded ones to machine precision.
+Schema v1 and v2 labels are predictions about the full circuit (v2 certified by a
+bound), so for them the check is the argmax and the ratio.
 
 Used as the small-n rung of the validation ladder: confirm the construction is
 sound at n <= 24, then trust it at n = 52 where only the challenge solver can
@@ -54,8 +56,8 @@ def u_matrix(theta: float, phi: float, lam: float) -> np.ndarray:
                      [np.exp(1j * phi) * s, np.exp(1j * (phi + lam)) * c]], dtype=complex)
 
 
-def exact_argmax(n: int, qasm_text: str) -> tuple[str, float]:
-    """Full statevector simulation -> (argmax bitstring with qubit 0 leftmost, top1/top2)."""
+def exact_probabilities(n: int, qasm_text: str) -> np.ndarray:
+    """Full statevector simulation -> output probabilities (index bit n-1-q is qubit q)."""
     state = np.zeros(2 ** n, dtype=complex)
     state[0] = 1.0
     cz_phase = np.ones((2, 2), dtype=complex)
@@ -76,11 +78,20 @@ def exact_argmax(n: int, qasm_text: str) -> tuple[str, float]:
             state = np.moveaxis(state, [0, 1], [a, b])
             state = state.reshape(-1)
 
-    probs = np.abs(state) ** 2
+    return np.abs(state) ** 2
+
+
+def exact_top2(n: int, qasm_text: str) -> tuple[str, float, float]:
+    """(argmax bitstring with qubit 0 leftmost, top-1 probability, top-2 probability)."""
+    probs = exact_probabilities(n, qasm_text)
     order = np.argsort(probs)[::-1]
-    best = int(order[0])
-    ratio = float(probs[order[0]] / probs[order[1]]) if probs[order[1]] > 0 else float("inf")
-    return format(best, f"0{n}b"), ratio
+    return format(int(order[0]), f"0{n}b"), float(probs[order[0]]), float(probs[order[1]])
+
+
+def exact_argmax(n: int, qasm_text: str) -> tuple[str, float]:
+    """(argmax bitstring with qubit 0 leftmost, top1/top2)."""
+    got, p1, p2 = exact_top2(n, qasm_text)
+    return got, (p1 / p2 if p2 > 0 else float("inf"))
 
 
 def main() -> int:
@@ -94,14 +105,24 @@ def main() -> int:
         print(f"n={n} is too large for exact simulation (2^{n} amplitudes)")
         return 2
 
-    got, ratio = exact_argmax(n, text)
+    got, p1, p2 = exact_top2(n, text)
+    ratio = p1 / p2 if p2 > 0 else float("inf")
     want = meta["answer_q0_left"]
     ok = got == want
     print(f"circuit            : {qasm_path.name}  (n={n}, {meta['counts']['total_gates']} gates)")
     print(f"label              : {want}")
     print(f"exact argmax       : {got}")
     print(f"hamming            : {sum(a != b for a, b in zip(got, want))}")
-    if "ideal_top1_top2_ratio" in meta:          # schema v2
+    if meta.get("schema", "").endswith(".v3"):    # schema v3: exact labels
+        w1, w2 = meta["exact_top1_probability"], meta["exact_top2_probability"]
+        d1, d2 = abs(p1 - w1), abs(p2 - w2)
+        print(f"top-1 probability  : {p1!r}  (label {w1!r}, |diff| {d1:.3e}, rel {d1 / w1:.3e})")
+        print(f"top-2 probability  : {p2!r}  (label {w2!r}, |diff| {d2:.3e}, rel {d2 / w2:.3e})")
+        print(f"top1/top2          : {ratio:.6f}   (label {meta['exact_top1_top2_ratio']:.6f})")
+        tol = 1e-9
+        ok = ok and d1 <= tol * max(1.0, w1) and d2 <= tol * max(1.0, w2)
+        print(f"agreement          : |dp1|, |dp2| <= {tol:g} -> {'yes' if ok else 'NO'}")
+    elif "ideal_top1_top2_ratio" in meta:          # schema v2
         cert = meta["certificate"]
         print(f"full-circuit ratio : {ratio:.4f}   (ideal-circuit label ratio "
               f"{meta['ideal_top1_top2_ratio']:.4f})")

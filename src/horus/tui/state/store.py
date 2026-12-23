@@ -38,12 +38,14 @@ class TuiState:
     repo_branch: str = ""
     baseline_tree_sha256: str = ""
     reconcile_required: bool = False
+    scan_incomplete: bool = False
     last_configuration: dict[str, Any] | None = None  # what the session last ran under (HORUS-CFG-006)
     substrate: str = "Node Beta · WSL2"
     provider: str = "ollama"
     model: str = "qwen25c-7b-16k:latest"
     model_digest: str = ""
     engine_id: str = "native_horus"
+    policy: str = "single"
     num_ctx: int = 16384
     prompt_tokens_used: int = 0
     completion_tokens_used: int = 0
@@ -63,6 +65,9 @@ class TuiState:
     tasks: list[dict[str, Any]] = field(default_factory=list)
     work_orders: list[dict[str, Any]] = field(default_factory=list)
     evidence_receipts: list[dict[str, Any]] = field(default_factory=list)
+    team_plan: dict[str, Any] | None = None
+    team_parts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    team_review: dict[str, Any] | None = None
     checkpoints_count: int = 0
     telemetry: dict[str, Any] = field(default_factory=dict)
     last_seq: int = 0
@@ -88,6 +93,7 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         state.model = str(p.get("model") or state.model)
         state.model_digest = str(p.get("model_digest") or state.model_digest)
         state.engine_id = str(p.get("engine_id") or state.engine_id)
+        state.policy = str(p.get("policy") or state.policy)
         state.provider = str(p.get("provider") or state.provider)
         state.substrate = str(p.get("substrate") or state.substrate)
     elif et == "request.effects":
@@ -98,15 +104,18 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
         state.append_scrollback("system", str(p.get("message") or "Settings changed since this session started."))
     elif et == "session.reconcile_required":
         state.reconcile_required = True
+        state.scan_incomplete = str(p.get("observed_sha") or "") == "incomplete"
         state.acceptance_state = AcceptanceState.BLOCKED
-        state.append_scrollback(
-            "system",
-            f"Repository baseline changed ({p.get('expected_sha', '')[:10]} -> {p.get('observed_sha', '')[:10]}). Reconciliation required before mutating source.",
-        )
+        if state.scan_incomplete:
+            msg = "Workspace scan incomplete (scan limits exceeded). Resolve oversized files, run `/checkpoint`, or prefix read-only queries with `?`."
+        else:
+            msg = f"Repository baseline changed ({p.get('expected_sha', '')[:10]} -> {p.get('observed_sha', '')[:10]}). Reconciliation required before mutating source."
+        state.append_scrollback("system", msg)
     elif et == "checkpoint.created" and p.get("tree_sha256"):
         # An operator `/checkpoint` accepts the workspace as it is. Replaying the journal must not
         # resurrect an earlier `session.reconcile_required` once it has been accepted.
         state.baseline_tree_sha256 = str(p["tree_sha256"])
+        state.scan_incomplete = False
         if state.reconcile_required:
             state.reconcile_required = False
             state.acceptance_state = AcceptanceState.PROPOSED
@@ -207,6 +216,27 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
             state.acceptance_state = AcceptanceState.EXECUTING
     elif et == "worker.assigned":
         state.active_worker = f"{p.get('engine_id', state.engine_id)}:{p.get('model', state.model)}"
+        if p.get("policy"):
+            state.policy = str(p["policy"])
+    elif et == "team.planned":
+        state.policy = "team"
+        state.team_plan = dict(p)
+        state.team_parts = {
+            str(part["id"]): dict(part)
+            for part in (p.get("parts") or [])
+            if isinstance(part, dict) and part.get("id")
+        }
+        state.team_review = None
+    elif et == "team.part.updated":
+        pid = str(p.get("part_id") or p.get("id") or "")
+        if pid:
+            cur = dict(state.team_parts.get(pid) or {"id": pid})
+            cur.update(p)
+            state.team_parts[pid] = cur
+            if p.get("engine"):
+                state.active_worker = f"team:{pid}->{p['engine']}"
+    elif et == "team.review.completed":
+        state.team_review = dict(p)
     elif et == "task.updated":
         tid = str(ev.task_id or p.get("task_id") or "")
         updated = False

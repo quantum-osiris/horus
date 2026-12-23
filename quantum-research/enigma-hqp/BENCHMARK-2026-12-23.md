@@ -3,6 +3,13 @@
 Date: 2026-12-23. Node Beta (WSL2, 24 vCPU, 9.7 GiB RAM, CPU only, no Docker).
 Every run here is `CLASSICAL_SIMULATOR`.
 
+> **Note (later the same day).** Generator v3 supersedes v2; see
+> [`BENCHMARK-V3-2026-12-23.md`](BENCHMARK-V3-2026-12-23.md). Every v2 command in
+> this report, and `bench/results/circuits.sha256`, refers to the generator at
+> commit `e0eac8c` (`git show e0eac8c:quantum-research/enigma-hqp/generator/hqp_gen.py`).
+> One more v2 property was measured afterwards: 93–100% of each block's couple
+> CZs sat in its G3 half (seeds 201–203), which v3 fixes.
+
 - Nothing was pushed or submitted.
 - Neither ZIP archive was modified; their SHA-256 values were re-checked after
   all runs.

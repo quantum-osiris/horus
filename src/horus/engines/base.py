@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -82,6 +84,7 @@ class EngineTaskSpec:
     protected_tests: tuple[str, ...] = ()
     required_new_tests: tuple[str, ...] = ()
     permitted_files: tuple[str, ...] | None = None
+    scoped_test_files: tuple[str, ...] = ()
     expect_no_change: bool = False
     context_summary: str = ""
     corrective_instructions: str = ""
@@ -219,6 +222,73 @@ def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
                 proc.kill()
             except OSError:
                 pass
+
+
+_VERSION_PROBE_LOCK = threading.Lock()
+_VERSION_PROBE_CACHE: dict[tuple[tuple[str, ...], int], str] = {}
+
+
+def probe_binary_version(argv: Sequence[str], *, fallback: str = "") -> str:
+    """Safely probe an external engine CLI version with bounded timeout."""
+    key_argv = tuple(str(x) for x in argv)
+    mtime_ns = 0
+    if key_argv:
+        try:
+            exe = Path(key_argv[0])
+            if exe.is_file():
+                mtime_ns = exe.stat().st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+    cache_key = (key_argv, mtime_ns)
+    with _VERSION_PROBE_LOCK:
+        cached = _VERSION_PROBE_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        proc = subprocess.run(
+            list(key_argv),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return fallback
+    combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".strip()
+    m = re.search(r"([0-9]+\.[0-9]+(?:\.[0-9]+)?[^\s,;]*)", combined)
+    ver = m.group(1) if m else fallback
+    if ver:
+        with _VERSION_PROBE_LOCK:
+            _VERSION_PROBE_CACHE[cache_key] = ver
+    return ver
+
+
+def confine_external_argv(
+    argv: Sequence[str],
+    workspace: Path,
+    scratch: Path | None = None,
+    *,
+    read_only: bool = False,
+) -> list[str]:
+    """Run an external engine with bwrap confinement (preserving loopback Ollama)."""
+    cmd = list(argv)
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return cmd
+    ws = Path(workspace).expanduser().resolve()
+    box = [bwrap, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    for secret in (".ssh", ".config/gh", ".horus"):
+        hidden = Path.home() / secret
+        if hidden.is_dir() and not ws.is_relative_to(hidden):
+            box += ["--tmpfs", str(hidden)]
+    box += ["--ro-bind" if read_only else "--bind", str(ws), str(ws)]
+    if scratch is not None:
+        sc = Path(scratch).expanduser().resolve()
+        if sc != ws and not ws.is_relative_to(sc):
+            box += ["--bind", str(sc), str(sc)]
+    return box + ["--chdir", str(ws), "--", *cmd]
 
 
 def _capture_git_diff(ws: Path) -> str:
@@ -391,8 +461,30 @@ def run_contained_external_engine(
     policy_violation = bool(val["protected_tampered"] or val["unauthorized_files"] or val["secret_hits"])
     no_change_violated = bool(spec.expect_no_change and val["changed_files"])
 
-    # Run independent pytest inside bwrap after enforcement
-    pytest_rep = run_baseline_reproduction(ws, use_os_sandbox=spec.use_os_sandbox, timeout_s=45)
+    # Run independent pytest inside bwrap after enforcement (skipped for explicit read-only passes;
+    # scoped to `scoped_test_files` when testing an intermediate DAG part before downstream parts run).
+    if spec.expect_no_change:
+        pytest_rep = {"passed": True, "sandbox_mode": "read_only_skipped"}
+    elif spec.scoped_test_files:
+        from horus.verifier import _isolated_verifier_env, run_in_os_sandbox, run_process_bounded
+
+        sc_argv = [sys.executable, "-B", "-m", "pytest", "-o", "addopts=", "-q", "-p", "no:cacheprovider", *spec.scoped_test_files]
+        sc_env = _isolated_verifier_env(ws, sys.executable)
+        if spec.use_os_sandbox:
+            sc_rc, sc_out, sc_err, sc_meta = run_in_os_sandbox(
+                sc_argv, ws, shell=False, timeout_s=45, env=sc_env, allow_network=False, require_os_sandbox=False,
+            )
+        else:
+            sc_rc, sc_out, sc_err, sc_pmeta = run_process_bounded(sc_argv, ws, shell=False, timeout_s=45, env=sc_env)
+            sc_meta = {"sandbox_mode": "direct_host_subprocess", **sc_pmeta}
+        pytest_rep = {
+            "passed": sc_rc == 0 and not sc_meta.get("timed_out"),
+            "returncode": sc_rc,
+            "sandbox_mode": sc_meta.get("sandbox_mode", "unknown"),
+            "stdout_tail": (sc_out + "\n" + sc_err)[-1200:],
+        }
+    else:
+        pytest_rep = run_baseline_reproduction(ws, use_os_sandbox=spec.use_os_sandbox, timeout_s=45)
     verification_passed = bool(
         pytest_rep["passed"]
         and val["ok"]
@@ -429,6 +521,8 @@ def run_contained_external_engine(
         err_msg = f"HORUS rolled back unauthorized/protected edits: {val['rolled_back']}"
     elif no_change_violated and not err_msg:
         err_msg = f"expect_no_change violated: {val['changed_files']}"
+    elif outcome_str == "VERIFICATION_FAILURE" and not pytest_rep.get("passed") and not err_msg:
+        err_msg = f"pytest failed: {str(pytest_rep.get('stdout_tail') or '').strip()[-500:]}"
 
     result = EngineRunResult(
         engine_id=engine_id,
@@ -454,6 +548,7 @@ def run_contained_external_engine(
             ),
             "pytest_passed": pytest_rep["passed"],
             "pytest_sandbox": pytest_rep["sandbox_mode"],
+            "pytest_output": str(pytest_rep.get("stdout_tail") or "")[-1200:],
             "validation_ok": val["ok"],
             "missing_required_tests": val["missing_required_tests"],
             "weak_tests": val["weak_tests"],
@@ -461,6 +556,7 @@ def run_contained_external_engine(
             "syntax_errors": val["syntax_errors"],
             "no_change_violated": no_change_violated,
             "run_id": rid,
+            "stdout": stdout_full[-131072:],
         },
     )
 

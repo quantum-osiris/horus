@@ -27,7 +27,7 @@ def render_dashboard_frame(controller: HorusRuntimeController, profile: RenderPr
     st = controller.state
     rule = ("─" if profile.unicode_ok else "-") * cols
 
-    tabs = ("Console", "Workforce", "System", "Evidence")
+    tabs = ("Console", "System", "Workforce", "Evidence")
     tab_bar_parts: list[str] = []
     for idx, tname in enumerate(tabs, start=2):
         label = f"[F{idx}:{tname}]" if tname == st.active_tab else f" F{idx}:{tname} "
@@ -57,6 +57,29 @@ def render_dashboard_frame(controller: HorusRuntimeController, profile: RenderPr
             body_lines.append(
                 clip_to_width(f" {mark} {eng['engine_id']:<14} {eng['status']:<18} {eng.get('version') or '-'}", cols)
             )
+        if st.team_plan:
+            body_lines.append(profile.style("slate_blue", f"TEAM PLAN ({str(st.team_plan.get('plan_digest') or '')[:10]})"))
+            for p_item in st.team_plan.get("parts") or []:
+                pid = str(p_item.get("id") or "")
+                live_p = st.team_parts.get(pid) or p_item
+                deps = ",".join(live_p.get("after") or []) or "-"
+                files = ",".join(live_p.get("files") or [])
+                checks = ",".join(live_p.get("checks") or [])
+                st_lbl = str(live_p.get("status") or "PLANNED")
+                wall = f"{live_p['wall_s']}s" if live_p.get("wall_s") else "-"
+                body_lines.append(
+                    clip_to_width(
+                        f"  [{st_lbl:<10}] {pid} engine={live_p.get('engine')}:{live_p.get('model','-')} deps=[{deps}] files={files} checks={checks} {wall}",
+                        cols,
+                    )
+                )
+            if st.team_review:
+                body_lines.append(
+                    clip_to_width(
+                        f"  [REVIEW:{str(st.team_review.get('verdict') or '-').upper()}] {st.team_review.get('reviewer')} · {st.team_review.get('summary') or ''}",
+                        cols,
+                    )
+                )
     elif st.active_tab == "System":
         ns = controller.nodes_snapshot()
         hw = (ns.get("node_beta") or {}).get("hardware") or {}
@@ -104,6 +127,15 @@ def render_dashboard_frame(controller: HorusRuntimeController, profile: RenderPr
                 body_lines.append(profile.style("fg_high", wln))
         for card in st.tool_cards[-4:]:
             body_lines.extend(render_tool_card(card, profile).splitlines())
+        if st.team_plan and st.team_parts:
+            summary_bits = [f"{pid}:{info.get('engine')}={info.get('status')}" for pid, info in st.team_parts.items()]
+            rev_bit = f" | review={st.team_review.get('verdict')}" if st.team_review else ""
+            body_lines.append(profile.style("slate_blue", clip_to_width(f"  [TEAM] {', '.join(summary_bits)}{rev_bit}", cols)))
+            for info in st.team_parts.values():
+                if info.get("diff_preview"):
+                    for dln in str(info["diff_preview"]).splitlines()[:3]:
+                        body_lines.append(profile.style("fg_muted", clip_to_width(f"    {dln}", cols)))
+                    break
         if not body_lines:
             body_lines.append(
                 profile.style("fg_muted", "  Describe your engineering objective, `@file` reference, `/command`, or `!shell`.")

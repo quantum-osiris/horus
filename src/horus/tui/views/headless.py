@@ -75,6 +75,8 @@ def run_headless_json(
             "event_type": "result.summary",
             "session_id": controller.state.session_id,
             "mode": "procedure",
+            "policy": controller.policy,
+            "engine_id": controller.engine_id,
             "ok": ok,
             "outcome": work_res.get("outcome"),
             "verification_note": work_res.get("verification_note"),
@@ -84,7 +86,11 @@ def run_headless_json(
             "acceptance_receipt_id": work_res.get("acceptance_receipt_id"),
             "changed_files": work_res.get("changed_files", []),
             "wall_s": work_res.get("wall_s"),
-            **{k: work_res[k] for k in ("mission_id", "assignment_id", "request_sha256", "duplicate", "code") if k in work_res},
+            **{
+                k: work_res[k]
+                for k in ("mission_id", "assignment_id", "request_sha256", "duplicate", "code", "error", "team_plan_digest", "team_parts", "team_review")
+                if k in work_res
+            },
         }
         out(json.dumps(summary, sort_keys=True))
         return 0 if ok else 1
@@ -100,6 +106,8 @@ def run_headless_json(
         "event_type": "result.summary",
         "session_id": controller.state.session_id,
         "mode": "conversational",
+        "policy": controller.policy,
+        "engine_id": controller.engine_id,
         "ok": ok,
         "code": conv_res.get("code", "OK" if ok else "ERROR"),
         "acceptance_state": controller.state.acceptance_state.value,

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.workspace_scan import INCOMPLETE_TREE, ScanError, WorkspaceScan, git_read
-from horus.assimilated.vibe_checkpoints import VibeWorkspaceCheckpointer
+from horus.assimilated.vibe_checkpoints import FileStateError, VibeWorkspaceCheckpointer
 from horus.assimilated.vibe_compaction import approx_token_count
 from horus.config import default_db_path, ensure_horus_home, get_horus_home
 from horus.db import connect, init_db, record_verification_receipt, utc_now_iso
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS tui_engineering_sessions (
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
     engine_id TEXT NOT NULL,
+    policy TEXT NOT NULL DEFAULT 'single',
     mode TEXT NOT NULL,
     journal_path TEXT NOT NULL,
     last_objective TEXT NOT NULL DEFAULT '',
@@ -177,6 +178,9 @@ class HorusRuntimeController:
         model: str = "qwen25c-7b-16k:latest",
         provider: str = "ollama",
         engine_id: str = "native_horus",
+        policy: str = "single",
+        explicit_engine: bool = False,
+        explicit_policy: bool = False,
         mode: str = "inline",
         db_path: str | Path | None = None,
         session_id: str | None = None,
@@ -198,11 +202,19 @@ class HorusRuntimeController:
         columns = {str(row[1]) for row in self.conn.execute("PRAGMA table_info(tui_engineering_sessions)")}
         if "configuration" not in columns:  # older databases gain the column; their rows read as NULL
             self.conn.execute("ALTER TABLE tui_engineering_sessions ADD COLUMN configuration TEXT")
+        if "policy" not in columns:
+            self.conn.execute("ALTER TABLE tui_engineering_sessions ADD COLUMN policy TEXT NOT NULL DEFAULT 'single'")
         self.conn.commit()
 
         self.provider = provider
         self.model = model
         self.engine_id = engine_id
+        clean_policy = str(policy or "single").strip().lower()
+        if clean_policy not in {"single", "heterogeneous", "team"}:
+            raise ValueError(f"Unknown policy {policy!r}; expected one of single, heterogeneous, team")
+        self.policy = clean_policy
+        self._explicit_engine = bool(explicit_engine)
+        self._explicit_policy = bool(explicit_policy)
         self.mode = mode
         self.num_ctx = int(num_ctx or 16384)  # 0/None: the model's measured profile, set once the session is open
         self.temperature = float(temperature)
@@ -266,7 +278,10 @@ class HorusRuntimeController:
             sid = str(resumed_row["session_id"])
             jpath = Path(str(resumed_row["journal_path"]))
             self.model = str(resumed_row["model"] or self.model)
-            self.engine_id = str(resumed_row["engine_id"] or self.engine_id)
+            if not self._explicit_engine:
+                self.engine_id = str(resumed_row["engine_id"] or self.engine_id)
+            if not self._explicit_policy and "policy" in resumed_row.keys() and resumed_row["policy"]:
+                self.policy = str(resumed_row["policy"])
             self.provider = str(resumed_row["provider"] or self.provider)
             recorded_sha = str(resumed_row["latest_tree_sha256"] or resumed_row["baseline_tree_sha256"] or "")
         else:
@@ -284,6 +299,7 @@ class HorusRuntimeController:
             provider=self.provider,
             model=self.model,
             engine_id=self.engine_id,
+            policy=self.policy,
             num_ctx=self.num_ctx,
         )
         self.journal = SessionEventJournal(jpath, session_id=sid)
@@ -313,6 +329,7 @@ class HorusRuntimeController:
                     "baseline_tree_sha256": recorded_sha,
                     "model": self.model,
                     "engine_id": self.engine_id,
+                    "policy": self.policy,
                     "provider": self.provider,
                     "substrate": substrate_label,
                 },
@@ -337,10 +354,10 @@ class HorusRuntimeController:
                 """
                 INSERT OR REPLACE INTO tui_engineering_sessions (
                     session_id, workspace_path, repo_branch, baseline_tree_sha256,
-                    latest_tree_sha256, provider, model, engine_id, mode, journal_path,
+                    latest_tree_sha256, provider, model, engine_id, policy, mode, journal_path,
                     last_objective, acceptance_state, verification_receipt_id,
                     created_at, updated_at, configuration
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'PROPOSED', NULL, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -351,6 +368,7 @@ class HorusRuntimeController:
                     self.provider,
                     self.model,
                     self.engine_id,
+                    self.policy,
                     self.mode,
                     str(jpath),
                     now,
@@ -374,6 +392,7 @@ class HorusRuntimeController:
                     "baseline_tree_sha256": cur_tree_sha,
                     "model": self.model,
                     "engine_id": self.engine_id,
+                    "policy": self.policy,
                     "provider": self.provider,
                     "substrate": substrate_label,
                 },
@@ -583,9 +602,15 @@ class HorusRuntimeController:
         _compact_messages(msgs, max_chars=self.compact_max_chars)
         return sum(approx_token_count(str(m.get("content") or "")) for m in msgs)
 
-    def _sync_session_row(self, *, last_objective: str | None = None, receipt_id: str | None = None) -> None:
+    def _sync_session_row(
+        self,
+        *,
+        last_objective: str | None = None,
+        receipt_id: str | None = None,
+        tree_sha256: str | None = None,
+    ) -> None:
         now = utc_now_iso()
-        cur_sha = _fast_workspace_fingerprint(self.repo)
+        cur_sha = tree_sha256 if tree_sha256 is not None else _fast_workspace_fingerprint(self.repo)
         self.conn.execute(
             """
             UPDATE tui_engineering_sessions
@@ -593,6 +618,7 @@ class HorusRuntimeController:
                 provider = ?,
                 model = ?,
                 engine_id = ?,
+                policy = ?,
                 last_objective = COALESCE(?, last_objective),
                 acceptance_state = ?,
                 verification_receipt_id = COALESCE(?, verification_receipt_id),
@@ -604,6 +630,7 @@ class HorusRuntimeController:
                 self.provider,
                 self.model,
                 self.engine_id,
+                self.policy,
                 last_objective,
                 self.state.acceptance_state.value,
                 receipt_id,
@@ -651,18 +678,47 @@ class HorusRuntimeController:
         cur_sha = _fast_workspace_fingerprint(self.repo)
         if cur_sha == INCOMPLETE_TREE:
             raise ScanError("cannot reconcile an incomplete workspace scan")
+        # Persist the accepted baseline atomically before updating in-memory state so a failed
+        # write cannot leave controller state diverging from SQLite.
+        now = utc_now_iso()
+        with self.conn:
+            self.conn.execute(
+                """
+                UPDATE tui_engineering_sessions
+                SET baseline_tree_sha256 = ?,
+                    latest_tree_sha256 = ?,
+                    provider = ?,
+                    model = ?,
+                    engine_id = ?,
+                    policy = ?,
+                    acceptance_state = ?,
+                    updated_at = ?
+                WHERE session_id = ?
+                """,
+                (
+                    cur_sha,
+                    cur_sha,
+                    self.provider,
+                    self.model,
+                    self.engine_id,
+                    self.policy,
+                    AcceptanceState.PROPOSED.value,
+                    now,
+                    self.state.session_id,
+                ),
+            )
         self.state.baseline_tree_sha256 = cur_sha
         self.state.reconcile_required = False
+        self.state.scan_incomplete = False
         self.state.acceptance_state = AcceptanceState.PROPOSED
-        self._sync_session_row()
-        # Persist the accepted baseline: otherwise the next process resumes against the stale one
-        # and demands reconciliation again, forever.
-        self.conn.execute(
-            "UPDATE tui_engineering_sessions SET baseline_tree_sha256 = ? WHERE session_id = ?",
-            (cur_sha, self.state.session_id),
-        )
-        self.conn.commit()
         return cur_sha
+
+    def save_workspace_checkpoint(self, label: str = "") -> tuple[dict[str, Any], str]:
+        """Save a workspace checkpoint and reconcile the session baseline atomically."""
+        with self.checkpointer.atomic():
+            ck = self.checkpointer.save_checkpoint(label)
+            sha = self.reconcile_workspace_baseline()
+        return ck, sha
 
     def switch_model(self, model_name: str) -> dict[str, Any]:
         clean = str(model_name or "").strip()
@@ -722,10 +778,41 @@ class HorusRuntimeController:
         self.journal.emit(
             "worker.assigned",
             producer="horus.runtime",
-            payload={"engine_id": self.engine_id, "model": self.model},
+            payload={"engine_id": self.engine_id, "model": self.model, "policy": self.policy},
             execution_node=self.node_id,
         )
         return {"ok": True, "engine": meta}
+
+    def _effective_dispatch_target(
+        self,
+        *,
+        engine_override: str | None = None,
+        policy_override: str | None = None,
+    ) -> tuple[str, str]:
+        engine = (engine_override or self.engine_id or "native_horus").strip()
+        policy = (policy_override or self.policy or "single").strip().lower()
+        if policy not in {"single", "heterogeneous", "team"}:
+            raise ValueError(f"Unknown execution policy {policy!r}; expected one of single, heterogeneous, team")
+        return engine, policy
+
+    def switch_policy(self, policy_name: str) -> dict[str, Any]:
+        clean = str(policy_name or "").strip().lower()
+        if clean not in {"single", "heterogeneous", "team"}:
+            return {
+                "ok": False,
+                "code": "INVALID_ARGS",
+                "message": f"Unknown execution policy {policy_name!r}. Valid values: single, heterogeneous, team.",
+            }
+        self.policy = clean
+        self.state.policy = clean
+        self._sync_session_row()
+        self.journal.emit(
+            "worker.assigned",
+            producer="horus.runtime",
+            payload={"engine_id": self.engine_id, "model": self.model, "policy": self.policy},
+            execution_node=self.node_id,
+        )
+        return {"ok": True, "policy": self.policy}
 
     def inspect_models_telemetry(self) -> dict[str, Any]:
         tags_map: dict[str, Any] = {}
@@ -1012,7 +1099,8 @@ class HorusRuntimeController:
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
         read_only_request = (
-            forbids_changes(raw_objective)
+            raw_objective.lstrip().startswith("?")
+            or forbids_changes(raw_objective)
             or only_asks(raw_objective)
             or is_planning_request(raw_objective)
         )
@@ -1021,7 +1109,13 @@ class HorusRuntimeController:
         # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
         # are now. Anything that may write still waits, because the change may be the operator's own edit.
         if self.state.reconcile_required and not read_only_request:
-            msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
+            if self.state.scan_incomplete:
+                msg = (
+                    "Blocked: workspace scan incomplete (file or byte limit exceeded). "
+                    "Move oversized files to ~/_osiris_attic/, run `/checkpoint`, or prefix read-only queries with `?`."
+                )
+            else:
+                msg = "Blocked: repository state changed outside session. Run `/checkpoint` to accept the files as they are before source mutations."
             self.journal.emit("error.structured", producer="horus.runtime", payload={"code": "RECONCILE_REQUIRED", "message": msg})
             return {"ok": False, "error": msg}
 
@@ -1042,7 +1136,21 @@ class HorusRuntimeController:
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass  # a resume then says it cannot tell what changed
         if not read_only_request and not broad_workspace:
-            ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
+            try:
+                ck = self.checkpointer.save_checkpoint(f"pre-objective-{self.checkpointer.count + 1}")
+            except (FileStateError, ScanError, OSError) as exc:
+                msg = (
+                    f"Blocked: workspace checkpoint failed ({exc}). Move oversized archives to ~/_osiris_attic/ "
+                    "or prefix read-only queries with `?`."
+                )
+                self.journal.emit(
+                    "error.structured",
+                    producer="horus.runtime",
+                    correlation_id=request_id or "",
+                    payload={"code": "CHECKPOINT_FAILED", "message": msg},
+                    execution_node=self.node_id,
+                )
+                return {"ok": False, "code": "CHECKPOINT_FAILED", "error": msg}
             self.journal.emit(
                 "checkpoint.created",
                 producer="horus.checkpoints",
@@ -1222,17 +1330,32 @@ class HorusRuntimeController:
         binding: Assignment,
         original_files: Any = None,
     ) -> dict[str, Any]:
-        """A chat message that asks for a change: one worker, checked and repaired by the procedure.
+        """A chat message that asks for a change: routed through the active engine and policy.
         A resumed one is judged against the files as they were when it first started (`original_files`)."""
+        eff_engine, eff_policy = self._effective_dispatch_target()
         res = self._dispatch_assignment(
             binding,
             original_files=original_files,
             objective=objective,
-            engine="native_horus",
-            policy="single",
-            timeout_s=300,
+            engine=eff_engine,
+            policy=eff_policy,
+            timeout_s=self.task_timeout_s,
             cancel_event=self._cancel_event,
-            on_event=lambda ev: on_loop_event(dict(ev.payload)),
+            on_event=lambda ev: (
+                self.journal.emit(
+                    ev["event_type"],
+                    producer=str(ev.get("producer") or "horus.team"),
+                    task_id=binding.assignment_id,
+                    payload=dict(ev.get("payload") or {}),
+                    execution_node=self.node_id,
+                )
+                if isinstance(ev, dict) and str(ev.get("event_type") or "").startswith("team.")
+                else (
+                    on_loop_event(dict(ev.payload))
+                    if hasattr(ev, "payload")
+                    else (on_loop_event(dict(ev)) if isinstance(ev, dict) else None)
+                )
+            ),
         )
         outcome = str(res.get("outcome") or "")
         changed = [str(p) for p in res.get("changed_files") or []]
@@ -1276,12 +1399,22 @@ class HorusRuntimeController:
         request_id: str | None = None,
         resumes: str | None = None,
         accept_current_files: bool = False,
+        engine: str | None = None,
+        policy: str | None = None,
     ) -> dict[str, Any]:
         """Run an engineering task. `resumes` names the interrupted request this one continues:
         its recorded original files, not today's partly changed ones, are what the result is judged against."""
         from horus.quality.originals import discard_request_original, record_request_original
 
         request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
+        if str(objective or "").lstrip().startswith("?"):
+            return {
+                "ok": False,
+                "accepted": False,
+                "code": "READ_ONLY_OBJECTIVE",
+                "outcome": "READ_ONLY_OBJECTIVE",
+                "error": "Leading `?` designates a read-only inspection query; omit `--procedure` so no source mutations can run.",
+            }
         with repo_work_lock(self.repo) as free:
             if not free:
                 return self._busy(request_id)
@@ -1289,7 +1422,11 @@ class HorusRuntimeController:
             if isinstance(binding, dict):
                 return binding
             if self.state.reconcile_required:
-                msg = "Repository changed outside this session. Run `/checkpoint` before procedure work."
+                msg = (
+                    "Workspace scan incomplete (scan limits exceeded). Resolve oversized files or run `/checkpoint` before procedure work."
+                    if self.state.scan_incomplete
+                    else "Repository changed outside this session. Run `/checkpoint` before procedure work."
+                )
                 self.journal.emit("error.structured", producer="horus.runtime", correlation_id=request_id,
                                   payload={"code": "RECONCILE_REQUIRED", "message": msg})
                 refusal = {"ok": False, "accepted": False, "code": "RECONCILE_REQUIRED",
@@ -1309,8 +1446,14 @@ class HorusRuntimeController:
             original = self._request_original(origin)
             self._submitted(objective, "task", request_id, **binding.public(), **extra)
             self._sync_session_row(last_objective=objective)
+            resumes_aid: str | None = None
+            if resumes:
+                prior = lookup(self.conn, self.state.session_id, resumes)
+                if prior is not None:
+                    resumes_aid = str(prior["assignment_id"])
             res = self._dispatch_procedure_work(
-                objective, binding=binding, acceptance_tests=acceptance_tests, original_files=original
+                objective, binding=binding, acceptance_tests=acceptance_tests, original_files=original,
+                engine=engine, policy=policy, resumes_task_id=resumes_aid,
             )
             self._completed(request_id, "task", res, binding)
             if res.get("outcome") == "VERIFIED_SUCCESS":
@@ -1318,15 +1461,24 @@ class HorusRuntimeController:
             return res
 
     def _dispatch_procedure_work(
-        self, objective: str, *, binding: Assignment, acceptance_tests: Sequence[str], original_files: Any = None
+        self,
+        objective: str,
+        *,
+        binding: Assignment,
+        acceptance_tests: Sequence[str],
+        original_files: Any = None,
+        engine: str | None = None,
+        policy: str | None = None,
+        resumes_task_id: str | None = None,
     ) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
         tid = binding.assignment_id
+        eff_engine, eff_policy = self._effective_dispatch_target(engine_override=engine, policy_override=policy)
         self.journal.emit(
             "task.updated",
             producer="horus.eqd",
             task_id=tid,
-            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING"},
+            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING", "policy": eff_policy},
             execution_node=self.node_id,
         )
         self.journal.emit(
@@ -1339,11 +1491,20 @@ class HorusRuntimeController:
         res = self._dispatch_assignment(
             binding,
             objective=objective,
-            engine=self.engine_id,
-            policy="single" if self.engine_id != "native_horus" else "heterogeneous",
+            engine=eff_engine,
+            policy=eff_policy,
             timeout_s=self.task_timeout_s,
             acceptance_tests=acceptance_tests,
             original_files=original_files,
+            resumes_task_id=resumes_task_id,
+            cancel_event=self._cancel_event,
+            on_event=lambda ev: self.journal.emit(
+                ev["event_type"],
+                producer=str(ev.get("producer") or "horus.team"),
+                task_id=tid,
+                payload=dict(ev.get("payload") or {}),
+                execution_node=self.node_id,
+            ) if isinstance(ev, dict) and ev.get("event_type") else None,
         )
         evidence = _verification_evidence(res)
         rcpt_id = str(res.get("acceptance_receipt_id") or "")
@@ -1432,7 +1593,7 @@ class HorusRuntimeController:
             "work_order": wo.__dict__,
         }
 
-    def workforce_snapshot(self) -> dict[str, Any]:
+    def workforce_snapshot(self, *, include_nodes: bool = False) -> dict[str, Any]:
         engines = discover_all_engines()
         qual = inspect_pairing_qualifications(self.conn, engine_id=self.engine_id, model=self.model)
         return {
@@ -1445,7 +1606,7 @@ class HorusRuntimeController:
             ],
             "active_pairing": {"engine_id": self.engine_id, "model": self.model, "qualifications": qual},
             "engines": engines,
-            "nodes": self.nodes_snapshot(),
+            "nodes": self.nodes_snapshot() if include_nodes else {},
             "tasks": list(self.state.tasks),
             "work_orders": list(self.state.work_orders),
         }

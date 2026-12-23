@@ -178,17 +178,26 @@ def main() -> int:
 
     final = cz_table(cur, gates)
     core = final.get("CORE", 0)
-    print(f"handed to readout: {sum(final.values())} CZ = {core} core + {sum(final.values()) - core} leaked"
-          f"  [{fmt(final)}]")
-    # where in each block the leaked mirror CZs sit: ordinal 0 is the block's outer edge
+    added = final.get("NEW", 0)          # gates the solver wrote itself (its measured-D corrections)
+    leaked = sum(final.values()) - core - added
+    print(f"handed to readout: {sum(final.values())} CZ = {core} core + {leaked} leaked + {added} added "
+          f"by the solver  [{fmt(final)}]")
+    # where in each block the leaked mirror CZs sit. v2 tags (BLOCK_A:U:40): ordinal 0 is the
+    # block's outer edge. v3 tags split each half into inner and outer parts (BLOCK_A:Ui:3,
+    # BLOCK_A:Uod:40); in both parts ordinal 0 is the CZ farthest from the centre.
     for role in sorted(k for k in final if k.startswith("BLOCK")):
-        ords = sorted(int(tag.rsplit(":", 1)[1]) for (_, tag), g in zip(cur, gates)
-                      if g[0] == "cz" and role_of(tag) == role and tag.rsplit(":", 1)[1].isdigit())
-        if ords:
-            print(f"   {role} leak   : mirror-pair ordinals {ords[0]}..{ords[-1]} "
-                  f"(median {ords[len(ords) // 2]}; 0 = outer edge of the block)")
+        parts: dict[str, list[int]] = {}
+        for (_, tag), g in zip(cur, gates):
+            head = (tag or "").split("+", 1)[0].split(":")
+            if g[0] == "cz" and role_of(tag) == role and len(head) == 3 and head[2].isdigit():
+                parts.setdefault(head[1], []).append(int(head[2]))
+        for part, ords in sorted(parts.items()):
+            ords.sort()
+            print(f"   {role} leak   : {part} ordinals {ords[0]}..{ords[-1]} "
+                  f"(median {ords[len(ords) // 2]}, {len(ords)} CZ)")
     report["final_cz"] = dict(final)
-    report["leaked_cz"] = sum(final.values()) - core
+    report["leaked_cz"] = leaked
+    report["solver_added_cz"] = added
     if args.json:
         Path(args.json).write_text(json.dumps(report, indent=2))
     return 0

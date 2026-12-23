@@ -21,6 +21,8 @@ from horus.engines.base import (
     EngineRunResult,
     EngineTaskSpec,
     build_worker_prompt,
+    confine_external_argv,
+    probe_binary_version,
     run_contained_external_engine,
     sha256_file,
 )
@@ -64,13 +66,15 @@ class PiEngine(EngineProvider):
         p = Path(self.cli_path)
         n = Path(self.node_bin)
         avail = p.is_file() and n.is_file()
+        ver = probe_binary_version([str(n), str(p), "--version"], fallback="1.10.0") if avail else None
+        bwrap_ok = avail and bool(shutil.which("bwrap"))
         return EngineCapabilities(
             engine_id=self.engine_id,
-            display_name=self.display_name,
+            display_name=f"Pi Coding Agent (MIT, v{ver})" if ver else self.display_name,
             available=avail,
             status="AVAILABLE" if avail else "ENGINE_UNAVAILABLE",
             binary_path=str(p) if avail else None,
-            version="1.10.0" if avail else None,
+            version=ver,
             license_spdx="MIT",
             binary_sha256=sha256_file(p) if avail else None,
             runtime=f"Node.js ({n}) + built dist/cli.js (0799481f2d4e)",
@@ -78,7 +82,7 @@ class PiEngine(EngineProvider):
             supports_streaming=True,
             supports_cancellation=True,
             supports_session_persistence=True,
-            supports_bwrap_isolation=False,
+            supports_bwrap_isolation=bwrap_ok,
             supported_languages=("python", "typescript", "javascript"),
             unavailable_reason="" if avail else f"pi cli ({p}) or node ({n}) missing",
         )
@@ -135,6 +139,8 @@ class PiEngine(EngineProvider):
                 "PI_CODING_AGENT_DIR": str(agent_dir),
                 "LANG": "C.UTF-8",
             }
+            ro = bool(spec.expect_no_change)
+            ws_resolved = Path(spec.workspace).expanduser().resolve()
             argv = [
                 str(self.node_bin),
                 str(self.cli_path),
@@ -143,13 +149,16 @@ class PiEngine(EngineProvider):
                 "-p",
                 "--no-session",
                 "--mode", "json",
-                prompt,
+                "--thinking", "off",
             ]
+            if ro:
+                argv.extend(["--tools", "read,grep,find,ls"])
+            argv.append(prompt)
             return run_contained_external_engine(
                 engine_id=self.engine_id,
                 caps=caps,
                 spec=spec,
-                argv=argv,
+                argv=confine_external_argv(argv, ws_resolved, Path(tdir), read_only=ro),
                 env=env,
                 parse_tokens_fn=_parse_pi_tokens,
                 on_event=on_event,

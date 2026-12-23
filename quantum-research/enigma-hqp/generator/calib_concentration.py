@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Core-concentration calibration: ideal top1/top2, top-1 probability and certificate bound.
+"""Core-concentration calibration for generator v3: what the trained core reaches.
 
-Replays the first draws of hqp_gen.generate() (partition, X-prep string, both involutions,
-core) for each seed and concentration, and computes the core's exact peak. Those draws come
-before every block, couple and masking draw, so the numbers equal what the full generator
-records for the same seed. Generated circuits only; no sample circuit is read.
+For each seed and layer-1 mode it runs the full ``hqp_gen.generate()`` with every core check
+switched off (one attempt, no thresholds) and reports the exact per-cluster top-1
+probability, the top1/top2 ratio, the zero-CZ collapse distance and how far the peak is
+from the core's own input string. ``band`` trains layer 1 with theta kept in the band
+(the generator's default); ``frozen`` freezes layer 1 at random in-band angles and trains
+layer 2 only, as first specified. Generated circuits only; no sample circuit is read.
 
-Usage: python3 -I calib_concentration.py [--seeds 101-108,201-205] [--conc 0.09,0.10,0.11,0.12]
+v2's version of this script (``--concentration`` tilts) is in commit e0eac8c.
+
+Usage: python3 -I calib_concentration.py [--seeds 401-403] [--modes band,frozen] [--json out.json]
 """
 import argparse
 import json
-import math
 import statistics
 import sys
+import time
 from pathlib import Path
-
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hqp_gen as G  # noqa: E402
@@ -29,42 +31,56 @@ def seeds_arg(text: str) -> list[int]:
     return out
 
 
-def core_stats(n: int, seed: int, conc: float, core_cz: int, max_cluster: int) -> dict:
-    rng = np.random.default_rng(seed)
-    clusters = G.partition(n, max_cluster, rng)
-    mask = [int(x) for x in rng.integers(0, 2, size=n)]
-    tau_a, _tau_b = G.random_involution(n, rng), G.random_involution(n, rng)
-    core_in = [0] * n
-    for wq in range(n):
-        core_in[tau_a[wq]] = mask[wq]
-    core = G.build_core(n, core_cz, rng, conc, clusters)
-    ideal = [G.ugate(q, G.X_PARAMS, "X") for q in range(n) if core_in[q]] + core
-    peak, p1, p2, ratio = G.exact_peak(n, ideal)
-    return {"seed": seed, "conc": conc, "p1": p1, "p2": p2, "ratio": ratio,
-            "bound": (math.sqrt(p1) - math.sqrt(p2)) / math.sqrt(2.0),
-            "peak_is_input": peak == "".join(map(str, core_in))}
+def core_stats(n: int, k: int, seed: int, mode: str, eps: float) -> dict:
+    t0 = time.time()
+    _, meta, _ = G.generate(n=n, seed=seed, n_clusters=k, core_l1=mode, mask_eps=(eps, eps), attempts=1,
+                            min_cluster_p=0.0, min_ratio=0.0, min_collapse=0)
+    tau_a = meta["mirror_blocks"][0]["tau"]
+    tau_b = meta["mirror_blocks"][1]["tau"]
+    mask = meta["prep_x_mask"]
+    relabelled_input = ["0"] * n
+    for c in range(n):                       # the core's input bit on wire c, carried through block B
+        relabelled_input[tau_b[c]] = mask[tau_a[c]]
+    answer = meta["answer_q0_left"]
+    return {"seed": seed, "mode": mode, "mask_eps": eps, "seconds": round(time.time() - t0, 1),
+            "top1": meta["exact_top1_probability"], "ratio": meta["exact_top1_top2_ratio"],
+            "cluster_top1": [c["top1"] for c in meta["clusters"]],
+            "cluster_ratio": [c["ratio"] for c in meta["clusters"]],
+            "cluster_target_is_peak": [c["target_is_peak"] for c in meta["clusters"]],
+            "zero_cz_collapse_hamming": meta["zero_cz_collapse_hamming"],
+            "zero_cz_full_circuit_hamming": meta["zero_cz_full_circuit_hamming"],
+            "hamming_peak_vs_input_string": sum(a != b for a, b in zip(answer, relabelled_input)),
+            "mask_free_hamming": meta.get("mask_free_hamming"), "mask_free_certified": meta.get("mask_free_certified")}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--n", type=int, default=52)
-    ap.add_argument("--seeds", default="101-108,201-205")
-    ap.add_argument("--conc", default="0.09,0.10,0.11,0.12")
-    ap.add_argument("--core-cz", type=int, default=97)
-    ap.add_argument("--max-cluster", type=int, default=18)
+    ap.add_argument("--clusters", type=int, default=4)
+    ap.add_argument("--seeds", default="401-403")
+    ap.add_argument("--modes", default="band,frozen")
+    ap.add_argument("--mask-eps", type=float, default=0.3)
     ap.add_argument("--json", help="write every row here")
     a = ap.parse_args()
-    rows = [core_stats(a.n, s, float(c), a.core_cz, a.max_cluster)
-            for c in a.conc.split(",") for s in seeds_arg(a.seeds)]
-    print("| concentration | top1/top2 median (range) | top1 probability | bound median | peak = input |")
-    print("|---|---|---|---|---|")
-    for c in a.conc.split(","):
-        r = [x for x in rows if x["conc"] == float(c)]
-        q = [x["ratio"] for x in r]
-        print(f"| {c} | {statistics.median(q):.1f} ({min(q):.1f}–{max(q):.1f}) "
-              f"| {min(x['p1'] for x in r):.2f}–{max(x['p1'] for x in r):.2f} "
-              f"| {statistics.median(x['bound'] for x in r):.3f} "
-              f"| {sum(x['peak_is_input'] for x in r)}/{len(r)} |")
+    rows = []
+    for mode in a.modes.split(","):
+        for s in seeds_arg(a.seeds):
+            rows.append(core_stats(a.n, a.clusters, s, mode, a.mask_eps))
+            print(json.dumps(rows[-1]), file=sys.stderr, flush=True)
+    print("| layer 1 | cluster top-1, median (range) | cluster top1/top2, median (range) "
+          "| 52-qubit top-1 | 52-qubit top1/top2 | zero-CZ collapse (bits) | peak vs input string (bits) |")
+    print("|---|---|---|---|---|---|---|")
+    for mode in a.modes.split(","):
+        r = [x for x in rows if x["mode"] == mode]
+        ct = [p for x in r for p in x["cluster_top1"]]
+        cr = [p for x in r for p in x["cluster_ratio"]]
+        print(f"| {mode} | {statistics.median(ct):.3f} ({min(ct):.3f}–{max(ct):.3f}) "
+              f"| {statistics.median(cr):.1f} ({min(cr):.1f}–{max(cr):.1f}) "
+              f"| {min(x['top1'] for x in r):.3g}–{max(x['top1'] for x in r):.3g} "
+              f"| {min(x['ratio'] for x in r):.2f}–{max(x['ratio'] for x in r):.2f} "
+              f"| {min(x['zero_cz_collapse_hamming'] for x in r)}–{max(x['zero_cz_collapse_hamming'] for x in r)} "
+              f"| {min(x['hamming_peak_vs_input_string'] for x in r)}–"
+              f"{max(x['hamming_peak_vs_input_string'] for x in r)} |")
     if a.json:
         Path(a.json).write_text(json.dumps(rows, indent=1) + "\n")
     return 0

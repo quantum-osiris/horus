@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -20,6 +21,8 @@ from horus.engines.base import (
     EngineRunResult,
     EngineTaskSpec,
     build_worker_prompt,
+    confine_external_argv,
+    probe_binary_version,
     run_contained_external_engine,
     sha256_file,
 )
@@ -46,13 +49,15 @@ class AiderEngine(EngineProvider):
     def probe_capabilities(self) -> EngineCapabilities:
         p = Path(self.binary_path)
         avail = p.is_file()
+        ver = probe_binary_version([str(p), "--version"], fallback="0.86.3.dev+5dc9490bb35f") if avail else None
+        bwrap_ok = avail and bool(shutil.which("bwrap"))
         return EngineCapabilities(
             engine_id=self.engine_id,
             display_name=self.display_name,
             available=avail,
             status="AVAILABLE" if avail else "ENGINE_UNAVAILABLE",
             binary_path=str(p) if avail else None,
-            version="0.86.3.dev+5dc9490bb35f" if avail else None,
+            version=ver,
             license_spdx="Apache-2.0",
             binary_sha256=sha256_file(p) if avail else None,
             runtime="Isolated Python venv (/home/osiris/src/upstream-agents/aider-venv)",
@@ -60,7 +65,7 @@ class AiderEngine(EngineProvider):
             supports_streaming=True,
             supports_cancellation=True,
             supports_session_persistence=False,
-            supports_bwrap_isolation=False,
+            supports_bwrap_isolation=bwrap_ok,
             supported_languages=("python", "typescript", "javascript", "rust", "markdown"),
             unavailable_reason="" if avail else f"aider binary not found: {p}",
         )
@@ -82,17 +87,27 @@ class AiderEngine(EngineProvider):
                 error=caps.unavailable_reason,
             )
         ws = Path(spec.workspace).expanduser().resolve()
-        src_files = sorted(
+        all_py_files = sorted(
             p.relative_to(ws).as_posix()
             for p in WorkspaceScan(ws).files(project=True)
-            if p.suffix == ".py"
-            if "tests" not in p.parts and "__pycache__" not in p.parts
+            if p.suffix == ".py" and "__pycache__" not in p.parts
         )
+        src_files = [f for f in all_py_files if not f.startswith("tests/") and not Path(f).name.startswith("test_")]
         prompt = build_worker_prompt(spec)
-        target_files = list(src_files[:12])
-        for req_test in spec.required_new_tests:
-            if req_test not in target_files:
-                target_files.append(req_test)
+        ro = bool(spec.expect_no_change)
+        read_only_files: list[str] = []
+        if ro:
+            target_files = []
+            read_only_files = all_py_files[:16]
+        elif spec.permitted_files is not None:
+            target_files = sorted({*spec.permitted_files, *spec.required_new_tests})
+            editable_set = set(target_files)
+            read_only_files = [f for f in all_py_files if f not in editable_set][:16]
+        else:
+            target_files = list(src_files[:12])
+            for req_test in spec.required_new_tests:
+                if req_test not in target_files:
+                    target_files.append(req_test)
         with tempfile.TemporaryDirectory(prefix="horus_aider_") as hdir:
             hpath = Path(hdir)
             cache_dir = hpath / "cache"
@@ -111,6 +126,7 @@ class AiderEngine(EngineProvider):
                 str(self.binary_path),
                 "--model", f"ollama_chat/{spec.model}",
                 "--yes-always",
+                "--no-suggest-shell-commands",
                 "--no-auto-commits",
                 "--no-gitignore",
                 "--no-show-model-warnings",
@@ -122,13 +138,19 @@ class AiderEngine(EngineProvider):
                 "--llm-history-file", str(hpath / "aider.llm.history"),
                 "--map-tokens", "1024",
                 "--message", prompt,
-                *target_files,
             ]
+            if not (ws / ".git").exists():
+                argv.append("--no-git")
+            if ro:
+                argv.extend(["--chat-mode", "ask"])
+            for ro_path in read_only_files:
+                argv.extend(["--read", ro_path])
+            argv.extend(target_files)
             return run_contained_external_engine(
                 engine_id=self.engine_id,
                 caps=caps,
                 spec=spec,
-                argv=argv,
+                argv=confine_external_argv(argv, ws, hpath, read_only=ro),
                 env=env,
                 parse_tokens_fn=_parse_aider_tokens,
                 on_event=on_event,
