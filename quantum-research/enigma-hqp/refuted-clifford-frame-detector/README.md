@@ -77,6 +77,37 @@ hand you a well-formed `tau` assembled from noise. Any successor must gate on
 the published detector's own acceptance bar — fixed-point-free involution
 covering >= 90% of wires — which neither sample ever reached here (best 58%).
 
+## Addendum (2026-12-23, later): the stated cause was overstated
+
+The measurements above stand, and so does the refutation of *this detector*.
+The explanation under "Why it fails" was wrong in one important way. It was
+written before reading the published solver's excision code, and that code
+shows a theta-level twin signal does exist in real circuits:
+
+- `winner/excise.py` pairs mirror CZs by wire geometry (an LCS over partner
+  labels), then confirms each pair with `theta_twin`. Twins must have equal
+  |theta| *or* pi − |theta|, within 1e-3. Rz sweeps change only phi and lambda,
+  and a Pauli-X frame pushed through CZs turns theta into pi − theta.
+- The envelope cut starts from pairs with at least 3 of their 4 neighbouring u
+  gates theta-twinned. That works on the real samples, so most real twins match
+  within 1e-3.
+
+So the halves are not independently re-synthesised. They are exact gauge
+rewrites of each other plus small residuals. The real residual errors
+(5.6e-05 … 5.7e-06) come from those small non-factorizable residuals, not from
+a missing correspondence.
+
+Why this detector missed the signal anyway (reasoned from the code, not
+re-measured; the samples are held out):
+1. the fingerprint `|cos(theta/2)|` does not equal its own pi − theta twin
+   (`|sin(theta/2)|`), so every X-framed twin was missed;
+2. the collision tolerance (1e-9) was far tighter than the solver's 1e-3;
+3. a fingerprint collision alone, without the CZ-geometry pairing, drowns in the
+   degenerate-angle buckets (theta = 0, pi/2, pi).
+
+The generator in [`../generator/`](../generator/) now builds exactly this
+structure, and `trace_provenance.py` measures the twin evidence directly.
+
 ## What this redirects effort toward
 
 Candidate *generation* is cheap; candidate *verification* is the bottleneck. On

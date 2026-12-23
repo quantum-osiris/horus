@@ -1,0 +1,99 @@
+{
+  "n_qubits": 52,
+  "stages": [
+    {
+      "stage": "input",
+      "cz": {
+        "COUPLE": 426,
+        "BLOCK_A": 622,
+        "SWAP_A": 78,
+        "CORE": 97,
+        "BLOCK_B": 534,
+        "SWAP_B": 78
+      }
+    },
+    {
+      "stage": "undo+fold",
+      "cz": {
+        "BLOCK_A": 622,
+        "SWAP_A": 78,
+        "CORE": 97,
+        "BLOCK_B": 534,
+        "SWAP_B": 78
+      },
+      "removed": {
+        "COUPLE": 426
+      },
+      "snapped_u": {
+        "COUPLE": 426
+      },
+      "pairs": 213,
+      "non_couple_pairs": 0
+    },
+    {
+      "stage": "round 0",
+      "kind": "census",
+      "centre": 1105,
+      "window": 1200,
+      "model_err": 5.622063742802677e-10,
+      "excised_cz": {
+        "BLOCK_A": 620,
+        "SWAP_A": 78
+      },
+      "cz": {
+        "BLOCK_A": 2,
+        "CORE": 97,
+        "BLOCK_B": 534,
+        "SWAP_B": 78
+      },
+      "twin_pairs": 311,
+      "twin_pairs_inside": 311,
+      "twin_pairs_left_outside": 0,
+      "evidence_all": {
+        "2": 52,
+        "4": 108,
+        "3": 142,
+        "1": 8,
+        "0": 1
+      },
+      "evidence_left_outside": {},
+      "correction_gates": 52
+    },
+    {
+      "stage": "round 1",
+      "kind": "census",
+      "centre": 1410,
+      "window": 1200,
+      "model_err": 7.694213522876121e-15,
+      "excised_cz": {
+        "BLOCK_B": 532,
+        "SWAP_B": 78
+      },
+      "cz": {
+        "BLOCK_A": 2,
+        "CORE": 97,
+        "BLOCK_B": 2
+      },
+      "twin_pairs": 268,
+      "twin_pairs_inside": 267,
+      "twin_pairs_left_outside": 1,
+      "evidence_all": {
+        "0": 4,
+        "4": 81,
+        "3": 117,
+        "2": 52,
+        "1": 14
+      },
+      "evidence_left_outside": {
+        "0": 1
+      },
+      "correction_gates": 52
+    }
+  ],
+  "final_cz": {
+    "BLOCK_A": 2,
+    "CORE": 97,
+    "BLOCK_B": 2
+  },
+  "leaked_cz": 4
+}

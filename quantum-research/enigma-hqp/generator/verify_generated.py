@@ -101,9 +101,17 @@ def main() -> int:
     print(f"label              : {want}")
     print(f"exact argmax       : {got}")
     print(f"hamming            : {sum(a != b for a, b in zip(got, want))}")
-    print(f"full-circuit ratio : {ratio:.4f}   (core-only label ratio "
-          f"{meta['core_top1_top2_ratio']:.4f})")
-    print(f"perturbation est.  : {meta['estimated_state_perturbation']:.4g}")
+    if "ideal_top1_top2_ratio" in meta:          # schema v2
+        cert = meta["certificate"]
+        print(f"full-circuit ratio : {ratio:.4f}   (ideal-circuit label ratio "
+              f"{meta['ideal_top1_top2_ratio']:.4f})")
+        rel = "<" if cert["certified"] else ">="
+        print(f"certificate        : eta {cert['eta']:.4g} {rel} bound {cert['bound']:.4g} -> "
+              f"{'certified' if cert['certified'] else 'NOT certified'}")
+    else:                                         # schema v1
+        print(f"full-circuit ratio : {ratio:.4f}   (core-only label ratio "
+              f"{meta['core_top1_top2_ratio']:.4f})")
+        print(f"perturbation est.  : {meta['estimated_state_perturbation']:.4g}")
     print("VERDICT: " + ("LABEL CORRECT" if ok else "LABEL WRONG"))
     return 0 if ok else 1
 
