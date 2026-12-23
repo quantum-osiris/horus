@@ -69,8 +69,13 @@ import org.osiris.android.sdk.strList
  * Phase F: Workforce Mode (Persistent employees, competencies, THOTH qualifications, EQD reviews, validated lessons).
  */
 @Composable
-fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
+fun WorkforceScreen(
+    coordinator: HorusWorkstationCoordinator,
+    initialSection: String = "roster",
+    onPromoteSeed: ((MissionDraftSeed) -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
+    var activeSection by rememberSaveable(initialSection) { mutableStateOf(initialSection) }
     var payload by remember { mutableStateOf<JsonObject?>(null) }
     var missions by remember { mutableStateOf(listOf<JsonObject>()) }
     var loading by remember { mutableStateOf(false) }
@@ -103,6 +108,50 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for ((secId, secLabel) in listOf(
+                    "roster" to "Roster & THOTH",
+                    "scorecard" to "Release Scorecard (v1.1)",
+                    "rule_lab" to "128-State employee.dna Lab",
+                    "copilot_radar" to "Copilot 2.0 & Radar",
+                )) {
+                    FilterChip(
+                        selected = activeSection == secId,
+                        onClick = { activeSection = secId },
+                        label = { Text(secLabel, fontWeight = FontWeight.SemiBold, fontSize = 12.sp) },
+                    )
+                }
+            }
+        }
+
+        if (activeSection == "scorecard") {
+            item {
+                HorusConfigurableScorecardPanel()
+            }
+            return@LazyColumn
+        }
+
+        if (activeSection == "rule_lab") {
+            item {
+                HorusEmployeeDnaRuleLabPanel(onPromoteMission = onPromoteSeed)
+            }
+            return@LazyColumn
+        }
+
+        if (activeSection == "copilot_radar") {
+            item {
+                HorusCopilotResearchWorkbenchPanel(
+                    coordinator = coordinator,
+                    onPromoteMission = onPromoteSeed,
+                )
+            }
+            return@LazyColumn
+        }
+
         item {
             KpiMetricRow(
                 metrics = listOf(
@@ -315,54 +364,20 @@ fun WorkforceScreen(coordinator: HorusWorkstationCoordinator) {
 }
 
 /**
- * Phase F: Terminal Mode (Live inline sandboxed HORUS workspace console + Termux ARM64 shell launcher).
+ * Phase F: Terminal Mode (Interactive HORUS Intelligent Linux Terminal + Termux ARM64 shell launcher).
  */
 @Composable
 fun TerminalScreen(
     coordinator: HorusWorkstationCoordinator,
     activeSessionId: String?,
+    workspaceBuffers: Map<String, String> = emptyMap(),
+    onJumpToEditorLocation: ((filePath: String, line1Based: Int, col1Based: Int) -> Unit)? = null,
+    onStageApprovalCommand: ((title: String, command: String) -> Unit)? = null,
+    onPromoteSeed: ((MissionDraftSeed) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var repoFolder by rememberSaveable { mutableStateOf(coordinator.prefs.termuxRepoFolder) }
-    var command by rememberSaveable { mutableStateOf("horus status") }
-    var terminalOutput by rememberSaveable { mutableStateOf("") }
-    var lastExitCode by rememberSaveable { mutableIntStateOf(0) }
-    var running by remember { mutableStateOf(false) }
-    var history by remember { mutableStateOf(coordinator.prefs.loadTerminalHistory()) }
     var feedback by remember { mutableStateOf<String?>(null) }
-
-    fun executeInline(cmdText: String) {
-        val clean = cmdText.trim()
-        if (clean.isBlank() || running) return
-        running = true
-        feedback = null
-        coordinator.prefs.recordTerminalCommand(clean)
-        history = coordinator.prefs.loadTerminalHistory()
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val res = coordinator.requireSdk().terminalExec(
-                        command = clean,
-                        sessionId = activeSessionId.orEmpty(),
-                    )
-                    lastExitCode = res.int("exit_code", 0)
-                    val header = "$ $clean  [${res.str("repo", "horus")} • exit=$lastExitCode • ${res.int("duration_ms")}ms]"
-                    terminalOutput = "$header\n${res.str("output")}"
-                }.onFailure { err ->
-                    lastExitCode = 1
-                    terminalOutput = "$ $clean\nERROR: ${err.message}"
-                }
-            }
-            running = false
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (terminalOutput.isBlank()) {
-            executeInline("horus status")
-        }
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(12.dp),
@@ -370,86 +385,30 @@ fun TerminalScreen(
     ) {
         item {
             SectionCard(
-                title = "Live HORUS Sandboxed Workspace Console",
-                subtitle = if (activeSessionId != null) "Bound session: $activeSessionId • Read-only bwrap containment" else "Connected to active HORUS node • Read-only bwrap containment",
-                badge = if (running) "RUNNING" else "EXIT $lastExitCode",
-                badgeColor = if (lastExitCode == 0) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
+                title = "HORUS Intelligent Linux Terminal",
+                subtitle = "Streaming POSIX sh + HORUS runtime • ANSI SGR • Automated Error Diagnostics & Auto-Fix",
+                badge = if (activeSessionId != null) "SESSION BOUND" else "SANDBOX READY",
+                badgeColor = HorusPalette.VerifiedGreen,
                 accentBorder = HorusPalette.BorderAccent,
             ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (preset in listOf(
-                        "horus status",
-                        "git status -sb",
-                        "git log -n 8 --oneline",
-                        "git diff --stat",
-                        "agile check",
-                        "agile next",
-                        "/checkpoint",
-                    )) {
-                        FilterChip(
-                            selected = command == preset,
-                            onClick = {
-                                command = preset
-                                executeInline(preset)
-                            },
-                            label = { Text(preset, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp) },
-                        )
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = command,
-                        onValueChange = { command = it },
-                        label = { Text("Workspace inspection or /checkpoint command") },
-                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        enabled = command.isNotBlank() && !running,
-                        onClick = { executeInline(command) },
-                    ) { Text("Run") }
-                }
-                if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-                if (terminalOutput.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = HorusPalette.BgCode,
-                        border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("STDOUT / STDERR", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = HorusPalette.AccentCyan, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { copyToClipboard(context, "Terminal Output", terminalOutput) }) {
-                                    Text("Copy", fontSize = 11.sp)
-                                }
-                            }
-                            SelectionContainer {
-                                Text(
-                                    text = terminalOutput,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    color = if (lastExitCode == 0) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                )
-                            }
-                        }
-                    }
-                }
+                HorusIntelligentTerminalPanel(
+                    coordinator = coordinator,
+                    activeSessionId = activeSessionId,
+                    workspaceBuffers = workspaceBuffers,
+                    compactPane = false,
+                    onJumpToEditorLocation = onJumpToEditorLocation,
+                    onStageApprovalCommand = onStageApprovalCommand,
+                    onPromoteMission = onPromoteSeed,
+                )
             }
         }
 
         item {
             SectionCard(
                 title = "Node Alpha Termux ARM64 Shell (Fold 8)",
-                subtitle = "Open full interactive local shell or start Termux HORUS service",
-                badge = "TERMUX",
+                subtitle = "Launch external Termux interactive shell or background local HORUS daemon",
+                badge = "TERMUX BRIDGE",
+                badgeColor = HorusPalette.AccentCyan,
             ) {
                 OutlinedTextField(
                     value = repoFolder,
@@ -470,26 +429,6 @@ fun TerminalScreen(
                     }) { Text("Start Local HORUS") }
                 }
                 feedback?.let { Text(it, color = HorusPalette.AccentCyan, fontSize = 12.sp) }
-            }
-        }
-
-        if (history.isNotEmpty()) {
-            item {
-                SectionCard(title = "Command History", badge = "${history.size}") {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (h in history.take(12)) {
-                            OutlinedButton(onClick = {
-                                command = h
-                                executeInline(h)
-                            }) {
-                                Text(h, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
-                            }
-                        }
-                    }
-                }
             }
         }
     }

@@ -7,7 +7,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -44,6 +46,8 @@ import org.osiris.android.keyboard.decks.DeckKeySpec
 import org.osiris.android.keyboard.decks.EngineeringDeckCatalog
 import org.osiris.android.keyboard.decks.LiteralIdentifierGuard
 import org.osiris.android.keyboard.decks.ModifierKind
+import org.osiris.android.keyboard.devdeck.NexusActionCategory
+import org.osiris.android.keyboard.devdeck.NexusDeveloperProfile
 import org.osiris.android.keyboard.ime.ImeCompositionSession
 import org.osiris.android.keyboard.layers.ClaimsLensSys024
 import org.osiris.android.keyboard.layers.DnaLangContextEscaper
@@ -252,12 +256,13 @@ class NexusKeyboardSurface(
     private var boundShowNumberRow: Boolean = true
     private var boundMorphState: RibbonMorphState? = null
     private var boundDeck: DeckId? = null
+    private var boundProfile: NexusDeveloperProfile? = null
+    private var boundFnExpanded: Boolean = false
     private var boundLocale: KeyboardLocaleSubtype? = null
     private var boundTheme: KeyboardThemeId? = null
     private var launcherPage: Int = 0
     private var selectLatchedInTextEdit: Boolean = false
     private var lastSpaceTapUptimeMs: Long = 0L
-
     private val alphaKeyBindings = mutableListOf<Pair<String, TextView>>()
     private val stickyModifierViews = LinkedHashMap<ModifierKind, TextView>()
     private val spacebarViews = mutableListOf<TextView>()
@@ -301,6 +306,8 @@ class NexusKeyboardSurface(
             boundShowNumberRow != prefs.showNumberRow ||
             boundMorphState != morph ||
             boundDeck != session.activeDeck ||
+            boundProfile != session.developerDeck.activeProfile ||
+            boundFnExpanded != session.developerDeck.functionRowExpanded ||
             boundLocale != session.activeLocale ||
             boundTheme != session.activeTheme ||
             childCount == 0
@@ -390,26 +397,28 @@ class NexusKeyboardSurface(
         stickyModifierViews[ModifierKind.CTRL]?.let { tv ->
             val on = session.stickyCtrlLatched
             tv.setTextColor(if (on) theme.backgroundHex else theme.primaryTextHex)
-            tv.background = cardDrawable(if (on) theme.accentKeyHex else theme.keySurfaceHex, 8, subtleBorder(theme))
+            tv.background = keycapDrawable(theme, if (on) theme.accentKeyHex else theme.keySurfaceHex, 8, pressed = on)
         }
         stickyModifierViews[ModifierKind.ALT]?.let { tv ->
             val on = session.stickyAltLatched
             tv.setTextColor(if (on) theme.backgroundHex else theme.primaryTextHex)
-            tv.background = cardDrawable(if (on) theme.accentKeyHex else theme.keySurfaceHex, 8, subtleBorder(theme))
+            tv.background = keycapDrawable(theme, if (on) theme.accentKeyHex else theme.keySurfaceHex, 8, pressed = on)
         }
 
         // 6. Shift, Deck toggle & Spacebar labels
         shiftKeyView?.let { sv ->
+            val latched = session.isShiftLatched || session.isCapsLock
             sv.text = when {
                 session.isCapsLock -> "⇪"
                 session.isShiftLatched -> "⬆"
                 else -> "⇧"
             }
-            sv.setTextColor(if (session.isShiftLatched || session.isCapsLock) theme.backgroundHex else theme.primaryTextHex)
-            sv.background = cardDrawable(
-                if (session.isShiftLatched || session.isCapsLock) theme.accentKeyHex else theme.keySurfaceHex,
-                8,
-                subtleBorder(theme)
+            sv.setTextColor(if (latched) theme.backgroundHex else theme.primaryTextHex)
+            sv.background = keycapDrawable(
+                theme = theme,
+                fillColor = if (latched) theme.accentKeyHex else theme.keySurfaceHex,
+                radiusDp = 8,
+                pressed = latched
             )
         }
         codeToggleKeyView?.text = if (session.activeDeck == DeckId.CONSUMER) "?123" else "ABC"
@@ -454,6 +463,8 @@ class NexusKeyboardSurface(
         boundShowNumberRow = prefs.showNumberRow
         boundMorphState = morph
         boundDeck = session.activeDeck
+        boundProfile = session.developerDeck.activeProfile
+        boundFnExpanded = session.developerDeck.functionRowExpanded
         boundLocale = session.activeLocale
         boundTheme = session.activeTheme
 
@@ -528,8 +539,10 @@ class NexusKeyboardSurface(
             return
         }
 
-        // 3. Optional Developer / Terminal Quick-Token Sub-Row when OperatingMode.DEVELOPER_TERMINAL is active
-        if (showTerminalKeys && prefs.operatingMode == OperatingMode.DEVELOPER_TERMINAL &&
+        // 3. Optional High-Density Developer / Terminal Quick-Token Sub-Row (zero-telemetry bypass respected)
+        val effectiveShowTerminal = showTerminalKeys ?: (prefs.operatingMode == OperatingMode.DEVELOPER_TERMINAL)
+        if (effectiveShowTerminal &&
+            !session.currentPrivacyAssessment.isRedactedSensitiveField &&
             morph == RibbonMorphState.TYPING_DEFAULT &&
             session.activeDeck == DeckId.CONSUMER
         ) {
@@ -573,7 +586,7 @@ class NexusKeyboardSurface(
         refreshDynamicStateInPlace()
     }
 
-    private var showTerminalKeys = false
+    private var showTerminalKeys: Boolean? = null
     private var quickRibbon: View? = null
 
     private fun buildSingleQuickRibbon(theme: KeyboardThemeId): View {
@@ -694,12 +707,15 @@ class NexusKeyboardSurface(
         // One row only: the old route, Enhance and Advance controls stay out of sight.
         for (hidden in listOf(topStatusPill, enhanceChip, advanceChip)) (hidden.parent as ViewGroup).removeView(hidden)
 
-        if (getPreferences().operatingMode == OperatingMode.DEVELOPER_TERMINAL) {
-            row.addView(createPillChip("⌘", theme, chipH, bold = true).apply {
-                contentDescription = "Show or hide terminal keys"
+        if (!session.currentPrivacyAssessment.isRedactedSensitiveField) {
+            val termActive = showTerminalKeys ?: (getPreferences().operatingMode == OperatingMode.DEVELOPER_TERMINAL)
+            row.addView(createPillChip(">_", theme, chipH, bold = true, accentFill = termActive).apply {
+                typeface = Typeface.MONOSPACE
+                contentDescription = "Toggle high-density POSIX terminal and coding symbol strip"
                 setOnClickListener { v ->
                     hapticTap(v)
-                    showTerminalKeys = !showTerminalKeys
+                    val cur = showTerminalKeys ?: (getPreferences().operatingMode == OperatingMode.DEVELOPER_TERMINAL)
+                    showTerminalKeys = !cur
                     boundGeometry?.let { geom -> boundGeometry = null; bindOrUpdate(geom) }
                 }
             })
@@ -1087,28 +1103,51 @@ class NexusKeyboardSurface(
         val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(2), dp(1), dp(2), dp(2))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(3), dp(2), dp(3), dp(3))
         }
-        val tokens = listOf(
+        val tokens: List<Pair<String, () -> Unit>> = listOf(
             "ESC" to { session.handleDeckKey(DeckKeySpec.HardwareKeyChord("ESC", KeyEvent.KEYCODE_ESCAPE)); Unit },
-            "TAB" to { session.handleDeckKey(DeckKeySpec.HardwareKeyChord("TAB", KeyEvent.KEYCODE_TAB)); Unit },
             "CTRL" to { session.toggleStickyModifier(ModifierKind.CTRL) },
-            "|" to { session.commitLiteralToken("|", 1) },
+            "ALT" to { session.toggleStickyModifier(ModifierKind.ALT) },
+            "TAB" to { session.handleDeckKey(DeckKeySpec.HardwareKeyChord("TAB", KeyEvent.KEYCODE_TAB)); Unit },
+            "|" to { session.commitLiteralToken(" | ", 1) },
             "&&" to { session.commitLiteralToken(" && ", 1) },
+            "||" to { session.commitLiteralToken(" || ", 1) },
+            "--" to { session.commitLiteralToken("--", 1) },
+            "2>&1" to { session.commitLiteralToken(" 2>&1", 1) },
+            "./" to { session.commitLiteralToken("./", 1) },
+            "~/" to { session.commitLiteralToken("~/", 1) },
             "->" to { session.commitLiteralToken("->", 1) },
             "::}{::" to { session.commitLiteralToken("::}{::", 1) },
-            "~/" to { session.commitLiteralToken("~/", 1) }
+            "◀" to { onScrubSelectionTrackpad(-1, session.isShiftLatched || session.isCapsLock) },
+            "▶" to { onScrubSelectionTrackpad(1, session.isShiftLatched || session.isCapsLock) },
+            "▲" to { session.handleDeckKey(DeckKeySpec.HardwareKeyChord("UP", KeyEvent.KEYCODE_DPAD_UP)); Unit },
+            "▼" to { session.handleDeckKey(DeckKeySpec.HardwareKeyChord("DOWN", KeyEvent.KEYCODE_DPAD_DOWN)); Unit }
         )
         for ((label, action) in tokens) {
-            val chip = createPillChip(label, theme, dp(28), bold = label == "CTRL").apply {
-                typeface = Typeface.MONOSPACE
+            val isSticky = label == "CTRL" || label == "ALT"
+            val chip = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                typeface = Typeface.create(Typeface.MONOSPACE, if (isSticky) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (isSticky) theme.accentKeyHex else theme.primaryTextHex)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                background = keycapDrawable(theme, theme.keySurfaceHex, 8)
+                setPadding(dp(10), 0, dp(10), 0)
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32))
+                lp.setMargins(dp(2), dp(1), dp(2), dp(1))
+                layoutParams = lp
                 setOnClickListener { v ->
                     hapticTap(v)
                     action()
+                    showEphemeralKeyPreview(label)
                     refreshDynamicStateInPlace()
                 }
             }
             if (label == "CTRL") stickyModifierViews[ModifierKind.CTRL] = chip
+            if (label == "ALT") stickyModifierViews[ModifierKind.ALT] = chip
             row.addView(chip)
         }
         scroll.addView(row)
@@ -1558,7 +1597,7 @@ class NexusKeyboardSurface(
                 includeFontPadding = false
                 setTextColor(theme.primaryTextHex)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isAlphaRow) 17.5f else 15f)
-                background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+                background = keycapDrawable(theme, theme.keySurfaceHex, 8)
                 contentDescription = AccessibilityKeyDescriber.describeKey(displayChar)
                 val lp = LinearLayout.LayoutParams(0, rowHeightPx, 1f)
                 lp.setMargins(dp(2), dp(2), dp(2), dp(2))
@@ -1568,13 +1607,13 @@ class NexusKeyboardSurface(
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             hapticTap(view)
-                            view.background = cardDrawable(theme.accentKeyHex, 8)
+                            view.background = keycapDrawable(theme, theme.accentKeyHex, 8, pressed = true)
                             setTextColor(theme.backgroundHex)
                             val shown = if (session.isShiftLatched || session.isCapsLock) ch.uppercase() else ch
                             showEphemeralKeyPreview(if (altHint != null) "$shown · $altHint" else shown)
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            view.background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+                            view.background = keycapDrawable(theme, theme.keySurfaceHex, 8)
                             setTextColor(theme.primaryTextHex)
                         }
                     }
@@ -1673,8 +1712,12 @@ class NexusKeyboardSurface(
                 spineCell.addView(ctrlBtn)
             }
             2 -> {
-                spineCell.addView(spinePill("✨") { onOpenAutoEnhance() })
-                spineCell.addView(spinePill("⚡") { onOpenAutoAdvance() })
+                spineCell.addView(spinePill("▲") {
+                    session.handleDeckKey(DeckKeySpec.HardwareKeyChord("↑", KeyEvent.KEYCODE_DPAD_UP))
+                })
+                spineCell.addView(spinePill("▼") {
+                    session.handleDeckKey(DeckKeySpec.HardwareKeyChord("↓", KeyEvent.KEYCODE_DPAD_DOWN))
+                })
             }
             3 -> {
                 spineCell.addView(spinePill("◀") { onScrubSelectionTrackpad(-1, session.isShiftLatched || session.isCapsLock) })
@@ -1823,9 +1866,76 @@ class NexusKeyboardSurface(
         }
     }
 
+    private fun buildNexusProfileAndFunctionStrip(parent: LinearLayout, theme: KeyboardThemeId) {
+        val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val strip = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
+        val fnActive = session.developerDeck.functionRowExpanded
+        strip.addView(createPillChip(if (fnActive) "Fn F1–12 ▾" else "Fn F1–12 ▸", theme, dp(28), bold = fnActive, accentFill = fnActive).apply {
+            typeface = Typeface.MONOSPACE
+            contentDescription = "Toggle Esc F1 through F12 function and navigation keys"
+            setOnClickListener { v ->
+                hapticTap(v)
+                session.developerDeck.toggleFunctionRow()
+                onRequestStructureRebuild()
+            }
+        })
+        for (profile in NexusDeveloperProfile.entries) {
+            val selected = session.activeDeck == DeckId.PROGRAMMING && session.developerDeck.activeProfile == profile
+            strip.addView(createPillChip(profile.shortChip, theme, dp(28), bold = selected, accentFill = selected).apply {
+                typeface = Typeface.MONOSPACE
+                contentDescription = "Select ${profile.displayLabel} developer keyboard profile"
+                setOnClickListener { v ->
+                    hapticTap(v)
+                    session.developerDeck.selectProfile(profile)
+                    if (session.activeDeck != DeckId.PROGRAMMING) {
+                        session.selectDeck(DeckId.PROGRAMMING)
+                    }
+                    onRequestStructureRebuild()
+                }
+            })
+        }
+        if (!session.currentPrivacyAssessment.isRedactedSensitiveField) {
+            for (macro in session.developerDeck.macrosForActiveProfile()) {
+                val badgePrefix = when (macro.category) {
+                    NexusActionCategory.INSERT -> "⤵"
+                    NexusActionCategory.SUGGEST -> "☆"
+                    NexusActionCategory.EXECUTE -> "⚡"
+                    NexusActionCategory.APPROVE -> "✓"
+                }
+                val isGoverned = macro.category != NexusActionCategory.INSERT
+                strip.addView(createPillChip("$badgePrefix ${macro.label}", theme, dp(28), bold = isGoverned).apply {
+                    typeface = Typeface.MONOSPACE
+                    contentDescription = "${macro.category.badge} macro ${macro.label}"
+                    setOnClickListener { v ->
+                        hapticTap(v)
+                        session.triggerNexusMacro(macro.id, explicitUserTap = true)
+                        showEphemeralKeyPreview("${macro.category.badge}: ${macro.label}")
+                        refreshDynamicStateInPlace()
+                    }
+                })
+            }
+        }
+        scroll.addView(strip)
+        parent.addView(scroll)
+    }
+
     private fun buildEngineeringGrid(parent: LinearLayout, geom: KeyboardGeometrySpec, theme: KeyboardThemeId) {
+        buildNexusProfileAndFunctionStrip(parent, theme)
         buildLayerSovereignAccessoryStrip(parent, theme)
-        val rows = EngineeringDeckCatalog.rowsForDeck(session.activeDeck)
+        val baseRows = if (session.activeDeck == DeckId.PROGRAMMING) {
+            EngineeringDeckCatalog.rowsForProfile(session.developerDeck.activeProfile)
+        } else {
+            EngineeringDeckCatalog.rowsForDeck(session.activeDeck)
+        }
+        val rows = if (session.developerDeck.functionRowExpanded) {
+            EngineeringDeckCatalog.FUNCTION_AND_NAV_ROWS + baseRows
+        } else {
+            baseRows
+        }
         val rowHeightPx = dp(geom.keyRowHeightDp)
         for (rowSpecs in rows) {
             val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
@@ -1845,10 +1955,11 @@ class NexusKeyboardSurface(
                     typeface = Typeface.MONOSPACE
                     setTextColor(if (isAccentAction) theme.accentKeyHex else theme.primaryTextHex)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    background = cardDrawable(
-                        theme.keySurfaceHex,
-                        8,
-                        if (isAccentAction) theme.accentKeyHex else subtleBorder(theme)
+                    background = keycapDrawable(
+                        theme = theme,
+                        fillColor = theme.keySurfaceHex,
+                        radiusDp = 8,
+                        strokeColor = if (isAccentAction) theme.accentKeyHex else theme.keyHighlightHex
                     )
                     contentDescription = AccessibilityKeyDescriber.describeKey(spec.spokenDescription)
                     setPadding(dp(12), 0, dp(12), 0)
@@ -1927,7 +2038,7 @@ class NexusKeyboardSurface(
             setTextColor(theme.accentKeyHex)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(typeface, Typeface.BOLD)
-            background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+            background = keycapDrawable(theme, theme.keySurfaceHex, 8)
             contentDescription = "Toggle code symbols and consumer alpha deck"
             val lp = LinearLayout.LayoutParams(0, rowHeightPx, 1.15f)
             lp.setMargins(dp(2), dp(3), dp(2), dp(3))
@@ -1960,7 +2071,7 @@ class NexusKeyboardSurface(
             setTextColor(theme.backgroundHex)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             setTypeface(typeface, Typeface.BOLD)
-            background = cardDrawable(theme.accentKeyHex, 8)
+            background = keycapDrawable(theme, theme.accentKeyHex, 8, strokeColor = theme.accentKeyHex)
             contentDescription = AccessibilityKeyDescriber.describeKey("⏎")
             val lp = LinearLayout.LayoutParams(0, rowHeightPx, 1.35f)
             lp.setMargins(dp(2), dp(3), dp(2), dp(3))
@@ -1989,7 +2100,7 @@ class NexusKeyboardSurface(
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(theme.secondaryTextHex)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+            background = keycapDrawable(theme, theme.keySurfaceHex, 8)
             contentDescription = "Spacebar and horizontal cursor trackpad"
             val lp = LinearLayout.LayoutParams(0, rowHeightPx, weight)
             lp.setMargins(dp(2), dp(3), dp(2), dp(3))
@@ -2001,7 +2112,7 @@ class NexusKeyboardSurface(
                         lastX = ev.x
                         dragged = false
                         trackpadController.reset()
-                        v.background = cardDrawable(theme.accentKeyHex, 8)
+                        v.background = keycapDrawable(theme, theme.accentKeyHex, 8, pressed = true)
                         setTextColor(theme.backgroundHex)
                         true
                     }
@@ -2019,7 +2130,7 @@ class NexusKeyboardSurface(
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        v.background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+                        v.background = keycapDrawable(theme, theme.keySurfaceHex, 8)
                         setTextColor(theme.secondaryTextHex)
                         if (!dragged) {
                             handleSpacebarTap(prefs.doubleSpacePeriod)
@@ -2028,7 +2139,7 @@ class NexusKeyboardSurface(
                         true
                     }
                     MotionEvent.ACTION_CANCEL -> {
-                        v.background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+                        v.background = keycapDrawable(theme, theme.keySurfaceHex, 8)
                         setTextColor(theme.secondaryTextHex)
                         refreshDynamicStateInPlace()
                         true
@@ -2079,7 +2190,7 @@ class NexusKeyboardSurface(
             gravity = Gravity.CENTER
             setTextColor(theme.primaryTextHex)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+            background = keycapDrawable(theme, theme.keySurfaceHex, 8)
             contentDescription = AccessibilityKeyDescriber.describeKey("⌫")
             val lp = LinearLayout.LayoutParams(0, rowHeightPx, weight)
             lp.setMargins(dp(2), dp(3), dp(2), dp(3))
@@ -2108,7 +2219,7 @@ class NexusKeyboardSurface(
                     didRepeat = false
                     swipedWords = 0
                     repeatTicks = 0
-                    v.background = cardDrawable(theme.accentKeyHex, 8)
+                    v.background = keycapDrawable(theme, theme.accentKeyHex, 8, pressed = true)
                     bksp.setTextColor(theme.backgroundHex)
                     uiHandler.removeCallbacks(repeatRunnable)
                     uiHandler.postDelayed(repeatRunnable, ViewConfiguration.getLongPressTimeout().toLong().coerceAtMost(380L))
@@ -2127,10 +2238,11 @@ class NexusKeyboardSurface(
                         if (targetWords != swipedWords) {
                             swipedWords = targetWords
                             bksp.text = if (targetWords > 0) "-${targetWords}w" else "⌫"
-                            v.background = cardDrawable(
-                                if (targetWords > 0) 0xFFE05656.toInt() else theme.keySurfaceHex,
-                                8,
-                                subtleBorder(theme)
+                            v.background = keycapDrawable(
+                                theme = theme,
+                                fillColor = if (targetWords > 0) 0xFFE05656.toInt() else theme.keySurfaceHex,
+                                radiusDp = 8,
+                                pressed = targetWords > 0
                             )
                             bksp.setTextColor(theme.primaryTextHex)
                             onSwipeWordPreview(targetWords)
@@ -2142,7 +2254,7 @@ class NexusKeyboardSurface(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     uiHandler.removeCallbacks(repeatRunnable)
                     bksp.text = "⌫"
-                    v.background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+                    v.background = keycapDrawable(theme, theme.keySurfaceHex, 8)
                     bksp.setTextColor(theme.primaryTextHex)
                     if (enteredSwipe) {
                         onSwipeWordCommit(if (ev.actionMasked == MotionEvent.ACTION_UP) swipedWords else 0)
@@ -2164,7 +2276,7 @@ class NexusKeyboardSurface(
             gravity = Gravity.CENTER
             setTextColor(theme.primaryTextHex)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            background = cardDrawable(theme.keySurfaceHex, 8, subtleBorder(theme))
+            background = keycapDrawable(theme, theme.keySurfaceHex, 8)
             contentDescription = symbol
             val lp = LinearLayout.LayoutParams(0, heightPx, weight)
             lp.setMargins(dp(2), dp(3), dp(2), dp(3))
@@ -2249,7 +2361,7 @@ class NexusKeyboardSurface(
     }
 
     private fun subtleBorder(theme: KeyboardThemeId): Int =
-        (theme.secondaryTextHex and 0x00FFFFFF) or 0x38000000
+        (theme.secondaryTextHex and 0x00FFFFFF) or 0x44000000
 
     private fun cardDrawable(fillColor: Int, radiusDp: Int = 8, strokeColor: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -2258,6 +2370,44 @@ class NexusKeyboardSurface(
             setColor(fillColor)
             if (strokeColor != null) setStroke(dp(1), strokeColor)
         }
+
+    /**
+     * Tactile 3D beveled keycap drawable using a dual-layer [LayerDrawable]:
+     * - Base plate: recessed [KeyboardThemeId.keyShadowHex] bottom lip
+     * - Keycap face: elevated [fillColor] with [KeyboardThemeId.keyHighlightHex] rim (flattens flush on [pressed])
+     */
+    private fun keycapDrawable(
+        theme: KeyboardThemeId,
+        fillColor: Int,
+        radiusDp: Int = 8,
+        strokeColor: Int? = theme.keyHighlightHex,
+        pressed: Boolean = false
+    ): Drawable {
+        val radiusPx = dp(radiusDp).toFloat()
+        if (pressed) {
+            return GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radiusPx
+                setColor(fillColor)
+                if (strokeColor != null) setStroke(dp(1), strokeColor)
+            }
+        }
+        val baseShadow = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(theme.keyShadowHex)
+        }
+        val topFace = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(fillColor)
+            if (strokeColor != null) setStroke(dp(1), strokeColor)
+        }
+        return LayerDrawable(arrayOf(baseShadow, topFace)).apply {
+            setLayerInset(0, 0, dp(1), 0, 0)
+            setLayerInset(1, 0, 0, 0, dp(2))
+        }
+    }
 
     private fun hapticTap(v: View) {
         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
