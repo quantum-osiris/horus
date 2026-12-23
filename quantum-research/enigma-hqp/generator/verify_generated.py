@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Exact whole-circuit check for generated HQP circuits (small n only).
+
+``hqp_gen`` computes its label from the *core* alone, which factorises. The
+obfuscation layers are only approximately identity, so the label is a prediction
+about the full circuit. This simulates the full circuit and checks it.
+
+Used as the small-n rung of the validation ladder: confirm the construction is
+sound at n <= 24, then trust it at n = 52 where only the challenge solver can
+read the peak.
+
+Usage:
+    python3 verify_generated.py <circuit.qasm> <circuit_meta.json>
+"""
+from __future__ import annotations
+
+import ast
+import json
+import math
+import operator
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+
+_BINOPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+           ast.Div: operator.truediv, ast.Pow: operator.pow}
+_RE_QREG = re.compile(r"^\s*qreg\s+\w+\[(\d+)\]", re.MULTILINE)
+_RE_U = re.compile(r"^\s*u\(([^)]*)\)\s+\w+\[(\d+)\]\s*;")
+_RE_CZ = re.compile(r"^\s*cz\s+\w+\[(\d+)\]\s*,\s*\w+\[(\d+)\]\s*;")
+
+
+def _angle(text: str) -> float:
+    def walk(node):
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.Name) and node.id in ("pi", "PI"):
+            return math.pi
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            v = walk(node.operand)
+            return v if isinstance(node.op, ast.UAdd) else -v
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+            return _BINOPS[type(node.op)](walk(node.left), walk(node.right))
+        raise ValueError(f"unsupported angle expression: {text!r}")
+    return walk(ast.parse(text.strip(), mode="eval"))
+
+
+def u_matrix(theta: float, phi: float, lam: float) -> np.ndarray:
+    c, s = math.cos(theta / 2), math.sin(theta / 2)
+    return np.array([[c, -np.exp(1j * lam) * s],
+                     [np.exp(1j * phi) * s, np.exp(1j * (phi + lam)) * c]], dtype=complex)
+
+
+def exact_argmax(n: int, qasm_text: str) -> tuple[str, float]:
+    """Full statevector simulation -> (argmax bitstring with qubit 0 leftmost, top1/top2)."""
+    state = np.zeros(2 ** n, dtype=complex)
+    state[0] = 1.0
+    cz_phase = np.ones((2, 2), dtype=complex)
+    cz_phase[1, 1] = -1.0
+
+    for line in qasm_text.splitlines():
+        if (m := _RE_U.match(line)):
+            q = int(m.group(2))
+            mat = u_matrix(*(_angle(x) for x in m.group(1).split(",")))
+            state = state.reshape([2] * n)
+            state = np.moveaxis(np.tensordot(mat, state, axes=([1], [q])), 0, q)
+            state = state.reshape(-1)
+        elif (m := _RE_CZ.match(line)):
+            a, b = int(m.group(1)), int(m.group(2))
+            state = state.reshape([2] * n)
+            state = np.moveaxis(state, [a, b], [0, 1])
+            state = state * cz_phase.reshape(2, 2, *([1] * (n - 2)))
+            state = np.moveaxis(state, [0, 1], [a, b])
+            state = state.reshape(-1)
+
+    probs = np.abs(state) ** 2
+    order = np.argsort(probs)[::-1]
+    best = int(order[0])
+    ratio = float(probs[order[0]] / probs[order[1]]) if probs[order[1]] > 0 else float("inf")
+    return format(best, f"0{n}b"), ratio
+
+
+def main() -> int:
+    qasm_path, meta_path = Path(sys.argv[1]), Path(sys.argv[2])
+    meta = json.loads(meta_path.read_text())
+    n = meta["n_qubits"]
+    text = qasm_path.read_text()
+    m = _RE_QREG.search(text)
+    assert m and int(m.group(1)) == n, "qreg size disagrees with the label file"
+    if n > 24:
+        print(f"n={n} is too large for exact simulation (2^{n} amplitudes)")
+        return 2
+
+    got, ratio = exact_argmax(n, text)
+    want = meta["answer_q0_left"]
+    ok = got == want
+    print(f"circuit            : {qasm_path.name}  (n={n}, {meta['counts']['total_gates']} gates)")
+    print(f"label              : {want}")
+    print(f"exact argmax       : {got}")
+    print(f"hamming            : {sum(a != b for a, b in zip(got, want))}")
+    print(f"full-circuit ratio : {ratio:.4f}   (core-only label ratio "
+          f"{meta['core_top1_top2_ratio']:.4f})")
+    print(f"perturbation est.  : {meta['estimated_state_perturbation']:.4g}")
+    print("VERDICT: " + ("LABEL CORRECT" if ok else "LABEL WRONG"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
