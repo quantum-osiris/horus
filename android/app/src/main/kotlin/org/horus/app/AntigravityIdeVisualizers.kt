@@ -1,5 +1,7 @@
 package org.horus.app
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.BorderStroke
@@ -340,7 +342,8 @@ private fun HardwareCouplingTopologyCanvas(circuit: HorusQuantumEngine.ParsedCir
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(186.dp)
+                .aspectRatio(2f)
+                .heightIn(min = 130.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(HorusPalette.BgCode)
                 .semantics { contentDescription = "IBM Heron r2 Heavy-Hex versus QCCD All-to-All coupling topology" },

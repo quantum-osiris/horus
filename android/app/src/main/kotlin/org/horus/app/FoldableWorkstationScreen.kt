@@ -187,15 +187,11 @@ fun FoldableWorkstationScreen(
     isis: IsisVoiceController,
     resolvedPosture: ResolvedWorkstationPosture,
     layoutStore: HorusWorkspaceLayoutStore,
-    onChangePostureOverride: (HorusPostureOverride) -> Unit,
-    activeNexusProfile: WorkstationNexusProfile,
-    onSelectNexusProfile: (WorkstationNexusProfile) -> Unit,
     approvalController: HorusApprovalGateController,
     continuityLedger: HorusContinuitySessionLedger,
     approvalRevision: Int,
     onMutateApprovals: () -> Unit,
     connectivity: NodeConnectivitySnapshot?,
-    onOpenCommandPalette: () -> Unit,
     onPromoteSeed: (MissionDraftSeed) -> Unit,
     sharedFileBuffers: MutableMap<String, String>? = null,
     jumpTarget: EditorJumpTarget? = null,
@@ -216,7 +212,9 @@ fun FoldableWorkstationScreen(
         label = "tabletop_split_anim",
     )
 
-    var showNexusDock by rememberSaveable { mutableStateOf(layoutStore.showNexusKeyboardDock) }
+    // Editor language profile follows the open file; input itself comes from the HORUS Keyboard.
+    var activeNexusProfile by rememberSaveable { mutableStateOf(WorkstationNexusProfile.PYTHON) }
+    val onSelectNexusProfile: (WorkstationNexusProfile) -> Unit = { activeNexusProfile = it }
     var explicitAiConsent by rememberSaveable { mutableStateOf(layoutStore.explicitAiContextConsent) }
 
     // Shared stateful editor & console buffers preserved seamlessly across Folded / Book / Tabletop / Expanded
@@ -237,7 +235,7 @@ fun FoldableWorkstationScreen(
     }
 
     var foldedSubTab by rememberSaveable { mutableStateOf("Chat") } // Chat | Missions | Tools
-    var bottomConsoleTab by rememberSaveable { mutableStateOf("Terminal") } // Terminal | Output | Tests | Verifier
+    var bottomConsoleTab by rememberSaveable { mutableStateOf("Output") } // Output | Tests | Verifier (Terminal lives in the Term tab)
     var activeAgentFocus by rememberSaveable { mutableStateOf("HORUS") }
     var chatPrompt by rememberSaveable { mutableStateOf("") }
     var assistantReply by rememberSaveable {
@@ -387,22 +385,6 @@ fun FoldableWorkstationScreen(
                         color = HorusPalette.VerifiedGreen,
                         showDot = true,
                     )
-                    for (ov in HorusPostureOverride.entries) {
-                        FilterChip(
-                            selected = resolvedPosture.override == ov,
-                            onClick = { onChangePostureOverride(ov) },
-                            label = { Text(ov.label, fontSize = 11.sp) },
-                            modifier = Modifier.testTag("posture_chip_${ov.id}"),
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onOpenCommandPalette,
-                        modifier = Modifier.testTag("workstation_cmd_palette_btn"),
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = "Open Command Palette")
-                        Spacer(Modifier.width(4.dp))
-                        Text("⌘K Palette", fontSize = 11.5.sp)
-                    }
                     OutlinedButton(
                         onClick = { triggerNodeContinuityHandoff() },
                         modifier = Modifier.testTag("workstation_handoff_btn"),
@@ -411,16 +393,6 @@ fun FoldableWorkstationScreen(
                         Spacer(Modifier.width(4.dp))
                         Text("${continuityLedger.activeNodeOwner} • rev#${continuityLedger.checkpointRevision}", fontSize = 11.sp)
                     }
-                    FilterChip(
-                        selected = showNexusDock,
-                        onClick = {
-                            showNexusDock = !showNexusDock
-                            layoutStore.showNexusKeyboardDock = showNexusDock
-                        },
-                        leadingIcon = { Icon(Icons.Default.Keyboard, contentDescription = null) },
-                        label = { Text(if (showNexusDock) "NEXUS Dock On" else "NEXUS Dock Off", fontSize = 11.sp) },
-                        modifier = Modifier.testTag("toggle_nexus_dock_chip"),
-                    )
                     TextButton(
                         onClick = {
                             val next = when (uiDensity) {
@@ -886,40 +858,6 @@ fun FoldableWorkstationScreen(
             }
         }
 
-        // 3. Dockable Posture-Adaptive NEXUS Intelligent Keyboard
-        if (showNexusDock) {
-            NexusWorkstationKeyboardDock(
-                postureMode = resolvedPosture.mode,
-                activeProfile = activeNexusProfile,
-                onSelectProfile = onSelectNexusProfile,
-                explicitAiConsent = explicitAiConsent,
-                onToggleAiConsent = {
-                    explicitAiConsent = !explicitAiConsent
-                    layoutStore.explicitAiContextConsent = explicitAiConsent
-                },
-                onInsertLiteral = { tok -> updateEditorBuffer(NexusBufferEditOps.insertLiteral(editorValue, tok)) },
-                onInsertPair = { open, close -> updateEditorBuffer(NexusBufferEditOps.insertSymmetricPair(editorValue, open, close)) },
-                onBackspace = { updateEditorBuffer(NexusBufferEditOps.backspace(editorValue)) },
-                onMoveCursor = { delta -> updateEditorBuffer(NexusBufferEditOps.moveCursor(editorValue, delta)) },
-                onMoveLineEdge = { home -> updateEditorBuffer(NexusBufferEditOps.moveHomeOrEnd(editorValue, home)) },
-                onSuggestAction = { prompt -> runSuggestPrompt(prompt) },
-                onExecuteGovernedAction = { cmd -> stageGovernedExecution(cmd) },
-                onApprovePendingGate = {
-                    approvalItems.firstOrNull { it.status == GovernedApprovalStatus.PENDING_APPROVAL }?.let {
-                        approvalController.approve(it.actionId)
-                        onMutateApprovals()
-                        terminalTranscript += "\n[Verifier] Human APPROVED ${it.actionId} (receipt ${it.receiptHashShort})"
-                    }
-                },
-                onVoiceTrigger = {
-                    isis.startListening { spoken ->
-                        if (spoken.isNotBlank()) {
-                            updateEditorBuffer(NexusBufferEditOps.insertLiteral(editorValue, spoken))
-                        }
-                    }
-                },
-            )
-        }
     }
 }
 
@@ -1178,8 +1116,8 @@ private fun ConsoleOutputCard(
 ) {
     SectionCard(
         title = headerTitle,
-        subtitle = "Terminal | Output | Tests | Verifier | Scorecard | Rule Lab | Copilot 2.0",
-        badge = if (activeTab == "Terminal") "POSIX SH" else "COMPLETE",
+        subtitle = "Output | Tests | Verifier",
+        badge = "COMPLETE",
         badgeColor = HorusPalette.VerifiedGreen,
         accentBorder = borderColor,
     ) {
@@ -1187,7 +1125,7 @@ private fun ConsoleOutputCard(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (t in listOf("Terminal", "Output", "Tests", "Verifier", "Scorecard", "Rule Lab", "Copilot 2.0")) {
+            for (t in listOf("Output", "Tests", "Verifier")) {
                 FilterChip(
                     selected = activeTab == t,
                     onClick = { onSelectTab(t) },
@@ -1197,23 +1135,6 @@ private fun ConsoleOutputCard(
             }
         }
         when (activeTab) {
-            "Terminal" -> HorusIntelligentTerminalPanel(
-                coordinator = coordinator,
-                workspaceBuffers = workspaceBuffers,
-                compactPane = true,
-                onJumpToEditorLocation = onJumpToEditorLocation,
-                onStageApprovalCommand = onStageApprovalCommand,
-                onPromoteMission = onPromoteSeed,
-            )
-            "Scorecard" -> HorusConfigurableScorecardPanel()
-            "Rule Lab" -> HorusEmployeeDnaRuleLabPanel(onPromoteMission = onPromoteSeed)
-            "Copilot 2.0" -> if (coordinator != null) {
-                HorusCopilotResearchWorkbenchPanel(
-                    coordinator = coordinator,
-                    activeContextTarget = activeFilePath,
-                    onPromoteMission = onPromoteSeed,
-                )
-            }
             else -> {
                 Surface(
                     shape = RoundedCornerShape(10.dp),

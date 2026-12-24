@@ -73,16 +73,15 @@ enum class HorusModeTab(
     val category: String,
     val description: String,
 ) {
-    WORKSTATION("workstation", "Fold Workstation", "Fold", "Core Workspaces", "4-posture split editor, terminal & EQD gates"),
+    WORKSTATION("workstation", "Workspace", "Workspace", "Core Workspaces", "Hinge-adaptive editor, verifier & EQD gates"),
     TERMINAL("terminal", "Linux Terminal", "Term", "Core Workspaces", "Interactive POSIX shell, ANSI output & auto-fix"),
-    IDE("ide", "Antigravity IDE", "IDE", "Core Workspaces", "DNA-Lang & OpenQASM 3.0 circuit simulator"),
+    IDE("ide", "Antigravity IDE", "IDE", "Core Workspaces", "DNA-Lang & OpenQASM 3.0 editor, simulator & research lab"),
     WORKFORCE("workforce", "Workforce & EQD", "EQD", "Core Workspaces", "Release scorecard gauge, 128-state Rule Lab & THOTH"),
     BRIEF("brief", "Daily Brief", "Brief", "Operations & AI", "Mission telemetry, sprint backlog & local node health"),
     INTELLIGENCE("intelligence", "Dual Intelligence", "Intel", "Operations & AI", "Side-by-side Analyst A vs Analyst B local inference"),
     DEVELOPER("developer", "Developer Agent", "Dev", "Operations & AI", "Repository missions, diffs & session checkpoints"),
-    RESEARCH("research", "Research Lab", "Lab", "Quantum & Voice", "Sandboxed experiments, QEC benchmarks & provenance"),
-    ISIS("isis", "ISIS Voice", "ISIS", "Quantum & Voice", "On-device spoken engineering dictation & readouts"),
-    SETTINGS("settings", "Workstation Setup", "Setup", "System", "Node Alpha/Beta pairing, 12GB models & NEXUS IME");
+    ISIS("isis", "ISIS Voice", "ISIS", "Voice & System", "Spoken dictation, readouts & capture"),
+    SETTINGS("settings", "Workstation Setup", "Setup", "Voice & System", "Node Alpha/Beta pairing, 12GB models & NEXUS IME");
 
     companion object {
         val PRIMARY_COMPACT_TABS: List<HorusModeTab> = listOf(
@@ -96,13 +95,13 @@ enum class HorusModeTab(
             BRIEF,
             INTELLIGENCE,
             DEVELOPER,
-            RESEARCH,
             ISIS,
             SETTINGS,
         )
 
         fun fromId(raw: String?): HorusModeTab =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: WORKSTATION
+            if (raw?.trim().equals("research", ignoreCase = true)) IDE // Research Lab now lives inside the IDE
+            else entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: WORKSTATION
     }
 }
 

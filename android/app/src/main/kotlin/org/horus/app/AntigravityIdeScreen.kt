@@ -68,10 +68,10 @@ import androidx.core.content.ContextCompat
 import java.util.Locale
 
 enum class IdeWorkspacePane(val label: String) {
-    WORKBENCH("Quantum IDE"),
-    CAPTURE("Capture & Voice"),
+    WORKBENCH("Editor"),
+    LAB("Research Lab"), // formerly the top-level Lab tab
     POWER_VAULT("Power & Vault"),
-    EVIDENCE("Evidence & EQD"),
+    // Capture & Voice moved to the ISIS tab; Evidence & EQD moved to the EQD tab.
 }
 
 @Composable
@@ -102,7 +102,6 @@ fun AntigravityIdeScreen(
         )
     }
 
-    val captureGuard = remember { HorusCaptureGovernanceGuard() }
     val watchdog = remember { HorusPowerAndLinkWatchdog() }
     var heronP2 by rememberSaveable { mutableFloatStateOf(0.006f) }
 
@@ -142,11 +141,11 @@ fun AntigravityIdeScreen(
                 cursorOffset = 0
                 simResult = HorusQuantumEngine.simulate(cleaned, 1024, 42, "CapturedCircuit")
                 activePane = IdeWorkspacePane.WORKBENCH
+                onConsumeIncomingDraft()
             } else {
-                captureGuard.submitCapture(cleaned, "inbox/shared_capture.md", "OPERATOR_LOCAL", "stage")
-                activePane = IdeWorkspacePane.CAPTURE
+                // Not a circuit: the Research Lab pane takes the draft and consumes it.
+                activePane = IdeWorkspacePane.LAB
             }
-            onConsumeIncomingDraft()
         }
     }
 
@@ -163,7 +162,6 @@ fun AntigravityIdeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusBadge("NEON QUANTUM LAB", HorusPalette.AccentCyan, showDot = true)
                     for (pane in IdeWorkspacePane.entries) {
                         FilterChip(
                             selected = activePane == pane,
@@ -189,7 +187,16 @@ fun AntigravityIdeScreen(
                     ),
             )
 
-            if (wideSplit && activePane == IdeWorkspacePane.WORKBENCH) {
+            if (activePane == IdeWorkspacePane.LAB) {
+                Box(Modifier.fillMaxSize()) {
+                    ResearchScreen(
+                        coordinator = coordinator,
+                        incomingDraft = incomingDraft,
+                        onConsumeIncomingDraft = onConsumeIncomingDraft,
+                        onPromoteSeed = onPromoteSeed,
+                    )
+                }
+            } else if (wideSplit && activePane == IdeWorkspacePane.WORKBENCH) {
                 Row(Modifier.fillMaxSize()) {
                     Column(
                         modifier = Modifier
@@ -340,9 +347,8 @@ fun AntigravityIdeScreen(
                                 )
                                 RoutingAndReceiptCard(simResult)
                             }
-                            IdeWorkspacePane.CAPTURE -> CaptureAndVoicePane(captureGuard, isis, coordinator, onPromoteSeed)
                             IdeWorkspacePane.POWER_VAULT -> PowerAndVaultPane(watchdog)
-                            IdeWorkspacePane.EVIDENCE -> EvidenceAndQualificationPane()
+                            IdeWorkspacePane.LAB -> Unit // rendered above, outside this scrolling column
                         }
                     }
                 }
@@ -460,7 +466,7 @@ private fun WorkbenchEditorSection(
                         cursorBrush = SolidColor(HorusPalette.AccentCyan),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 126.dp)
+                            .heightIn(min = 96.dp)
                             .testTag("ide_source_editor"),
                     )
                 }
@@ -537,7 +543,7 @@ private fun WorkbenchEditorSection(
 }
 
 @Composable
-private fun CaptureAndVoicePane(
+internal fun CaptureAndVoicePane(
     guard: HorusCaptureGovernanceGuard,
     isis: IsisVoiceController,
     coordinator: HorusWorkstationCoordinator,
@@ -852,7 +858,7 @@ private fun PowerAndVaultPane(watchdog: HorusPowerAndLinkWatchdog) {
 }
 
 @Composable
-private fun EvidenceAndQualificationPane() {
+internal fun EvidenceAndQualificationPane() {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("ALL") }
     val hits = remember(query, filter) { HorusVaultAndEvidenceRepository.semanticSearch(query, filter) }

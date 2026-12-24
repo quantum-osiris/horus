@@ -95,18 +95,18 @@ class FoldableWorkstationAndContinuityTest {
     }
 
     @Test
-    fun `command palette searches across foldable postures 7 NEXUS profiles and continuity actions`() {
+    fun `command palette has navigation and continuity actions and no manual posture or keyboard-profile switches`() {
         val all = HorusCommandPaletteCatalog.buildDefaultEntries()
-        assertTrue(all.size >= 16)
+        assertTrue(all.none { it.id.startsWith("posture_") || it.id.startsWith("nexus_") })
 
-        val dnaMatches = HorusCommandPaletteCatalog.search("dna::}{::lang", all)
-        assertTrue(dnaMatches.any { it.id == "nexus_dnalang" })
+        val ruleLab = HorusCommandPaletteCatalog.search("dna::}{::lang", all)
+        assertTrue(ruleLab.any { it.id == "tab_rule_lab" })
 
-        val tabletopMatches = HorusCommandPaletteCatalog.search("tabletop hinge", all)
-        assertEquals("posture_tabletop", tabletopMatches.first().id)
+        val handoff = HorusCommandPaletteCatalog.search("sync beta", all)
+        assertEquals("action_handoff", handoff.first().id)
 
-        val rustMatches = HorusCommandPaletteCatalog.search("rust", all)
-        assertTrue(rustMatches.any { it.id == "nexus_rust" })
+        val workspace = HorusCommandPaletteCatalog.search("workspace", all)
+        assertTrue(workspace.any { it.id == "tab_workstation" })
     }
 
     @Test

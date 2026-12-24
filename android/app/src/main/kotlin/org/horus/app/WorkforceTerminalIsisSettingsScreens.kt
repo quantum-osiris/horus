@@ -117,7 +117,7 @@ fun WorkforceScreen(
                     "roster" to "Roster & THOTH",
                     "scorecard" to "Release Scorecard (v1.1)",
                     "rule_lab" to "128-State employee.dna Lab",
-                    "copilot_radar" to "Copilot 2.0 & Radar",
+                    "evidence" to "Evidence & Qualification",
                 )) {
                     FilterChip(
                         selected = activeSection == secId,
@@ -142,12 +142,10 @@ fun WorkforceScreen(
             return@LazyColumn
         }
 
-        if (activeSection == "copilot_radar") {
+        // Evidence & EQD (moved here from the IDE). Copilot 2.0 now lives in the Intel tab.
+        if (activeSection == "evidence") {
             item {
-                HorusCopilotResearchWorkbenchPanel(
-                    coordinator = coordinator,
-                    onPromoteMission = onPromoteSeed,
-                )
+                EvidenceAndQualificationPane()
             }
             return@LazyColumn
         }
@@ -379,57 +377,47 @@ fun TerminalScreen(
     var repoFolder by rememberSaveable { mutableStateOf(coordinator.prefs.termuxRepoFolder) }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(
+    // The terminal fills the screen; no outer scroll around its own scrolling output.
+    Column(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item {
-            SectionCard(
-                title = "HORUS Intelligent Linux Terminal",
-                subtitle = "Streaming POSIX sh + HORUS runtime • ANSI SGR • Automated Error Diagnostics & Auto-Fix",
-                badge = if (activeSessionId != null) "SESSION BOUND" else "SANDBOX READY",
-                badgeColor = HorusPalette.VerifiedGreen,
-                accentBorder = HorusPalette.BorderAccent,
-            ) {
-                HorusIntelligentTerminalPanel(
-                    coordinator = coordinator,
-                    activeSessionId = activeSessionId,
-                    workspaceBuffers = workspaceBuffers,
-                    compactPane = false,
-                    onJumpToEditorLocation = onJumpToEditorLocation,
-                    onStageApprovalCommand = onStageApprovalCommand,
-                    onPromoteMission = onPromoteSeed,
-                )
+        HorusIntelligentTerminalPanel(
+            coordinator = coordinator,
+            activeSessionId = activeSessionId,
+            workspaceBuffers = workspaceBuffers,
+            compactPane = false,
+            onJumpToEditorLocation = onJumpToEditorLocation,
+            onStageApprovalCommand = onStageApprovalCommand,
+            onPromoteMission = onPromoteSeed,
+            modifier = Modifier.weight(1f),
+            fillHeight = true,
+        )
+        SectionCard(
+            title = "Node Alpha Termux ARM64 Shell (Fold 8)",
+            subtitle = "Launch external Termux interactive shell or background local HORUS daemon",
+            badge = "TERMUX BRIDGE",
+            badgeColor = HorusPalette.AccentCyan,
+        ) {
+            OutlinedTextField(
+                value = repoFolder,
+                onValueChange = {
+                    repoFolder = it
+                    coordinator.prefs.termuxRepoFolder = it
+                },
+                label = { Text("Termux workspace directory (under ~/)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    feedback = openTermuxInteractive(context, repoFolder) ?: "Opened Termux."
+                }) { Text("Open Termux App") }
+                OutlinedButton(onClick = {
+                    feedback = startServerInTermux(context, repoFolder) ?: "Dispatched horus serve in Termux."
+                }) { Text("Start Local HORUS") }
             }
-        }
-
-        item {
-            SectionCard(
-                title = "Node Alpha Termux ARM64 Shell (Fold 8)",
-                subtitle = "Launch external Termux interactive shell or background local HORUS daemon",
-                badge = "TERMUX BRIDGE",
-                badgeColor = HorusPalette.AccentCyan,
-            ) {
-                OutlinedTextField(
-                    value = repoFolder,
-                    onValueChange = {
-                        repoFolder = it
-                        coordinator.prefs.termuxRepoFolder = it
-                    },
-                    label = { Text("Termux workspace directory (under ~/)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        feedback = openTermuxInteractive(context, repoFolder) ?: "Opened Termux."
-                    }) { Text("Open Termux App") }
-                    OutlinedButton(onClick = {
-                        feedback = startServerInTermux(context, repoFolder) ?: "Dispatched horus serve in Termux."
-                    }) { Text("Start Local HORUS") }
-                }
-                feedback?.let { Text(it, color = HorusPalette.AccentCyan, fontSize = 12.sp) }
-            }
+            feedback?.let { Text(it, color = HorusPalette.AccentCyan, fontSize = 12.sp) }
         }
     }
 }
@@ -451,6 +439,7 @@ fun IsisScreen(
     var spokenAnswer by rememberSaveable { mutableStateOf("") }
     var answerModel by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    val captureGuard = remember { HorusCaptureGovernanceGuard() }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -603,6 +592,10 @@ fun IsisScreen(
                     FormattedAiMessage(spokenAnswer)
                 }
             }
+        }
+        // Capture & Voice (moved here from the IDE): governed capture staging and voice notes.
+        item {
+            CaptureAndVoicePane(captureGuard, isis, coordinator, onPromoteSeed)
         }
     }
 }

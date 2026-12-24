@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -85,9 +87,12 @@ fun HorusIntelligentTerminalPanel(
     onStageApprovalCommand: ((title: String, command: String) -> Unit)? = null,
     onPromoteMission: ((MissionDraftSeed) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** True when the caller gives the panel a bounded height (e.g. weight(1f)); output then fills it. */
+    fillHeight: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
     val workspaceDir = remember(context) { File(context.filesDir, "horus_workspace") }
     val session = remember(workspaceDir) {
         HorusPosixTerminalSession(
@@ -167,7 +172,7 @@ fun HorusIntelligentTerminalPanel(
     }
 
     Column(
-        modifier = modifier.fillMaxWidth().testTag("horus_intelligent_terminal"),
+        modifier = (if (fillHeight) modifier.fillMaxSize() else modifier.fillMaxWidth()).testTag("horus_intelligent_terminal"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // 1. Terminal Header HUD: Live pulse, CWD breadcrumb, Exit status, Stop (^C) & Clear
@@ -366,18 +371,17 @@ fun HorusIntelligentTerminalPanel(
             shape = RoundedCornerShape(12.dp),
             color = HorusPalette.BgCode,
             border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (fillHeight) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
         ) {
-            val scrollMod = if (compactPane) {
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 150.dp, max = 340.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(10.dp)
+            // Output grows with the window instead of fixed caps; inside a scrolling parent it is
+            // bounded by a share of the screen height so the nested scroll stays measurable.
+            val scrollMod = if (fillHeight) {
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp)
             } else {
+                val share = if (compactPane) 0.4f else 0.55f
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 210.dp, max = 480.dp)
+                    .heightIn(min = 120.dp, max = (screenHeightDp * share).dp)
                     .verticalScroll(rememberScrollState())
                     .padding(10.dp)
             }

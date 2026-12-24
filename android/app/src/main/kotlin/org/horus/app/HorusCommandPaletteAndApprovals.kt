@@ -1,5 +1,6 @@
 package org.horus.app
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -187,19 +188,7 @@ data class CommandPaletteEntry(
 
 object HorusCommandPaletteCatalog {
     fun buildDefaultEntries(): List<CommandPaletteEntry> = listOf(
-        CommandPaletteEntry("posture_auto", "Foldable Posture", "Switch Posture: Auto Hardware (WindowManager)", "Follow physical Samsung Z Fold hinge & screen bounds", "⌘0", listOf("fold", "hinge", "auto")),
-        CommandPaletteEntry("posture_folded", "Foldable Posture", "Switch Posture: ① Folded Companion", "Compact one-handed phone layout with bottom thumb bar", "⌘1", listOf("phone", "cover", "compact")),
-        CommandPaletteEntry("posture_book", "Foldable Posture", "Switch Posture: ② Unfolded Book Dual-Pane", "Project explorer + multi-tab editor + split NEXUS keyboard", "⌘2", listOf("dual", "split", "book")),
-        CommandPaletteEntry("posture_tabletop", "Foldable Posture", "Switch Posture: ③ Tabletop Terminal + Control Deck", "Hinged upper terminal & lower tactile mission control deck", "⌘3", listOf("hinge", "half", "laptop", "terminal")),
-        CommandPaletteEntry("posture_expanded", "Foldable Posture", "Switch Posture: ④ Expanded 3-Pane Workstation", "Navigator + Editor + Verification & Evidence + F1–F12 NEXUS", "⌘4", listOf("desktop", "landscape", "wide")),
-        CommandPaletteEntry("nexus_python", "NEXUS Profile", "NEXUS Profile: Python", "4-space indent, def, self, ->, async/await, pytest tokens", "Alt+P", listOf("py", "keyboard")),
-        CommandPaletteEntry("nexus_rust", "NEXUS Profile", "NEXUS Profile: Rust", "fn, &mut, impl, match, Result<T,E>, ::, lifetimes", "Alt+R", listOf("rs", "cargo", "keyboard")),
-        CommandPaletteEntry("nexus_typescript", "NEXUS Profile", "NEXUS Profile: TypeScript", "const, async =>, interface, ===, ?., template literals", "Alt+T", listOf("ts", "tsx", "js")),
-        CommandPaletteEntry("nexus_bash", "NEXUS Profile", "NEXUS Profile: Bash / POSIX", "Pipes, &&, 2>&1, set -euo pipefail, Ctrl+C, tmux", "Alt+B", listOf("shell", "sh", "termux")),
-        CommandPaletteEntry("nexus_powershell", "NEXUS Profile", "NEXUS Profile: PowerShell", "\$_, Where-Object, @{}, -ErrorAction Stop", "Alt+W", listOf("ps1", "windows", "wsl")),
-        CommandPaletteEntry("nexus_quantum", "NEXUS Profile", "NEXUS Profile: Quantum / OpenQASM 3.0", "qubit[n], h, cx, ccx, rz(θ), measure, Dirac kets |ψ⟩", "Alt+Q", listOf("qasm", "qpu", "bell")),
-        CommandPaletteEntry("nexus_dnalang", "NEXUS Profile", "NEXUS Profile: dna::}{::lang", "dna::}{::lang, ::}{::, organism, gene, helix, bond, toffoli", "Alt+D", listOf("dna", "qec", "osiris")),
-        CommandPaletteEntry("tab_workstation", "Navigation", "Open Foldable Workstation", "Unified HORUS + NEXUS adaptive 4-mode engineering workspace", "⌘W", listOf("fold", "workspace")),
+        CommandPaletteEntry("tab_workstation", "Navigation", "Open Workspace", "Posture-adaptive editor, verifier & evidence (follows the hinge)", "⌘W", listOf("fold", "workspace")),
         CommandPaletteEntry("tab_ide", "Navigation", "Open Quantum Agent Lab (Antigravity IDE)", "3D quantum histograms, Heavy-Hex/QCCD topology & pass lab", "⌘I", listOf("quantum", "circuit", "3d")),
         CommandPaletteEntry("tab_terminal", "Navigation", "Open HORUS Live Terminal", "Interactive Node Alpha / Node Beta session terminal", "⌘J", listOf("cli", "shell")),
         CommandPaletteEntry("tab_isis", "Navigation", "Activate ISIS Voice Command", "Push-to-talk hands-free voice prompt & mission capture", "⌘M", listOf("mic", "speech", "voice")),
@@ -255,14 +244,14 @@ fun HorusCommandPaletteDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Type a command, language, or posture…", fontSize = 13.sp) },
+                    placeholder = { Text("Type a command or mode…", fontSize = 13.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("command_palette_search_input"),
                 )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp)
+                        .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

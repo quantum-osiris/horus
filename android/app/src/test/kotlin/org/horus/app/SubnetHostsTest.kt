@@ -4,6 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.osiris.android.sdk.HorusDiscovery
+
+/** Test-local alias (formerly app Link.kt, which had no app caller). */
+private fun subnetHosts(own: String, prefixLength: Int): List<String> = HorusDiscovery.subnetHosts(own, prefixLength)
 
 /** The phone searches its own subnet for the paired PC, so a PC anywhere in it must be tried. */
 class SubnetHostsTest {

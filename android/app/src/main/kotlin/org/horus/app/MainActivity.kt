@@ -180,8 +180,6 @@ private fun HorusWorkstationShell(
         if (hasEndpoint || hasCachedBrief) HorusModeTab.BRIEF else HorusModeTab.WORKSTATION
     }
     var activeTab by rememberSaveable { mutableStateOf(initialTab) }
-    var postureOverride by rememberSaveable { mutableStateOf(layoutStore.postureOverride) }
-    var activeNexusProfile by rememberSaveable { mutableStateOf(WorkstationNexusProfile.PYTHON) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var showModeHubDrawer by rememberSaveable { mutableStateOf(false) }
     var approvalRevision by remember { mutableIntStateOf(0) }
@@ -286,10 +284,12 @@ private fun HorusWorkstationShell(
             windowWidthDp = maxWidth.value.toInt(),
             windowHeightDp = maxHeight.value.toInt(),
             hardware = hardwareFold,
-            override = postureOverride,
+            override = HorusPostureOverride.AUTO_HARDWARE, // hardware WindowManager fold state only
         )
         val unfoldedWide = resolvedPosture.mode != HorusFoldPostureMode.FOLDED_COMPACT
         val pendingApprovals = remember(approvalRevision) { approvalController.pendingCount() }
+        // The side rail lists every tab when unfolded, so the overflow sheet exists only when folded.
+        LaunchedEffect(unfoldedWide) { if (unfoldedWide) showModeHubDrawer = false }
 
         Row(Modifier.fillMaxSize()) {
             if (unfoldedWide) {
@@ -344,7 +344,7 @@ private fun HorusWorkstationShell(
                                 )
                                 val activeModelLabel = coordinator.prefs.primaryModel.ifBlank { "auto-12gb" }
                                 Text(
-                                    text = "${resolvedPosture.mode.badgeNumber} ${resolvedPosture.mode.shortLabel} • NEXUS:${activeNexusProfile.shortChip} • $activeModelLabel",
+                                    text = "${resolvedPosture.mode.badgeNumber} ${resolvedPosture.mode.shortLabel} • $activeModelLabel",
                                     fontSize = 10.sp,
                                     fontFamily = HorusFonts.Mono,
                                     color = HorusPalette.TextMuted,
@@ -434,22 +434,6 @@ private fun HorusWorkstationShell(
                                 Text("Open in IDE", fontSize = 11.5.sp)
                             }
                             TextButton(onClick = {
-                                internalDraft = "__COMPILE_DNA__:$lastCapturedText"
-                                activeTab = HorusModeTab.RESEARCH
-                                onDismissCaptureBanner()
-                            }) {
-                                Text("Compile DNA", fontSize = 11.5.sp)
-                            }
-                            TextButton(onClick = {
-                                promoteSeed = MissionDraftSeed(
-                                    title = lastCapturedText.lineSequence().firstOrNull().orEmpty().take(56),
-                                    objective = lastCapturedText,
-                                )
-                                onDismissCaptureBanner()
-                            }) {
-                                Text("+ Mission", fontSize = 11.5.sp)
-                            }
-                            TextButton(onClick = {
                                 internalDraft = lastCapturedText
                                 activeTab = HorusModeTab.INTELLIGENCE
                                 onDismissCaptureBanner()
@@ -478,18 +462,11 @@ private fun HorusWorkstationShell(
                                 isis = isis,
                                 resolvedPosture = resolvedPosture,
                                 layoutStore = layoutStore,
-                                onChangePostureOverride = { ov ->
-                                    postureOverride = ov
-                                    layoutStore.postureOverride = ov
-                                },
-                                activeNexusProfile = activeNexusProfile,
-                                onSelectNexusProfile = { activeNexusProfile = it },
                                 approvalController = approvalController,
                                 continuityLedger = continuityLedger,
                                 approvalRevision = approvalRevision,
                                 onMutateApprovals = { approvalRevision++ },
                                 connectivity = connectivity,
-                                onOpenCommandPalette = { showCommandPalette = true },
                                 onPromoteSeed = { promoteSeed = it },
                                 sharedFileBuffers = sharedWorkspaceBuffers,
                                 jumpTarget = pendingJumpTarget,
@@ -520,12 +497,6 @@ private fun HorusWorkstationShell(
                                 incomingDraft = effectiveDraft,
                                 onConsumeIncomingDraft = consumeEffectiveDraft,
                                 onActiveSessionChanged = { activeSessionId = it },
-                                onPromoteSeed = { promoteSeed = it },
-                            )
-                            HorusModeTab.RESEARCH -> ResearchScreen(
-                                coordinator = coordinator,
-                                incomingDraft = effectiveDraft,
-                                onConsumeIncomingDraft = consumeEffectiveDraft,
                                 onPromoteSeed = { promoteSeed = it },
                             )
                             HorusModeTab.WORKFORCE -> WorkforceScreen(
@@ -617,7 +588,7 @@ private fun HorusWorkstationShell(
         }
     }
 
-    if (showModeHubDrawer) {
+    if (showModeHubDrawer) { // folded only: overflow list of the tabs missing from the bottom bar
         ModalBottomSheet(
             onDismissRequest = { showModeHubDrawer = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -633,30 +604,22 @@ private fun HorusWorkstationShell(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "HORUS Workspace & Mode Hub",
+                            text = "More modes",
                             fontFamily = HorusFonts.Display,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             color = HorusPalette.TextPrimary,
                         )
                         Text(
-                            text = "All 10 engineering, quantum, voice, and governance surfaces",
+                            text = "Modes that don't fit in the bottom bar",
                             fontFamily = HorusFonts.Body,
                             fontSize = 12.sp,
                             color = HorusPalette.TextMuted,
                         )
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            showModeHubDrawer = false
-                            showCommandPalette = true
-                        },
-                    ) {
-                        Text("⌘K Palette", fontSize = 12.sp)
-                    }
                 }
 
-                val grouped = HorusModeTab.entries.groupBy { it.category }
+                val grouped = HorusModeTab.SECONDARY_DRAWER_TABS.groupBy { it.category }
                 for ((category, tabs) in grouped) {
                     Text(
                         text = category.uppercase(),
@@ -727,38 +690,6 @@ private fun HorusWorkstationShell(
             onDismiss = { showCommandPalette = false },
             onSelectCommand = { entry ->
                 when (entry.id) {
-                    "posture_auto" -> {
-                        postureOverride = HorusPostureOverride.AUTO_HARDWARE
-                        layoutStore.postureOverride = postureOverride
-                        activeTab = HorusModeTab.WORKSTATION
-                    }
-                    "posture_folded" -> {
-                        postureOverride = HorusPostureOverride.FORCE_FOLDED
-                        layoutStore.postureOverride = postureOverride
-                        activeTab = HorusModeTab.WORKSTATION
-                    }
-                    "posture_book" -> {
-                        postureOverride = HorusPostureOverride.FORCE_BOOK
-                        layoutStore.postureOverride = postureOverride
-                        activeTab = HorusModeTab.WORKSTATION
-                    }
-                    "posture_tabletop" -> {
-                        postureOverride = HorusPostureOverride.FORCE_TABLETOP
-                        layoutStore.postureOverride = postureOverride
-                        activeTab = HorusModeTab.WORKSTATION
-                    }
-                    "posture_expanded" -> {
-                        postureOverride = HorusPostureOverride.FORCE_EXPANDED
-                        layoutStore.postureOverride = postureOverride
-                        activeTab = HorusModeTab.WORKSTATION
-                    }
-                    "nexus_python" -> { activeNexusProfile = WorkstationNexusProfile.PYTHON; activeTab = HorusModeTab.WORKSTATION }
-                    "nexus_rust" -> { activeNexusProfile = WorkstationNexusProfile.RUST; activeTab = HorusModeTab.WORKSTATION }
-                    "nexus_typescript" -> { activeNexusProfile = WorkstationNexusProfile.TYPESCRIPT; activeTab = HorusModeTab.WORKSTATION }
-                    "nexus_bash" -> { activeNexusProfile = WorkstationNexusProfile.BASH; activeTab = HorusModeTab.WORKSTATION }
-                    "nexus_powershell" -> { activeNexusProfile = WorkstationNexusProfile.POWERSHELL; activeTab = HorusModeTab.WORKSTATION }
-                    "nexus_quantum" -> { activeNexusProfile = WorkstationNexusProfile.QUANTUM; activeTab = HorusModeTab.WORKSTATION }
-                    "nexus_dnalang" -> { activeNexusProfile = WorkstationNexusProfile.DNALANG; activeTab = HorusModeTab.WORKSTATION }
                     "tab_workstation" -> activeTab = HorusModeTab.WORKSTATION
                     "tab_ide" -> activeTab = HorusModeTab.IDE
                     "tab_terminal" -> activeTab = HorusModeTab.TERMINAL
@@ -779,10 +710,7 @@ private fun HorusWorkstationShell(
                         workforceSection = "rule_lab"
                         activeTab = HorusModeTab.WORKFORCE
                     }
-                    "tab_copilot_radar" -> {
-                        workforceSection = "copilot_radar"
-                        activeTab = HorusModeTab.WORKFORCE
-                    }
+                    "tab_copilot_radar" -> activeTab = HorusModeTab.INTELLIGENCE
                 }
             },
         )
@@ -808,7 +736,6 @@ private fun iconForTab(tab: HorusModeTab): ImageVector = when (tab) {
     HorusModeTab.IDE -> Icons.Default.DeveloperBoard
     HorusModeTab.INTELLIGENCE -> Icons.Default.AutoAwesome
     HorusModeTab.DEVELOPER -> Icons.Default.Code
-    HorusModeTab.RESEARCH -> Icons.Default.Science
     HorusModeTab.WORKFORCE -> Icons.Default.Groups
     HorusModeTab.TERMINAL -> Icons.Default.Terminal
     HorusModeTab.ISIS -> Icons.Default.Mic
