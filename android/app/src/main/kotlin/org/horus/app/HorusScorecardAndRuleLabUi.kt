@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -99,6 +100,7 @@ fun HorusConfigurableScorecardPanel(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val prefs = remember(context) { context.getSharedPreferences(HorusPreferences.PREFS_NAME, Context.MODE_PRIVATE) }
     var history by remember { mutableStateOf(HorusScorecardEngine.loadSnapshotHistory(prefs)) }
     var activePreset by rememberSaveable { mutableStateOf(ScorecardProfilePreset.BALANCED_DEFAULT) }
@@ -120,7 +122,7 @@ fun HorusConfigurableScorecardPanel(
         contract = ActivityResultContracts.CreateDocument("application/x-yaml"),
     ) { destinationUri ->
         if (destinationUri == null) {
-            statusNotice = context.getString(R.string.scorecard_yaml_save_cancelled)
+            statusNotice = resources.getString(R.string.scorecard_yaml_save_cancelled)
             return@rememberLauncherForActivityResult
         }
         val payloadToWrite = pendingYamlDownloadPayload.ifBlank {
@@ -134,12 +136,12 @@ fun HorusConfigurableScorecardPanel(
         }
         saveYamlDocumentToUri(context, destinationUri, payloadToWrite)
             .onSuccess { (fileName, byteCount) ->
-                val msg = context.getString(R.string.scorecard_yaml_saved_format, byteCount, fileName)
+                val msg = resources.getString(R.string.scorecard_yaml_saved_format, byteCount, fileName)
                 statusNotice = msg
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
             .onFailure { err ->
-                val msg = context.getString(R.string.scorecard_yaml_save_error_format, err.message ?: "I/O error")
+                val msg = resources.getString(R.string.scorecard_yaml_save_error_format, err.message ?: "I/O error")
                 statusNotice = msg
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
