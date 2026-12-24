@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
-    <!-- The HORUS server listens on loopback only. -->
+    <!-- Loopback: the on-phone HORUS server and the USB `adb reverse` tunnels (8765, 8790). -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+    <!-- Node Beta over Tailscale: HTTP inside WireGuard, bearer-token gated (:8790). -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.116.225.71</domain>
     </domain-config>
 </network-security-config>

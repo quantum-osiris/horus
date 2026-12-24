@@ -122,7 +122,7 @@ private val BETA_JSON = Json { ignoreUnknownKeys = true }
 fun signedBetaPoster(context: Context): FixedLengthLoopbackPoster {
     val storage = context.createDeviceProtectedStorageContext() ?: context
     val key = BrokerEd25519Crypto.loadOrCreate(File(storage.filesDir, "keys/osiris_broker_client_ed25519.key"))
-    return SignedBetaLoopbackPoster(BetaClientRequestSigner(key))
+    return SignedBetaLoopbackPoster(BetaClientRequestSigner(key), bearerToken = org.horus.app.BuildConfig.HORUS_WORKER_TOKEN)
 }
 
 class LoopbackSubstrateDispatcher(
@@ -137,6 +137,8 @@ class LoopbackSubstrateDispatcher(
         const val PORT_EDGE_BRIDGE = 8080
         const val PORT_IME_HUD_LOCAL = 8765
         const val PORT_NODE_BETA_WORKER = 8790
+        const val LOOPBACK_CONNECT_TIMEOUT_MS = 400
+        const val TAILNET_CONNECT_TIMEOUT_MS = 5_000
 
         const val MAX_HUD_PAYLOAD_BYTES = 65_536
         const val MAX_ADVANCE_ITERATIONS = 3
@@ -172,6 +174,7 @@ class LoopbackSubstrateDispatcher(
         val bridgeReady = checkHttp200("http://$LOOPBACK_HOST:$PORT_EDGE_BRIDGE/readyz")
         val hudError = probeTcpLoopback(PORT_IME_HUD_LOCAL)
         val betaError = probeTcpLoopback(PORT_NODE_BETA_WORKER)
+            ?.let { probeTcp(BetaClientRequestSigner.BETA_TAILNET_HOST, PORT_NODE_BETA_WORKER, 1_500) }
         SubstrateHealthSnapshot(
             alphaBridge8080Ready = bridgeReady,
             alphaHud8765Listening = hudError == null,
@@ -428,12 +431,22 @@ class LoopbackSubstrateDispatcher(
             ?: throw GovernancePolicyException(502, "Non-JSON reply from β:8790 (HTTP ${result.statusCode})")
     }
 
+    /**
+     * USB `adb reverse` loopback first (short connect timeout), then Node Beta's Tailscale
+     * address over WireGuard when the cable is out or the phone is on cellular. Only a
+     * connect failure fails over; a request that reached the worker is never re-sent.
+     */
     private fun postBeta8790(path: String, payloadBytes: ByteArray, readTimeoutMs: Int): LoopbackHttpResult {
-        val url = "http://$LOOPBACK_HOST:$PORT_NODE_BETA_WORKER$path"
-        require(URI(url).host == LOOPBACK_HOST || URI(url).host == "localhost") {
-            "β worker dispatch is loopback-only"
+        val loopbackUrl = "http://$LOOPBACK_HOST:$PORT_NODE_BETA_WORKER$path"
+        val tailnetUrl = "http://${BetaClientRequestSigner.BETA_TAILNET_HOST}:$PORT_NODE_BETA_WORKER$path"
+        return try {
+            betaPoster.postJson(loopbackUrl, payloadBytes, LOOPBACK_CONNECT_TIMEOUT_MS, readTimeoutMs)
+        } catch (e: java.net.ConnectException) {
+            betaPoster.postJson(tailnetUrl, payloadBytes, TAILNET_CONNECT_TIMEOUT_MS, readTimeoutMs)
+        } catch (e: java.net.SocketTimeoutException) {
+            if (e.message?.contains("connect", ignoreCase = true) != true) throw e
+            betaPoster.postJson(tailnetUrl, payloadBytes, TAILNET_CONNECT_TIMEOUT_MS, readTimeoutMs)
         }
-        return betaPoster.postJson(url, payloadBytes, 5_000, readTimeoutMs)
     }
 
     private fun checkHttp200(urlString: String): Boolean = try {
@@ -447,6 +460,15 @@ class LoopbackSubstrateDispatcher(
         ok
     } catch (_: Exception) {
         false
+    }
+
+    private fun probeTcp(host: String, port: Int, timeoutMs: Int): Throwable? = try {
+        Socket().use { s ->
+            s.connect(InetSocketAddress(InetAddress.getByName(host), port), timeoutMs)
+            null
+        }
+    } catch (e: Exception) {
+        e
     }
 
     /** Returns null when something accepts on [port], else the connect error. */
