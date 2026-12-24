@@ -22,6 +22,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,7 +116,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             HorusWorkstationTheme {
                 Surface(Modifier.fillMaxSize(), color = HorusPalette.BgCanvas) {
-                    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    Box(Modifier.fillMaxSize()) {
                         HorusWorkstationShell(
                             requestedTab = incomingTab.value,
                             onConsumedTab = { incomingTab.value = null },
@@ -174,11 +179,8 @@ private fun HorusWorkstationShell(
     val approvalController = remember { HorusApprovalGateController(continuityLedger) }
     val hardwareFold by rememberHardwareFoldFeatureSnapshot()
 
-    val initialTab = remember {
-        val hasEndpoint = coordinator.prefs.loadBetaEndpoint() != null || coordinator.prefs.loadAlphaEndpoint() != null
-        val hasCachedBrief = coordinator.prefs.loadCachedBrief().first != null
-        if (hasEndpoint || hasCachedBrief) HorusModeTab.BRIEF else HorusModeTab.WORKSTATION
-    }
+    // An ordinary launch opens Chat; explicit intents (requestedTab) still win below.
+    val initialTab = HorusModeTab.CHAT
     var activeTab by rememberSaveable { mutableStateOf(initialTab) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
     var showModeHubDrawer by rememberSaveable { mutableStateOf(false) }
@@ -288,14 +290,18 @@ private fun HorusWorkstationShell(
         )
         val unfoldedWide = resolvedPosture.mode != HorusFoldPostureMode.FOLDED_COMPACT
         val pendingApprovals = remember(approvalRevision) { approvalController.pendingCount() }
-        // The side rail lists every tab when unfolded, so the overflow sheet exists only when folded.
-        LaunchedEffect(unfoldedWide) { if (unfoldedWide) showModeHubDrawer = false }
+        // More is shared by both postures; close it when the hinge changes the layout.
+        LaunchedEffect(unfoldedWide) { showModeHubDrawer = false }
 
-        Row(Modifier.fillMaxSize()) {
+        // Posture above is resolved from the unpadded window. System bars, cutouts and the IME
+        // are applied once here, around rail and content, and consumed for every child.
+        Row(Modifier.fillMaxSize().safeDrawingPadding()) {
             if (unfoldedWide) {
                 NavigationRail(
                     containerColor = HorusPalette.BgCard,
-                    modifier = Modifier.testTag("horus_wide_navigation_rail"),
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    modifier = Modifier.fillMaxHeight().verticalScroll(rememberScrollState())
+                        .testTag("horus_wide_navigation_rail"),
                 ) {
                     val railColors = NavigationRailItemDefaults.colors(
                         selectedIconColor = HorusPalette.AccentCyan,
@@ -304,75 +310,52 @@ private fun HorusWorkstationShell(
                         unselectedIconColor = HorusPalette.TextMuted,
                         unselectedTextColor = HorusPalette.TextMuted,
                     )
-                    for (tab in HorusModeTab.entries) {
+                    for (tab in HorusModeTab.PRIMARY_COMPACT_TABS) {
                         NavigationRailItem(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
+                            selected = activeTab == tab && !showModeHubDrawer,
+                            onClick = { showModeHubDrawer = false; activeTab = tab },
                             icon = { Icon(iconForTab(tab), contentDescription = tab.label) },
                             label = { Text(tab.shortLabel, fontFamily = HorusFonts.Body, fontSize = 10.5.sp) },
                             colors = railColors,
                             modifier = Modifier.testTag("nav_rail_${tab.id}"),
                         )
                     }
+                    NavigationRailItem(
+                        selected = activeTab !in HorusModeTab.PRIMARY_COMPACT_TABS || showModeHubDrawer,
+                        onClick = { showModeHubDrawer = true },
+                        icon = { Icon(if (activeTab !in HorusModeTab.PRIMARY_COMPACT_TABS) iconForTab(activeTab) else Icons.Default.Apps, contentDescription = "More") },
+                        label = { Text(if (activeTab !in HorusModeTab.PRIMARY_COMPACT_TABS) activeTab.shortLabel else "More", fontFamily = HorusFonts.Body, fontSize = 10.5.sp) },
+                        colors = railColors,
+                        modifier = Modifier.testTag("nav_rail_more"),
+                    )
                 }
                 VerticalDivider(color = HorusPalette.BorderSubtle)
             }
 
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                // Quantum Obsidian Top Telemetry & Status HUD
-                Surface(color = HorusPalette.BgCard) {
+                // One quiet header: title, approvals, palette, mission. Chat draws its own compact header.
+                // Connectivity and models live in Setup.
+                if (activeTab != HorusModeTab.CHAT) Surface(color = HorusPalette.BgCard) {
                     Column {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = iconForTab(activeTab),
-                                contentDescription = null,
-                                tint = HorusPalette.AccentCyan,
+                            Text(
+                                text = if (unfoldedWide) activeTab.label else activeTab.shortLabel,
+                                modifier = Modifier.weight(1f),
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = HorusFonts.Display,
+                                fontSize = 17.sp,
+                                color = HorusPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = if (unfoldedWide) "HORUS • ${activeTab.label}" else activeTab.label,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = HorusFonts.Display,
-                                    fontSize = 15.sp,
-                                    color = HorusPalette.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                val activeModelLabel = coordinator.prefs.primaryModel.ifBlank { "auto-12gb" }
-                                Text(
-                                    text = "${resolvedPosture.mode.badgeNumber} ${resolvedPosture.mode.shortLabel} • $activeModelLabel",
-                                    fontSize = 10.sp,
-                                    fontFamily = HorusFonts.Mono,
-                                    color = HorusPalette.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                             if (pendingApprovals > 0) {
                                 TextButton(onClick = { activeTab = HorusModeTab.WORKSTATION }) {
                                     StatusBadge("$pendingApprovals Gate", HorusPalette.WarningAmber)
                                 }
-                            }
-                            val betaUp = connectivity?.betaOnline == true
-                            val alphaUp = connectivity?.alphaOllamaOnline == true || connectivity?.alphaHorusOnline == true
-                            TextButton(onClick = { probeTick++ }) {
-                                StatusBadge(
-                                    text = when {
-                                        betaUp && alphaUp -> "β•α ONLINE"
-                                        betaUp -> "β PC LINK"
-                                        alphaUp -> "α LOCAL"
-                                        else -> "LOCAL SH"
-                                    },
-                                    color = if (betaUp || alphaUp) HorusPalette.VerifiedGreen else HorusPalette.AccentCyan,
-                                    showDot = true,
-                                )
-                            }
-                            if ((connectivity?.offlineQueueCount ?: 0) > 0) {
-                                StatusBadge("${connectivity?.offlineQueueCount}Q", HorusPalette.WarningAmber)
                             }
                             IconButton(
                                 onClick = { showCommandPalette = true },
@@ -384,12 +367,14 @@ private fun HorusWorkstationShell(
                                     tint = HorusPalette.AccentCyan,
                                 )
                             }
-                            FilledTonalButton(
-                                onClick = {
+                            if (unfoldedWide) {
+                                FilledTonalButton(onClick = {
                                     promoteSeed = MissionDraftSeed(title = "", objective = incomingDraft)
-                                },
-                            ) {
-                                Text("+ Mission", fontSize = 12.sp)
+                                }) { Text("+ Mission", fontSize = 12.sp) }
+                            } else {
+                                IconButton(onClick = {
+                                    promoteSeed = MissionDraftSeed(title = "", objective = incomingDraft)
+                                }) { Icon(Icons.Default.Add, contentDescription = "New mission", tint = HorusPalette.AccentCyan) }
                             }
                         }
                         Box(
@@ -521,6 +506,11 @@ private fun HorusWorkstationShell(
                                 },
                                 onPromoteSeed = { promoteSeed = it },
                             )
+                            HorusModeTab.CHAT -> HorusChatScreen(
+                                coordinator = coordinator,
+                                onOpenSettings = { activeTab = HorusModeTab.SETTINGS },
+                                onOpenPalette = { showCommandPalette = true },
+                            )
                             HorusModeTab.SETTINGS -> SettingsScreen(
                                 coordinator = coordinator,
                                 connectivity = connectivity,
@@ -535,7 +525,8 @@ private fun HorusWorkstationShell(
                 }
 
                 // Ergonomic 5-Tab Compact Material 3 NavigationBar + Mode Hub Sheet on folded screens (<600dp)
-                if (!unfoldedWide) {
+                // Compact navigation steps aside while typing so the composer keeps the space.
+                if (!unfoldedWide && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
                     HorizontalDivider(color = HorusPalette.BorderSubtle)
                     val navColors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HorusPalette.AccentCyan,
@@ -547,7 +538,7 @@ private fun HorusWorkstationShell(
                     val isSecondaryActive = activeTab !in HorusModeTab.PRIMARY_COMPACT_TABS
                     NavigationBar(
                         containerColor = HorusPalette.BgCard,
-                        windowInsets = WindowInsets.navigationBars,
+                        windowInsets = WindowInsets(0, 0, 0, 0), // already consumed by the shell
                         modifier = Modifier.testTag("horus_compact_bottom_nav"),
                     ) {
                         for (tab in HorusModeTab.PRIMARY_COMPACT_TABS) {
@@ -569,12 +560,12 @@ private fun HorusWorkstationShell(
                             icon = {
                                 Icon(
                                     imageVector = if (isSecondaryActive) iconForTab(activeTab) else Icons.Default.Apps,
-                                    contentDescription = "Open HORUS Mode Hub drawer",
+                                    contentDescription = "More",
                                 )
                             },
                             label = {
                                 Text(
-                                    text = if (isSecondaryActive) activeTab.shortLabel else "Modes",
+                                    text = if (isSecondaryActive) activeTab.shortLabel else "More",
                                     fontFamily = HorusFonts.Body,
                                     fontSize = 11.sp,
                                 )
@@ -588,7 +579,7 @@ private fun HorusWorkstationShell(
         }
     }
 
-    if (showModeHubDrawer) { // folded only: overflow list of the tabs missing from the bottom bar
+    if (showModeHubDrawer) { // More: secondary destinations, on both displays
         ModalBottomSheet(
             onDismissRequest = { showModeHubDrawer = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -604,14 +595,14 @@ private fun HorusWorkstationShell(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "More modes",
+                            text = "More",
                             fontFamily = HorusFonts.Display,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             color = HorusPalette.TextPrimary,
                         )
                         Text(
-                            text = "Modes that don't fit in the bottom bar",
+                            text = "Tools and settings",
                             fontFamily = HorusFonts.Body,
                             fontSize = 12.sp,
                             color = HorusPalette.TextMuted,
@@ -711,6 +702,7 @@ private fun HorusWorkstationShell(
                         activeTab = HorusModeTab.WORKFORCE
                     }
                     "tab_copilot_radar" -> activeTab = HorusModeTab.INTELLIGENCE
+                    "tab_chat" -> activeTab = HorusModeTab.CHAT
                 }
             },
         )
@@ -731,6 +723,7 @@ private fun HorusWorkstationShell(
 }
 
 private fun iconForTab(tab: HorusModeTab): ImageVector = when (tab) {
+    HorusModeTab.CHAT -> Icons.Default.Forum
     HorusModeTab.WORKSTATION -> Icons.Default.DevicesFold
     HorusModeTab.BRIEF -> Icons.Default.Dashboard
     HorusModeTab.IDE -> Icons.Default.DeveloperBoard
