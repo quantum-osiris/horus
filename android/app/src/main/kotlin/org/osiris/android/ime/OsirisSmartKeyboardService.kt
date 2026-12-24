@@ -316,7 +316,7 @@ class OsirisSmartKeyboardService :
         postureObserverJob?.cancel()
         clipboardRepository.purgeVolatileEphemeral(null)
         hudController.clearEphemeralBuffers()
-        liteRtEngine.shutdown()
+        BrokerAiRuntime.release(liteRtEngine)
         spellFixer.close()
         voiceInput.destroy()
         ed25519Vault.zeroMemoryCache()
