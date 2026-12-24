@@ -73,6 +73,7 @@ enum class HorusModeTab(
     val category: String,
     val description: String,
 ) {
+    CHAT("chat", "Chat", "Chat", "Core Workspaces", "Ask HORUS and continue the conversation"),
     WORKSTATION("workstation", "Workspace", "Workspace", "Core Workspaces", "Hinge-adaptive editor, verifier & EQD gates"),
     TERMINAL("terminal", "Linux Terminal", "Term", "Core Workspaces", "Interactive POSIX shell, ANSI output & auto-fix"),
     IDE("ide", "Antigravity IDE", "IDE", "Core Workspaces", "DNA-Lang & OpenQASM 3.0 editor, simulator & research lab"),
@@ -84,14 +85,16 @@ enum class HorusModeTab(
     SETTINGS("settings", "Workstation Setup", "Setup", "Voice & System", "Node Alpha/Beta pairing, 12GB models & NEXUS IME");
 
     companion object {
+        /** Chat, Workspace, Terminal, IDE; everything else is under More (both postures). */
         val PRIMARY_COMPACT_TABS: List<HorusModeTab> = listOf(
+            CHAT,
             WORKSTATION,
             TERMINAL,
             IDE,
-            WORKFORCE,
         )
 
         val SECONDARY_DRAWER_TABS: List<HorusModeTab> = listOf(
+            WORKFORCE,
             BRIEF,
             INTELLIGENCE,
             DEVELOPER,

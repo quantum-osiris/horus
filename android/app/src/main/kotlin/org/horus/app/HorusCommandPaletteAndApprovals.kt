@@ -188,7 +188,8 @@ data class CommandPaletteEntry(
 
 object HorusCommandPaletteCatalog {
     fun buildDefaultEntries(): List<CommandPaletteEntry> = listOf(
-        CommandPaletteEntry("tab_workstation", "Navigation", "Open Workspace", "Posture-adaptive editor, verifier & evidence (follows the hinge)", "⌘W", listOf("fold", "workspace")),
+        CommandPaletteEntry("tab_chat", "Navigation", "Open Chat", "Start or continue a conversation with HORUS", keywords = listOf("chat", "ask", "conversation")),
+        CommandPaletteEntry("tab_workstation", "Navigation", "Open Workspace", "Editor, verifier & evidence; layout follows the hinge", "⌘W", listOf("fold", "workspace")),
         CommandPaletteEntry("tab_ide", "Navigation", "Open Quantum Agent Lab (Antigravity IDE)", "3D quantum histograms, Heavy-Hex/QCCD topology & pass lab", "⌘I", listOf("quantum", "circuit", "3d")),
         CommandPaletteEntry("tab_terminal", "Navigation", "Open HORUS Live Terminal", "Interactive Node Alpha / Node Beta session terminal", "⌘J", listOf("cli", "shell")),
         CommandPaletteEntry("tab_isis", "Navigation", "Activate ISIS Voice Command", "Push-to-talk hands-free voice prompt & mission capture", "⌘M", listOf("mic", "speech", "voice")),
@@ -234,7 +235,7 @@ fun HorusCommandPaletteDialog(
                 Icon(Icons.Default.Search, contentDescription = null, tint = HorusPalette.AccentCyan)
                 Column(Modifier.weight(1f)) {
                     Text("HORUS Command Palette", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = HorusPalette.TextPrimary)
-                    Text("Search postures, NEXUS profiles, missions & tools", fontSize = 11.sp, color = HorusPalette.TextMuted)
+                    Text("Search modes, missions & tools", fontSize = 11.sp, color = HorusPalette.TextMuted)
                 }
                 StatusBadge("⌘K", HorusPalette.AccentCyan)
             }

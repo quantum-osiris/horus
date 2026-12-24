@@ -376,6 +376,7 @@ fun TerminalScreen(
     val context = LocalContext.current
     var repoFolder by rememberSaveable { mutableStateOf(coordinator.prefs.termuxRepoFolder) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var showTermux by rememberSaveable { mutableStateOf(false) }
 
     // The terminal fills the screen; no outer scroll around its own scrolling output.
     Column(
@@ -393,7 +394,11 @@ fun TerminalScreen(
             modifier = Modifier.weight(1f),
             fillHeight = true,
         )
-        SectionCard(
+        // Termux setup is secondary; keep the command line in view.
+        TextButton(onClick = { showTermux = !showTermux }) {
+            Text(if (showTermux) "Hide Termux bridge" else "Termux bridge…", fontSize = 12.sp)
+        }
+        if (showTermux) SectionCard(
             title = "Node Alpha Termux ARM64 Shell (Fold 8)",
             subtitle = "Launch external Termux interactive shell or background local HORUS daemon",
             badge = "TERMUX BRIDGE",
