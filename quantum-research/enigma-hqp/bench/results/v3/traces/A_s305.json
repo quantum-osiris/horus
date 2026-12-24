@@ -1,0 +1,103 @@
+{
+  "n_qubits": 52,
+  "stages": [
+    {
+      "stage": "input",
+      "cz": {
+        "COUPLE": 426,
+        "BLOCK_A": 562,
+        "SWAP_A": 78,
+        "CORE": 96,
+        "BLOCK_B": 598,
+        "SWAP_B": 78
+      }
+    },
+    {
+      "stage": "undo+fold",
+      "cz": {
+        "BLOCK_A": 562,
+        "SWAP_A": 78,
+        "CORE": 96,
+        "BLOCK_B": 598,
+        "SWAP_B": 78
+      },
+      "removed": {
+        "COUPLE": 426
+      },
+      "snapped_u": {
+        "COUPLE": 426
+      },
+      "pairs": 213,
+      "non_couple_pairs": 0
+    },
+    {
+      "stage": "round 0",
+      "kind": "net-whole",
+      "centre": 3375,
+      "window": 4714,
+      "model_err": 3.7922857460921453e-05,
+      "excised_cz": {
+        "BLOCK_B": 580,
+        "SWAP_B": 78
+      },
+      "cz": {
+        "BLOCK_A": 562,
+        "SWAP_A": 78,
+        "CORE": 96,
+        "BLOCK_B": 18,
+        "NEW": 2
+      },
+      "twin_pairs": 254,
+      "twin_pairs_inside": 245,
+      "twin_pairs_left_outside": 8,
+      "evidence_all": {
+        "3": 92,
+        "4": 121,
+        "2": 32,
+        "0": 7,
+        "1": 2
+      },
+      "evidence_left_outside": {
+        "0": 6,
+        "2": 1,
+        "1": 1
+      },
+      "correction_gates": 60
+    },
+    {
+      "stage": "round 1",
+      "kind": "census",
+      "centre": 1075,
+      "window": 1200,
+      "model_err": 1.6450251854222702e-05,
+      "excised_cz": {
+        "BLOCK_A": 562,
+        "SWAP_A": 78
+      },
+      "cz": {
+        "CORE": 96,
+        "BLOCK_B": 18,
+        "NEW": 2
+      },
+      "twin_pairs": 282,
+      "twin_pairs_inside": 282,
+      "twin_pairs_left_outside": 0,
+      "evidence_all": {
+        "3": 104,
+        "2": 41,
+        "4": 131,
+        "1": 5,
+        "0": 1
+      },
+      "evidence_left_outside": {},
+      "correction_gates": 52
+    }
+  ],
+  "final_cz": {
+    "CORE": 96,
+    "BLOCK_B": 18,
+    "NEW": 2
+  },
+  "leaked_cz": 18,
+  "solver_added_cz": 2
+}

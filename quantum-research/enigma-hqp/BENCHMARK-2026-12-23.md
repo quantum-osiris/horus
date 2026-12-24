@@ -10,7 +10,7 @@ Every run here is `CLASSICAL_SIMULATOR`.
 > One more v2 property was measured afterwards: 93–100% of each block's couple
 > CZs sat in its G3 half (seeds 201–203), which v3 fixes.
 
-- Nothing was pushed or submitted.
+- Nothing was submitted.
 - Neither ZIP archive was modified; their SHA-256 values were re-checked after
   all runs.
 - The nine public sample circuits stayed held out. They appear only in the
@@ -279,4 +279,4 @@ were regenerated from the committed generator and matched
 `bench/results/circuits.sha256` (numpy 2.3.5, Python 3.14.4).
 
 No sample circuit, sample answer or contest submission is stored here.
-Nothing was pushed or submitted.
+Nothing was submitted.

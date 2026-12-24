@@ -1,0 +1,16 @@
+[22:17:43 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/B_5e-3_s311/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[22:17:43 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/B_5e-3_s311/input/circuit.qasm --out <work>/v3bench/B_5e-3_s311/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   18.8s] undo+fold: cz_before=1838, cz_after=1412, secs=18.8
+    | [   46.0s] round 0 candidates: cz=1412, gates=4714, census=[(1200, 0.55), (3670, 0.55)], nets=[(1212, 1.0), (3648, 1.0)], cands=[('census', 1200, 1200), ('census', 3670, 1200), ('net-whole', 1212, 4714), ('net', 3648, 12
+    | [   62.1s] round 0 results: results=[('census', 1200, 1200, True, 0.0005862640563329738, 704, 12.0), ('census', 3670, 1200, True, 0.003224679089694114, 612, 16.0), ('net-whole', 1212, 4714, True, 0.0003846019355466879, 6
+    | [   62.1s] round 0 applied: kind=census, centre=1200, win=1200, err=0.0005862640563329738, cz_removed=704, cz_left=708
+    | [   78.5s] round 1 candidates: cz=708, gates=2518, census=[(1470, 0.55)], nets=[(1452, 1.0)], cands=[('census', 1470, 1200), ('net', 1452, 1200), ('net-whole', 1452, 2518)]
+    | [  154.6s] round 1 results: results=[('census', 1470, 1200, False, None, None, 76.1), ('net', 1452, 1200, True, 0.014531464585687638, 596, 16.0), ('net-whole', 1452, 2518, True, 0.014531464585687638, 596, 16.0)]
+    | [  154.6s] round 1 applied: kind=net, centre=1452, win=1200, err=0.014531464585687638, cz_removed=596, cz_left=144
+    | [  154.6s] round 2: note=144 CZ <= target 150: stop
+    | [  931.0s] p9solve: centre=0.5, cz=144, rc=0, secs=776.4, termination=early_stopping_gates, samples=True
+    | [  931.0s] answer: ratio=13.45
+    | ANSWER (q0_left) <bits>  ratio 13.45  total 931.0 s
+[22:33:18 +  935.2s] attempt 1 ended rc 0 in 935.1 s: ratio 13.45, from p9solve, mps_agrees None
+[22:33:18 +  935.2s] stop: attempt 1 (v3) reached top1/top2 13.45 >= 5.0
+[22:33:18 +  935.2s] EMIT (final): source v3, ratio 13.45, n 52

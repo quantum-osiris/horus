@@ -1,0 +1,50 @@
+{
+ "seed": 304,
+ "window": 1200,
+ "blocks": [
+  {
+   "block": "A",
+   "eps": 0.166277,
+   "eps_pair": [
+    0.166277,
+    0.108696
+   ],
+   "centre": 1198,
+   "window": 1200,
+   "seconds": 4.9,
+   "exit": 0,
+   "masking_light_cones": [
+    11,
+    11,
+    8,
+    9
+   ],
+   "verdict": "EXCISED",
+   "model_err": 0.00012872448747057054,
+   "cz_excised": 774,
+   "resid_gates": 20
+  },
+  {
+   "block": "B",
+   "eps": 0.108696,
+   "eps_pair": [
+    0.166277,
+    0.108696
+   ],
+   "centre": 3881,
+   "window": 1200,
+   "seconds": 2.8,
+   "exit": 0,
+   "masking_light_cones": [
+    8,
+    9,
+    11,
+    9
+   ],
+   "verdict": "EXCISED",
+   "model_err": 2.9651601607894366e-05,
+   "cz_excised": 862,
+   "resid_gates": 0
+  }
+ ]
+}

@@ -1,0 +1,95 @@
+{
+  "n_qubits": 52,
+  "stages": [
+    {
+      "stage": "input",
+      "cz": {
+        "COUPLE": 426,
+        "BLOCK_A": 544,
+        "SWAP_A": 78,
+        "CORE": 96,
+        "BLOCK_B": 616,
+        "SWAP_B": 78
+      }
+    },
+    {
+      "stage": "undo+fold",
+      "cz": {
+        "BLOCK_A": 544,
+        "SWAP_A": 78,
+        "CORE": 96,
+        "BLOCK_B": 616,
+        "SWAP_B": 78
+      },
+      "removed": {
+        "COUPLE": 426
+      },
+      "snapped_u": {
+        "COUPLE": 426
+      },
+      "pairs": 213,
+      "non_couple_pairs": 0
+    },
+    {
+      "stage": "round 0",
+      "kind": "census",
+      "centre": 3540,
+      "window": 1200,
+      "model_err": 2.8989971192896212e-06,
+      "excised_cz": {
+        "BLOCK_B": 616,
+        "SWAP_B": 78
+      },
+      "cz": {
+        "BLOCK_A": 544,
+        "SWAP_A": 78,
+        "CORE": 96
+      },
+      "twin_pairs": 309,
+      "twin_pairs_inside": 309,
+      "twin_pairs_left_outside": 0,
+      "evidence_all": {
+        "1": 10,
+        "4": 145,
+        "3": 115,
+        "2": 38,
+        "0": 1
+      },
+      "evidence_left_outside": {},
+      "correction_gates": 52
+    },
+    {
+      "stage": "round 1",
+      "kind": "census",
+      "centre": 1050,
+      "window": 1200,
+      "model_err": 5.4917699048717156e-05,
+      "excised_cz": {
+        "BLOCK_A": 544,
+        "SWAP_A": 78
+      },
+      "cz": {
+        "NEW": 2,
+        "CORE": 96
+      },
+      "twin_pairs": 273,
+      "twin_pairs_inside": 273,
+      "twin_pairs_left_outside": 0,
+      "evidence_all": {
+        "1": 9,
+        "2": 42,
+        "3": 93,
+        "4": 128,
+        "0": 1
+      },
+      "evidence_left_outside": {},
+      "correction_gates": 63
+    }
+  ],
+  "final_cz": {
+    "NEW": 2,
+    "CORE": 96
+  },
+  "leaked_cz": 0,
+  "solver_added_cz": 2
+}

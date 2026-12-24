@@ -1,0 +1,16 @@
+[20:00:54 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/A_s304/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[20:00:54 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/A_s304/input/circuit.qasm --out <work>/v3bench/A_s304/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   15.2s] undo+fold: cz_before=1838, cz_after=1412, secs=15.2
+    | [   45.4s] round 0 candidates: cz=1412, gates=4714, census=[(1065, 0.56)], nets=[(906, 1.0), (3360, 1.0)], cands=[('census', 1065, 1200), ('net', 906, 1200), ('net-whole', 906, 4714), ('net', 3360, 1200), ('net-whole', 3
+    | [   59.4s] round 0 results: results=[('census', 1065, 1200, True, 0.0006383966192176124, 626, 14.0), ('net', 906, 1200, True, 0.00028415848188979306, 626, 14.0), ('net-whole', 906, 4714, True, 0.006239421224294307, 610,
+    | [   59.5s] round 0 applied: kind=net-whole, centre=3360, win=4714, err=6.151878678636642e-05, cz_removed=670, cz_left=742
+    | [   82.1s] round 1 candidates: cz=742, gates=2635, census=[(1065, 0.56)], nets=[(906, 1.0)], cands=[('census', 1065, 1200), ('net', 906, 1200), ('net-whole', 906, 2635), ('midpoint', 985, 1200)]
+    | [   88.1s] round 1 results: results=[('census', 1065, 1200, True, 0.0006383966192176124, 626, 4.0), ('net', 906, 1200, True, 0.00028415848188979306, 626, 6.0), ('net-whole', 906, 2635, True, 0.00034603691824950695, 620,
+    | [   88.1s] round 1 applied: kind=census, centre=1065, win=1200, err=0.0006383966192176124, cz_removed=626, cz_left=128
+    | [   88.2s] round 2: note=128 CZ <= target 150: stop
+    | [  684.9s] p9solve: centre=0.5, cz=128, rc=0, secs=596.8, termination=early_stopping_gates, samples=True
+    | [  684.9s] answer: ratio=16.06
+    | ANSWER (q0_left) <bits>  ratio 16.06  total 684.9 s
+[20:12:20 +  685.2s] attempt 1 ended rc 0 in 685.1 s: ratio 16.06, from p9solve, mps_agrees None
+[20:12:20 +  685.2s] stop: attempt 1 (v3) reached top1/top2 16.06 >= 5.0
+[20:12:20 +  685.2s] EMIT (final): source v3, ratio 16.06, n 52

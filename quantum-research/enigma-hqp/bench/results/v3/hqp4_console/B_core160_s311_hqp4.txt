@@ -1,0 +1,13 @@
+[01:32:11 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/B_core160_s311/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[01:32:11 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/B_core160_s311/input/circuit.qasm --out <work>/v3bench/B_core160_s311/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   14.4s] undo+fold: cz_before=1902, cz_after=1476, secs=14.4
+    | [   47.0s] round 0 candidates: cz=1476, gates=4906, census=[(1055, 0.55)], nets=[(1000, 1.0), (3543, 1.0)], cands=[('census', 1055, 1200), ('net', 1000, 1200), ('net-whole', 1000, 4906), ('net', 3543, 1200), ('net-whole'
+    | [   57.1s] round 0 results: results=[('census', 1055, 1200, True, 5.773344251688085e-05, 624, 10.0), ('net', 1000, 1200, True, 4.8158435140422035e-05, 612, 10.0), ('net-whole', 1000, 4906, True, 0.00046303595551798005, 5
+    | [   57.1s] round 0 applied: kind=net-whole, centre=3543, win=4906, err=0.00011102919425343294, cz_removed=642, cz_left=834
+    | [   84.5s] round 1 candidates: cz=834, gates=2940, census=[(1055, 0.55)], nets=[(1000, 1.0)], cands=[('census', 1055, 1200), ('net', 1000, 1200), ('net-whole', 1000, 2940), ('midpoint', 1027, 1200)]
+    | [   90.5s] round 1 results: results=[('census', 1055, 1200, True, 5.773344251688085e-05, 624, 4.0), ('net', 1000, 1200, True, 4.815843513473201e-05, 612, 6.0), ('net-whole', 1000, 2940, True, 8.40864937984028e-15, 596, 6
+    | [   90.5s] round 1 applied: kind=census, centre=1055, win=1200, err=5.773344251688085e-05, cz_removed=624, cz_left=210
+    | [   93.0s] round 2 candidates: cz=210, gates=983, census=[], nets=[], cands=[]
+[01:58:31 + 1580.5s] attempt 1 ended rc None in 1580.4 s: ratio None, from None, mps_agrees None
+[01:58:31 + 1580.5s] deadline reached before attempt 2
+[01:58:31 + 1580.5s] EMIT (no candidate: placeholder): source None, ratio None, n 52
