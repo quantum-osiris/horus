@@ -1,7 +1,7 @@
 # Enigma HQP: generator v3 and a two-regime out-of-sample benchmark
 
-Runs: 2026-12-23 and 2026-12-24 (UTC). Node Beta (WSL2, 24 vCPU, 9.7 GiB RAM, CPU only, no Docker).
-Every run here is `CLASSICAL_SIMULATOR`. This follows
+Runs: 2026-12-23 and 2026-12-24 (UTC). Node Beta (WSL2, 24 vCPU, 9.7 GiB RAM, CPU only,
+no Docker). Every run here is `CLASSICAL_SIMULATOR`. This follows
 [`BENCHMARK-2026-12-23.md`](BENCHMARK-2026-12-23.md), which benchmarked generator v2.
 
 **Question.** Generator v2 could not tell the two solvers apart: both were exact on every
@@ -21,11 +21,12 @@ level-4 solver (`hqp4-v7`)?
     305 in Regime A, and four of seed 311's five circuits in Regime B.
   - Only one of those, with masks at 0.6 rad, is a failure of its excision. On the other
     four it was still in its MPS stage when it stopped waiting.
-  - Rerun with the validator's 14,400 s cap, seed 305 came out exact in 1,225 s, which is
-    inside our cap. Its MPS stage ran about three times faster than the first time, on the
-    same input.
-  - Counting that rerun, hqp4-v7 solved 12 of the 16 cases. Seed 311's four timeouts were
-    not rerun and remain unresolved.
+  - Two of the four MPS-stage timeouts were rerun with the validator's 14,400 s cap, each as
+    the only benchmark job. Seed 305 came out exact in 1,225 s and seed 311's 2e-4 circuit
+    in 1,101 s, both inside our cap. Both times the MPS stage ran about three times faster
+    than in the first run, on the same input.
+  - Counting those reruns, hqp4-v7 solved 13 of the 16 cases. Seed 311's other three
+    timeouts (1e-3, the 160-CZ core and 0.6 rad) were not rerun and remain unresolved.
 - **Why no more than that:** whatever the candidate keeps of the masking is cluster-local,
   so it still reads it exactly. Deleting the masks moved no label on any circuit, up to 0.6
   rad at n = 52 and 1.2 rad at n = 20 (section 5). Section 6 lists what might separate them.
@@ -61,8 +62,8 @@ Construction, calibration and validation details:
 - **Isolation.** Each solver ran on a copy of the QASM alone in an empty directory, with no
   label or tag file nearby, network-free (`unshare -rn`), with a scrubbed environment.
 - **Cap.** 1,800 s per run. hqp4-v7's own watchdog emits at 1,700 s, and it stops waiting
-  for a running attempt at 1,580 s. The validator allows 14,400 s; seed 305 was rerun with
-  that cap (section 3).
+  for a running attempt at 1,580 s. The validator allows 14,400 s; seed 305 and seed 311's
+  2e-4 circuit were rerun with that cap (sections 3 and 4).
 - **Residual calibration** (`bench/calib_residual.py`). Per block, the masking angle is
   searched so that hqp4-v7's own `mkred_multi.py`, run at the planted centre and τ with its
   default window (1,200), reports an excision model error in target/√2 to target·√2. The
@@ -143,7 +144,7 @@ the label.
 
 | Seed | Setting | Mask angle A / B (rad) | Error at planted centre A / B | Candidate: time, Hamming, CZ left | hqp4-v7: time, Hamming | hqp4-v7: errors it applied | hqp4-v7: CZ it read = core + leaked + its own |
 |---|---|---|---|---|---|---|---|
-| 311 | 2e-4 | 0.276 / 0.216 | 2.0e-4 / 1.4e-4 | 0.43 s, 0, 96 | out of time at 1,581 s: placeholder, 25 | 8.0e-6, 1.4e-3 | 102 = 96 + 0 + 6 |
+| 311 | 2e-4 | 0.276 / 0.216 | 2.0e-4 / 1.4e-4 | 0.43 s, 0, 96 | out of time at 1,581 s: placeholder, 25. Rerun with 14,400 s: 1,101 s, 0 | 8.0e-6, 1.4e-3 | 102 = 96 + 0 + 6 |
 | 312 | 2e-4 | 0.179 / 0.093 | 2.9e-4 / 1.6e-4 | 0.36 s, 0, 96 | 820 s, 0 | 5.4e-8, 1.1e-4 | 111 (no trace) |
 | 313 | 2e-4 | 0.148 / 0.109 | 1.4e-4 / 2.3e-4 | 0.37 s, 0, 96 | 1,085 s, 0 | 9.4e-5, 3.0e-4 | 168 = 96 + 42 + 30 |
 | 311 | 1e-3 | 0.402 / 0.276 | 6.6e-4 / 7.3e-4 | 0.81 s, 0, 192 | out of time at 1,581 s: placeholder, 25 | 1.0e-3, 3.0e-3 | 102 = 96 + 0 + 6 |
@@ -175,14 +176,26 @@ traced circuits (Regime A included), the two counts agree.
     (102). Its MPS stage then stalled: 2 of 99 gates done after 244–307 s, and no further
     progress line before the solver stopped waiting at 1,580 s. On seed 303, the same
     make-up (core plus 6 of its own) finished in 1,002 s.
+  - **2e-4, rerun with the validator's 14,400 s cap as the only benchmark job: exact, in
+    1,100.5 s.**
+    - It made the same two cuts with the same errors and handed the same 102 CZ to p9solve,
+      which finished in 1,021 s (top1/top2 17.88).
+    - Its MPS stage reached 2 of 99 gates after 99 s, against 307 s in the first run: about
+      three times faster, as with seed 305.
+    - The host's load as WSL reports it was again no lower: load average median 34 (29 over
+      Regime B), CPU pressure 32%, swap full. Most of that is hqp4-v7's own MPS stage. No
+      samples exist for the first run itself, which ended two minutes before sampling
+      began.
+    - So this timeout, too, came from the running conditions, not from the circuit.
   - **5e-3:** its census cut on block B failed, so it applied a net-centre cut (error
     1.5e-2) and handed over 144 CZ. That MPS stage finished in 776 s. So its time follows
     the circuit its cuts leave, not the residual's size.
   - **0.6 rad:** at the planted centres its measurement accepted both blocks, with model
     errors of 4.7e-2 and 3.5e-2, below its 0.1 bar (`MKRED_MAX_ERR`). In its own run,
-    block A came out (error 5.3e-3), but all three cuts it tried on block B failed. Its MPS stage got block B whole: 720 CZ, 612 of them from block B and its SWAP
-    network. By its last progress line (1,067 s) it had applied 40 of 662 gates. This is the
-    only circuit where its excision itself broke.
+    block A came out (error 5.3e-3), but all three cuts it tried on block B failed. Its
+    MPS stage got block B whole: 720 CZ, 612 of them from block B and its SWAP network. By
+    its last progress line (1,067 s) it had applied 40 of 662 gates. This is the only
+    circuit where its excision itself broke.
   - **160-CZ core:** both excisions succeeded (1.1e-4, 5.8e-5). Its MPS stage had applied
     55 of 199 gates at 1,382 s.
 - **Calibration.** At the planted centres, 12 of the 18 sweep blocks landed in their band
@@ -190,9 +203,10 @@ traced circuits (Regime A included), the two counts agree.
 
 So Regime B found no breaking point for the candidate. hqp4-v7 ran out of our cap on four of
 the eleven, all on seed 311, with no trend in the residual. Three are MPS-stage timeouts.
-Seed 305's rerun (section 3) shows such a timeout can come from the running conditions
-rather than the circuit; these three were not rerun. The fourth, at 0.6 rad, is an excision
-failure.
+One of them, at 2e-4, came out exact when rerun with the validator's cap, in 1,101 s; as
+with seed 305 (section 3), that timeout came from the running conditions rather than the
+circuit. The other two (1e-3 and the 160-CZ core) were not rerun. The fourth, at 0.6 rad,
+is an excision failure.
 
 ## 5. Why exact junction masking cannot separate them
 
@@ -295,8 +309,9 @@ n = 20. hqp4-v7's excision had already failed on block B at 0.6 rad.
    in section 5, deletion can change a cluster's peak only when Δ reaches the margin. Here
    that means masks of about 0.41–0.48 rad or more on both blocks. On seed 311 at 0.6 rad,
    hqp4-v7's measurement at the planted centres still accepted both blocks (errors 4.7e-2
-   and 3.5e-2, below its 0.1 bar), but in its own run its excision failed on block B. So such a circuit would more likely defeat both
-   solvers than separate them. One circuit is the only evidence for this.
+   and 3.5e-2, below its 0.1 bar), but in its own run its excision failed on block B. So
+   such a circuit would more likely defeat both solvers than separate them. One circuit is
+   the only evidence for this.
 
 ## 7. Limits of this evidence
 
@@ -315,16 +330,18 @@ n = 20. hqp4-v7's excision had already failed on block B at 0.6 rad.
     are reported.
   - On some blocks the error jumps over the target band.
 - **Not the validator's conditions.**
-  - The cap was 1,800 s against the validator's 14,400 s. Seed 305, rerun with 14,400 s,
-    finished in 1,225 s. Seed 311's four timeouts were not rerun, so whether they would
-    finish is open.
+  - The cap was 1,800 s against the validator's 14,400 s. Seed 305 and seed 311's 2e-4
+    circuit, rerun with 14,400 s, finished in 1,225 s and 1,101 s. Seed 311's other three
+    timeouts were not rerun, so whether they would finish is open.
   - The host was shared. During Regime B, the 1-minute load average had a median of 29 on
     24 vCPUs (maximum 40), and some task was waiting for CPU 23% of the time (median;
     maximum 49%). Swap stayed full. Part of that load is hqp4-v7's own MPS stage (about 22
     threads); the rest is other work on the host. `bench/results/v3/host_load.log` has the
-    minute-by-minute record.
-  - hqp4-v7's speed was not stable. Seed 305's rerun ran the same MPS input three times
-    faster than its first run, while WSL's load figures were no lower. So those figures do
+    minute-by-minute record, and `host_load_B_2e-4_s311_cap14400.log` covers seed 311's
+    rerun.
+  - hqp4-v7's speed was not stable. The reruns of seed 305 and of seed 311 at 2e-4 ran the
+    same MPS input about three times faster than their first runs, while WSL's load figures
+    were no lower. So those figures do
     not capture what slowed it, and its times and timeouts here are not a fixed measure of
     its speed on this hardware.
   - CPU only, one host, one benchmark job at a time, no Docker. Both solvers ran natively

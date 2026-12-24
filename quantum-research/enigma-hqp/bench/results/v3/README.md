@@ -13,16 +13,18 @@ stored here. Every circuit regenerates from its seed and masking angles (`rows.j
 | `traces/<case>.json` | `generator/trace_provenance.py` on hqp4-v7's run: CZ by role after each stage. Missing for `B_2e-4_s312`, `B_1e-3_s312`, `B_5e-3_s311` and `B_5e-3_s312`, where the tool's replay of the cuts did not match the solver's circuit and it stopped |
 | `scores/<case>_peak.json`, `scores/<case>_hqp4.json` | `bench/score.py` output for each solver |
 | `scores/<case>_peak_trials.json` | The candidate's trials (profile, CZ left, local loss, readout, weight), without its answer |
-| `scores/A_s305_hqp4_cap14400.json` | hqp4-v7 rerun on seed 305 with the validator's 14,400 s cap |
+| `scores/<case>_hqp4_cap14400.json` | hqp4-v7 reruns with the validator's 14,400 s cap, each as the only benchmark job: seed 305 (`A_s305`) and seed 311's 2e-4 circuit (`B_2e-4_s311`) |
 | `hqp4_console/<case>_<run>.txt` | hqp4-v7's console lines (its log masks bitstrings), local paths shortened, trailing whitespace removed |
 | `regen_check.json` | Every circuit regenerated with the committed generator and compared byte for byte |
 | `circuits.sha256` | SHA-256 of each case's QASM and tag file, as given to the solvers |
 | `tool_hashes.txt` | SHA-256 of the generator and bench scripts used, with the times they changed |
-| `host_load.log` | Load average, CPU and memory pressure and swap, once a minute from Regime B on |
+| `host_load.log` | Load average, CPU and memory pressure and swap, once a minute from Regime B on, through seed 305's rerun |
+| `host_load_B_2e-4_s311_cap14400.log` | The same, plus available memory, during seed 311's rerun |
 | `validation_n20.json` | The six exact n = 20 checks |
 | `calib_concentration.json` | Core concentration, layer 1 band-trained against frozen |
 
 Case names: `A_s<seed>` (Regime A), `B_<target>_s<seed>` (Regime B sweep),
 `Bx_eps0.6_s311` (masks fixed at 0.6 rad), `B_core160_s311` (160-CZ core).
 
-`<work>/` in the copied text stands for the scratch directory the runs used.
+`<work>/` in the copied text stands for the scratch directory the runs used, and `<retry>/`
+for the private directory of seed 311's rerun.
