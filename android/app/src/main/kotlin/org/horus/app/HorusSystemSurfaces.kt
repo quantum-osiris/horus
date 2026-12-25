@@ -56,20 +56,16 @@ class HorusBriefWidgetProvider : AppWidgetProvider() {
             val redact = prefs.ambientPrivacyRedact
             val cards = brief?.obj("cards") ?: JsonObject(emptyMap())
             val missions = cards.obj("missions").arr("items")
-            val agile = cards.obj("agile_backlog")
+            val agile = agileBriefStatus(cards.obj("agile_backlog"))
             val modelsCount = cards.obj("local_models").int("count")
             val period = brief?.str("period")?.uppercase()?.ifBlank { "DAILY" } ?: "DAILY"
 
             val headline = when {
                 redact -> "${missions.size} tracked missions • Privacy mode enabled"
                 missions.isNotEmpty() -> "Mission: ${missions.first().str("title")}"
-                agile.arr("ready_stories").isNotEmpty() -> {
-                    val s = agile.arr("ready_stories").first()
-                    "Next gate: ${s.str("id")} — ${s.str("title")}"
-                }
-                else -> "HORUS ready • Tap to inspect missions & local intelligence"
+                else -> agile.focus
             }
-            val metrics = "Sprint ${agile.int("done_count")}/${agile.int("total_count")} • ${missions.size} missions • $modelsCount local models"
+            val metrics = "Backlog ${agile.metric} • ${missions.size} missions • $modelsCount local models"
             val badge = when (prefs.routingMode.name) {
                 "NODE_ALPHA_LOCAL_ONLY" -> "α Local"
                 "NODE_BETA_WORKSTATION" -> "β PC"

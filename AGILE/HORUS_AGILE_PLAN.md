@@ -9,29 +9,9 @@
 
 Every increment must improve one of those user journeys or remove a demonstrated obstacle. Preserve useful OSIRIS components behind explicit interfaces. Retire a path only after its replacement works on the intended substrate, rollback has been rehearsed, and unique data has been accounted for.
 
-**The first assignment is HA-01.** Under the inspected HORUS revision, changing a verified requirement’s text or mandatory flag while retaining its key left its old receipt attached. A green result could therefore refer to a different requirement. Reproduce the failure in memory, preserve the old record and reject a changed binding or open a new pending revision. Keep identical replay idempotent. Then address duplicate admission in HA-02.
+### Current checkout
 
-### Start in one minute
-
-The companion archive is a Python zip application. Run it from the existing HORUS root with Python 3.12 or later. Point `KIT` to the downloaded file. The first invocation previews the local changes. The second adds missing files only. Both refuse conflicting files, symlinks or a different repository.
-
-```bash
-cd /home/osiris/src/quantum-osiris/horus
-KIT="/mnt/c/Users/osiri/Downloads/HORUS_AGILE.zip"
-python3 -I "$KIT" --repo .
-python3 -I "$KIT" --repo . --install
-```
-
-Then run the project checks from that checkout.
-
-```bash
-python3 -I AGILE/plan.py check
-python3 -I -B AGILE/tests/test_plan.py
-python3 -I AGILE/plan.py brief HA-01
-python3 -I -B AGILE/witness.py
-```
-
-The last command intentionally exposes open product defects. Its failure is separate from the health of the planning kit. It uses synthetic rows and the local HORUS functions in memory. Do not weaken these assertions to make the baseline green. The first three commands require no model, key, network or third-party package.
+Start with [the operating guide](README.md). Run `horus agile board` and inspect the current owner and evidence before proposing work. The original edition described an archive installer and a historical failure on HA-01. The checkout now contains the planning files, a local HA-01 candidate and additional tests for concurrent review and admission. Its sprint plan remains a proposed sequence. A passing witness alone cannot establish completion.
 
 ## 1. What must change after OSIRIS
 

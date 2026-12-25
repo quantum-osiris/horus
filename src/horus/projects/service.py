@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from horus.workspace_scan import WorkspaceScan, copy_workspace, git_read
-from horus.db import record_verification_receipt, sha256_text, utc_now_iso
+from horus.db import admission_savepoint, record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
 from horus.memory.service import retrieve_memories
@@ -473,44 +473,57 @@ def enqueue_operator_task(
         "authorization_state": authorization_state,
     }, sort_keys=True))
     dkey = dedup_key.strip() if isinstance(dedup_key, str) and dedup_key.strip() else f"{pid}:op:{payload_fp[:24]}"
-    existing = conn.execute("SELECT * FROM scheduled_tasks WHERE dedup_key = ?", (dkey,)).fetchone()
-    if existing is not None:
+    normalized_priority = int(priority)
+
+    def replay(existing: sqlite3.Row) -> dict[str, Any]:
         same_payload = (
             str(existing["project_id"]) == pid
             and str(existing["title"]) == clean_title
             and str(existing["objective"]) == clean_obj
             and json.loads(str(existing["write_targets_json"])) == norm_targets
+            and sorted(json.loads(str(existing["required_competencies_json"]))) == sorted(req_comp)
+            and existing["priority"] == normalized_priority
+            and existing["intent_class"] == intent_class
+            and existing["authorization_state"] == authorization_state
         )
         if not same_payload:
             raise ValueError(f"Conflicting task payload for existing dedup_key {dkey!r}")
         return {"task_id": str(existing["task_id"]), "deduplicated": True, "status": str(existing["status"])}
+
+    if intent_class not in ("explicit_requirement", "change_impact", "gap_remediation"):
+        raise ValueError("An operator task requires an accepted intent, not a draft or inferred proposal")
+
+    # Keep existing keys and read-only retries compatible with older queues.
+    lookup = "SELECT * FROM scheduled_tasks WHERE dedup_key = ?"
+    existing = conn.execute(lookup, (dkey,)).fetchone()
+    if existing is not None:
+        return replay(existing)
+
     tid = f"task_{uuid.uuid4().hex[:14]}"
     ts = utc_now_iso()
-    conn.execute(
-        """
-        INSERT INTO scheduled_tasks (
-            task_id, project_id, event_id, gap_id, dedup_key, priority, intent_class,
-            authorization_state, title, objective, write_targets_json,
-            required_competencies_json, status, created_at, updated_at
-        ) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
-        """,
-        (
-            tid,
-            pid,
-            dkey,
-            int(priority),
-            intent_class,
-            authorization_state,
-            title.strip(),
-            objective.strip(),
-            json.dumps(sorted(set(write_targets or []))),
-            json.dumps(req_comp),
-            ts,
-            ts,
-        ),
-    )
-    conn.commit()
-    return {"task_id": tid, "deduplicated": False, "status": "queued", "priority": int(priority)}
+    # Another connection can win after the lookup. Let only a key collision
+    # fall through to replay, keeping the writer lock until comparison ends.
+    with admission_savepoint(conn):
+        inserted = conn.execute(
+            """
+            INSERT INTO scheduled_tasks (
+                task_id, project_id, event_id, gap_id, dedup_key, priority, intent_class,
+                authorization_state, title, objective, write_targets_json,
+                required_competencies_json, status, created_at, updated_at
+            ) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+            ON CONFLICT(dedup_key) DO NOTHING
+            """,
+            (
+                tid, pid, dkey, normalized_priority, intent_class, authorization_state,
+                clean_title, clean_obj, json.dumps(norm_targets), json.dumps(req_comp), ts, ts,
+            ),
+        )
+        if inserted.rowcount == 0:
+            winner = conn.execute(lookup, (dkey,)).fetchone()
+            if winner is None:
+                raise RuntimeError("Operator task was not inserted and has no matching decision")
+            return replay(winner)
+    return {"task_id": tid, "deduplicated": False, "status": "queued", "priority": normalized_priority}
 
 
 def enqueue_gap_proposal(
