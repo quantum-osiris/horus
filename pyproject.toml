@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+# SPDX license strings in [project] require PEP 639 support.
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]

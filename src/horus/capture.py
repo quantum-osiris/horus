@@ -23,6 +23,7 @@ SOURCE_LIMIT = 300_000
 PROJECT_LIMIT = 2 * 1024 * 1024
 PDF_LIMIT = 16 * 1024 * 1024
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.(py|dna|md|txt|json|qasm)")
+NATIVE_FILES = {".dna": "circuit", ".qasm": "circuit", ".py": "code", ".md": "research"}
 Project = dict[str, Any]
 
 
@@ -85,7 +86,8 @@ def _metadata(value: Any, depth: int = 0) -> None:
         _text(value, "metadata")
     elif isinstance(value, float) and not math.isfinite(value):
         raise ValueError("Non-finite metadata value")
-    elif isinstance(value, int) and abs(value) > 2**53 - 1:
+    # The IDE parses 1e25 as an integer-valued JavaScript Number too.
+    elif isinstance(value, (int, float)) and abs(value) > 2**53 - 1:
         raise ValueError("Metadata integer exceeds the portable range")
 
 
@@ -108,6 +110,14 @@ def _validate(project: Project) -> Project:
     active = project.setdefault("active", next(iter(files), "source.txt"))
     if not isinstance(active, str) or (active != "source.txt" and active not in files):
         raise ValueError("Active file is missing")
+    if "reference" in project:
+        # Validate the IDE's portable shape only. A reference is never run evidence.
+        ref = project["reference"]
+        if not isinstance(ref, dict) or not isinstance(ref.get("distribution"), (dict, list)):
+            raise ValueError("Invalid Studio reference")
+        for field in ("original", "forSource"):
+            if not re.fullmatch(r"[0-9a-f]{64}", _text(ref.get(field), field)):
+                raise ValueError(f"Invalid Studio reference digest: {field}")
     messages = project.get("messages")
     if not isinstance(messages, list):
         raise ValueError("Invalid conversation")
@@ -186,6 +196,12 @@ process.stdout.write(JSON.stringify(studioDraft(text, target)));
 """
 
 
+def _invalidate_derived(project: Project) -> None:
+    """An imported reference or result cannot attest a different active artifact."""
+    for key in project.keys() - {"schema", "id", "title", "source", "origin", "files", "messages", "active"}:
+        del project[key]
+
+
 def _draft(project: Project, target: str) -> None:
     node = shutil.which("node")
     script = Path(__file__).resolve().with_name("studio_core.js")
@@ -218,7 +234,9 @@ def _draft(project: Project, target: str) -> None:
         project["messages"].append({
             "role": "assistant", "text": f"{explanation}\n\nCreated {name} from source.txt.",
         })
-    project["active"] = name
+    if project["active"] != name:
+        _invalidate_derived(project)
+        project["active"] = name
 
 
 def _load(path: str, target: str | None) -> Project:
@@ -235,8 +253,11 @@ def _load(path: str, target: str | None) -> Project:
         "schema": SCHEMA, "id": str(uuid.uuid4()), "origin": origin, "title": "New capture",
         "source": text, "files": {}, "messages": [], "active": "source.txt",
     })
-    if path.lower().endswith(".dna") and target in (None, "auto", "circuit"):
-        name = origin if NAME.fullmatch(origin) and ".." not in origin else "circuit.dna"
+    # Match Studio's Open File path. Only an explicit conversion to a different
+    # target should send an existing artifact through the drafting engine.
+    suffix = Path(origin).suffix.lower()
+    if suffix in NATIVE_FILES and target in (None, "auto", NATIVE_FILES[suffix]):
+        name = origin if NAME.fullmatch(origin) and ".." not in origin else NATIVE_FILES[suffix] + suffix
         project.update(title=name, active=name, files={name: text})
     else:
         _draft(project, target or "auto")
@@ -301,9 +322,7 @@ def _result(args: argparse.Namespace) -> bytes:
         _artifact(project, name)
         new = _read(path, PROJECT_LIMIT).decode("utf-8")
         if new != project["files"][name]:
-            # Discard derived metadata on edit. Preserve the captured source and conversation.
-            project = {k: project[k] for k in ("schema", "id", "title", "source", "origin", "files",
-                                                "messages", "active")}
+            _invalidate_derived(project)
             project["files"][name] = new
             project["active"] = name
             project["messages"].append({"role": "assistant", "text":
@@ -348,7 +367,7 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def _configure(p: argparse.ArgumentParser) -> None:
-    p.add_argument("file", help="Text/PDF/.dna/.horus.json file or - for UTF-8 text on stdin")
+    p.add_argument("file", help="Text, PDF, .dna, .qasm, .py, .md, .horus.json or - for UTF-8 stdin")
     p.add_argument("--target", choices=("auto", "research", "code", "circuit"),
                    help="Draft from original source, preserving edited versions")
     p.add_argument("--out", help="New output file. Without this flag, writes to stdout")

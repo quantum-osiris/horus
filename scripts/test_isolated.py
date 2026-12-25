@@ -15,7 +15,12 @@ from pathlib import Path
 
 from horus.sandbox_os import run_in_os_sandbox
 
-NODE_SHA256 = "acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa"
+# Linux x64 executable digests, not archive digests. The upstream Node release
+# and actions/node-versions 24.22.3-43134179821 ship identical bin/node bytes.
+NODE_SHA256 = frozenset({
+    "a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01",  # upstream / Actions
+    "acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa",  # original local toolchain
+})
 NODE_VERSION = "v24.22.3"
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +39,8 @@ def main(args: list[str]) -> int:
         binary = Path(tools) / "node"
         shutil.copyfile(node, binary)
         with binary.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != NODE_SHA256:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest not in NODE_SHA256:
                 raise SystemExit("Refusing unpinned Node executable")
         binary.chmod(0o500)
         home, runtime, tmp, probe = [Path(private) / s for s in ("home", "xdg", "tmp", "probe")]
@@ -55,7 +61,7 @@ def main(args: list[str]) -> int:
         if (rc or out.strip() != f"{binary} {NODE_VERSION}" or not meta["network_isolated"]
                 or not meta["pid_isolated"] or meta["sandbox_mode"] != "bwrap_isolated"):
             raise SystemExit(f"Isolated Node check failed: {rc} {out} {err} {meta}")
-        print(f"Verified {NODE_VERSION} sha256={NODE_SHA256} {meta['sandbox_mode']} "
+        print(f"Verified {NODE_VERSION} sha256={digest} {meta['sandbox_mode']} "
               "pid_isolated=true network_isolated=true XDG_RUNTIME_DIR=private", flush=True)
         return subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",

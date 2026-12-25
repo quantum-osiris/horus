@@ -49,6 +49,8 @@ HORUS is the evolutionary, independently reconstructed successor to OSIRIS: a lo
 
 ### Offline Isolated Editable Install (Node Beta / Air-Gapped)
 
+For `--no-build-isolation`, provision setuptools 77.0.3 or newer in the build environment.
+
 ```bash
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --no-build-isolation --no-deps -e .
@@ -58,6 +60,29 @@ python3 -m venv --system-site-packages .venv
 
 ```bash
 python3 -m pip install -e ".[dev]"
+```
+
+### Local Studio capture
+
+Import a UTF-8 `.dna`, `.qasm`, `.py` or `.md` file with `horus capture FILE --out study.horus.json`.
+Imported files stay inert and retain their original content. Drafting from text requires Node on
+`PATH` and uses the Studio module included in the wheel. For text-based PDFs, install the
+`capture-pdf` extra. Output paths must be new.
+
+```bash
+printf '%s\n' 'Prepare a Bell pair with YY readout.' | horus capture - --target circuit --out bell.horus.json
+horus capture bell.horus.json --inspect
+horus capture bell.horus.json --show --out bell.dna
+```
+
+For local circuit checks, install a trusted checkout of `dnalang-core` in the same Python
+environment. These commands check and lower the active DNA circuit without simulating it
+or submitting it to hardware. The compiler's own commands are `dnalang check bell.dna`,
+`dnalang lower bell.dna` and `dnalang qasm bell.dna`.
+
+```bash
+horus capture bell.horus.json --check
+horus capture bell.horus.json --qasm --out bell.qasm
 ```
 
 ---
