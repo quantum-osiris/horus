@@ -122,7 +122,8 @@ class HorusIntelligentTerminalAndUiTest {
 
     @Test
     fun `Scorecard gate progress and compact navigation mode partitions preserve all invariants`() {
-        val allTabs = HorusModeTab.PRIMARY_COMPACT_TABS + HorusModeTab.SECONDARY_DRAWER_TABS
+        // Every screen stays reachable exactly once through the navigation places (rail, bottom bar or header gear).
+        val allTabs = HorusDestination.entries.flatMap { it.tabs }
         assertEquals(HorusModeTab.entries.size, allTabs.size)
         assertEquals(HorusModeTab.entries.toSet(), allTabs.toSet())
 

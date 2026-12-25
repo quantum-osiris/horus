@@ -92,11 +92,16 @@ data class GovernedMissionApprovalItem(
  */
 class HorusApprovalGateController(
     private val continuityLedger: HorusContinuitySessionLedger = HorusContinuitySessionLedger(),
+    /**
+     * The two sample items describe test runs and receipts that never happened. The app passes false
+     * so the gate starts empty and the header counts only what the user staged; tests keep the samples.
+     */
+    seedDemoItems: Boolean = true,
 ) {
     private val items = LinkedHashMap<String, GovernedMissionApprovalItem>()
 
     init {
-        defaultSeedItems().forEach { items[it.actionId] = it }
+        if (seedDemoItems) defaultSeedItems().forEach { items[it.actionId] = it }
     }
 
     fun allItems(): List<GovernedMissionApprovalItem> = items.values.toList()

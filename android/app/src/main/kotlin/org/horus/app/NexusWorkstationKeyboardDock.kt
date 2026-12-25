@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -180,6 +179,10 @@ object NexusBufferEditOps {
         return current.copy(selection = TextRange(next))
     }
 
+    /** One line up or down, keeping the column where the target line allows. */
+    fun moveLine(current: TextFieldValue, up: Boolean): TextFieldValue =
+        current.copy(selection = TextRange(EditorLineMotion.moveVertical(current.text, current.selection.end, up)))
+
     fun moveHomeOrEnd(current: TextFieldValue, toHome: Boolean): TextFieldValue {
         val text = current.text
         val pos = current.selection.end.coerceIn(0, text.length)
@@ -198,14 +201,15 @@ fun NexusWorkstationKeyboardDock(
     postureMode: HorusFoldPostureMode,
     activeProfile: WorkstationNexusProfile,
     onSelectProfile: (WorkstationNexusProfile) -> Unit,
-    explicitAiConsent: Boolean,
-    onToggleAiConsent: () -> Unit,
+    aiEnabled: Boolean,
+    systemKeyboardOpen: Boolean,
     onInsertLiteral: (String) -> Unit,
     onInsertPair: (String, String) -> Unit,
     onBackspace: () -> Unit,
     onMoveCursor: (Int) -> Unit,
+    onMoveLine: (up: Boolean) -> Unit,
     onMoveLineEdge: (Boolean) -> Unit,
-    onSuggestAction: (String) -> Unit,
+    onAiAction: (WorkstationAiAction) -> Unit,
     onExecuteGovernedAction: (String) -> Unit,
     onApprovePendingGate: () -> Unit,
     onVoiceTrigger: () -> Unit,
@@ -213,7 +217,6 @@ fun NexusWorkstationKeyboardDock(
 ) {
     val context = LocalContext.current
     var oneHandAlignment by rememberSaveable { mutableStateOf("FULL") } // FULL, LEFT, RIGHT
-    var showFunctionBar by rememberSaveable { mutableStateOf(true) }
     var showTerminalCodingRow by rememberSaveable { mutableStateOf(true) }
     var ctrlLatched by rememberSaveable { mutableStateOf(false) }
 
@@ -231,6 +234,24 @@ fun NexusWorkstationKeyboardDock(
             }
         } else {
             onInsertLiteral(raw)
+        }
+    }
+
+    // Pairs and the active language's tokens: the one row worth keeping beside any system keyboard.
+    val tokenStrip: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("nexus_token_strip"),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            NexusKeyButton("{ }", "Insert curly braces", HorusPalette.AccentCyan) { onInsertPair("{", "}") }
+            NexusKeyButton("( )", "Insert parentheses", HorusPalette.AccentCyan) { onInsertPair("(", ")") }
+            NexusKeyButton("[ ]", "Insert brackets", HorusPalette.AccentCyan) { onInsertPair("[", "]") }
+            NexusKeyButton("\" \"", "Insert double quotes", HorusPalette.AccentCyan) { onInsertPair("\"", "\"") }
+            for (tok in activeProfile.primaryTokens) {
+                NexusKeyButton(tok.trim().ifEmpty { "⇥ 4sp" }, "Insert literal $tok") {
+                    onInsertLiteral(tok)
+                }
+            }
         }
     }
 
@@ -254,28 +275,26 @@ fun NexusWorkstationKeyboardDock(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Quick-Action Toolbar: Posture badge, Terminal Strip toggle, Profile switcher, Consent Guard, System IME picker
+            // A system keyboard is already on screen: a second set of letter keys would only duplicate it.
+            if (systemKeyboardOpen) {
+                tokenStrip()
+                return@Column
+            }
+
+            // Toolbar: language, terminal row, one-handed mode and the system keyboard picker.
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val deckTitle = when (postureMode) {
-                    HorusFoldPostureMode.FOLDED_COMPACT -> "NEXUS | Dev"
-                    HorusFoldPostureMode.BOOK_DUAL_PANE -> "NEXUS | Split Dev Keyboard"
-                    HorusFoldPostureMode.TABLETOP_CONTROL_DECK -> "NEXUS | Control Keyboard"
-                    HorusFoldPostureMode.EXPANDED_WORKSTATION -> "NEXUS | Programmable Keyboard"
-                }
-                StatusBadge(deckTitle, HorusPalette.AccentCyan, showDot = true)
-
                 if (ctrlLatched) {
-                    StatusBadge("CTRL LATCHED", HorusPalette.WarningAmber, showDot = true)
+                    StatusBadge("CTRL", HorusPalette.WarningAmber, showDot = true)
                 }
 
                 FilterChip(
                     selected = showTerminalCodingRow,
                     onClick = { showTerminalCodingRow = !showTerminalCodingRow },
-                    label = { Text(">_ POSIX", fontSize = 10.5.sp, fontFamily = HorusFonts.Mono) },
+                    label = { Text(">_ Shell keys", fontSize = 10.5.sp, fontFamily = HorusFonts.Mono) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = HorusPalette.AccentCyan.copy(alpha = 0.18f),
                         selectedLabelColor = HorusPalette.AccentCyan,
@@ -296,23 +315,6 @@ fun NexusWorkstationKeyboardDock(
                     )
                 }
 
-                FilterChip(
-                    selected = explicitAiConsent,
-                    onClick = onToggleAiConsent,
-                    label = {
-                        Text(
-                            if (explicitAiConsent) "AI Consent: Explicit ✓" else "AI Locked (Offline Only)",
-                            fontSize = 10.5.sp,
-                            fontFamily = HorusFonts.Body,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = HorusPalette.VerifiedGreen.copy(alpha = 0.18f),
-                        selectedLabelColor = HorusPalette.VerifiedGreen,
-                    ),
-                    modifier = Modifier.testTag("nexus_ai_consent_toggle"),
-                )
-
                 if (postureMode == HorusFoldPostureMode.FOLDED_COMPACT) {
                     TextButton(
                         onClick = {
@@ -328,27 +330,17 @@ fun NexusWorkstationKeyboardDock(
                     }
                 }
 
-                if (postureMode == HorusFoldPostureMode.EXPANDED_WORKSTATION || postureMode == HorusFoldPostureMode.BOOK_DUAL_PANE) {
-                    TextButton(onClick = { showFunctionBar = !showFunctionBar }) {
-                        Text(
-                            if (showFunctionBar) "Fn F1–F12 ▾" else "Fn F1–F12 ▸",
-                            fontSize = 11.sp,
-                            fontFamily = HorusFonts.Mono,
-                        )
-                    }
-                }
-
                 TextButton(
                     onClick = {
                         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                         imm?.showInputMethodPicker()
                     },
                 ) {
-                    Text("System IME", fontSize = 11.sp, fontFamily = HorusFonts.Body, color = HorusPalette.TextMuted)
+                    Text("System keyboard", fontSize = 11.sp, fontFamily = HorusFonts.Body, color = HorusPalette.TextMuted)
                 }
             }
 
-            // High-Density Terminal & Coding Row (Ctrl, Esc, Tab, pipes, flags, redirects, paths, arrows)
+            // Shell row: Ctrl, Esc, Tab and shell symbols. Cursor keys are in the deck below, not here as well.
             if (showTerminalCodingRow) {
                 Row(
                     modifier = Modifier
@@ -372,69 +364,18 @@ fun NexusWorkstationKeyboardDock(
                     NexusKeyButton("Tab", "Insert 4-space tab", HorusPalette.AccentCyan) {
                         onInsertLiteral("    ")
                     }
-                    for ((sym, literal) in listOf(
-                        "|" to " | ",
-                        "&&" to " && ",
-                        "||" to " || ",
-                        "--" to "--",
-                        "-v" to "-v ",
-                        "2>&1" to " 2>&1",
-                        "./" to "./",
-                        "~/" to "~/",
-                        "$()" to "\$()",
-                    )) {
+                    for ((sym, literal) in NexusDockKeys.TERMINAL_SYMBOLS) {
                         NexusKeyButton(sym, "Insert $sym", HorusPalette.VerifiedGreen) {
                             onInsertLiteral(literal)
                         }
                     }
-                    NexusKeyButton("◀", "Move cursor left", HorusPalette.TextPrimary) { onMoveCursor(-1) }
-                    NexusKeyButton("▶", "Move cursor right", HorusPalette.TextPrimary) { onMoveCursor(1) }
-                    NexusKeyButton("Home", "Move cursor to start of line", HorusPalette.TextSecondary) { onMoveLineEdge(true) }
-                    NexusKeyButton("End", "Move cursor to end of line", HorusPalette.TextSecondary) { onMoveLineEdge(false) }
                 }
             }
 
-            // Active profile specialized token strip
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                NexusKeyButton("{ }", "Insert curly braces", HorusPalette.AccentCyan) { onInsertPair("{", "}") }
-                NexusKeyButton("( )", "Insert parentheses", HorusPalette.AccentCyan) { onInsertPair("(", ")") }
-                NexusKeyButton("[ ]", "Insert brackets", HorusPalette.AccentCyan) { onInsertPair("[", "]") }
-                NexusKeyButton("\" \"", "Insert double quotes", HorusPalette.AccentCyan) { onInsertPair("\"", "\"") }
-                for (tok in activeProfile.primaryTokens) {
-                    NexusKeyButton(tok.trim().ifEmpty { "⇥ 4sp" }, "Insert literal $tok") {
-                        onInsertLiteral(tok)
-                    }
-                }
-            }
-
-            // Expanded / Book optional Esc + F1-F12 + Navigation Cluster
-            if (showFunctionBar && (postureMode == HorusFoldPostureMode.EXPANDED_WORKSTATION || postureMode == HorusFoldPostureMode.BOOK_DUAL_PANE)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for (fn in listOf("Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12")) {
-                        NexusKeyButton(fn, "Function key $fn", HorusPalette.TextSecondary) {
-                            when (fn) {
-                                "F5" -> onExecuteGovernedAction("Run ${activeProfile.label} target")
-                                "F9" -> onSuggestAction("Explain active selection (${activeProfile.label})")
-                                else -> {}
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    NexusKeyButton("Home", "Move cursor to line start") { onMoveLineEdge(true) }
-                    NexusKeyButton("End", "Move cursor to line end") { onMoveLineEdge(false) }
-                    NexusKeyButton("⌫", "Backspace") { onBackspace() }
-                }
-            }
+            tokenStrip()
 
             HorizontalDivider(color = HorusPalette.BorderSubtle)
 
-            // Posture-adaptive main keyboard deck
             when (postureMode) {
                 HorusFoldPostureMode.FOLDED_COMPACT -> {
                     val align = when (oneHandAlignment) {
@@ -447,14 +388,17 @@ fun NexusWorkstationKeyboardDock(
                         Column(Modifier.fillMaxWidth(widthFraction), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             CompactAlphaRow(listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"), ::dispatchKeyToken)
                             CompactAlphaRow(listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"), ::dispatchKeyToken)
+                            CompactAlphaRow(NexusDockKeys.SPLIT_LEFT_BOTTOM + NexusDockKeys.SPLIT_RIGHT_BOTTOM.take(2), ::dispatchKeyToken)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 NexusActionPill("⤵ Snippet", WorkstationActionKind.INSERT, Modifier.weight(1.2f)) {
                                     onInsertLiteral(activeProfile.snippetTemplate)
                                 }
-                                NexusKeyButton("Space • ${activeProfile.shortChip}", "Insert space", modifier = Modifier.weight(2.2f)) {
+                                NexusKeyButton("Space", "Insert space", modifier = Modifier.weight(2f)) {
                                     onInsertLiteral(" ")
                                 }
-                                NexusKeyButton("🎤", "ISIS Voice input", HorusPalette.AccentCyan) { onVoiceTrigger() }
+                                NexusKeyButton("◀", "Cursor left") { onMoveCursor(-1) }
+                                NexusKeyButton("▶", "Cursor right") { onMoveCursor(1) }
+                                NexusKeyButton("🎤", "ISIS voice input", HorusPalette.AccentCyan) { onVoiceTrigger() }
                                 NexusKeyButton("⌫", "Backspace") { onBackspace() }
                             }
                         }
@@ -467,64 +411,71 @@ fun NexusWorkstationKeyboardDock(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // Left Ergonomic Thumb Cluster
+                        // Left half
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             CompactAlphaRow(listOf("q", "w", "e", "r", "t"), ::dispatchKeyToken)
                             CompactAlphaRow(listOf("a", "s", "d", "f", "g"), ::dispatchKeyToken)
+                            CompactAlphaRow(NexusDockKeys.SPLIT_LEFT_BOTTOM, ::dispatchKeyToken)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 NexusKeyButton("Tab", "Insert 4-space tab", HorusPalette.AccentCyan, modifier = Modifier.weight(1f)) {
                                     onInsertLiteral("    ")
                                 }
-                                NexusKeyButton("Space (L)", "Left split spacebar", modifier = Modifier.weight(2f)) {
+                                NexusKeyButton("Space", "Left spacebar", modifier = Modifier.weight(2f)) {
                                     onInsertLiteral(" ")
                                 }
                             }
                         }
 
-                        // Center Ergonomic Arrow Diamond Cluster (matching Wireframe ②)
+                        // Cursor island: fixed width, so it can no longer take over the whole row.
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = HorusPalette.BgCode,
                             border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
+                            modifier = Modifier.width(116.dp).testTag("nexus_cursor_island"),
                         ) {
                             Column(
                                 modifier = Modifier.padding(6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                NexusKeyButton("▲", "Cursor up") { onMoveLineEdge(true) }
+                                NexusKeyButton("▲", "Cursor up one line", modifier = Modifier.width(52.dp)) { onMoveLine(true) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    NexusKeyButton("◀", "Cursor left") { onMoveCursor(-1) }
-                                    NexusKeyButton("▶", "Cursor right") { onMoveCursor(1) }
+                                    NexusKeyButton("◀", "Cursor left", modifier = Modifier.weight(1f)) { onMoveCursor(-1) }
+                                    NexusKeyButton("▶", "Cursor right", modifier = Modifier.weight(1f)) { onMoveCursor(1) }
                                 }
-                                NexusKeyButton("▼", "Cursor down") { onMoveLineEdge(false) }
+                                NexusKeyButton("▼", "Cursor down one line", modifier = Modifier.width(52.dp)) { onMoveLine(false) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    NexusKeyButton("Home", "Start of line", HorusPalette.TextSecondary, modifier = Modifier.weight(1f)) { onMoveLineEdge(true) }
+                                    NexusKeyButton("End", "End of line", HorusPalette.TextSecondary, modifier = Modifier.weight(1f)) { onMoveLineEdge(false) }
+                                }
                             }
                         }
 
-                        // Right Ergonomic Thumb Cluster
+                        // Right half
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             CompactAlphaRow(listOf("y", "u", "i", "o", "p"), ::dispatchKeyToken)
                             CompactAlphaRow(listOf("h", "j", "k", "l", ";"), ::dispatchKeyToken)
+                            CompactAlphaRow(NexusDockKeys.SPLIT_RIGHT_BOTTOM, ::dispatchKeyToken)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                NexusKeyButton("Space (R)", "Right split spacebar", modifier = Modifier.weight(2f)) {
+                                NexusKeyButton("Space", "Right spacebar", modifier = Modifier.weight(2f)) {
                                     onInsertLiteral(" ")
                                 }
                                 NexusKeyButton("⌫", "Backspace", modifier = Modifier.weight(1f)) { onBackspace() }
                             }
                         }
 
-                        // Right Semantic Action Stack (Insert vs Suggest vs Execute)
+                        // Insert, ask and run (short labels, so the letter keys keep their width)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            NexusActionPill("</> Snippet", WorkstationActionKind.INSERT) {
+                            NexusActionPill("</> Snippet", WorkstationActionKind.INSERT, showKind = false) {
                                 onInsertLiteral(activeProfile.snippetTemplate)
                             }
-                            NexusActionPill("☆ Explain", WorkstationActionKind.SUGGEST, enabled = explicitAiConsent) {
-                                onSuggestAction("Explain ${activeProfile.label} module & edge cases")
+                            NexusActionPill("? Explain", WorkstationActionKind.SUGGEST, enabled = aiEnabled, showKind = false) {
+                                onAiAction(WorkstationAiAction.EXPLAIN)
                             }
-                            NexusActionPill("⚡ Run", WorkstationActionKind.EXECUTE, enabled = explicitAiConsent) {
+                            NexusActionPill("⚡ Run", WorkstationActionKind.EXECUTE, showKind = false) {
                                 onExecuteGovernedAction("Run ${activeProfile.label} workspace target")
                             }
-                            NexusActionPill("☑ Test", WorkstationActionKind.EXECUTE, enabled = explicitAiConsent) {
+                            NexusActionPill("☑ Test", WorkstationActionKind.EXECUTE, showKind = false) {
                                 onExecuteGovernedAction("Execute regression test suite (${activeProfile.label})")
                             }
                         }
@@ -532,19 +483,18 @@ fun NexusWorkstationKeyboardDock(
                 }
 
                 HorusFoldPostureMode.TABLETOP_CONTROL_DECK -> {
-                    // Lower Hinged Tactile Control Deck + Command Entry Bar (matching Wireframe ③)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            NexusActionPill("🚀 Missions", WorkstationActionKind.SUGGEST, Modifier.weight(1f), enabled = explicitAiConsent) {
-                                onSuggestAction("Summarize active HORUS mission milestones")
+                            NexusActionPill("? Explain", WorkstationActionKind.SUGGEST, Modifier.weight(1f), enabled = aiEnabled) {
+                                onAiAction(WorkstationAiAction.EXPLAIN)
                             }
-                            NexusActionPill("⚡ Run", WorkstationActionKind.EXECUTE, Modifier.weight(1f), enabled = explicitAiConsent) {
+                            NexusActionPill("⚡ Run", WorkstationActionKind.EXECUTE, Modifier.weight(1f)) {
                                 onExecuteGovernedAction("horus mission run --profile ${activeProfile.id}")
                             }
-                            NexusActionPill("☑ Test", WorkstationActionKind.EXECUTE, Modifier.weight(1f), enabled = explicitAiConsent) {
+                            NexusActionPill("☑ Test", WorkstationActionKind.EXECUTE, Modifier.weight(1f)) {
                                 onExecuteGovernedAction("pytest -q tests/test_validator.py")
                             }
-                            NexusActionPill("🛡 Verify", WorkstationActionKind.EXECUTE, Modifier.weight(1f), enabled = explicitAiConsent) {
+                            NexusActionPill("🛡 Verify", WorkstationActionKind.EXECUTE, Modifier.weight(1f)) {
                                 onExecuteGovernedAction("horus verify --jcs-receipt")
                             }
                             NexusActionPill("✓ Approve", WorkstationActionKind.APPROVE, Modifier.weight(1f)) {
@@ -554,10 +504,11 @@ fun NexusWorkstationKeyboardDock(
                         CompactAlphaRow(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), ::dispatchKeyToken)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             NexusKeyButton("Ctrl+C", "Insert interrupt hint", HorusPalette.WarningAmber) { onInsertLiteral("^C") }
-                            NexusKeyButton("Tab", "Insert indent", HorusPalette.AccentCyan) { onInsertLiteral("    ") }
-                            NexusKeyButton("HORUS Command Entry (${activeProfile.shortChip})", "Insert space", modifier = Modifier.weight(1f)) {
+                            NexusKeyButton("Space", "Insert space", modifier = Modifier.weight(1f)) {
                                 onInsertLiteral(" ")
                             }
+                            NexusKeyButton("▲", "Cursor up one line") { onMoveLine(true) }
+                            NexusKeyButton("▼", "Cursor down one line") { onMoveLine(false) }
                             NexusKeyButton("◀", "Cursor left") { onMoveCursor(-1) }
                             NexusKeyButton("▶", "Cursor right") { onMoveCursor(1) }
                             NexusKeyButton("⌫", "Backspace") { onBackspace() }
@@ -566,7 +517,6 @@ fun NexusWorkstationKeyboardDock(
                 }
 
                 HorusFoldPostureMode.EXPANDED_WORKSTATION -> {
-                    // Wide Programmable Keyboard + Navigation Island + 5-Mode Action Rail (matching Wireframe ④)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -575,6 +525,7 @@ fun NexusWorkstationKeyboardDock(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             CompactAlphaRow(listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"), ::dispatchKeyToken)
                             CompactAlphaRow(listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", ":"), ::dispatchKeyToken)
+                            CompactAlphaRow(NexusDockKeys.SPLIT_LEFT_BOTTOM + NexusDockKeys.SPLIT_RIGHT_BOTTOM, ::dispatchKeyToken)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 NexusKeyButton("Tab", "Tab indent", HorusPalette.AccentCyan, modifier = Modifier.weight(1f)) {
                                     onInsertLiteral("    ")
@@ -582,25 +533,26 @@ fun NexusWorkstationKeyboardDock(
                                 NexusKeyButton("::}{::", "DNA-Lang operator", HorusPalette.ResearchViolet, modifier = Modifier.weight(1.2f)) {
                                     onInsertLiteral("::}{::")
                                 }
-                                NexusKeyButton("NEXUS Programmable Spacebar", "Spacebar", modifier = Modifier.weight(3.2f)) {
+                                NexusKeyButton("Space", "Spacebar", modifier = Modifier.weight(3.2f)) {
                                     onInsertLiteral(" ")
                                 }
+                                NexusKeyButton("▲", "Cursor up one line") { onMoveLine(true) }
+                                NexusKeyButton("▼", "Cursor down one line") { onMoveLine(false) }
                                 NexusKeyButton("◀", "Left") { onMoveCursor(-1) }
                                 NexusKeyButton("▶", "Right") { onMoveCursor(1) }
                                 NexusKeyButton("⌫", "Backspace") { onBackspace() }
                             }
                         }
 
-                        // Right 5-Action Programmable Rail
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            NexusActionPill("</> Code", WorkstationActionKind.INSERT) {
+                            NexusActionPill("</> Snippet", WorkstationActionKind.INSERT) {
                                 onInsertLiteral(activeProfile.snippetTemplate)
                             }
-                            NexusActionPill(">_ Command", WorkstationActionKind.INSERT) {
-                                onInsertLiteral("horus status --json")
+                            NexusActionPill("? Explain", WorkstationActionKind.SUGGEST, enabled = aiEnabled) {
+                                onAiAction(WorkstationAiAction.EXPLAIN)
                             }
-                            NexusActionPill("⚡ Agent", WorkstationActionKind.SUGGEST, enabled = explicitAiConsent) {
-                                onSuggestAction("Inspect & refactor ${activeProfile.label} buffer")
+                            NexusActionPill("⚑ Review", WorkstationActionKind.SUGGEST, enabled = aiEnabled) {
+                                onAiAction(WorkstationAiAction.REVIEW)
                             }
                             NexusActionPill("🎤 Voice", WorkstationActionKind.INSERT) {
                                 onVoiceTrigger()
@@ -679,12 +631,14 @@ private fun NexusKeyButton(
             }
             .padding(bottom = if (depressed) 0.dp else 2.dp)
             .offset(y = if (depressed) 1.dp else 0.dp),
+        // The slot decides the key's width: a weighted or fixed-width key fills it, and a key with no
+        // width wraps its label. The old fillMaxWidth() let one unweighted key swallow a whole row.
+        propagateMinConstraints = true,
     ) {
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = faceColor,
             border = BorderStroke(1.dp, borderColor),
-            modifier = Modifier.fillMaxWidth(),
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -721,6 +675,7 @@ private fun NexusActionPill(
     kind: WorkstationActionKind,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    showKind: Boolean = true,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -747,7 +702,7 @@ private fun NexusActionPill(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             Text(
-                text = "$label · ${kind.badge}",
+                text = if (showKind) "$label · ${kind.badge}" else label,
                 color = tint,
                 fontSize = 11.sp,
                 fontFamily = HorusFonts.Mono,

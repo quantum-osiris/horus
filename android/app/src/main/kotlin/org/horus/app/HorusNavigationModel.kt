@@ -1,0 +1,65 @@
+package org.horus.app
+
+/**
+ * Every screen the app can show. Intents, the command palette and other screens name these, so the
+ * ids stay stable. Pure Kotlin, JVM unit-testable.
+ *
+ * [switchLabel] is the screen's name in the small switch under the header when its place in the
+ * navigation holds more than one screen.
+ */
+enum class HorusModeTab(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val switchLabel: String,
+    val description: String,
+) {
+    WORKSTATION("workstation", "Fold Workstation", "Fold", "Editor", "Files, editor, terminal and the approval gate"),
+    TERMINAL("terminal", "Linux Terminal", "Term", "Terminal", "Full-height POSIX shell and the Termux launcher"),
+    IDE("ide", "Antigravity IDE", "IDE", "Circuits", "DNA-Lang and OpenQASM 3 circuit editor and simulator"),
+    WORKFORCE("workforce", "Workforce & EQD", "EQD", "EQD", "Roster, THOTH, release scorecard and Rule Lab"),
+    BRIEF("brief", "Daily Brief", "Brief", "Brief", "Missions, backlog and node health"),
+    INTELLIGENCE("intelligence", "Dual Intelligence", "Intel", "Compare", "Ask two local models and compare their answers"),
+    DEVELOPER("developer", "Developer Agent", "Dev", "Agent", "Repository sessions, diffs and checkpoints"),
+    RESEARCH("research", "Research Lab", "Lab", "Lab", "Sandboxed experiments and QEC benchmarks"),
+    ISIS("isis", "ISIS Voice", "ISIS", "Voice", "Speak a request and route it"),
+    SETTINGS("settings", "Workstation Setup", "Setup", "Setup", "Pairing, local models and the NEXUS keyboard");
+
+    companion object {
+        fun fromId(raw: String?): HorusModeTab =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: WORKSTATION
+    }
+}
+
+/**
+ * The places in the rail (unfolded) and the bottom bar (folded). Each screen belongs to exactly one
+ * place. A place with several screens shows them as a small switch under the header, so the rail
+ * keeps five entries instead of ten. Setup is not in the rail or the bar: the gear in the header
+ * opens it.
+ */
+enum class HorusDestination(
+    val id: String,
+    val label: String,
+    val tabs: List<HorusModeTab>,
+    val inNavigation: Boolean = true,
+) {
+    WORK("work", "Work", listOf(HorusModeTab.WORKSTATION, HorusModeTab.TERMINAL)),
+    AI("ai", "AI", listOf(HorusModeTab.DEVELOPER, HorusModeTab.INTELLIGENCE, HorusModeTab.ISIS)),
+    QUANTUM("quantum", "Quantum", listOf(HorusModeTab.IDE, HorusModeTab.RESEARCH)),
+    EQD("eqd", "EQD", listOf(HorusModeTab.WORKFORCE)),
+    BRIEF("brief", "Brief", listOf(HorusModeTab.BRIEF)),
+    SETUP("setup", "Setup", listOf(HorusModeTab.SETTINGS), inNavigation = false);
+
+    val hasSwitch: Boolean get() = tabs.size > 1
+
+    /** The screen to open when this place is tapped: the last one visited here, else the first. */
+    fun tabToOpen(lastVisited: HorusModeTab?): HorusModeTab =
+        if (lastVisited != null && lastVisited in tabs) lastVisited else tabs.first()
+
+    companion object {
+        /** What the rail and the bottom bar show, in order. */
+        val NAVIGATION: List<HorusDestination> = entries.filter { it.inNavigation }
+
+        fun of(tab: HorusModeTab): HorusDestination = entries.first { tab in it.tabs }
+    }
+}
