@@ -159,6 +159,8 @@ interface KeyboardActionListener {
     fun onToggleManualBypassShield()
     fun onHapticTick(strong: Boolean = false)
     fun onSendSpecialKey(keyCode: Int, ctrl: Boolean = false) {}
+    /** An editing tile in the split-gap deck. */
+    fun onDeckTool(tool: DeckTool) {}
 }
 
 private object SamsungFoldKeyMaps {
@@ -263,9 +265,12 @@ fun NexusKeyboardSurface(
     autoShiftFlow: StateFlow<AutoShift> = remember { MutableStateFlow(AutoShift()) },
     voiceState: StateFlow<VoiceInput.State> = remember { MutableStateFlow(VoiceInput.State.Idle) },
     /** Counts finished text fields, so per-field UI can close itself. */
-    fieldChangeFlow: StateFlow<Int> = remember { MutableStateFlow(0) }
+    fieldChangeFlow: StateFlow<Int> = remember { MutableStateFlow(0) },
+    /** Selection indices from onUpdateSelection, for the deck's "n characters selected" line. */
+    selectionFlow: StateFlow<SelectionSpan> = remember { MutableStateFlow(SelectionSpan()) }
 ) {
     val autoShift by autoShiftFlow.collectAsState()
+    val selection by selectionFlow.collectAsState()
     val voice by voiceState.collectAsState()
     val fieldChange by fieldChangeFlow.collectAsState()
     var autoShifted by remember { mutableStateOf(false) }
@@ -425,6 +430,35 @@ fun NexusKeyboardSurface(
         }
     }
 
+    // The split gap: AI actions, editing keys and HORUS hand-offs between the two halves.
+    val gutterDp = config.gutterDpFor(isUnfoldedWidePosture)
+    val deckMode = CenterDeckModel.modeFor(
+        enabled = config.centerDeckEnabled,
+        isSplit = effectiveLayout == EffectiveLayout.SPLIT,
+        gutterDp = gutterDp,
+        oneHandedOrFloating = activeMode == ImeLayoutMode.ONE_HANDED_LEFT ||
+            activeMode == ImeLayoutMode.ONE_HANDED_RIGHT ||
+            activeMode == ImeLayoutMode.FLOATING,
+        clipboardOpen = showClipboardDrawer
+    )
+
+    // ✨ in the toolbar and on the deck's rail: the HUD in terminals, the panel elsewhere.
+    val triggerAiActions: () -> Unit = {
+        listener.onHapticTick(strong = true)
+        showClipboardDrawer = false
+        if (contextKind == KeyboardContextKind.TERMINAL) {
+            manualHudToggle = true
+            hudController.submitSelectedTextForProcessing(
+                ic = inputConnectionProvider(),
+                privacyDecision = privacyDecision,
+                mode = "enhance"
+            )
+        } else if (!privacyDecision.bypass) {
+            showAiPanel = !showAiPanel
+            if (showAiPanel) manualHudToggle = false else hudController.discardProposal()
+        }
+    }
+
     val rootModifier = if (activeMode == ImeLayoutMode.FLOATING) {
         Modifier
             .offset { IntOffset(floatOffsetX.roundToInt(), floatOffsetY.roundToInt()) }
@@ -494,21 +528,7 @@ fun NexusKeyboardSurface(
                 showClipboardDrawer = false
                 listener.onCycleActiveLayoutMode()
             },
-            onTriggerAutoEnhance = {
-                listener.onHapticTick(strong = true)
-                showClipboardDrawer = false
-                if (contextKind == KeyboardContextKind.TERMINAL) {
-                    manualHudToggle = true
-                    hudController.submitSelectedTextForProcessing(
-                        ic = inputConnectionProvider(),
-                        privacyDecision = privacyDecision,
-                        mode = "enhance"
-                    )
-                } else if (!privacyDecision.bypass) {
-                    showAiPanel = !showAiPanel
-                    if (showAiPanel) manualHudToggle = false else hudController.discardProposal()
-                }
-            },
+            onTriggerAutoEnhance = triggerAiActions,
             onToggleTerminalHud = {
                 listener.onHapticTick()
                 showAiPanel = false
@@ -604,6 +624,19 @@ fun NexusKeyboardSurface(
             )
         }
 
+        // A deck too narrow to show a result shows it here, above the keys.
+        if ((deckMode == CenterDeckMode.COMPACT || deckMode == CenterDeckMode.RAIL) &&
+            !showAiPanel && !manualHudToggle && !privacyDecision.bypass
+        ) {
+            DeckReviewStrip(
+                controller = hudController,
+                privacyDecision = privacyDecision,
+                palette = palette,
+                inputConnectionProvider = inputConnectionProvider,
+                terminalContext = contextKind == KeyboardContextKind.TERMINAL
+            )
+        }
+
         if (showClipboardDrawer && !privacyDecision.bypass) {
             NexusClipboardDrawer(
                 repository = clipboardRepository,
@@ -671,7 +704,24 @@ fun NexusKeyboardSurface(
                         keyPage = keyPage,
                         terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                         onKeyTap = handleKeyTap,
-                        listener = listener
+                        listener = listener,
+                        showCenterDeck = deckMode != CenterDeckMode.HIDDEN,
+                        centerDeck = {
+                            CenterDeck(
+                                mode = deckMode,
+                                gutterDp = gutterDp,
+                                contextKind = contextKind,
+                                privacyDecision = privacyDecision,
+                                controller = hudController,
+                                palette = palette,
+                                selection = selection,
+                                reviewHere = !showAiPanel && !manualHudToggle,
+                                inputConnectionProvider = inputConnectionProvider,
+                                onTool = { tool -> listener.onDeckTool(tool) },
+                                onOpenAiPanel = triggerAiActions,
+                                onHaptic = { listener.onHapticTick() }
+                            )
+                        }
                     )
                 }
 
@@ -924,7 +974,10 @@ private fun SamsungSplitKeyMatrix(
     keyPage: KeyPage,
     terminalContext: Boolean,
     onKeyTap: (KeySpec, Boolean) -> Unit,
-    listener: KeyboardActionListener
+    listener: KeyboardActionListener,
+    showCenterDeck: Boolean = false,
+    /** Drawn over the gap between the halves; the key rows themselves are unchanged. */
+    centerDeck: @Composable () -> Unit = {}
 ) {
     val rowHeight = config.keyHeightDp.dp
     val gutterWidth = config.gutterDpFor(unfolded).dp
@@ -971,19 +1024,38 @@ private fun SamsungSplitKeyMatrix(
         left to right
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.5.dp)
-    ) {
-        leftRows.forEachIndexed { index, lrow ->
-            val isNumberRow = index == 0 && config.showNumberRow
-            val h = if (isNumberRow) (rowHeight * (config.numberRowHeightPercent / 100f)) else rowHeight
-            SplitRowContainer(gutterWidth = gutterWidth, leftContent = {
-                RenderKeyGroup(lrow, h, config, palette, shiftState, keyPage, onKeyTap, listener)
-            }, rightContent = {
-                RenderKeyGroup(rightRows[index], h, config, palette, shiftState, keyPage, onKeyTap, listener)
-            })
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.5.dp)
+        ) {
+            leftRows.forEachIndexed { index, lrow ->
+                val isNumberRow = index == 0 && config.showNumberRow
+                val h = if (isNumberRow) (rowHeight * (config.numberRowHeightPercent / 100f)) else rowHeight
+                SplitRowContainer(gutterWidth = gutterWidth, leftContent = {
+                    RenderKeyGroup(lrow, h, config, palette, shiftState, keyPage, onKeyTap, listener)
+                }, rightContent = {
+                    RenderKeyGroup(rightRows[index], h, config, palette, shiftState, keyPage, onKeyTap, listener)
+                })
+            }
+        }
+        // Same size as the rows above and centred on the gap spacer, so it never moves a key.
+        if (showCenterDeck && gutterWidth > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(vertical = 2.5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(gutterWidth)
+                        .fillMaxHeight()
+                ) {
+                    centerDeck()
+                }
+            }
         }
     }
 }

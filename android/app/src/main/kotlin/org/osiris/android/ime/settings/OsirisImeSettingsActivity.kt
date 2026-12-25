@@ -344,6 +344,12 @@ fun OsirisImeSettingsScreen(
                     valueRange = ImeConfig.MIN_GUTTER_DP.toFloat()..ImeConfig.MAX_GUTTER_DP.toFloat()
                 )
 
+                PreferenceSwitchRow(
+                    title = "Tools in the split gap",
+                    subtitle = "AI actions, editing keys and HORUS hand-offs between the two halves",
+                    checked = config.centerDeckEnabled,
+                    onCheckedChange = { scope.launch { repository.setCenterDeckEnabled(it) } }
+                )
                 Text("Split gap, folded outer screen: ${config.foldedSplitGutterDp} dp", fontWeight = FontWeight.Medium)
                 Slider(
                     value = config.foldedSplitGutterDp.toFloat(),

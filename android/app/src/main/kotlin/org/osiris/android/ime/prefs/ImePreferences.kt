@@ -185,6 +185,8 @@ data class ImeConfig(
     val numberRowHeightPercent: Int = 88,
     /** Center gap used when the split layout is shown on the folded (outer) screen. */
     val foldedSplitGutterDp: Int = 0,
+    /** Fill the split gap with AI actions, editing tools and HORUS hand-offs. */
+    val centerDeckEnabled: Boolean = true,
     val showNumberRow: Boolean = true,
     val showKeyBorders: Boolean = true,
     val showSecondaryHints: Boolean = true,
@@ -256,6 +258,7 @@ object ImeConfigCodec {
         const val KEYBOARD_HEIGHT_PCT = "keyboard_height_percent"
         const val NUMBER_ROW_HEIGHT_PCT = "number_row_height_percent"
         const val FOLDED_SPLIT_GUTTER_DP = "folded_split_gutter_dp"
+        const val CENTER_DECK_ENABLED = "center_deck_enabled"
         const val SHOW_NUMBER_ROW = "show_number_row"
         const val SHOW_KEY_BORDERS = "show_key_borders"
         const val SHOW_SECONDARY_HINTS = "show_secondary_hints"
@@ -301,6 +304,7 @@ object ImeConfigCodec {
             numberRowHeightPercent = int(Keys.NUMBER_ROW_HEIGHT_PCT, 88).coerceIn(50, 120),
             foldedSplitGutterDp = int(Keys.FOLDED_SPLIT_GUTTER_DP, 0)
                 .coerceIn(ImeConfig.MIN_GUTTER_DP, ImeConfig.MAX_GUTTER_DP),
+            centerDeckEnabled = bool(Keys.CENTER_DECK_ENABLED, true),
             showNumberRow = bool(Keys.SHOW_NUMBER_ROW, true),
             showKeyBorders = bool(Keys.SHOW_KEY_BORDERS, true),
             showSecondaryHints = bool(Keys.SHOW_SECONDARY_HINTS, true),
@@ -342,6 +346,7 @@ object ImeConfigCodec {
         put(Keys.KEYBOARD_HEIGHT_PCT, config.keyboardHeightPercent)
         put(Keys.NUMBER_ROW_HEIGHT_PCT, config.numberRowHeightPercent)
         put(Keys.FOLDED_SPLIT_GUTTER_DP, config.foldedSplitGutterDp)
+        put(Keys.CENTER_DECK_ENABLED, config.centerDeckEnabled)
         put(Keys.SHOW_NUMBER_ROW, config.showNumberRow)
         put(Keys.SHOW_KEY_BORDERS, config.showKeyBorders)
         put(Keys.SHOW_SECONDARY_HINTS, config.showSecondaryHints)
@@ -492,6 +497,9 @@ class ImePreferencesRepository(context: Context) {
 
     fun setAutoCorrectEnabled(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.AUTO_CORRECT, enabled) }
+
+    fun setCenterDeckEnabled(enabled: Boolean) =
+        write { putBoolean(ImeConfigCodec.Keys.CENTER_DECK_ENABLED, enabled) }
 
     fun setAutoCapsEnabled(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.AUTO_CAPS, enabled) }
