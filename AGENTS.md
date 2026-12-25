@@ -31,5 +31,5 @@
 - Task list: `TASKS.md`.
 
 ## Project planning
-- Read `AGILE/AGENTS.md` and `TASKS.md` before accepting a story. `python3 -I AGILE/plan.py next` suggests an inspection. The existing HORUS task, mission and verification records remain authoritative.
+- Read `AGILE/AGENTS.md`, `AGILE/README.md` and `TASKS.md` before accepting a story. Use `horus agile board` and `horus agile onboard HA-01 --role reviewer` with the relevant story and role. The existing HORUS task, mission and verification records remain authoritative.
 - Preserve user edits and original tests. Resume an owned assignment before starting another. Scope, acceptance, negative cases and rollback are in `AGILE/Backlog/roadmap.json`.

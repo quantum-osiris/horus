@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from horus import __version__
+from horus.agile import build_board
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.config import get_horus_home
 from horus.db import record_verification_receipt, sha256_text, utc_now_iso
@@ -43,8 +44,9 @@ from horus.research import experiments as research_experiments
 from horus.research.toolchain import discover as discover_dnalang
 from horus.research.toolchain import run_dnalang
 from horus.sandbox_os import probe_bwrap_sandbox
-from horus.security import is_forbidden_secret_name, normalize_rel_posix
-from horus.sessions import last_request
+from horus.security import SafePathGuard, is_forbidden_secret_name, normalize_rel_posix
+from horus.sessions import MAX_MESSAGE_CHARS, last_request
+from horus.task_fence import atomic
 from horus.thoth.catalog import seed_python_foundations
 from horus.workforce.service import recruit_agent
 
@@ -275,49 +277,111 @@ def _inspect_git_repo(repo: Path) -> dict[str, Any]:
     }
 
 
-def _inspect_agile(repos: Sequence[Path]) -> dict[str, Any]:
+def _agile_label(value: str) -> str:
+    """Keep project-provided display text free of credentials and private paths."""
+    from horus.tui.rendering.ansi import sanitize_terminal_output
+
+    text = sanitize_terminal_output(value)
+    if (
+        re.search(r"(?:^|\.\.|[^\w.-])[/\\]|[/\\]\.\.(?:[/\\]|$)", text)
+        or re.search(r"(?i)\bbearer\s+|(?:token|secret|password|api[_-]?key)\s*[:=]", text)
+        or any(is_forbidden_secret_name(part.strip("'\"(),")) for part in re.split(r"[\s/\\]+", text))
+    ):
+        return "[redacted]"
+    return text
+
+
+def _inspect_agile(repos: Sequence[Path], conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """Project only validated planning summaries, never code or task payloads from a served repo."""
     for repo in repos:
-        roadmap_file = repo / "AGILE/Backlog/roadmap.json"
-        if roadmap_file.is_file():
-            try:
-                data = json.loads(roadmap_file.read_text(encoding="utf-8"))
-                stories = data.get("stories") or []
-                sprints = data.get("sprints") or []
-                by_sprint: dict[int, int] = {}
-                for s in stories:
-                    sp = int(s.get("sprint", 1))
-                    by_sprint[sp] = by_sprint.get(sp, 0) + 1
-                next_story = stories[0] if stories else None
-                return {
-                    "available": True,
-                    "repo": repo.name,
-                    "total_stories": len(stories),
-                    "sprints": [
-                        {"sprint": idx + 1, "name": name, "story_count": by_sprint.get(idx + 1, 0)}
-                        for idx, name in enumerate(sprints)
-                    ],
-                    "focus": {
-                        "id": next_story["id"],
-                        "title": next_story["title"],
-                        "priority": next_story["priority"],
-                        "repo": next_story["repo"],
-                        "outcome": next_story["outcome"],
-                    } if next_story else None,
-                    "stories": [
-                        {
-                            "id": s["id"],
-                            "sprint": s["sprint"],
-                            "priority": s["priority"],
-                            "title": s["title"],
-                            "repo": s["repo"],
-                            "depends": s.get("depends", []),
-                        }
-                        for s in stories
-                    ],
-                }
-            except (OSError, ValueError, KeyError):
-                pass
-    return {"available": False, "total_stories": 0, "sprints": [], "focus": None, "stories": []}
+        try:
+            if not (repo / "AGILE").is_dir():
+                continue
+            board = build_board(repo, db=conn)
+        except (OSError, ValueError, sqlite3.Error, TypeError, AttributeError, LookupError, RecursionError):
+            # Old or malformed evidence rows must never populate the ready queue.
+            continue
+        stories = []
+        focus = None
+        for row in board["stories"]:
+            # IDs, slugs, priorities, dependency lists and signals are constrained by the planner.
+            story = {k: row[k] for k in ("id", "sprint", "priority", "repo", "depends", "signal", "missing")}
+            story["title"] = _agile_label(row["title"])
+            stories.append(story)
+            if row["id"] == board["focus"]:
+                focus = {**story, "outcome": _agile_label(row["outcome"])}
+        return {
+            "available": True,
+            "repo": _agile_label(repo.name),
+            "authority": board["authority"],
+            "evidence_source": board["source"],
+            "observed_busy": board["observed_busy"],
+            "observed_count": board["observed_count"],
+            "unknown_count": board["unknown_count"],
+            "total_stories": board["total_count"],
+            "done_count": board["done_count"],
+            "sprints": [
+                {"sprint": s["sprint"], "name": _agile_label(s["name"]),
+                 "story_count": s["story_count"], "done_count": s["done_count"]}
+                for s in board["sprints"]
+            ],
+            "focus": focus,
+            "stories": stories,
+        }
+    return {
+        "available": False, "authority": "NONE", "evidence_source": "unavailable",
+        "observed_busy": False, "observed_count": 0, "unknown_count": 0,
+        "total_stories": 0, "done_count": 0,
+        "sprints": [], "focus": None, "stories": [],
+    }
+
+
+def _agile_backlog(agile: dict[str, Any]) -> dict[str, Any]:
+    stories = agile["stories"]
+    focus = agile["focus"]
+    busy = agile["observed_busy"] or any(s["signal"] in ("RECONCILE", "RESUME") for s in stories)
+
+    def items(signal: str) -> list[dict[str, Any]]:
+        return [
+            {"id": s["id"], "title": s["title"], "priority": s["priority"],
+             "files": [s["repo"]], "signal": signal}
+            for s in stories
+            if s["signal"] == signal and (signal != "PROPOSE" or not s["missing"])
+        ][:10]
+
+    return {
+        "source": "AGILE/Backlog/roadmap.json",
+        "available": agile["available"],
+        "authority": agile["authority"],
+        "evidence_source": agile["evidence_source"],
+        "observed_busy": agile["observed_busy"],
+        "observed_count": agile["observed_count"],
+        "unknown_count": agile["unknown_count"],
+        "focus": {"id": focus["id"], "signal": focus["signal"]} if focus else None,
+        "done_count": agile["done_count"],
+        "total_count": agile["total_stories"],
+        "ready_stories": [] if busy else items("PROPOSE"),
+        "review_stories": items("REVIEW"),
+        "inspect_stories": items("INSPECT"),
+    }
+
+
+def _agile_terminal_output(agile: dict[str, Any], command: str) -> str:
+    if not agile["available"]:
+        return "BLOCKED — Missing or invalid roadmap or DNA policy."
+    if command == "agile check":
+        return (
+            f"PASS {agile['total_stories']} cards, {len(agile['sprints'])} sprints, "
+            "acyclic dependencies and pinned DNA policy. Product checks NOT_RUN."
+        )
+    lines = ["Roadmap only. No execution authority. Inspect live assignments before starting work."]
+    focus = agile["focus"]
+    if focus:
+        lines.append(f"{focus['signal']} {focus['id']} {focus['title']}")
+    for s in agile["stories"]:
+        needs = " needs " + ", ".join(s["missing"]) if s["missing"] else ""
+        lines.append(f"{s['id']} {s['signal']}{needs}")
+    return "\n".join(lines)
 
 
 def _inspect_tasks_md(repos: Sequence[Path]) -> dict[str, Any]:
@@ -533,33 +597,34 @@ def promote_to_mission(
         kind = "engineering"
     source_surface = str(body.get("source_surface") or "android").strip()[:48]
     origin_session_id = str(body.get("origin_session_id") or "").strip() or None
-    execute_now = bool(body.get("execute_now", False))
+    execute_now = body.get("execute_now", False)
+    if not isinstance(execute_now, bool):
+        raise ValueError("execute_now must be a boolean")
 
-    raw_constraints = body.get("constraints") or []
-    constraints = [str(c).strip() for c in raw_constraints if str(c).strip()][:20] if isinstance(raw_constraints, list) else []
+    def items(field: str, limit: int) -> list[Any]:
+        value = body.get(field, [])
+        if not isinstance(value, list) or len(value) > limit:
+            raise ValueError(f"{field} must be an array of at most {limit} items")
+        return value
 
-    raw_targets = body.get("write_targets") or []
-    write_targets: list[str] = []
-    if isinstance(raw_targets, list):
-        for t in raw_targets[:30]:
-            norm = normalize_rel_posix(str(t))
-            if norm and not norm.startswith("..") and not is_forbidden_secret_name(norm):
-                write_targets.append(norm)
+    def text(value: Any, field: str) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Missing or invalid {field}")
+        return value.strip()
 
-    raw_reqs = body.get("acceptance_criteria") or body.get("requirements") or []
+    constraints = [text(c, "constraint") for c in items("constraints", 20)]
+    write_targets = [normalize_rel_posix(text(t, "write target")) for t in items("write_targets", 30)]
+    if "acceptance_criteria" in body and "requirements" in body:
+        raise ValueError("Provide one acceptance set")
+    raw_reqs = items("acceptance_criteria" if "acceptance_criteria" in body else "requirements", 15)
     reqs_to_bind: list[dict[str, Any]] = []
-    if isinstance(raw_reqs, list):
-        for idx, item in enumerate(raw_reqs[:15], 1):
-            if isinstance(item, dict):
-                beh = str(item.get("behavior") or "").strip()
-                rk = str(item.get("id") or f"R{idx}").strip()
-                mand = bool(item.get("mandatory", True))
-            else:
-                beh = str(item).strip()
-                rk = f"R{idx}"
-                mand = True
-            if beh:
-                reqs_to_bind.append({"id": rk, "behavior": beh, "mandatory": mand})
+    for idx, item in enumerate(raw_reqs, 1):
+        rule = item if isinstance(item, dict) else {"behavior": item}
+        key = text(rule.get("id", rule.get("req_key", f"R{idx}")), "requirement ID")
+        if "req_key" in rule and text(rule["req_key"], "requirement key") != key:
+            raise ValueError("Conflicting requirement IDs")
+        reqs_to_bind.append({"id": key, "behavior": text(rule.get("behavior"), "requirement"),
+                             "mandatory": rule.get("mandatory", True)})
     if not reqs_to_bind:
         reqs_to_bind = [
             {"id": "R1", "behavior": f"Accomplish objective: {title}", "mandatory": True},
@@ -575,85 +640,71 @@ def promote_to_mission(
             if r == cand or r.name == requested_repo:
                 target_repo = r
                 break
+        if target_repo is None:
+            raise ValueError("Requested repository is not available for this mission")
     if target_repo is None and repos:
         target_repo = repos[0]
     if target_repo is None:
         raise ValueError("No authorized HORUS repository is configured on this server")
 
-    project = register_project(conn, target_repo.name, target_repo)
-    intent_id = f"intent_{uuid.uuid4().hex[:14]}"
-    now = utc_now_iso()
-    conn.execute(
-        """
-        INSERT INTO operator_intents (
-            intent_id, project_id, intent_type, authorization_level,
-            summary, uncertainty_notes, source_ref, status, created_at, updated_at
-        ) VALUES (?, ?, 'explicit_requirement', 'authorized_reversible', ?, ?, ?, 'active', ?, ?)
-        """,
-        (
-            intent_id,
-            project["project_id"],
-            title,
-            "; ".join(constraints)[:500],
-            f"{source_surface}:{origin_session_id or 'direct'}",
-            now,
-            now,
-        ),
-    )
-    conn.commit()
+    guard = SafePathGuard(target_repo)
+    for path in write_targets:
+        if (not path or not path.isprintable() or path.startswith("/") or ":" in path
+                or ".." in path.split("/") or not guard.is_safe(path)):
+            raise ValueError("Unsafe mission write target")
+    if origin_session_id:
+        origin = session_service.get_session(origin_session_id)
+        workspace = origin.get("workspace_path")
+        if not workspace or Path(workspace).resolve() != target_repo.resolve():
+            raise ValueError("Origin session belongs to a different repository")
 
+    # One decision, one task, one frozen requirement set. Reserve the writer
+    # before looking up the project. Never register over its existing budget.
     dedup_key = str(body.get("dedup_key") or "").strip() or None
-    queued = enqueue_operator_task(
-        conn,
-        project["project_id"],
-        title=title,
-        objective=objective,
-        write_targets=write_targets,
-        priority=int(body.get("priority", 10)),
-        dedup_key=dedup_key,
-    )
-    task_id = queued["task_id"]
-    bound_reqs = bind_task_requirements(conn, task_id, reqs_to_bind)
-
-    existing_row = conn.execute("SELECT result_json FROM scheduled_tasks WHERE task_id = ?", (task_id,)).fetchone()
-    existing_meta: dict[str, Any] = {}
-    if existing_row is not None:
-        try:
-            parsed = json.loads(str(existing_row["result_json"] or "{}"))
-            if isinstance(parsed, dict):
-                existing_meta = parsed
-        except ValueError:
-            pass
-
-    exec_session_id = existing_meta.get("session_id") or origin_session_id
-    if session_service is not None:
-        if not exec_session_id:
-            created_sess = session_service.create_session({"repo": str(target_repo)})
-            exec_session_id = created_sess["session_id"]
+    decision = {"kind": kind, "constraints": constraints, "execute_now": execute_now,
+                "origin_session_id": origin_session_id}
+    with atomic(conn) as tx:
+        project = tx.execute(
+            "SELECT project_id, repo_path, status FROM managed_projects WHERE slug = ?", (target_repo.name,)
+        ).fetchone()
+        if project is None:
+            project = register_project(tx, target_repo.name, target_repo)
+        elif Path(project["repo_path"]).resolve() != target_repo.resolve():
+            raise ValueError("Conflicting project checkout for this mission")
+        if project["status"] != "active":
+            raise ValueError("Mission requires an active project")
+        queued = enqueue_operator_task(
+            tx, project["project_id"], title=title, objective=objective, write_targets=write_targets,
+            priority=int(body.get("priority", 10)), dedup_key=dedup_key,
+        )
+        task_id = queued["task_id"]
+        if queued["deduplicated"]:
+            stored = tx.execute("SELECT result_json FROM scheduled_tasks WHERE task_id=?", (task_id,)).fetchone()
+            meta = json.loads(stored[0] or "{}")
+            if (not isinstance(meta, dict) or not meta.get("intent_id")
+                    or any(meta.get(k) != v for k, v in decision.items())
+                    or not get_task_requirements(tx, task_id)):
+                raise ValueError("Conflicting or incomplete mission decision. Reconcile the original task.")
         else:
-            try:
-                session_service.get_session(str(exec_session_id))
-            except Exception:
-                created_sess = session_service.create_session({"repo": str(target_repo)})
-                exec_session_id = created_sess["session_id"]
+            intent_id = f"intent_{uuid.uuid4().hex[:14]}"
+            now = utc_now_iso()
+            tx.execute(
+                """
+                INSERT INTO operator_intents (
+                    intent_id, project_id, intent_type, authorization_level,
+                    summary, uncertainty_notes, source_ref, status, created_at, updated_at
+                ) VALUES (?, ?, 'explicit_requirement', 'authorized_reversible', ?, ?, ?, 'active', ?, ?)
+                """,
+                (intent_id, project["project_id"], title, "; ".join(constraints)[:500],
+                 f"{source_surface}:{origin_session_id or 'direct'}", now, now),
+            )
+            meta = dict(decision, intent_id=intent_id, session_id=None, source_surface=source_surface)
+            # Immediate dispatch cannot also be claimed by the scheduler. An
+            # interruption before acknowledgement leaves it paused for review.
+            tx.execute("UPDATE scheduled_tasks SET result_json=?, status=? WHERE task_id=?",
+                       (json.dumps(meta, sort_keys=True), "paused" if execute_now else "queued", task_id))
+        bound_reqs = bind_task_requirements(tx, task_id, reqs_to_bind)
 
-    meta = {
-        **existing_meta,
-        "intent_id": existing_meta.get("intent_id") or intent_id,
-        "session_id": exec_session_id,
-        "source_surface": source_surface,
-        "origin_session_id": origin_session_id,
-        "kind": kind,
-        "constraints": constraints,
-    }
-    conn.execute(
-        "UPDATE scheduled_tasks SET result_json = ?, updated_at = ? WHERE task_id = ?",
-        (json.dumps(meta, sort_keys=True), utc_now_iso(), task_id),
-    )
-    conn.commit()
-
-    dispatch_result: dict[str, Any] | None = None
-    if execute_now and session_service is not None and exec_session_id:
         spec_lines = [
             f"Mission {task_id}: {title}",
             f"Objective: {objective}",
@@ -667,16 +718,43 @@ def promote_to_mission(
         spec_lines.append(
             "Acceptance Criteria:\n" + "\n".join(f"- [{r['id']}] {r['behavior']}" for r in bound_reqs)
         )
+        message = "\n\n".join(spec_lines)
+        if execute_now and len(message) > MAX_MESSAGE_CHARS:
+            raise ValueError("Rendered mission exceeds the session message limit")
+
+    # Session creation and dispatch are separate effects. A retry observes
+    # the original decision even if its acknowledgement was interrupted.
+    exec_session_id = meta.get("session_id")
+    if not queued["deduplicated"] and session_service is not None:
+        exec_session_id = origin_session_id
+        if not exec_session_id:
+            exec_session_id = session_service.create_session({"repo": str(target_repo)})["session_id"]
+        conn.execute(
+            "UPDATE scheduled_tasks SET result_json = json_set(result_json, '$.session_id', ?), "
+            "updated_at = ? WHERE task_id = ?",
+            (exec_session_id, utc_now_iso(), task_id),
+        )
+        conn.commit()
+
+    dispatch_result: dict[str, Any] | None = None
+    if not queued["deduplicated"] and execute_now and session_service is not None and exec_session_id:
+        active = conn.execute(
+            "SELECT 1 FROM scheduled_tasks t JOIN managed_projects p ON t.project_id=p.project_id "
+            "WHERE t.task_id=? AND p.status='active' AND t.status='paused' "
+            "AND t.authorization_state='standing_authorized'", (task_id,),
+        ).fetchone()
+        if not active:
+            raise ValueError("Immediate mission needs reconciliation")
         dispatch_result = session_service.submit(
             str(exec_session_id),
             {
-                "text": "\n\n".join(spec_lines),
+                "text": message,
                 "kind": "task" if kind == "engineering" else "chat",
                 "request_id": f"mission_{task_id}",
             },
         )
         conn.execute(
-            "UPDATE scheduled_tasks SET status = 'running', updated_at = ? WHERE task_id = ? AND status = 'queued'",
+            "UPDATE scheduled_tasks SET status = 'running', updated_at = ? WHERE task_id = ? AND status = 'paused'",
             (utc_now_iso(), task_id),
         )
         conn.commit()
@@ -859,7 +937,7 @@ def build_daily_brief(
 
     alpha_state = _probe_alpha_usb()
     git_cards = [_inspect_git_repo(r) for r in repos if r.is_dir()]
-    agile = _inspect_agile(repos)
+    agile = _inspect_agile(repos, conn)
     tasks_ledger = _inspect_tasks_md(repos)
     missions = list_missions(conn, repos=repos, session_service=session_service)
 
@@ -908,7 +986,8 @@ def build_daily_brief(
         f = agile["focus"]
         priorities.append({
             "kind": "agile_focus",
-            "title": f"[{f['id']} · {f['priority']}] {f['title']} ({f['repo']})",
+            "title": f"[{f['signal']} · {f['id']} · {f['priority']}] {f['title']} ({f['repo']})",
+            "signal": f["signal"],
             "source": "AGILE/Backlog/roadmap.json",
             "story_id": f["id"],
         })
@@ -1042,23 +1121,7 @@ def build_daily_brief(
                     for idx, p in enumerate(priorities[:6])
                 ],
             },
-            "agile_backlog": {
-                "source": "AGILE/Backlog/roadmap.json",
-                "done_count": tasks_ledger["counts"]["done"] + tasks_ledger["counts"]["verified"],
-                "total_count": max(
-                    agile.get("total_stories", 0),
-                    tasks_ledger["counts"]["done"] + tasks_ledger["counts"]["verified"] + tasks_ledger["counts"]["open"],
-                ),
-                "ready_stories": [
-                    {
-                        "id": s["id"],
-                        "title": s["title"],
-                        "priority": s["priority"],
-                        "files": [s.get("repo", "")],
-                    }
-                    for s in (agile.get("stories") or [])[:10]
-                ],
-            },
+            "agile_backlog": _agile_backlog(agile),
             "active_projects": {
                 "source": "git.local",
                 "items": [
@@ -1760,8 +1823,6 @@ _SAFE_TERMINAL_PRESETS: dict[str, list[str]] = {
     "git log -n 8 --oneline": ["git", "log", "-n", "8", "--oneline"],
     "git diff --stat": ["git", "diff", "--stat"],
     "git branch -a": ["git", "branch", "-a"],
-    "agile check": ["python3", "-I", "AGILE/plan.py", "check"],
-    "agile next": ["python3", "-I", "AGILE/plan.py", "next"],
 }
 
 
@@ -1812,17 +1873,20 @@ def execute_workbench_terminal(
             "duration_ms": int((time.monotonic() - t0) * 1000),
         }
 
+    if raw_cmd.lower() in ("agile check", "agile next"):
+        # Roadmap-only terminal presets run the installed planner in process.
+        agile = _inspect_agile([repo])
+        return {
+            "ok": agile["available"],
+            "command": raw_cmd,
+            "repo": _agile_label(repo.name),
+            "exit_code": 0 if agile["available"] else 2,
+            "output": _agile_terminal_output(agile, raw_cmd.lower())[:8000],
+            "duration_ms": int((time.monotonic() - t0) * 1000),
+        }
+
     preset_argv = _SAFE_TERMINAL_PRESETS.get(raw_cmd.lower())
     if preset_argv is not None:
-        if preset_argv[0] == "python3" and not (repo / preset_argv[2]).is_file():
-            return {
-                "ok": False,
-                "command": raw_cmd,
-                "repo": repo.name,
-                "exit_code": 2,
-                "output": f"{preset_argv[2]} not present in {repo.name}.",
-                "duration_ms": int((time.monotonic() - t0) * 1000),
-            }
         proc = subprocess.run(preset_argv, cwd=str(repo), capture_output=True, text=True, timeout=15, check=False)
         combined = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
         return {

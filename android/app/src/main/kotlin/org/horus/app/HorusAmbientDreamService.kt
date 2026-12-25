@@ -272,7 +272,7 @@ class HorusAmbientDreamService : DreamService() {
         val nodeHealth = cards.obj("node_health")
         val models = cards.obj("local_models")
         val missions = cards.obj("missions").arr("items")
-        val agile = cards.obj("agile_backlog")
+        val agile = agileBriefStatus(cards.obj("agile_backlog"))
         val workforce = cards.obj("workforce")
         val decisions = cards.obj("pending_decisions")
         val quantum = cards.obj("quantum_research")
@@ -289,13 +289,11 @@ class HorusAmbientDreamService : DreamService() {
             if (memFree.isNotBlank()) append(" • Free RAM: ${memFree}MB")
         }
 
-        val topStory = agile.arr("ready_stories").firstOrNull()
         missionsSprintView.text = if (redact) {
-            "Missions: ${missions.size} tracked • Sprint: ${agile.int("done_count")}/${agile.int("total_count")} complete (Privacy redacted)"
+            "Missions: ${missions.size} tracked • ${agile.summary} (Privacy redacted)"
         } else {
             val leadMission = missions.firstOrNull()?.str("title")?.ifBlank { null } ?: "No active mission"
-            val storyTag = topStory?.let { "${it.str("id")} (${it.str("title").take(28)})" } ?: "All gates clear"
-            "Mission: $leadMission\nSprint: ${agile.int("done_count")}/${agile.int("total_count")} • Next: $storyTag"
+            "Mission: $leadMission\n${agile.summary} • ${agile.focus}"
         }
 
         val pendingTotal = decisions.int("total_pending")
