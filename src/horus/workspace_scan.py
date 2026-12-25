@@ -56,15 +56,36 @@ def _directory(path: Path) -> Iterator[int]:
     path = path.absolute()
     if ".." in path.parts:
         raise ScanError("invalid workspace directory")
-    fd = os.open(path.anchor, flags)
+    fd, start = _open_top(path, flags)
     try:
-        for name in path.parts[1:]:
+        for name in path.parts[start:]:
             child = os.open(name, flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd
     finally:
         os.close(fd)
+
+
+def _open_top(path: Path, flags: int) -> tuple[int, int]:
+    """Open the highest ancestor of `path` this process may open, returning (fd, next part index).
+
+    Android denies apps `open("/")` (and other system directories), so the walk starts at the
+    first ancestor that opens. Ancestors opened directly must be symlink-free (realpath check);
+    every component below is still opened with O_NOFOLLOW relative to its parent.
+    """
+    parts = path.parts
+    for i in range(1, len(parts) + 1):
+        top = Path(*parts[:i])
+        try:
+            fd = os.open(top, flags)
+        except PermissionError:
+            continue
+        if os.path.realpath(top) != str(top):
+            os.close(fd)
+            raise ScanError("workspace ancestor is a symlink")
+        return fd, i
+    raise ScanError("workspace enumeration failed: Permission denied")
 
 
 class WorkspaceScan:
