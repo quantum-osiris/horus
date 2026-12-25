@@ -18,13 +18,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,19 +37,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DevicesFold
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,12 +82,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.osiris.android.sdk.HorusRuntimeSdk
-import org.osiris.android.sdk.WorkloadCapability
-import org.osiris.android.sdk.str
 
 internal data class WorkstationFileEntry(
     val path: String,
@@ -181,6 +177,7 @@ internal val DEFAULT_WORKSTATION_FILES = listOf(
     ),
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FoldableWorkstationScreen(
     coordinator: HorusWorkstationCoordinator,
@@ -236,25 +233,15 @@ fun FoldableWorkstationScreen(
         mutableStateOf(TextFieldValue(text = txt, selection = TextRange(safeCursor)))
     }
 
-    var foldedSubTab by rememberSaveable { mutableStateOf("Chat") } // Chat | Missions | Tools
-    var bottomConsoleTab by rememberSaveable { mutableStateOf("Terminal") } // Terminal | Output | Tests | Verifier
-    var activeAgentFocus by rememberSaveable { mutableStateOf("HORUS") }
-    var chatPrompt by rememberSaveable { mutableStateOf("") }
-    var assistantReply by rememberSaveable {
-        mutableStateOf(
-            "### Mission Proposal • MSN-408\n" +
-                "- Refactor `src/syntax_validator.py` with strict NEXUS-IME-001 zero-newline AST check\n" +
-                "- Run `pytest -q tests/test_validator.py` on Node Alpha / Node Beta\n" +
-                "- Record RFC 8785 JCS verification receipt before sign-off"
-        )
-    }
-    var terminalTranscript by rememberSaveable {
-        mutableStateOf(
-            "\$ horus mission run --id MSN-408 --node alpha\n" +
-                "[HORUS] Analyzing horus-core workspace (7 tracked engineering modules)...\n" +
-                "[NEXUS] Profile synchronized -> Python (explicit selection consent enabled)\n" +
-                "[Verifier] pytest -q tests/test_validator.py -> 18 passed in 0.42s [COMPLETE]"
-        )
+    var foldedSubTab by rememberSaveable { mutableStateOf("Code") } // Code | Gate | Console
+    var bottomConsoleTab by rememberSaveable { mutableStateOf("Terminal") } // Terminal | AI | Log
+    var layoutMenuOpen by remember { mutableStateOf(false) }
+    // Starts empty: the log lists only what happened on this screen, never sample results.
+    var terminalTranscript by rememberSaveable { mutableStateOf("") }
+    val ai = remember { WorkstationAiController() }
+
+    fun appendLog(line: String) {
+        terminalTranscript = if (terminalTranscript.isBlank()) line else "$terminalTranscript\n$line"
     }
 
     fun updateEditorBuffer(next: TextFieldValue) {
@@ -277,7 +264,7 @@ fun FoldableWorkstationScreen(
         cursorOffset = targetOffset
         editorValue = TextFieldValue(text = content, selection = TextRange(targetOffset))
         if (resolvedPosture.mode == HorusFoldPostureMode.FOLDED_COMPACT) {
-            foldedSubTab = "Chat"
+            foldedSubTab = "Code"
         }
     }
 
@@ -294,42 +281,24 @@ fun FoldableWorkstationScreen(
         }
     }
 
-    fun runSuggestPrompt(instruction: String) {
-        if (!explicitAiConsent) return
-        val codeSample = editorValue.text.take(900)
-        bottomConsoleTab = "Output"
-        scope.launch {
-            val fullPrompt = "$instruction\n\nFile: $activeFilePath\n```\n$codeSample\n```"
-            val modelTag = coordinator.prefs.primaryModel
-            val response = withContext(Dispatchers.IO) {
-                val (sdk, decision) = coordinator.sdkFor(WorkloadCapability.LIGHTWEIGHT_TEXT_OR_CHAT)
-                if (sdk != null) {
-                    runCatching {
-                        val res = sdk.infer(
-                            prompt = fullPrompt,
-                            systemPrompt = "You are HORUS, a local systems and quantum engineering assistant. Provide concise, actionable engineering feedback.",
-                            model = modelTag,
-                            maxTokens = 700,
-                        )
-                        res.str("text").takeIf { it.isNotBlank() }
-                    }.getOrNull()
-                } else if (decision.useDirectLocalOllama && modelTag.isNotBlank()) {
-                    runCatching {
-                        HorusRuntimeSdk.localAlphaOllamaGenerate(prompt = fullPrompt, model = modelTag)
-                            .takeIf { it.isNotBlank() }
-                    }.getOrNull()
-                } else {
-                    null
-                }
-            } ?: buildString {
-                append("### Local Static Analysis ($activeFilePath • ${activeNexusProfile.label})\n")
-                append("- Buffer length: ${editorValue.text.length} chars (${editorValue.text.lines().size} lines), cursor @ $cursorOffset\n")
-                append("- NEXUS literal safety: zero trailing auto-submit newlines detected\n")
-                append("- Ready for governed staging via `Run` or `+ Mission`")
-            }
-            assistantReply = response
-            terminalTranscript += "\n[THOTH/Suggest] Completed analysis for $activeFilePath"
+    fun runAi(action: WorkstationAiAction) {
+        bottomConsoleTab = "AI"
+        if (resolvedPosture.mode == HorusFoldPostureMode.FOLDED_COMPACT) foldedSubTab = "Code"
+        if (!explicitAiConsent) {
+            ai.error = "AI is off. Turn it on with the switch above to send this file to a local model."
+            return
         }
+        ai.start(
+            scope = scope,
+            coordinator = coordinator,
+            action = action,
+            filePath = activeFilePath,
+            language = activeNexusProfile.label,
+            buffer = editorValue.text,
+            selectionStart = editorValue.selection.min,
+            selectionEnd = editorValue.selection.max,
+        )
+        appendLog("[AI] ${action.label} on $activeFilePath")
     }
 
     fun stageGovernedExecution(commandTitle: String, commandPreview: String? = null) {
@@ -338,7 +307,7 @@ fun FoldableWorkstationScreen(
             actionId = actionId,
             missionId = continuityLedger.missionId,
             title = if (commandPreview != null) commandTitle else "$commandTitle ($activeFilePath)",
-            agentName = "$activeAgentFocus + NEXUS",
+            agentName = "HORUS + NEXUS",
             actionKind = WorkstationActionKind.EXECUTE,
             status = GovernedApprovalStatus.PENDING_APPROVAL,
             targetNode = if (connectivity?.betaOnline == true) "Node Beta (${connectivity.betaHost})" else "Node Alpha (Local)",
@@ -353,12 +322,14 @@ fun FoldableWorkstationScreen(
         )
         val added = approvalController.stageActionForApproval(staged)
         onMutateApprovals()
-        bottomConsoleTab = "Verifier"
-        terminalTranscript += if (added) {
-            "\n[HORUS Gate] Staged '$commandTitle' -> AWAITING HUMAN APPROVAL ($actionId)"
-        } else {
-            "\n[Continuity Guard] Skipped duplicate execution of already-completed action ($actionId)"
-        }
+        bottomConsoleTab = "Log"
+        appendLog(
+            if (added) {
+                "[HORUS Gate] Staged '$commandTitle' -> AWAITING HUMAN APPROVAL ($actionId)"
+            } else {
+                "[Continuity Guard] Skipped duplicate execution of already-completed action ($actionId)"
+            }
+        )
     }
 
     fun triggerNodeContinuityHandoff() {
@@ -366,116 +337,128 @@ fun FoldableWorkstationScreen(
         val env = continuityLedger.buildHandoffEnvelope(activeFilePath, cursorOffset, target)
         continuityLedger.applyIncomingHandoff(env)
         onMutateApprovals()
-        terminalTranscript += "\n[Continuity] Idempotent handoff -> ${env.targetNode} (rev #${continuityLedger.checkpointRevision}, file=${env.activeFilePath}, cursor=${env.cursorOffset}, dedup=${env.completedActionIds.size} actions)"
+        appendLog("[Continuity] Idempotent handoff -> ${env.targetNode} (rev #${continuityLedger.checkpointRevision}, file=${env.activeFilePath}, cursor=${env.cursorOffset}, dedup=${env.completedActionIds.size} actions)")
     }
 
     val approvalItems = remember(approvalRevision) { approvalController.allItems() }
+    val pendingApprovalCount = approvalItems.count { it.status == GovernedApprovalStatus.PENDING_APPROVAL }
+    val systemKeyboardOpen = WindowInsets.isImeVisible
+    val selectionSummary = remember(editorValue.text, editorValue.selection) {
+        val sel = editorValue.selection
+        if (sel.collapsed) {
+            "Whole file"
+        } else {
+            val first = WorkstationAiRequest.lineOf(editorValue.text, sel.min)
+            val last = WorkstationAiRequest.lineOf(editorValue.text, (sel.max - 1).coerceAtLeast(sel.min))
+            if (first == last) "Selection, line $first" else "Selection, lines $first-$last"
+        }
+    }
+    val reachabilityNote = connectivity?.let { c ->
+        if (c.betaOnline || c.alphaHorusOnline || c.alphaOllamaOnline) null
+        else "No local model is reachable right now. Start HORUS on the PC (horus up --phone) or Ollama in Termux."
+    }
+    val aiPanelContent: @Composable () -> Unit = {
+        WorkstationAiPanel(
+            controller = ai,
+            aiEnabled = explicitAiConsent,
+            onToggleAi = {
+                explicitAiConsent = !explicitAiConsent
+                layoutStore.explicitAiContextConsent = explicitAiConsent
+            },
+            selectionSummary = selectionSummary,
+            reachabilityNote = reachabilityNote,
+            activeFilePath = activeFilePath,
+            currentText = editorValue.text,
+            existingPaths = fileContents.keys.toList(),
+            onRunAction = ::runAi,
+            onApplyEdit = { edit -> updateEditorBuffer(TextFieldValue(text = edit.text, selection = TextRange(edit.cursor))) },
+            onOpenNewFile = { path, text ->
+                fileContents[path] = text
+                cursorOffset = 0
+                activeFilePath = path
+                appendLog("[AI] Opened $path as a new buffer")
+            },
+            onDictate = { isis.startListening { spoken -> if (spoken.isNotBlank()) ai.prompt = spoken } },
+            onPromoteSeed = onPromoteSeed,
+        )
+    }
     val borderColor = if (uiDensity.highContrastBorder) HorusPalette.AccentCyan else HorusPalette.BorderSubtle
     val pad = (10.dp * uiDensity.padScale)
 
     Column(Modifier.fillMaxSize().testTag("foldable_workstation_root")) {
-        // 1. Adaptive Foldable Posture & Continuity Control Ribbon
+        // 1. One toolbar row: layout menu, node handoff, NEXUS keys. Posture buttons, density, the duplicate
+        //    command palette button and the decorative agent bar are gone; the palette stays in the header.
         Surface(color = HorusPalette.BgElevated) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusBadge(
-                        text = "${resolvedPosture.mode.badgeNumber} ${resolvedPosture.mode.title}",
-                        color = HorusPalette.VerifiedGreen,
-                        showDot = true,
-                    )
-                    for (ov in HorusPostureOverride.entries) {
-                        FilterChip(
-                            selected = resolvedPosture.override == ov,
-                            onClick = { onChangePostureOverride(ov) },
-                            label = { Text(ov.label, fontSize = 11.sp) },
-                            modifier = Modifier.testTag("posture_chip_${ov.id}"),
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onOpenCommandPalette,
-                        modifier = Modifier.testTag("workstation_cmd_palette_btn"),
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = "Open Command Palette")
-                        Spacer(Modifier.width(4.dp))
-                        Text("⌘K Palette", fontSize = 11.5.sp)
-                    }
-                    OutlinedButton(
-                        onClick = { triggerNodeContinuityHandoff() },
-                        modifier = Modifier.testTag("workstation_handoff_btn"),
-                    ) {
-                        Icon(Icons.Default.Sync, contentDescription = "Handoff Node Alpha and Node Beta")
-                        Spacer(Modifier.width(4.dp))
-                        Text("${continuityLedger.activeNodeOwner} • rev#${continuityLedger.checkpointRevision}", fontSize = 11.sp)
-                    }
-                    FilterChip(
-                        selected = showNexusDock,
-                        onClick = {
-                            showNexusDock = !showNexusDock
-                            layoutStore.showNexusKeyboardDock = showNexusDock
-                        },
-                        leadingIcon = { Icon(Icons.Default.Keyboard, contentDescription = null) },
-                        label = { Text(if (showNexusDock) "NEXUS Dock On" else "NEXUS Dock Off", fontSize = 11.sp) },
-                        modifier = Modifier.testTag("toggle_nexus_dock_chip"),
-                    )
-                    TextButton(
-                        onClick = {
-                            val next = when (uiDensity) {
-                                HorusUiDensity.COMFORTABLE -> HorusUiDensity.COMPACT
-                                HorusUiDensity.COMPACT -> HorusUiDensity.HIGH_CONTRAST
-                                HorusUiDensity.HIGH_CONTRAST -> HorusUiDensity.COMFORTABLE
-                            }
-                            uiDensity = next
-                            layoutStore.uiDensity = next
-                        },
-                    ) {
-                        Text("Density: ${uiDensity.label}", fontSize = 11.sp)
-                    }
-                }
-
-                // Integrated HORUS Agents Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val agents = listOf(
-                        "HORUS" to "Mission",
-                        "THOTH" to "Education",
-                        "ISIS" to "Voice",
-                        "NEXUS" to activeNexusProfile.shortChip,
-                        "Verifier" to "${approvalItems.count { it.status == GovernedApprovalStatus.PENDING_APPROVAL }} Gate",
-                        "Node Beta" to if (connectivity?.betaOnline == true) "LINKED" else "STANDBY",
-                    )
-                    for ((agent, role) in agents) {
-                        val active = activeAgentFocus == agent
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) HorusPalette.AccentCyan.copy(alpha = 0.18f) else HorusPalette.BgCard,
-                            border = BorderStroke(1.dp, if (active) HorusPalette.AccentCyan else borderColor),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    activeAgentFocus = agent
-                                    if (agent == "ISIS") {
-                                        isis.startListening { spoken -> chatPrompt = spoken }
-                                    }
-                                },
-                        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box {
+                    AssistChip(
+                        onClick = { layoutMenuOpen = true },
+                        label = {
                             Text(
-                                text = "$agent · $role",
+                                text = "${resolvedPosture.mode.badgeNumber} ${resolvedPosture.mode.shortLabel}" +
+                                    if (resolvedPosture.override == HorusPostureOverride.AUTO_HARDWARE) " · auto" else "",
                                 fontSize = 11.sp,
-                                fontFamily = HorusFonts.Mono,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) HorusPalette.AccentCyan else HorusPalette.TextSecondary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Default.DevicesFold, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = "Change layout", modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("workstation_layout_menu"),
+                    )
+                    DropdownMenu(expanded = layoutMenuOpen, onDismissRequest = { layoutMenuOpen = false }) {
+                        for (ov in HorusPostureOverride.entries) {
+                            DropdownMenuItem(
+                                text = { Text(ov.label) },
+                                onClick = {
+                                    onChangePostureOverride(ov)
+                                    layoutMenuOpen = false
+                                },
+                                leadingIcon = {
+                                    if (resolvedPosture.override == ov) Icon(Icons.Default.Check, contentDescription = "Current layout")
+                                },
+                                modifier = Modifier.testTag("posture_option_${ov.id}"),
+                            )
+                        }
+                        HorizontalDivider(color = HorusPalette.BorderSubtle)
+                        for (d in HorusUiDensity.entries) {
+                            DropdownMenuItem(
+                                text = { Text("Density: ${d.label}") },
+                                onClick = {
+                                    uiDensity = d
+                                    layoutStore.uiDensity = d
+                                    layoutMenuOpen = false
+                                },
+                                leadingIcon = {
+                                    if (uiDensity == d) Icon(Icons.Default.Check, contentDescription = "Current density")
+                                },
                             )
                         }
                     }
                 }
+                AssistChip(
+                    onClick = { triggerNodeContinuityHandoff() },
+                    label = { Text("${continuityLedger.activeNodeOwner} · rev ${continuityLedger.checkpointRevision}", fontSize = 11.sp) },
+                    leadingIcon = {
+                        Icon(Icons.Default.Sync, contentDescription = "Hand off between Node Alpha and Node Beta", modifier = Modifier.size(16.dp))
+                    },
+                    modifier = Modifier.testTag("workstation_handoff_btn"),
+                )
+                FilterChip(
+                    selected = showNexusDock,
+                    onClick = {
+                        showNexusDock = !showNexusDock
+                        layoutStore.showNexusKeyboardDock = showNexusDock
+                    },
+                    leadingIcon = { Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("NEXUS keys", fontSize = 11.sp) },
+                    modifier = Modifier.testTag("toggle_nexus_dock_chip"),
+                )
             }
         }
         HorizontalDivider(color = borderColor)
@@ -499,18 +482,23 @@ fun FoldableWorkstationScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (sub in listOf("Chat", "Missions", "Tools")) {
+                                for (sub in listOf("Code", "Gate", "Console")) {
                                     FilterChip(
                                         selected = foldedSubTab == sub,
                                         onClick = { foldedSubTab = sub },
-                                        label = { Text(sub, fontWeight = FontWeight.SemiBold) },
+                                        label = {
+                                            Text(
+                                                if (sub == "Gate" && pendingApprovalCount > 0) "Gate ($pendingApprovalCount)" else sub,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        },
                                         modifier = Modifier.testTag("folded_subtab_$sub"),
                                     )
                                 }
                             }
 
                             when (foldedSubTab) {
-                                "Chat" -> {
+                                "Code" -> {
                                     EditorBufferCard(
                                         activeFilePath = activeFilePath,
                                         allFilePaths = fileContents.keys.toList(),
@@ -524,62 +512,12 @@ fun FoldableWorkstationScreen(
                                         borderColor = borderColor,
                                         compact = true,
                                     )
-
-                                    SectionCard(
-                                        title = "HORUS Companion • ${continuityLedger.missionId}",
-                                        subtitle = "Active buffer: $activeFilePath (cursor $cursorOffset)",
-                                        badge = activeNexusProfile.shortChip,
-                                        accentBorder = borderColor,
-                                    ) {
-                                        FormattedAiMessage(assistantReply)
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = {
-                                                    onPromoteSeed(
-                                                        MissionDraftSeed(
-                                                            title = "Refactor $activeFilePath",
-                                                            objective = assistantReply,
-                                                        )
-                                                    )
-                                                },
-                                            ) { Text("Propose") }
-                                            FilledTonalButton(onClick = { runSuggestPrompt("Generate step-by-step execution plan") }) {
-                                                Text("Plan")
-                                            }
-                                            OutlinedButton(onClick = { foldedSubTab = "Tools" }) {
-                                                Text("Terminal")
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        OutlinedTextField(
-                                            value = chatPrompt,
-                                            onValueChange = { chatPrompt = it },
-                                            placeholder = { Text("Message HORUS or dictate via ISIS…", fontSize = 13.sp) },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f).testTag("folded_message_input"),
-                                        )
-                                        FilledTonalButton(
-                                            onClick = {
-                                                if (chatPrompt.isNotBlank()) {
-                                                    runSuggestPrompt(chatPrompt)
-                                                    chatPrompt = ""
-                                                } else {
-                                                    isis.startListening { spoken -> chatPrompt = spoken }
-                                                }
-                                            },
-                                        ) {
-                                            Icon(if (chatPrompt.isNotBlank()) Icons.Default.PlayArrow else Icons.Default.Mic, contentDescription = "Send or dictate")
-                                        }
+                                    SectionCard(title = "AI", accentBorder = borderColor) {
+                                        aiPanelContent()
                                     }
                                 }
 
-                                "Missions" -> {
+                                "Gate" -> {
                                     VerificationAndEvidenceChecklistCard(
                                         items = approvalItems,
                                         onApprove = { approvalController.approve(it); onMutateApprovals() },
@@ -593,7 +531,8 @@ fun FoldableWorkstationScreen(
                                         activeTab = bottomConsoleTab,
                                         onSelectTab = { bottomConsoleTab = it },
                                         transcript = terminalTranscript,
-                                        assistantOutput = assistantReply,
+                                        aiPanel = aiPanelContent,
+                                        showAiTab = false,
                                         borderColor = borderColor,
                                         coordinator = coordinator,
                                         activeFilePath = activeFilePath,
@@ -624,20 +563,12 @@ fun FoldableWorkstationScreen(
                                     onSelectFile = { activeFilePath = it },
                                     borderColor = borderColor,
                                 )
-                                SectionCard(
-                                    title = "Split Ratio (${(dualSplitRatio * 100).toInt()}%)",
-                                    subtitle = "Drag center divider or slide to adjust hinge proportion",
-                                    accentBorder = borderColor,
-                                ) {
-                                    Slider(
-                                        value = dualSplitRatio,
-                                        onValueChange = {
-                                            dualSplitRatio = HorusFoldPostureResolver.clampSplitRatio(it, 0.25f, 0.55f)
-                                            layoutStore.dualPaneSplitRatio = dualSplitRatio
-                                        },
-                                        valueRange = 0.25f..0.55f,
-                                    )
-                                }
+                                VerificationAndEvidenceChecklistCard(
+                                    items = approvalItems,
+                                    onApprove = { approvalController.approve(it); onMutateApprovals() },
+                                    onPause = { approvalController.pause(it); onMutateApprovals() },
+                                    onReject = { approvalController.reject(it); onMutateApprovals() },
+                                )
                             }
 
                             // Interactive Draggable Vertical Split Divider
@@ -695,7 +626,7 @@ fun FoldableWorkstationScreen(
                                     activeTab = bottomConsoleTab,
                                     onSelectTab = { bottomConsoleTab = it },
                                     transcript = terminalTranscript,
-                                    assistantOutput = assistantReply,
+                                    aiPanel = aiPanelContent,
                                     borderColor = borderColor,
                                     coordinator = coordinator,
                                     activeFilePath = activeFilePath,
@@ -722,7 +653,7 @@ fun FoldableWorkstationScreen(
                                     activeTab = bottomConsoleTab,
                                     onSelectTab = { bottomConsoleTab = it },
                                     transcript = terminalTranscript,
-                                    assistantOutput = assistantReply,
+                                    aiPanel = aiPanelContent,
                                     borderColor = HorusPalette.AccentCyan,
                                     headerTitle = "HORUS › Intelligent Terminal (${continuityLedger.activeNodeOwner})",
                                     coordinator = coordinator,
@@ -853,7 +784,7 @@ fun FoldableWorkstationScreen(
                                     activeTab = bottomConsoleTab,
                                     onSelectTab = { bottomConsoleTab = it },
                                     transcript = terminalTranscript,
-                                    assistantOutput = assistantReply,
+                                    aiPanel = aiPanelContent,
                                     borderColor = borderColor,
                                     coordinator = coordinator,
                                     activeFilePath = activeFilePath,
@@ -892,23 +823,21 @@ fun FoldableWorkstationScreen(
                 postureMode = resolvedPosture.mode,
                 activeProfile = activeNexusProfile,
                 onSelectProfile = onSelectNexusProfile,
-                explicitAiConsent = explicitAiConsent,
-                onToggleAiConsent = {
-                    explicitAiConsent = !explicitAiConsent
-                    layoutStore.explicitAiContextConsent = explicitAiConsent
-                },
+                aiEnabled = explicitAiConsent,
+                systemKeyboardOpen = systemKeyboardOpen,
                 onInsertLiteral = { tok -> updateEditorBuffer(NexusBufferEditOps.insertLiteral(editorValue, tok)) },
                 onInsertPair = { open, close -> updateEditorBuffer(NexusBufferEditOps.insertSymmetricPair(editorValue, open, close)) },
                 onBackspace = { updateEditorBuffer(NexusBufferEditOps.backspace(editorValue)) },
                 onMoveCursor = { delta -> updateEditorBuffer(NexusBufferEditOps.moveCursor(editorValue, delta)) },
+                onMoveLine = { up -> updateEditorBuffer(NexusBufferEditOps.moveLine(editorValue, up)) },
                 onMoveLineEdge = { home -> updateEditorBuffer(NexusBufferEditOps.moveHomeOrEnd(editorValue, home)) },
-                onSuggestAction = { prompt -> runSuggestPrompt(prompt) },
+                onAiAction = ::runAi,
                 onExecuteGovernedAction = { cmd -> stageGovernedExecution(cmd) },
                 onApprovePendingGate = {
                     approvalItems.firstOrNull { it.status == GovernedApprovalStatus.PENDING_APPROVAL }?.let {
                         approvalController.approve(it.actionId)
                         onMutateApprovals()
-                        terminalTranscript += "\n[Verifier] Human APPROVED ${it.actionId} (receipt ${it.receiptHashShort})"
+                        appendLog("[Verifier] Human APPROVED ${it.actionId} (receipt ${it.receiptHashShort})")
                     }
                 },
                 onVoiceTrigger = {
@@ -938,8 +867,8 @@ private fun ProjectNavigatorCard(
     }
 
     SectionCard(
-        title = "Project Navigator",
-        subtitle = "OSIRIS / horus-core",
+        title = "Files",
+        subtitle = "Scratch buffers on this phone, not a repo checkout",
         badge = "${orderedPaths.size} files",
         accentBorder = borderColor,
     ) {
@@ -1032,12 +961,13 @@ private fun EditorBufferCard(
 
     SectionCard(
         title = activeFilePath,
-        subtitle = "Ln ${cursorPos.line1Based}, Col ${cursorPos.column1Based} • ${cursorPos.totalLines} lines • Continuity-safe buffer",
-        badge = if (faultLine != null) "DIAG Ln $faultLine" else "LIVE BUFFER",
+        subtitle = "${cursorPos.totalLines} lines • ${activeProfile.label}",
+        badge = if (faultLine != null) "DIAG Ln $faultLine" else "",
         badgeColor = if (faultLine != null) HorusPalette.ErrorRose else HorusPalette.VerifiedGreen,
         accentBorder = if (faultLine != null) HorusPalette.ErrorRose.copy(alpha = 0.65f) else borderColor,
     ) {
-        Row(
+        // The file list is already on screen beside the editor in the book and expanded layouts.
+        if (compact) Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1097,21 +1027,28 @@ private fun EditorBufferCard(
                     )
                     Spacer(Modifier.width(10.dp))
 
-                    BasicTextField(
-                        value = editorValue,
-                        onValueChange = onValueChange,
-                        textStyle = TextStyle(
-                            fontFamily = HorusFonts.Mono,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = HorusPalette.TextPrimary,
-                        ),
-                        cursorBrush = SolidColor(HorusPalette.AccentCyan),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = if (compact) 110.dp else 170.dp)
-                            .testTag("workstation_code_editor"),
-                    )
+                    // Long lines scroll sideways instead of wrapping, so each line stays level with its number.
+                    // The weighted width reaches the field as its minimum (horizontalScroll keeps minWidth), so
+                    // short files still fill the pane and long lines get an unbounded width instead of wrapping.
+                    Box(
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        propagateMinConstraints = true,
+                    ) {
+                        BasicTextField(
+                            value = editorValue,
+                            onValueChange = onValueChange,
+                            textStyle = TextStyle(
+                                fontFamily = HorusFonts.Mono,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = HorusPalette.TextPrimary,
+                            ),
+                            cursorBrush = SolidColor(HorusPalette.AccentCyan),
+                            modifier = Modifier
+                                .heightIn(min = if (compact) 110.dp else 170.dp)
+                                .testTag("workstation_code_editor"),
+                        )
+                    }
                 }
 
                 HorizontalDivider(color = HorusPalette.BorderSubtle)
@@ -1138,12 +1075,14 @@ private fun EditorBufferCard(
                         fontSize = 10.5.sp,
                         color = HorusPalette.TextSecondary,
                     )
-                    Text(
-                        text = if (editorValue.text.isBlank()) "AST: EMPTY" else "AST: READY",
-                        fontFamily = HorusFonts.Mono,
-                        fontSize = 10.5.sp,
-                        color = if (editorValue.text.isBlank()) HorusPalette.WarningAmber else HorusPalette.VerifiedGreen,
-                    )
+                    if (editorValue.text.isBlank()) {
+                        Text(
+                            text = "EMPTY",
+                            fontFamily = HorusFonts.Mono,
+                            fontSize = 10.5.sp,
+                            color = HorusPalette.WarningAmber,
+                        )
+                    }
                     Text(
                         text = nodeOwner,
                         fontFamily = HorusFonts.Mono,
@@ -1166,20 +1105,27 @@ private fun ConsoleOutputCard(
     activeTab: String,
     onSelectTab: (String) -> Unit,
     transcript: String,
-    assistantOutput: String,
+    aiPanel: @Composable () -> Unit,
     borderColor: Color,
-    headerTitle: String = "Live Linux Terminal & EQD Governance Console",
+    headerTitle: String = "Terminal & AI",
     coordinator: HorusWorkstationCoordinator? = null,
-    activeFilePath: String = "quantum/adaptive_qec.dna",
+    activeFilePath: String = "",
     workspaceBuffers: Map<String, String> = emptyMap(),
     onJumpToEditorLocation: ((filePath: String, line1Based: Int, col1Based: Int) -> Unit)? = null,
     onStageApprovalCommand: ((title: String, command: String) -> Unit)? = null,
     onPromoteSeed: ((MissionDraftSeed) -> Unit)? = null,
+    /** Folded screens already show the AI tools under the editor, so their console leaves the AI tab out. */
+    showAiTab: Boolean = true,
 ) {
+    val tabs = if (showAiTab) listOf("Terminal", "AI", "Log") else listOf("Terminal", "Log")
+    val shownTab = if (activeTab in tabs) activeTab else "Terminal"
     SectionCard(
         title = headerTitle,
-        subtitle = "Terminal | Output | Tests | Verifier | Scorecard | Rule Lab | Copilot 2.0",
-        badge = if (activeTab == "Terminal") "POSIX SH" else "COMPLETE",
+        badge = when (shownTab) {
+            "Terminal" -> "POSIX SH"
+            "AI" -> "LOCAL AI"
+            else -> "LOG"
+        },
         badgeColor = HorusPalette.VerifiedGreen,
         accentBorder = borderColor,
     ) {
@@ -1187,16 +1133,16 @@ private fun ConsoleOutputCard(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (t in listOf("Terminal", "Output", "Tests", "Verifier", "Scorecard", "Rule Lab", "Copilot 2.0")) {
+            for (t in tabs) {
                 FilterChip(
-                    selected = activeTab == t,
+                    selected = shownTab == t,
                     onClick = { onSelectTab(t) },
                     label = { Text(t, fontSize = 11.sp) },
-                    modifier = Modifier.testTag("workstation_console_tab_${t.lowercase().replace(' ', '_')}"),
+                    modifier = Modifier.testTag("workstation_console_tab_${t.lowercase()}"),
                 )
             }
         }
-        when (activeTab) {
+        when (shownTab) {
             "Terminal" -> HorusIntelligentTerminalPanel(
                 coordinator = coordinator,
                 workspaceBuffers = workspaceBuffers,
@@ -1205,15 +1151,7 @@ private fun ConsoleOutputCard(
                 onStageApprovalCommand = onStageApprovalCommand,
                 onPromoteMission = onPromoteSeed,
             )
-            "Scorecard" -> HorusConfigurableScorecardPanel()
-            "Rule Lab" -> HorusEmployeeDnaRuleLabPanel(onPromoteMission = onPromoteSeed)
-            "Copilot 2.0" -> if (coordinator != null) {
-                HorusCopilotResearchWorkbenchPanel(
-                    coordinator = coordinator,
-                    activeContextTarget = activeFilePath,
-                    onPromoteMission = onPromoteSeed,
-                )
-            }
+            "AI" -> aiPanel()
             else -> {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1222,8 +1160,12 @@ private fun ConsoleOutputCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Box(Modifier.padding(10.dp)) {
-                        if (activeTab == "Output") {
-                            FormattedAiMessage(assistantOutput)
+                        if (transcript.isBlank()) {
+                            Text(
+                                text = "Nothing yet. Staged runs, approvals, handoffs and AI requests from this screen are listed here.",
+                                fontSize = 12.sp,
+                                color = HorusPalette.TextMuted,
+                            )
                         } else {
                             Text(
                                 text = transcript,
@@ -1231,7 +1173,6 @@ private fun ConsoleOutputCard(
                                 fontSize = 11.5.sp,
                                 lineHeight = 17.sp,
                                 color = HorusPalette.VerifiedGreen,
-                                modifier = Modifier.background(HorusPalette.BgCode),
                             )
                         }
                     }

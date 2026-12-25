@@ -37,6 +37,20 @@ undo; in sensitive fields the deck shows nothing but a note, and in terminals it
 
 Not here yet: a terminal inside the app, job cards, and fingerprint approval.
 
+## Fold workstation
+
+- **Navigation:** five places in the rail (unfolded) or the bottom bar (folded): Work (Editor, Terminal),
+  AI (Agent, Compare, Voice), Quantum (Circuits, Lab), EQD and Brief. A place with more than one screen
+  shows a switch under the header. Setup is the gear in the header; search opens the command palette.
+- **Workstation:** one toolbar row (layout menu with posture and density, node handoff, NEXUS keys). The
+  console has Terminal, AI and Log. Scorecard, Rule Lab and Copilot 2.0 are in EQD only.
+- **AI tools:** Explain, Find bugs, Write tests, Refactor, Add docs, Fix error, To OpenQASM and Ask. Each
+  uses the selection, or the whole file when nothing is selected, and goes through the app's local routing:
+  HORUS on the paired PC or in Termux, or Ollama in Termux. There is no cloud route. A HORUS placeholder
+  answer (no model loaded) is shown as an error. Answers are shown for review; the file changes only on
+  Replace, Insert below or New file, and Undo puts the previous text back. Nothing is run or tested.
+- **NEXUS keys:** while a system keyboard is open, the in-app dock shrinks to one row of pairs and tokens.
+
 ## Pairing with your PC
 
 1. Once, on the PC: run `scripts/windows-link.ps1` from an elevated PowerShell (WSL only). It forwards
