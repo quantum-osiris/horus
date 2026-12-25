@@ -17,6 +17,7 @@ dependencies = []
 
 [project.optional-dependencies]
 capture-pdf = ["pypdf>=6.21.4"]
+openquantum = ["openquantum-sdk==1.2.3"]
 # cryptography: tests/test_mission_enforcement.py signs and verifies Ed25519 mission grants.
 dev = ["pytest>=8.0", "cryptography>=41"]
 yaml = ["PyYAML>=6.0"]
@@ -32,6 +33,8 @@ full = [
     "rfc8785>=0.1.4", "cryptography>=41", "PyYAML>=6.0", "rich>=13.0", "pytest>=8.0",
     # The offline adapter and solver suites load Aer and parse OpenQASM 3.
     "numpy>=1.26", "qiskit[qasm3-import]>=2.0", "qiskit-aer>=0.17",
+    # Exercise the Open Quantum client with a mocked HTTP transport in CI.
+    "openquantum-sdk==1.2.3",
 ]
 
 [project.scripts]
