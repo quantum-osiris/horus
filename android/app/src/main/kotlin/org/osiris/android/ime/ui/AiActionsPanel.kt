@@ -31,13 +31,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.osiris.android.ime.ai.AiAction
+import org.osiris.android.ime.ai.AiOutputKind
+import org.osiris.android.ime.ai.GeneratedResultTools
+import org.osiris.android.ime.context.KeyboardContextKind
 import org.osiris.android.ime.hud.DualSubstrateHudController
+import org.osiris.android.ime.hud.ProposalInsertion
+import org.osiris.android.ime.hud.ReviewedDiffProposal
 import org.osiris.android.ime.prefs.ImeThemePalette
 import org.osiris.android.ime.privacy.PrivacyDecision
 import org.osiris.android.ime.voice.VoiceInput
@@ -70,7 +77,7 @@ fun AiActionsPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AiAction.entries.forEach { action ->
+            CenterDeckModel.actionsFor(KeyboardContextKind.PROSE).forEach { action ->
                 PanelButton(
                     label = action.label,
                     palette = palette,
@@ -105,69 +112,116 @@ fun AiActionsPanel(
         }
 
         if (proposal != null) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = palette.keyboardBackground,
-                border = BorderStroke(1.dp, palette.actionKeyContainer),
-                modifier = Modifier.fillMaxWidth()
+            AiReviewCard(
+                controller = controller,
+                proposal = proposal,
+                privacyDecision = privacyDecision,
+                palette = palette,
+                inputConnectionProvider = inputConnectionProvider,
+                terminalContext = false
+            )
+        }
+    }
+}
+
+/**
+ * The result of an AI action, for review before anything changes in the field: Replace swaps
+ * the source for it, Insert below keeps the source and adds it on a new line. Used by the ✨
+ * panel above the keys and by the deck in the split gap.
+ */
+@Composable
+fun AiReviewCard(
+    controller: DualSubstrateHudController,
+    proposal: ReviewedDiffProposal,
+    privacyDecision: PrivacyDecision,
+    palette: ImeThemePalette,
+    inputConnectionProvider: () -> InputConnection?,
+    terminalContext: Boolean,
+    maxTextHeight: Dp = 150.dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val action = proposal.action
+    val codeLike = action != null && action.output != AiOutputKind.PROSE
+    val note = if (action != null && !proposal.isStreaming) {
+        GeneratedResultTools.reviewNote(action, proposal.proposedText)
+    } else {
+        null
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = palette.keyboardBackground,
+        border = BorderStroke(1.dp, palette.actionKeyContainer),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "${action?.label} • ${proposal.sourceBadge}" +
+                    if (proposal.isStreaming) " • working…" else "",
+                color = palette.keyLabelSecondary,
+                fontSize = 11.sp
+            )
+            if (note != null) {
+                Text(text = note, color = palette.keyLabelSecondary, fontSize = 11.sp)
+            }
+            Text(
+                text = proposal.proposedText.ifEmpty { "…" },
+                color = palette.keyLabelPrimary,
+                fontSize = if (codeLike) 13.sp else 15.sp,
+                fontFamily = if (codeLike) FontFamily.Monospace else FontFamily.Default,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxTextHeight)
+                    .verticalScroll(rememberScrollState())
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "${proposal.action?.label} • ${proposal.sourceBadge}" +
-                            if (proposal.isStreaming) " • working…" else "",
-                        color = palette.keyLabelSecondary,
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = proposal.proposedText.ifEmpty { "…" },
-                        color = palette.keyLabelPrimary,
-                        fontSize = 15.sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 150.dp)
-                            .verticalScroll(rememberScrollState())
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (proposal.isStreaming) {
-                            PanelButton(label = "Cancel", palette = palette) {
-                                controller.discardProposal()
-                            }
-                        } else {
-                            PanelButton(label = "Replace", palette = palette, highlighted = true) {
-                                controller.insertExplicitlySelectedResult(
-                                    ic = inputConnectionProvider(),
-                                    currentPackage = privacyDecision.targetPackage,
-                                    terminalContext = false
-                                )
-                            }
-                            PanelButton(label = "Advance ↻", palette = palette) {
-                                controller.submitAiAction(
-                                    ic = inputConnectionProvider(),
-                                    privacyDecision = privacyDecision,
-                                    action = AiAction.ADVANCE,
-                                    overrideSourceText = proposal.proposedText
-                                )
-                            }
-                            PanelButton(label = "→ Mission", palette = palette) {
-                                HorusAppHandoff.launch(context, privacyDecision, "missions", proposal.proposedText)
-                            }
-                            PanelButton(label = "Copy", palette = palette) {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                    as ClipboardManager
-                                clipboard.setPrimaryClip(
-                                    ClipData.newPlainText("HORUS", proposal.proposedText)
-                                )
-                            }
-                            PanelButton(label = "Discard", palette = palette) {
-                                controller.discardProposal()
-                            }
+                if (proposal.isStreaming) {
+                    PanelButton(label = "Cancel", palette = palette) {
+                        controller.discardProposal()
+                    }
+                } else {
+                    if (ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
+                        PanelButton(label = "Replace", palette = palette, highlighted = true) {
+                            controller.insertExplicitlySelectedResult(
+                                ic = inputConnectionProvider(),
+                                currentPackage = privacyDecision.targetPackage,
+                                terminalContext = terminalContext
+                            )
                         }
+                        PanelButton(label = "Insert below", palette = palette) {
+                            controller.insertProposalBelow(
+                                ic = inputConnectionProvider(),
+                                currentPackage = privacyDecision.targetPackage,
+                                terminalContext = terminalContext
+                            )
+                        }
+                    }
+                    PanelButton(label = "Advance ↻", palette = palette) {
+                        controller.submitAiAction(
+                            ic = inputConnectionProvider(),
+                            privacyDecision = privacyDecision,
+                            action = AiAction.ADVANCE,
+                            overrideSourceText = proposal.proposedText
+                        )
+                    }
+                    PanelButton(label = "→ Mission", palette = palette) {
+                        HorusAppHandoff.launch(context, privacyDecision, "missions", proposal.proposedText)
+                    }
+                    PanelButton(label = "Copy", palette = palette) {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                            as ClipboardManager
+                        clipboard.setPrimaryClip(
+                            ClipData.newPlainText("HORUS", proposal.proposedText)
+                        )
+                    }
+                    PanelButton(label = "Discard", palette = palette) {
+                        controller.discardProposal()
                     }
                 }
             }

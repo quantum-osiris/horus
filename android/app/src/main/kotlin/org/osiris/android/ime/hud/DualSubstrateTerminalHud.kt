@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 import org.osiris.android.ime.ai.AiAction
 import org.osiris.android.ime.ai.AiBackendRouter
 import org.osiris.android.ime.ai.EnhanceIntent
+import org.osiris.android.ime.ai.GeneratedResultTools
 import org.osiris.android.ime.ai.LiteRtAutoEnhanceEngine
 import org.osiris.android.ime.ai.LocalModelStatus
 import org.osiris.android.ime.bridge.GapDisposition
@@ -69,6 +70,10 @@ import org.osiris.android.ime.privacy.PrivacyDecision
 
 /** Longest text the ✨ actions send at once. */
 const val MAX_AI_SOURCE_CHARS = 6_000
+
+/** Why a multi-line result can't go into a terminal field. */
+const val TERMINAL_MULTILINE_NOTE =
+    "This result has several lines and a terminal field takes one, so copy it instead."
 
 data class ReviewedDiffProposal(
     val originalText: String,
@@ -257,7 +262,8 @@ class DualSubstrateHudController(
                 _state.update {
                     it.copy(
                         activeDiff = proposal.copy(
-                            proposedText = result.trim(),
+                            // Code and circuits lose markdown fences before review; prose is trimmed.
+                            proposedText = GeneratedResultTools.cleanForReview(action, result),
                             isStreaming = false,
                             receiptHashPrefix = hashPrefix
                         )
@@ -678,6 +684,62 @@ class DualSubstrateHudController(
             } finally {
                 ic.endBatchEdit()
             }
+        }
+        clearEphemeralBuffers()
+    }
+
+    /**
+     * Insert below: keep the source and put the reviewed result on a new line after it (after
+     * the selection, or at the end of the field). Same staleness and changed-text checks as
+     * Replace; in a terminal only a single-line result may go in.
+     */
+    fun insertProposalBelow(
+        ic: InputConnection?,
+        currentPackage: String,
+        terminalContext: Boolean
+    ) {
+        val proposal = _state.value.activeDiff ?: return
+        if (proposal.isStreaming || proposal.proposedText.isBlank()) return
+        if (!StaleResponseGuard.isFresh(
+                proposal.sessionId, proposal.targetPackage, sessionCounter.get(), currentPackage
+            )
+        ) {
+            _state.update {
+                it.copy(
+                    activeDiff = null,
+                    errorBanner = "Stale inference response discarded (editor/session changed)."
+                )
+            }
+            return
+        }
+        if (!ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
+            _state.update { it.copy(errorBanner = TERMINAL_MULTILINE_NOTE) }
+            return
+        }
+        if (ic == null) return
+        if (proposal.sourceAtDispatch.isNotEmpty() && !sourceUnchanged(ic, proposal)) {
+            _state.update {
+                it.copy(errorBanner = "The text changed after it was sent, so nothing was inserted.")
+            }
+            return
+        }
+        val commitText = Sys021TextSanitizer.sanitizeForCommit(proposal.proposedText, terminalContext)
+        val current = ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString().orEmpty()
+        val cursor = ProposalInsertion.insertBelowCursor(
+            hadSelection = proposal.hadExplicitSelection,
+            selectionStart = proposal.selectionStart,
+            selectionEnd = proposal.selectionEnd,
+            startOffset = proposal.startOffset,
+            fieldLength = current.length
+        )
+        val beforeIndex = cursor - proposal.startOffset - 1
+        val charBefore = if (beforeIndex in current.indices) current[beforeIndex] else null
+        ic.beginBatchEdit()
+        try {
+            ic.setSelection(cursor, cursor)
+            ic.commitText(ProposalInsertion.insertBelowText(commitText, charBefore), 1)
+        } finally {
+            ic.endBatchEdit()
         }
         clearEphemeralBuffers()
     }

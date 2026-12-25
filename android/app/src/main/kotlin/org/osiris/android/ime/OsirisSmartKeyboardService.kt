@@ -68,6 +68,8 @@ import org.osiris.android.ime.governance.Sys021TextSanitizer
 import org.osiris.android.ime.typing.SpellFixer
 import org.osiris.android.ime.typing.TypingRules
 import org.osiris.android.ime.ui.AutoShift
+import org.osiris.android.ime.ui.DeckTool
+import org.osiris.android.ime.ui.SelectionSpan
 import org.osiris.android.ime.ui.NexusKeyboardSurface
 import org.osiris.android.ime.voice.VoiceInput
 import android.Manifest
@@ -141,6 +143,8 @@ class OsirisSmartKeyboardService :
     private lateinit var voiceInput: VoiceInput
     private val autoShiftFlow = MutableStateFlow(AutoShift())
     private val fieldChangeFlow = MutableStateFlow(0)
+    /** Selection indices only (from onUpdateSelection); the deck never reads the field's text. */
+    private val selectionFlow = MutableStateFlow(SelectionSpan())
 
     /** The autocorrection just made, which the next backspace undoes. */
     private data class Correction(val original: String, val applied: String)
@@ -250,7 +254,8 @@ class OsirisSmartKeyboardService :
                     inputConnectionProvider = { currentInputConnection },
                     autoShiftFlow = autoShiftFlow,
                     voiceState = voiceInput.state,
-                    fieldChangeFlow = fieldChangeFlow
+                    fieldChangeFlow = fieldChangeFlow,
+                    selectionFlow = selectionFlow
                 )
             }
         }
@@ -273,6 +278,10 @@ class OsirisSmartKeyboardService :
             hudController.invalidateSession()
         }
         currentEditorInfo = editorInfo
+        selectionFlow.value = SelectionSpan(
+            editorInfo?.initialSelStart ?: -1,
+            editorInfo?.initialSelEnd ?: -1
+        )
         swipeDeleteAnchorEnd = -1
         lastCorrection = null
         voiceInput.cancel()
@@ -289,6 +298,7 @@ class OsirisSmartKeyboardService :
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        selectionFlow.value = SelectionSpan(newSelStart, newSelEnd)
         refreshAutoShift()
     }
 
@@ -299,6 +309,7 @@ class OsirisSmartKeyboardService :
 
     override fun onFinishInput() {
         fieldChangeFlow.value++
+        selectionFlow.value = SelectionSpan()
         swipeDeleteAnchorEnd = -1
         lastCorrection = null
         spellFixer.clear()
@@ -702,6 +713,32 @@ class OsirisSmartKeyboardService :
         val meta = if (ctrl) KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON else 0
         ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
         ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
+    }
+
+    /**
+     * Editing tiles in the split-gap deck. They ask the app's own field to act
+     * (performContextMenuAction), so the keyboard never reads or holds the text; Copy and Cut
+     * go to the system clipboard exactly as the app's own menu would. Terminals get cursor
+     * keys only.
+     */
+    override fun onDeckTool(tool: DeckTool) {
+        val ic = currentInputConnection ?: return
+        val decision = privacyDecisionFlow.value
+        if (decision.bypass) return
+        val terminal = decision.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL ||
+            decision.targetPackage == "com.termux"
+        if (terminal && tool != DeckTool.CURSOR_LEFT && tool != DeckTool.CURSOR_RIGHT) return
+        lastCorrection = null
+        when (tool) {
+            DeckTool.CURSOR_LEFT -> onMoveCursor(-1, extendSelection = false)
+            DeckTool.CURSOR_RIGHT -> onMoveCursor(1, extendSelection = false)
+            DeckTool.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
+            DeckTool.COPY -> ic.performContextMenuAction(android.R.id.copy)
+            DeckTool.CUT -> ic.performContextMenuAction(android.R.id.cut)
+            DeckTool.PASTE -> ic.performContextMenuAction(android.R.id.paste)
+            DeckTool.UNDO -> onSendSpecialKey(KeyEvent.KEYCODE_Z, ctrl = true)
+        }
+        refreshAutoShift()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

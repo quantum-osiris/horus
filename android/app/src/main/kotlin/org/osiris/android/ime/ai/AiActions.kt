@@ -1,28 +1,81 @@
 package org.osiris.android.ime.ai
 
+/** Where an action sits in the split-gap deck and the ✨ panel. */
+enum class AiActionGroup { WRITE, BUILD }
+
+/** What kind of text an action returns; code and circuits are unwrapped from markdown fences. */
+enum class AiOutputKind { PROSE, CODE, QASM }
+
 /**
  * What the ✨ panel can do to the selected text. [preset] and [instruction] go to the PC worker's
  * /v1/enhance; [systemPrompt] drives the on-device model when one is installed.
+ *
+ * [shortLabel] is used where the split gap is narrow; [glyph] where only a few characters fit.
  */
-enum class AiAction(val label: String, val preset: String, val instruction: String) {
+enum class AiAction(
+    val label: String,
+    val preset: String,
+    val instruction: String,
+    val shortLabel: String = label,
+    val glyph: String = shortLabel.take(4),
+    val group: AiActionGroup = AiActionGroup.WRITE,
+    val output: AiOutputKind = AiOutputKind.PROSE
+) {
     FIX(
         "Fix grammar", "grounded_sys024",
-        "Fix spelling, punctuation and grammar only. Keep the wording, tone and meaning."
+        "Fix spelling, punctuation and grammar only. Keep the wording, tone and meaning.",
+        shortLabel = "Fix", glyph = "Fix"
     ),
-    REWRITE("Rewrite", "grounded_sys024", "Rewrite it so it reads clearly and naturally."),
-    SHORTER("Shorter", "concise", ""),
-    FORMAL("Professional", "outreach_exec", ""),
+    REWRITE(
+        "Rewrite", "grounded_sys024", "Rewrite it so it reads clearly and naturally.",
+        glyph = "Rew"
+    ),
+    SHORTER("Shorter", "concise", "", glyph = "Shrt"),
+    FORMAL("Professional", "outreach_exec", "", shortLabel = "Formal", glyph = "Pro"),
     PROMPT(
         "As prompt", "grounded_sys024",
-        "Turn it into a clear, specific instruction for a coding assistant."
+        "Turn it into a clear, specific instruction for a coding assistant.",
+        glyph = "Inst", group = AiActionGroup.BUILD
     ),
     ADVANCE(
         "Advance", "grounded_sys024",
-        "Iteratively advance and tighten this technical objective into an executable HORUS engineering specification with: Objective, Constraints, Scoped Targets, and Testable Acceptance Criteria."
+        "Iteratively advance and tighten this technical objective into an executable HORUS engineering specification with: Objective, Constraints, Scoped Targets, and Testable Acceptance Criteria.",
+        glyph = "Adv", group = AiActionGroup.BUILD
     ),
     RESEARCH(
         "Research", "grounded_sys024",
-        "Transform this content into a falsifiable scientific hypothesis and reproducible DNA-Lang / classical simulator experiment proposal with controls, metric, and disconfirming outcome."
+        "Transform this content into a falsifiable scientific hypothesis and reproducible DNA-Lang / classical simulator experiment proposal with controls, metric, and disconfirming outcome.",
+        glyph = "Rsch", group = AiActionGroup.BUILD
+    ),
+    ENHANCE_PROMPT(
+        "Enhance prompt", "grounded_sys024",
+        "Improve this prompt for an AI model. Keep the author's goal. State the task, the relevant " +
+            "context, the constraints and the expected output format explicitly. " +
+            "Do not answer the prompt; return only the improved prompt.",
+        shortLabel = "Prompt+", glyph = "P+"
+    ),
+    LINKEDIN(
+        "LinkedIn post", "grounded_sys024",
+        "Rewrite it as a LinkedIn post in the author's own voice: a clear first line, short paragraphs, " +
+            "and the concrete details already in the text. Do not invent facts, numbers, names, results " +
+            "or claims. End with at most three relevant hashtags. Return only the post.",
+        shortLabel = "LinkedIn", glyph = "in"
+    ),
+    GENERATE_CODE(
+        "Generate code", "grounded_sys024",
+        "Write the code this text asks for. If the text is already code, complete or fix it. " +
+            "Use the language the text names; if it names none, use Python. " +
+            "Return only the code, with brief comments where needed.",
+        shortLabel = "Code", glyph = "</>", group = AiActionGroup.BUILD, output = AiOutputKind.CODE
+    ),
+    QUANTUM_CIRCUIT(
+        "Quantum circuit", "grounded_sys024",
+        "Write an OpenQASM 3 program for the quantum circuit this text describes. Start with " +
+            "OPENQASM 3.0; and include \"stdgates.inc\";, declare qubit and bit registers, use only " +
+            "standard gates (h, x, y, z, s, t, rx, ry, rz, cx, cz, swap) and measure into the bits. " +
+            "If the text is ambiguous, choose the smallest circuit that fits and say so in one comment line. " +
+            "Return only the program.",
+        shortLabel = "Circuit", glyph = "QC", group = AiActionGroup.BUILD, output = AiOutputKind.QASM
     );
 
     val systemPrompt: String
@@ -33,7 +86,12 @@ enum class AiAction(val label: String, val preset: String, val instruction: Stri
                     else -> "Rewrite the text in a clear, professional voice."
                 }
             }
-            return "$task Output only the resulting text, with no preamble, quotes or markdown."
+            val format = when (output) {
+                AiOutputKind.PROSE -> "Output only the resulting text, with no preamble, quotes or markdown."
+                AiOutputKind.CODE -> "Output only the code, with no preamble and no markdown fences."
+                AiOutputKind.QASM -> "Output only the OpenQASM program, with no preamble and no markdown fences."
+            }
+            return "$task $format"
         }
 
     companion object {

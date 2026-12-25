@@ -14,6 +14,27 @@ HORUS to run commands in Termux in the app's permissions.
 `osiris-android`. It has no internet permission. To hand text to HORUS, select it and choose HORUS in the
 text menu. Its AI actions that relied on the OSIRIS app's broker are not connected yet.
 
+### Split-gap deck
+
+When the HORUS Keyboard is split on the unfolded Fold, the gap between the two halves holds a deck
+(Settings > Tools in the split gap turns it off). How much it shows depends on the gap width:
+
+- 200 dp and wider: tabs for AI, Edit and HORUS, labelled tiles, and the result for review in the gap.
+- 120 to 199 dp: the same tabs with short labels; the result opens above the keys.
+- 56 to 119 dp: a column of a few buttons (✨, cursor keys, select all, paste, undo).
+- Narrower, unsplit, one-handed or floating: nothing in the gap; ✨ in the toolbar still opens the panel.
+
+AI tiles: Enhance prompt, LinkedIn post, Fix grammar, Rewrite, Shorter, Professional, Generate code,
+Quantum circuit (OpenQASM 3), As prompt, Advance and Research. Each works on the selection, or the whole
+field when nothing is selected, and shows the result for review; nothing changes until Replace or Insert
+below is tapped. A quantum circuit comes with a structure check of its text (header, registers,
+measurements, gate names); it is not compiled or simulated.
+
+Where the text goes: with an on-device model loaded, nowhere; otherwise to the PC worker on 127.0.0.1:8790
+(the USB or link forward to your PC), only after a second tap on the same tile. The deck never uses the
+cloud providers and adds no API keys. Edit tiles ask the app's own field to select, copy, cut, paste or
+undo; in sensitive fields the deck shows nothing but a note, and in terminals it offers cursor keys only.
+
 Not here yet: a terminal inside the app, job cards, and fingerprint approval.
 
 ## Pairing with your PC
