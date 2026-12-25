@@ -187,7 +187,7 @@ def test_unified_policy_engine_f3_f4_and_scan_incomplete(tmp_path: Path, monkeyp
     monkeypatch.setenv("HORUS_HOME", str(tmp_path / "hhome"))
     repo, _ = _make_case_repo(tmp_path)
 
-    assert len(COMMAND_SPECS) == 40
+    assert len(COMMAND_SPECS) == 41  # + /proposal
     assert _console_policy(None) == "single"
     assert _console_policy(None, team=True) == "team"
     with pytest.raises(ValueError, match="conflicts|cannot be combined"):

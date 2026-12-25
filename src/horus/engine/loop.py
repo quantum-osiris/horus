@@ -128,6 +128,22 @@ Workflow:
 3. Answer clearly and concisely once you have enough evidence. Do not propose or apply file edits."""
 
 
+_TEXT_CHAT = ("You are HORUS in text chat. Answer directly from this conversation. "
+              "No files or tools are attached to this answer. Never claim to have inspected or executed anything.")
+
+
+def _defers_inspection(text: str) -> bool:
+    """Catch short inspection promises and hand-backs, without rejecting substantive analysis."""
+    return bool(re.fullmatch(
+        r"(?is)\s*(?:understood[.!]\s*)?(?:i(?:['’]ll| will| can)|let me)\s+"
+        r"(?:inspect|review|examine|analy[sz]e|explore|check)\b[^.!?\n]{0,240}[.!]?"
+        r"(?:\s+please let me know (?:what|if) [^.!?\n]{1,160}[.!?]?)?\s*", text
+    ) or re.fullmatch(
+        r"(?is)\s*(?:sure[,!] )?(?:i can (?:answer|help) [^.!?\n]{1,180}\.\s*)?"
+        r"please let me know what (?:specific )?(?:information|analysis|details) [^.!?\n]{1,130}[.!?]?\s*", text
+    ))
+
+
 def build_system_prompt(plan: VerificationPlan, *, read_only: bool = False) -> str:
     """System prompt whose verification step matches what the repository can actually run."""
     if read_only:
@@ -410,6 +426,7 @@ def run_loop(
     permitted_files: Sequence[str] | None = None,
     enable_structured_tools: bool = True,
     read_only: bool = False,
+    text_only: bool = False,
     question_runs_tests: bool = True,
     dynamic_tool_exposure: bool = False,
     append_user_turn: bool = False,
@@ -425,12 +442,17 @@ def run_loop(
     `completion_gate` sends an unfinished or unchecked final answer back to the model (at most
     three times). Leave it off when the caller verifies independently and redispatches itself.
     """
+    from horus.quality.procedures import not_a_project
+
     repo = Path(repo).resolve()
+    # Text only: chat outside a project, or a request to draft a prompt (answered without tools).
+    text_only = read_only and (bool(text_only) or bool(not_a_project(repo)))
     try:
         from .structured_tools import recover_incomplete_transactions
 
         with task_fence.guard() if task_fence else nullcontext():
-            recover_incomplete_transactions(repo)
+            if not text_only:
+                recover_incomplete_transactions(repo)
     except OSError:
         pass
     repository_scan = scan_repo_files(repo, limits=repository_limits)
@@ -536,7 +558,7 @@ def run_loop(
             return text
 
         box._register_governed_tool(CHECK_TOOL_SCHEMA, _check_behavior)
-    tools = box.schemas()
+    tools = [] if text_only else box.schemas()
     req_test_targets: list[str] = [str(p).strip() for p in (required_new_tests or ()) if str(p).strip()]
     if not req_test_targets and isinstance(allow_new_tests, (list, tuple, set, frozenset)):
         req_test_targets = [str(p).strip() for p in allow_new_tests if str(p).strip()]
@@ -597,12 +619,16 @@ def run_loop(
         )
 
     messages: list[dict[str, Any]] = session.messages()
-    if not any(m.get("role") == "system" for m in messages):
+    if text_only:
+        # A resumed session can have an old system prompt asking for repository tools.
+        messages = [m for m in messages if m.get("role") != "system"]
+        messages.insert(0, {"role": "system", "content": _TEXT_CHAT})
+    elif not any(m.get("role") == "system" for m in messages):
         system_prompt = build_system_prompt(plan, read_only=read_only)
         messages.insert(0, {"role": "system", "content": system_prompt})
         session.event("system_message", content=system_prompt)
     if not any(m.get("role") == "user" for m in messages):
-        um = _user_message(
+        um = objective if text_only else _user_message(
             objective, repo, with_files, memory_context=memory_context, plan=plan,
             read_only=read_only, limits=repository_limits, scan=repository_scan,
         )
@@ -999,6 +1025,20 @@ def run_loop(
 
         assistant: dict[str, Any] = {"role": "assistant", "content": resp.get("content", "")}
         tool_calls = resp.get("tool_calls") or []
+        if read_only and ((text_only and tool_calls) or
+                          (not tool_calls and _defers_inspection(resp.get("content") or ""))):
+            # A provider may still return a call even when it was offered zero tools.
+            # Never dispatch it or record intermediate filler as an operator-visible answer.
+            if stall_nudges >= 1 or stats.turns >= max_turns:
+                stats.failure_class = "no_answer"
+                break
+            stall_nudges += 1
+            nudge = ("Answer the original question now in text. Do not call tools." if text_only else
+                     "Inspect the relevant files now or give concrete findings from the provided evidence. "
+                     "Do not promise future work. State any specific missing evidence.")
+            session.event("user_message", content=nudge)
+            messages.append({"role": "user", "content": nudge})
+            continue
         if not tool_calls and active_tools:
             allowed_source = active_tools if dynamic_tool_exposure else tools
             allowed_names = {
@@ -1070,12 +1110,14 @@ def run_loop(
                     break  # verified and complete
                 if edited_files and content.strip():
                     break  # gate budget spent; verification_state records that it is unverified
-            stalled = not content.strip() or (not proposed and (PROMISSORY_RE.search(content) or refused))
+            stalled = not content.strip() or (not read_only and not proposed and (PROMISSORY_RE.search(content) or refused))
             if stalled and stall_nudges < 3:
                 # reasoning models can burn the budget thinking and emit nothing; models also
                 # stop on promissory text ("I'll now ...") or spurious refusals without acting — nudge, don't accept
                 stall_nudges += 1
-                if read_only:
+                if text_only:
+                    nudge = "Answer the question directly in plain text."
+                elif read_only:
                     nudge = ("Inspect the relevant repository files with read_file / grep / list_files "
                              "if needed, or answer the objective directly now without describing future steps.")
                 elif refused:
@@ -1497,7 +1539,7 @@ def run_loop(
     last = messages[-1] if messages else {}
     answered = last.get("role") == "assistant" and not last.get("tool_calls") and str(last.get("content") or "").strip()
     if read_only and not answered and stats.llm_errors < 3 and stats.failure_class not in (
-        "timeout", "inference_error", "recovery_exhausted", "context_exhausted",
+        "timeout", "inference_error", "recovery_exhausted", "context_exhausted", "no_answer",
     ):
         # A question that ran out of useful tool calls still gets an answer from what was read,
         # instead of nothing (a repeated read or a turn limit is not a reason to stay silent).
@@ -1515,7 +1557,8 @@ def run_loop(
             else:
                 text = str(resp.get("content") or "").strip()
                 names = {str(((t.get("function") or {}).get("name")) or "") for t in box.schemas()}
-                if text and not resp.get("tool_calls") and not parse_text_tool_calls(text, names):
+                if (text and not _defers_inspection(text) and not resp.get("tool_calls")
+                        and not parse_text_tool_calls(text, names)):
                     session.event("llm_turn", content=text, tool_calls=[], final_without_tools=True)
                     messages.append({"role": "assistant", "content": text})
                     stats.errors.append(f"answered without tools after the loop stopped ({stats.failure_class})")

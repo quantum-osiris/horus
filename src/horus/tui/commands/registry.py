@@ -24,7 +24,7 @@ from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairin
 from horus.tui.components.approval import AuthorizationError, render_approval_dialog
 from horus.tui.rendering.diff_view import render_diff_lines
 from horus.tui.rendering.theme import RenderProfile, render_theme_preview
-from horus.tui.runtime import HorusRuntimeController
+from horus.tui.runtime import PROJECT_REQUIRED, HorusRuntimeController
 
 
 @dataclass(frozen=True)
@@ -76,6 +76,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/permissions", "Governance", "", "Inspect active authorization policy, pending requests & scoped grants", "governance.authorization_broker"),
     CommandSpec("/approve", "Governance", "<auth_id> [once|scoped]", "Explicitly authorize a pending action by ID", "governance.approve"),
     CommandSpec("/deny", "Governance", "<auth_id>", "Explicitly reject a pending action by ID", "governance.deny"),
+    CommandSpec("/proposal", "Governance", "[show | history | reject | reload | selftest]", "Review the open paste proposal (F6 approves the shown revision once)", "proposals.workflow"),
     CommandSpec("/audit", "Governance", "", "Inspect authorization audit trail & provenance triggers", "governance.audit_trail"),
     CommandSpec("/evidence", "Governance", "", "Inspect independent verification receipts in SQLite & session", "db.verification_receipts"),
     # Runtime (10)
@@ -533,6 +534,8 @@ def execute_slash_command(
         return CommandResult(command=cmd, ok=bool(vrep["accepted"]), text=txt, data=vrep)
 
     if cmd == "/checkpoint":
+        if controller.chat_only:
+            return CommandResult(command=cmd, ok=False, code="PROJECT_REQUIRED", text=PROJECT_REQUIRED)
         import sqlite3
         from horus.assimilated.vibe_checkpoints import FileStateError
         from horus.workspace_scan import ScanError
@@ -753,6 +756,33 @@ def execute_slash_command(
                 data=sh_res,
             )
         return CommandResult(command=cmd, ok=True, text=f"Authorized `{aid}` ({req.status}).", data=req.to_dict())
+
+    if cmd == "/proposal":
+        wf = controller.proposals
+        sub = (arg.split() or ["show"])[0].lower()
+        if sub == "approve":
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS",
+                                 text="Approval is not a command. Open the review with /proposal and press F6 once.")
+        if sub == "selftest":
+            p = wf.selftest()
+            controller.present_proposal(p)
+            return CommandResult(command=cmd, ok=True, code="OK", text=wf.summary(p))
+        if sub == "reject":
+            return CommandResult(command=cmd, ok=True, code="OK", text=wf.reject())
+        if wf.active is None:
+            return CommandResult(command=cmd, ok=True, code="OK", text="No open proposal. Paste notes and press Enter to start one.")
+        if sub == "reload":
+            try:
+                p = wf.store.reload_edited(wf.active["id"])
+            except (OSError, ValueError) as exc:
+                return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text=f"Not reloaded: {exc}")
+            wf.active = p
+        elif sub == "history":
+            return CommandResult(command=cmd, ok=True, code="OK", text="\n".join(
+                f"rev {h['revision']} · {h['digest'][:16]} · {h['note']}" for h in wf.active.get("history") or []))
+        p = wf.active
+        controller.present_proposal(p)
+        return CommandResult(command=cmd, ok=True, code="OK", text=wf.summary(p))
 
     if cmd == "/deny":
         if not arg:
