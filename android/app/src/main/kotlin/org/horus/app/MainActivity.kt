@@ -17,16 +17,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -104,7 +106,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             HorusWorkstationTheme {
                 Surface(Modifier.fillMaxSize(), color = HorusPalette.BgCanvas) {
-                    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                    // Edge-to-edge is on, so keep content clear of the status bar, the navigation bar or taskbar,
+                    // display cutouts and the system keyboard in every posture, not only when the bottom bar shows.
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                         HorusWorkstationShell(
                             requestedTab = incomingTab.value,
                             onConsumedTab = { incomingTab.value = null },
@@ -145,7 +149,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HorusWorkstationShell(
     requestedTab: HorusModeTab?,
@@ -164,13 +168,14 @@ private fun HorusWorkstationShell(
 
     val layoutStore = remember { HorusWorkspaceLayoutStore(context) }
     val continuityLedger = remember { HorusContinuitySessionLedger() }
-    val approvalController = remember { HorusApprovalGateController(continuityLedger, seedDemoItems = false) }
     val hardwareFold by rememberHardwareFoldFeatureSnapshot()
 
     val initialTab = remember {
         val hasEndpoint = coordinator.prefs.loadBetaEndpoint() != null || coordinator.prefs.loadAlphaEndpoint() != null
         val hasCachedBrief = coordinator.prefs.loadCachedBrief().first != null
-        if (hasEndpoint || hasCachedBrief) HorusModeTab.BRIEF else HorusModeTab.WORKSTATION
+        // Paired with HORUS on the PC: open on Missions, where the work is driven. Not paired yet: the
+        // phone-only editor still works offline.
+        if (hasEndpoint) HorusModeTab.DEVELOPER else if (hasCachedBrief) HorusModeTab.BRIEF else HorusModeTab.WORKSTATION
     }
     var activeTab by rememberSaveable { mutableStateOf(initialTab) }
     var postureOverride by rememberSaveable { mutableStateOf(layoutStore.postureOverride) }
@@ -219,31 +224,6 @@ private fun HorusWorkstationShell(
         }
     }
 
-    val stageTerminalGateAction: (String, String) -> Unit = { title, cmd ->
-        val actionId = "term-${cmd.hashCode()}"
-        approvalController.stageActionForApproval(
-            GovernedMissionApprovalItem(
-                actionId = actionId,
-                missionId = continuityLedger.missionId,
-                title = title,
-                agentName = "HORUS Terminal Guard",
-                actionKind = WorkstationActionKind.EXECUTE,
-                status = GovernedApprovalStatus.PENDING_APPROVAL,
-                targetNode = if (connectivity?.betaOnline == true) "Node Beta" else "Node Alpha (POSIX)",
-                diffOrCommandSummary = "$ $cmd",
-                receiptHashShort = Integer.toHexString(cmd.hashCode()).padStart(8, '0') + "c0de",
-                checks = listOf(
-                    VerificationEvidenceCheck("shell", "Sandbox", "POSIX workspace boundary verified", true),
-                    VerificationEvidenceCheck("gate", "Fail-Closed", "Human EQD confirmation required", true),
-                ),
-            )
-        )
-        approvalRevision++
-        scope.launch {
-            snackbarHostState.showSnackbar("Staged '$cmd' in EQD Approval Gate.")
-        }
-    }
-
     BackHandler(enabled = activeTab != initialTab) {
         activeTab = initialTab
     }
@@ -282,7 +262,6 @@ private fun HorusWorkstationShell(
             override = postureOverride,
         )
         val unfoldedWide = resolvedPosture.mode != HorusFoldPostureMode.FOLDED_COMPACT
-        val pendingApprovals = remember(approvalRevision) { approvalController.pendingCount() }
 
         val activeDestination = HorusDestination.of(activeTab)
         val openDestination: (HorusDestination) -> Unit = { dest ->
@@ -349,11 +328,6 @@ private fun HorusWorkstationShell(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                            }
-                            if (pendingApprovals > 0) {
-                                TextButton(onClick = { activeTab = HorusModeTab.WORKSTATION }) {
-                                    StatusBadge("$pendingApprovals to approve", HorusPalette.WarningAmber)
-                                }
                             }
                             val betaUp = connectivity?.betaOnline == true
                             val alphaUp = connectivity?.alphaOllamaOnline == true || connectivity?.alphaHorusOnline == true
@@ -520,7 +494,6 @@ private fun HorusWorkstationShell(
                                 },
                                 activeNexusProfile = activeNexusProfile,
                                 onSelectNexusProfile = { activeNexusProfile = it },
-                                approvalController = approvalController,
                                 continuityLedger = continuityLedger,
                                 approvalRevision = approvalRevision,
                                 onMutateApprovals = { approvalRevision++ },
@@ -574,7 +547,6 @@ private fun HorusWorkstationShell(
                                 activeSessionId = activeSessionId,
                                 workspaceBuffers = sharedWorkspaceBuffers,
                                 onJumpToEditorLocation = routeJumpToEditor,
-                                onStageApprovalCommand = stageTerminalGateAction,
                                 onPromoteSeed = { promoteSeed = it },
                             )
                             HorusModeTab.ISIS -> IsisScreen(
@@ -599,8 +571,9 @@ private fun HorusWorkstationShell(
                     )
                 }
 
-                // Folded: the same five places as the rail, with no extra drawer.
-                if (!unfoldedWide) {
+                // Folded: the same places as the rail, with no extra drawer. Hidden while the system keyboard
+                // is open so the editor and chat boxes keep the space.
+                if (!unfoldedWide && !WindowInsets.isImeVisible) {
                     HorizontalDivider(color = HorusPalette.BorderSubtle)
                     val navColors = NavigationBarItemDefaults.colors(
                         selectedIconColor = HorusPalette.AccentCyan,
@@ -611,7 +584,8 @@ private fun HorusWorkstationShell(
                     )
                     NavigationBar(
                         containerColor = HorusPalette.BgCard,
-                        windowInsets = WindowInsets.navigationBars,
+                        // The root already pads for the navigation bar; padding here again would double it.
+                        windowInsets = WindowInsets(0, 0, 0, 0),
                         modifier = Modifier.testTag("horus_compact_bottom_nav"),
                     ) {
                         for (dest in HorusDestination.NAVIGATION) {
@@ -711,8 +685,8 @@ private fun HorusWorkstationShell(
 }
 
 private fun iconForDestination(dest: HorusDestination): ImageVector = when (dest) {
-    HorusDestination.WORK -> Icons.Default.DevicesFold
-    HorusDestination.AI -> Icons.Default.AutoAwesome
+    HorusDestination.MISSIONS -> Icons.Default.AutoAwesome
+    HorusDestination.CODE -> Icons.Default.DevicesFold
     HorusDestination.QUANTUM -> Icons.Default.Science
     HorusDestination.EQD -> Icons.Default.Groups
     HorusDestination.BRIEF -> Icons.Default.Dashboard

@@ -218,10 +218,6 @@ class HorusWorkspaceLayoutStore(private val prefs: SharedPreferences) {
         get() = HorusFoldPostureResolver.clampSplitRatio(prefs.getFloat("fold_tabletop_upper_ratio", 0.48f), 0.34f, 0.66f)
         set(value) = prefs.edit().putFloat("fold_tabletop_upper_ratio", HorusFoldPostureResolver.clampSplitRatio(value, 0.34f, 0.66f)).apply()
 
-    var showNexusKeyboardDock: Boolean
-        get() = prefs.getBoolean("fold_show_nexus_dock", true)
-        set(value) = prefs.edit().putBoolean("fold_show_nexus_dock", value).apply()
-
     var explicitAiContextConsent: Boolean
         get() = prefs.getBoolean("nexus_explicit_ai_consent", true)
         set(value) = prefs.edit().putBoolean("nexus_explicit_ai_consent", value).apply()

@@ -8,8 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The Dec 25 clean-up of the Fold workstation: five navigation places instead of ten tabs, the AI
- * tools in the editor, and the dock's cursor keys. Pure Kotlin, no Android or Compose classes.
+ * The Dec 25 clean-up of the HORUS app: five navigation places instead of ten tabs with Missions
+ * first, the AI tools in the editor, and the editor's buffer helpers now that typing goes through the
+ * system keyboard. Pure Kotlin, no Android or Compose classes.
  */
 class WorkstationCleanupTest {
 
@@ -25,17 +26,24 @@ class WorkstationCleanupTest {
         for (tab in HorusModeTab.entries) {
             assertTrue(tab in HorusDestination.of(tab).tabs)
         }
-        assertEquals(HorusDestination.WORK, HorusDestination.of(HorusModeTab.TERMINAL))
+        assertEquals(HorusDestination.CODE, HorusDestination.of(HorusModeTab.TERMINAL))
         assertEquals(HorusDestination.QUANTUM, HorusDestination.of(HorusModeTab.RESEARCH))
-        assertEquals(HorusDestination.AI, HorusDestination.of(HorusModeTab.ISIS))
+        assertEquals(HorusDestination.MISSIONS, HorusDestination.of(HorusModeTab.ISIS))
+    }
+
+    @Test
+    fun `Missions comes first and opens on the HORUS sessions screen`() {
+        assertEquals(HorusDestination.MISSIONS, HorusDestination.NAVIGATION.first())
+        assertEquals(HorusModeTab.DEVELOPER, HorusDestination.MISSIONS.tabs.first())
+        assertEquals(HorusDestination.CODE, HorusDestination.NAVIGATION[1])
     }
 
     @Test
     fun `tapping a place reopens the screen last used there and ignores screens from other places`() {
-        assertEquals(HorusModeTab.DEVELOPER, HorusDestination.AI.tabToOpen(null))
-        assertEquals(HorusModeTab.ISIS, HorusDestination.AI.tabToOpen(HorusModeTab.ISIS))
+        assertEquals(HorusModeTab.DEVELOPER, HorusDestination.MISSIONS.tabToOpen(null))
+        assertEquals(HorusModeTab.ISIS, HorusDestination.MISSIONS.tabToOpen(HorusModeTab.ISIS))
         assertEquals(HorusModeTab.IDE, HorusDestination.QUANTUM.tabToOpen(HorusModeTab.ISIS))
-        assertTrue(HorusDestination.WORK.hasSwitch)
+        assertTrue(HorusDestination.CODE.hasSwitch)
         assertFalse(HorusDestination.BRIEF.hasSwitch)
     }
 
@@ -179,36 +187,16 @@ class WorkstationCleanupTest {
         assertFalse(WorkstationAiRoute.entries.any { it.label.contains("cloud", ignoreCase = true) })
     }
 
-    // ---- dock ----
+    // ---- editor ----
 
     @Test
-    fun `up and down move one line and keep the column where the line allows`() {
-        val text = "first line\nab\n\nfourth line"
-        val col7OnFirst = 7
-        val down1 = EditorLineMotion.moveVertical(text, col7OnFirst, up = false)
-        assertEquals(text.indexOf("ab") + 2, down1) // "ab" is shorter, so the cursor stops at its end
-        val down2 = EditorLineMotion.moveVertical(text, down1, up = false)
-        assertEquals(text.indexOf("\n\n") + 1, down2) // empty third line
-        val down3 = EditorLineMotion.moveVertical(text, down2, up = false)
-        assertEquals(text.indexOf("fourth"), down3)
-        assertEquals(text.length, EditorLineMotion.moveVertical(text, down3, up = false))
-        val upFromFourth = EditorLineMotion.moveVertical(text, text.indexOf("fourth") + 4, up = true)
-        assertEquals(text.indexOf("\n\n") + 1, upFromFourth)
-        assertEquals(1, EditorLineMotion.moveVertical(text, text.indexOf("ab") + 1, up = true))
-        assertEquals(0, EditorLineMotion.moveVertical(text, 5, up = true))
-        assertEquals(0, EditorLineMotion.moveVertical("", 0, up = false))
-    }
-
-    @Test
-    fun `the shell row holds no cursor keys or repeats and the split halves cover the alphabet`() {
-        val row = NexusDockKeys.TERMINAL_ROW
-        assertEquals(row.size, row.toSet().size)
-        for (cursorKey in listOf("◀", "▶", "▲", "▼", "Home", "End")) {
-            assertFalse("$cursorKey belongs to the deck, not the shell row", cursorKey in row)
-            assertTrue(cursorKey in NexusDockKeys.SPLIT_NAV_ISLAND)
-        }
-        val split = listOf("q", "w", "e", "r", "t", "a", "s", "d", "f", "g", "y", "u", "i", "o", "p", "h", "j", "k", "l") +
-            NexusDockKeys.SPLIT_LEFT_BOTTOM + NexusDockKeys.SPLIT_RIGHT_BOTTOM
-        assertEquals(('a'..'z').map { it.toString() }.toSet(), split.filter { it.length == 1 && it[0].isLetter() }.toSet())
+    fun `the editor language follows the file extension`() {
+        assertEquals(WorkstationNexusProfile.RUST, WorkstationNexusProfile.inferFromFileName("agents/nexus_guard.rs"))
+        assertEquals(WorkstationNexusProfile.QUANTUM, WorkstationNexusProfile.inferFromFileName("circuits/bell.QASM"))
+        assertEquals(WorkstationNexusProfile.POWERSHELL, WorkstationNexusProfile.inferFromFileName("scripts/wsl_bridge.ps1"))
+        assertNull(WorkstationNexusProfile.inferFromFileName("README"))
+        assertNull(WorkstationNexusProfile.inferFromFileName(null))
+        val allExtensions = WorkstationNexusProfile.entries.flatMap { it.extensions }
+        assertEquals(allExtensions.size, allExtensions.toSet().size)
     }
 }

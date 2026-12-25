@@ -14,16 +14,16 @@ enum class HorusModeTab(
     val switchLabel: String,
     val description: String,
 ) {
-    WORKSTATION("workstation", "Fold Workstation", "Fold", "Editor", "Files, editor, terminal and the approval gate"),
+    WORKSTATION("workstation", "Fold Workstation", "Fold", "Editor", "Scratch editor, terminal and local AI tools"),
     TERMINAL("terminal", "Linux Terminal", "Term", "Terminal", "Full-height POSIX shell and the Termux launcher"),
     IDE("ide", "Antigravity IDE", "IDE", "Circuits", "DNA-Lang and OpenQASM 3 circuit editor and simulator"),
     WORKFORCE("workforce", "Workforce & EQD", "EQD", "EQD", "Roster, THOTH, release scorecard and Rule Lab"),
     BRIEF("brief", "Daily Brief", "Brief", "Brief", "Missions, backlog and node health"),
     INTELLIGENCE("intelligence", "Dual Intelligence", "Intel", "Compare", "Ask two local models and compare their answers"),
-    DEVELOPER("developer", "Developer Agent", "Dev", "Agent", "Repository sessions, diffs and checkpoints"),
+    DEVELOPER("developer", "Missions", "Missions", "Missions", "HORUS sessions and missions on your PC: chat, diffs and checkpoints"),
     RESEARCH("research", "Research Lab", "Lab", "Lab", "Sandboxed experiments and QEC benchmarks"),
     ISIS("isis", "ISIS Voice", "ISIS", "Voice", "Speak a request and route it"),
-    SETTINGS("settings", "Workstation Setup", "Setup", "Setup", "Pairing, local models and the NEXUS keyboard");
+    SETTINGS("settings", "Workstation Setup", "Setup", "Setup", "Pairing, local models and the HORUS Keyboard");
 
     companion object {
         fun fromId(raw: String?): HorusModeTab =
@@ -32,10 +32,11 @@ enum class HorusModeTab(
 }
 
 /**
- * The places in the rail (unfolded) and the bottom bar (folded). Each screen belongs to exactly one
- * place. A place with several screens shows them as a small switch under the header, so the rail
- * keeps five entries instead of ten. Setup is not in the rail or the bar: the gear in the header
- * opens it.
+ * The places in the rail (unfolded) and the bottom bar (folded), in the order of the work: Missions
+ * first, because that is where HORUS on the PC is driven and checked; Code for quick edits on the
+ * phone; then the quantum tools, EQD and the brief. Each screen belongs to exactly one place. A place
+ * with several screens shows them as a small switch under the header. Setup is not in the rail or the
+ * bar: the gear in the header opens it.
  */
 enum class HorusDestination(
     val id: String,
@@ -43,8 +44,8 @@ enum class HorusDestination(
     val tabs: List<HorusModeTab>,
     val inNavigation: Boolean = true,
 ) {
-    WORK("work", "Work", listOf(HorusModeTab.WORKSTATION, HorusModeTab.TERMINAL)),
-    AI("ai", "AI", listOf(HorusModeTab.DEVELOPER, HorusModeTab.INTELLIGENCE, HorusModeTab.ISIS)),
+    MISSIONS("missions", "Missions", listOf(HorusModeTab.DEVELOPER, HorusModeTab.INTELLIGENCE, HorusModeTab.ISIS)),
+    CODE("code", "Code", listOf(HorusModeTab.WORKSTATION, HorusModeTab.TERMINAL)),
     QUANTUM("quantum", "Quantum", listOf(HorusModeTab.IDE, HorusModeTab.RESEARCH)),
     EQD("eqd", "EQD", listOf(HorusModeTab.WORKFORCE)),
     BRIEF("brief", "Brief", listOf(HorusModeTab.BRIEF)),

@@ -82,7 +82,6 @@ fun HorusIntelligentTerminalPanel(
     workspaceBuffers: Map<String, String> = emptyMap(),
     compactPane: Boolean = false,
     onJumpToEditorLocation: ((filePath: String, line1Based: Int, col1Based: Int) -> Unit)? = null,
-    onStageApprovalCommand: ((title: String, command: String) -> Unit)? = null,
     onPromoteMission: ((MissionDraftSeed) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -405,11 +404,12 @@ fun HorusIntelligentTerminalPanel(
                             commandInput = blk.command
                             dispatchCommand(blk.command)
                         },
-                        onApplyAutoFixCommand = { fixCmd, requiresGate, title ->
+                        onApplyAutoFixCommand = { fixCmd, requiresGate, _ ->
                             commandInput = fixCmd
-                            if (requiresGate && onStageApprovalCommand != null) {
-                                onStageApprovalCommand(title, fixCmd)
-                                statusBanner = "Staged '$fixCmd' into EQD Approval Gate."
+                            if (requiresGate) {
+                                // A fix that changes things never runs by itself: it waits in the prompt, and
+                                // tapping Run is the approval.
+                                statusBanner = "Review this command, then tap Run to execute it."
                             } else {
                                 dispatchCommand(fixCmd)
                             }
