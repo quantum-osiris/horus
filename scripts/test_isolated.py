@@ -15,7 +15,10 @@ from pathlib import Path
 
 from horus.sandbox_os import run_in_os_sandbox
 
-NODE_SHA256 = "acbe4b8d9153b841ed0697cbfc4f93e767386620edb745ab9358306c0a6f31aa"
+# bin/node from https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz
+# (tarball SHA-256 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb,
+# as listed in that release's SHASUMS256.txt). The previous pin did not match this official build.
+NODE_SHA256 = "a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01"
 NODE_VERSION = "v24.22.3"
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,8 +37,9 @@ def main(args: list[str]) -> int:
         binary = Path(tools) / "node"
         shutil.copyfile(node, binary)
         with binary.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != NODE_SHA256:
-                raise SystemExit("Refusing unpinned Node executable")
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if digest != NODE_SHA256:
+                raise SystemExit(f"Refusing unpinned Node executable (sha256 {digest})")
         binary.chmod(0o500)
         home, runtime, tmp, probe = [Path(private) / s for s in ("home", "xdg", "tmp", "probe")]
         for directory in (home, runtime, tmp, probe):
