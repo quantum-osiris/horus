@@ -11,6 +11,9 @@ persisted: the record is built from a strict field whitelist.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+from pathlib import Path
 from typing import Any
 
 from horus.configuration.models import EffectiveConfiguration
@@ -95,21 +98,16 @@ def verify_session_config_consistency(
 
     * ``consistent`` — the digest matches the recorded one (a resume with
       the same effective configuration).
-    * ``expanded`` — the configuration identity changed in a way that could
-      widen permissions (different digest while permission-relevant limits
-      changed). A change is reported, never silently applied.
+    * ``expanded`` — a change that needs revalidation. The identity alone
+      cannot establish whether changes to the profile narrowed permissions.
     """
     if previous is None:
         return True, False
-    prev_digest = previous.get("config_digest")
-    curr_digest = current.get("config_digest")
-    if prev_digest == curr_digest:
-        return True, False
-    expanded = any(
-        previous.get(k) != current.get(k)
-        for k in ("config_version", "active_model", "provider", "mission_id")
+    # Mission IDs are deliberately outside the profile digest.
+    consistent = bool(previous.get("config_digest")) and all(
+        previous.get(k) == current.get(k) for k in IDENTITY_FIELDS if k != "source_revision"
     )
-    return False, expanded
+    return consistent, not consistent
 
 
 # -- HORUS's own sessions (console, `horus run`, service, browser, phone) ------------------------
@@ -123,14 +121,13 @@ def source_revision() -> str:
     global _SOURCE_REVISION
     if _SOURCE_REVISION is None:
         import subprocess
-        from pathlib import Path
 
         import horus
 
         root = Path(horus.__file__).resolve().parents[2]
         revision = f"horus {getattr(horus, '__version__', 'unknown')}"
         try:
-            head = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+            head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
                                   capture_output=True, text=True, timeout=5, check=False)
             if head.returncode == 0 and head.stdout.strip():
                 dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
@@ -143,18 +140,28 @@ def source_revision() -> str:
 
 
 def _without_credentials(url: str | None) -> str | None:
-    """A URL with any user:password@ and query string removed (audit records hold no secrets)."""
+    """Keep the origin only. Paths, query parameters and userinfo may carry credentials."""
     if not url:
         return url
     from urllib.parse import urlsplit, urlunsplit
 
     try:
         parts = urlsplit(str(url))
+        host, port = parts.hostname, parts.port
     except ValueError:
         return "[unparseable URL withheld]"
-    host = parts.hostname or ""
-    netloc = f"{host}:{parts.port}" if parts.port else host
-    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    if not host or parts.scheme not in ("http", "https"):
+        return "[unparseable URL withheld]"
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port else host
+    return urlunsplit((parts.scheme, netloc, "/" if parts.path == "/" else "", "", ""))
+
+
+def _mission_store_digest() -> str | None:
+    """Bind the mission to the same store on resume without storing its location."""
+    db = os.environ.get("HORUS_MISSION_DB", "").strip()
+    return hashlib.sha256(os.fsencode(Path(db).resolve())).hexdigest() if db else None
 
 
 def runtime_identity(
@@ -186,15 +193,16 @@ def runtime_identity(
             "tools": restrictions.snapshot,
             "tools_sha256": snapshot_digest(restrictions.snapshot),
         }
-    from horus.configuration.settings import REGISTRY
+    from horus.configuration.settings import REGISTRY, SCHEMA_VERSION
 
     values = {
         key: (_without_credentials(value) if getattr(REGISTRY.get(key), "kind", "") == "url" else
               list(value) if isinstance(value, tuple) else value)
-        for key, value in sorted(settings.values.items())
+        for key, value in sorted(settings.values.items()) if key in REGISTRY
     }
     return {
         "schema": SESSION_IDENTITY_SCHEMA,
+        "config_version": SCHEMA_VERSION,
         "recorded_at": utc_now_iso(),
         "settings_digest": settings.digest(),
         "settings": values,
@@ -202,12 +210,60 @@ def runtime_identity(
         "provider": provider,
         "inference_host": _without_credentials(host),
         "context_tokens": int(context_tokens),
+        "auto_compact_threshold": values.get("models.auto_compact_threshold") or None,
         "temperature": float(temperature),
         "max_output_tokens": int(max_output_tokens),
         "mission_id": mission_id,
+        "mission_store_sha256": _mission_store_digest() if mission_id else None,
         "source_revision": source_revision(),
         "restrictions": restricted,
     }
+
+
+def read_runtime_identity(raw: str | None) -> dict[str, Any] | None:
+    """Only a SQL NULL belongs to the pre-configuration schema. Never drop a damaged floor."""
+    from horus.configuration.enforcement import SETTING_KEY, snapshot_digest
+    from horus.configuration.settings import SCHEMA_VERSION
+
+    if raw is None:
+        return None
+    invalid = "Stored session configuration is invalid. Restore its backup or start a new session."
+    try:
+        recorded = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(invalid) from exc
+    if not isinstance(recorded, dict):
+        raise ValueError(invalid)
+    version = recorded.get("config_version", 1)
+    if (recorded.get("schema") != SESSION_IDENTITY_SCHEMA
+            or type(version) is not int or version != SCHEMA_VERSION
+            or not isinstance(recorded.get("settings"), dict)
+            or not isinstance(recorded.get("settings_digest"), str) or len(recorded["settings_digest"]) != 64
+            or "restrictions" not in recorded or "mission_id" not in recorded):
+        raise ValueError(invalid)
+    restricted = recorded["restrictions"]
+    if bool(recorded["settings"].get(SETTING_KEY)) != (restricted is not None):
+        raise ValueError(invalid)
+    if restricted is not None:
+        if not isinstance(restricted, dict) or restricted.get("usable") is not True:
+            raise ValueError(invalid)
+        tools = restricted.get("tools")
+        if (not isinstance(tools, dict) or not all(isinstance(spec, dict) for spec in tools.values())
+                or snapshot_digest(tools) != restricted.get("tools_sha256")):
+            raise ValueError(invalid)
+    return recorded
+
+
+def check_session_mission(recorded: dict[str, Any] | None) -> None:
+    """An explicit mission can narrow an ordinary session. Once bound, keep that boundary."""
+    if not recorded or not recorded.get("mission_id"):
+        return
+    store = _mission_store_digest()
+    # Older v1 records lacked a store binding. Their first valid resume records one.
+    expected = recorded.get("mission_store_sha256", store if "config_version" not in recorded else None)
+    if (recorded["mission_id"] != os.environ.get("HORUS_MISSION_ID", "").strip()
+            or not store or expected != store):
+        raise ValueError("This session requires its original mission and store. Revalidate in a new session.")
 
 
 def identity_differences(recorded: dict[str, Any] | None, current: dict[str, Any]) -> list[str]:
@@ -223,8 +279,9 @@ def identity_differences(recorded: dict[str, Any] | None, current: dict[str, Any
                 out.append(f"{key}: {old_settings.get(key)!s} -> {new_settings.get(key)!s}")
     elif recorded.get("settings_digest") != current.get("settings_digest"):
         out.append("settings changed")
-    names = {"model": "model", "inference_host": "inference host", "context_tokens": "context window",
-             "mission_id": "mission"}
+    names = {"model": "model", "provider": "provider", "inference_host": "inference host",
+             "context_tokens": "context window", "temperature": "temperature",
+             "max_output_tokens": "output limit", "mission_id": "mission"}
     for key, label in names.items():
         if recorded.get(key) != current.get(key):
             out.append(f"{label}: {recorded.get(key)!s} -> {current.get(key)!s}")

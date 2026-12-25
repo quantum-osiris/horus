@@ -20,7 +20,6 @@ import shlex
 import shutil
 import tempfile
 import textwrap
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -79,6 +78,10 @@ _HARMLESS_REDIRECT_RE = re.compile(r"(?:&|\d*)>>?\s*/dev/null\b|\d*>&\d")
 
 class ToolError_(Exception):
     pass
+
+
+class _CommandReplay(ToolError_):
+    """A DONE receipt is not an exit code or fresh verification evidence."""
 
 
 def command_reads_only(command: str) -> bool:
@@ -329,6 +332,7 @@ class Toolbox:
         )
         self.last_sandbox_mode = "uninitialized"
         self._extra_schemas: list[dict[str, Any]] = []
+        self._governed_handlers: set[str] = set()
         self._extra_handlers: dict[str, Callable[[dict[str, Any]], str]] = {}
         # The test files that existed before the first change, which the worker may not modify. Listed
         # on first need (see _initial_test_files), not here: in a home folder this walk alone took
@@ -339,55 +343,40 @@ class Toolbox:
         self._python_exe = shutil.which("python3") or shutil.which("python") or "python3"
         # S11 mission enforcement: when HORUS_MISSION_ID + HORUS_MISSION_DB are set,
         # every mutating tool call passes the mission authorization boundary.
-        self._mission_id = (os.environ.get("HORUS_MISSION_ID") or "").strip() or None
-        self._mission_db = (os.environ.get("HORUS_MISSION_DB") or "").strip() or None
+        from horus.missions.enforcement import mission_binding
+
+        self._mission_id, self._mission_db = mission_binding()
         self._mission_store = None
 
-    def _enforce_mission(self, op: str, *, detail: dict[str, Any] | None = None,
-                         record_now: bool = False) -> Any:
-        """Authorize a mutating op and return a replay result when one exists.
-
-        No mission configured -> legacy behavior unchanged. Configured ->
-        fail-closed: denial raises ToolError_ with the enforcement code. A
-        replay is returned to the caller so it can skip the side effect.
-
-        Accounting: for file writes (record_now=False) the authorized request
-        is stashed and DONE is recorded by _record_mission() only after the
-        physical write succeeds — a refused or failed write never receives
-        DONE status. Command dispatch ops (record_now=True) keep the S11
-        record-at-dispatch contract. Shares the single boundary client with
-        EditTransaction.commit() (horus.missions.enforcement.MissionBoundary).
-        """
-        if not (self._mission_id and self._mission_db):
-            return
+    def _enforce_mission(self, op: str, *, detail: dict[str, Any]) -> Any:
+        """Check the current grant and retain the exact request for post-effect recording."""
         from horus.missions.capabilities import ActionResult
         from horus.missions.enforcement import MissionBoundary, MissionDenied
 
-        if self._mission_store is None:
-            self._mission_store = MissionBoundary(self._mission_id, self._mission_db)
         self._pending_mission_request = None
         try:
-            outcome = self._mission_store.enforce(op, detail or {})
+            current = MissionBoundary.from_env()
+            if (self._mission_id, self._mission_db) != (
+                (current.mission_id, current.mission_db) if current else (None, None)
+            ):
+                raise ToolError_("mission binding changed: start a fresh toolbox")
+            if current is None:
+                return None
+            if self._mission_store is None:
+                self._mission_store = current
+            outcome = self._mission_store.enforce(op, detail)
         except MissionDenied as exc:
-            raise ToolError_(
-                f"mission boundary denied op {op!r}: [{exc.result.code}] {exc.result.reason}"
-            ) from exc
-        if isinstance(outcome, ActionResult):  # identical replay: skip effect
+            raise ToolError_(f"mission boundary denied op {op!r}: {exc}") from exc
+        if isinstance(outcome, ActionResult):
             return outcome
-        if record_now:
-            self._mission_store.record_authorized(outcome)
-        else:
-            self._pending_mission_request = outcome
+        self._pending_mission_request = outcome
         return None
 
-    def _record_mission(self, rel: str, op: str, detail: dict[str, Any]) -> None:
-        """Record DONE for an effectuated write, reusing the authorized
-        request stashed by _enforce_mission (byte-identical binding)."""
-        req = getattr(self, "_pending_mission_request", None)
+    def _record_mission(self) -> None:
+        req = self._pending_mission_request
         self._pending_mission_request = None
-        if req is None or self._mission_store is None:
-            return
-        self._mission_store.record_authorized(req)
+        if req is not None:
+            self._mission_store.record_authorized(req)
 
     @staticmethod
     def _replay_text(result: Any) -> str:
@@ -540,6 +529,12 @@ class Toolbox:
 
         return active_restrictions()
 
+    @property
+    def governed(self) -> bool:
+        from horus.missions.enforcement import mission_binding
+
+        return bool(self._mission_id or self._mission_db or self.restrictions.active or any(mission_binding()))
+
     def _refuse_if_restricted(self, tool: str, rel: str | None = None, *, command: str | None = None,
                               restrictions: Any = None) -> None:
         """Refuse what the restrictions profile forbids; a link is judged by the file it reaches too."""
@@ -561,8 +556,12 @@ class Toolbox:
                 done = "run" if command is not None else ("read" if tool == "read_file" else "written")
                 raise ToolError_(f"{refusal}. Nothing was {done}.")
 
-    def _check_permitted(self, rel: str, *, detail: dict[str, Any] | None = None, tool: str = "edit") -> Any:
+    def _check_permitted(self, rel: str, *, tool: str = "edit") -> None:
         """Every tool that writes a file calls this first."""
+        from horus.missions.enforcement import mission_binding
+
+        if (self._mission_id, self._mission_db) != mission_binding():
+            raise ToolError_("mission binding changed: start a fresh toolbox")
         if self.read_only:
             raise ToolError_(f"{READ_ONLY_REFUSAL} Nothing was written to {rel!r}.")
         self._refuse_if_changed_outside(rel)
@@ -572,11 +571,8 @@ class Toolbox:
             creates = False  # the path checks below give the real refusal
         # Creating a file is the profile's write_file, whichever HORUS tool does it.
         self._refuse_if_restricted("write_file" if creates else tool, rel)
-        request_detail = dict(detail or {})
-        request_detail["path"] = rel
-        replay = self._enforce_mission("edit", detail=request_detail)
         if not self.permitted_files:
-            return replay
+            return
         p = self._resolve(rel, allow_nonexistent=True)
         rel_posix = p.relative_to(self.root).as_posix()
         if not _is_path_permitted(rel_posix, self.permitted_files):
@@ -584,7 +580,6 @@ class Toolbox:
                 f"Write blocked by permitted_files scope: {rel_posix!r} is outside "
                 f"permitted targets {sorted(self.permitted_files)}"
             )
-        return replay
 
     def _sanitized_env(self) -> dict[str, str]:
         env: dict[str, str] = {}
@@ -748,21 +743,14 @@ class Toolbox:
             "change the replacement block so it actually modifies the code."
         )
 
-    def _edit_target(self, path: str, *, create: bool, detail: dict[str, Any] | None = None) -> Any:
+    def _edit_target(self, path: str, *, create: bool) -> Path:
         self._protected(path, allow_create_new=create)
-        replay = self._check_permitted(path, detail=detail, tool="write_file" if create else "edit")
-        self._last_edit_replayed = replay is not None
-        if replay is not None:
-            return replay
+        self._check_permitted(path, tool="write_file" if create else "edit")
         return self._resolve(path, allow_nonexistent=True)
 
     def stage_edit(self, tx: EditTransaction, path: str, search: str, replace: str) -> str:
         """Validate one SEARCH/REPLACE and stage it in `tx`; nothing is written until `tx` commits."""
-        p = self._edit_target(
-            path, create=not search.strip(), detail={"search": search, "replace": replace}
-        )
-        if getattr(p, "replayed", False):
-            return self._replay_text(p)
+        p = self._edit_target(path, create=not search.strip())
         old = tx.read(p)
         content = old or ""
         if old is not None:
@@ -817,9 +805,7 @@ class Toolbox:
 
     def stage_udiff(self, tx: EditTransaction, path: str, hunk: list[str]) -> str:
         """Validate one unified-diff hunk and stage it in `tx`."""
-        p = self._edit_target(path, create=True, detail={"hunk": hunk})
-        if getattr(p, "replayed", False):
-            return self._replay_text(p)
+        p = self._edit_target(path, create=True)
         old = tx.read(p)
         try:
             new = apply_unified_diff_to_content(old, hunk)
@@ -836,11 +822,7 @@ class Toolbox:
     def stage_patch(self, tx: EditTransaction, action: PatchAction) -> str:
         """Validate one `*** Begin Patch` file action and stage it in `tx`."""
         path = action.path
-        p = self._edit_target(
-            path, create=action.type is ActionType.ADD, detail={"action": asdict(action)}
-        )
-        if getattr(p, "replayed", False):
-            return self._replay_text(p)
+        p = self._edit_target(path, create=action.type is ActionType.ADD)
         old = tx.read(p)
         if action.type is ActionType.ADD:
             if old is not None:
@@ -865,9 +847,7 @@ class Toolbox:
                 self._refuse_noop(path)
             tx.write(p, new)
             return f"patched {path} ({len(old)} -> {len(new)} chars)"
-        dest = self._edit_target(action.move_path, create=True, detail={"action": asdict(action)})
-        if getattr(dest, "replayed", False):
-            return self._replay_text(dest)
+        dest = self._edit_target(action.move_path, create=True)
         if tx.read(dest) is not None:
             raise ToolError_(f"patch failed for {path!r}: {action.move_path!r} already exists")
         tx.write(dest, new)
@@ -875,26 +855,21 @@ class Toolbox:
         return f"patched and moved {path} to {action.move_path} ({len(old)} -> {len(new)} chars)"
 
     def apply_edit(self, path: str, search: str, replace: str) -> str:
-        self._last_edit_replayed = False
+        # Commit authorizes the complete, rendered batch immediately before writing.
         try:
-            # The Toolbox authorizes per edit at stage time; the internal
-            # transaction therefore skips its own batch enforcement and the
-            # DONE record is made here, once, after the batch has landed —
-            # and never when the boundary returned an identical-request
-            # replay (the original run's DONE already covers it).
-            tx = EditTransaction(self.root, enforce_mission=False)
+            tx = EditTransaction(self.root)
             message = self.stage_edit(tx, path, search, replace)
-            self.remember(*tx.commit())
+            changed = tx.commit()
+            self.remember(*changed)
         except TransactionError as exc:
             raise ToolError_(f"edit failed for {path!r}: {exc}") from exc
-        if not self._last_edit_replayed:
-            self._record_mission(path, "edit", {"search": search, "replace": replace})
-        return message
+        return message if changed or not self.governed else "unchanged: no new bytes written"
 
     def write_file(self, path: str, content: str, overwrite: bool = False) -> str:
         self._protected(path, allow_create_new=not overwrite)
-        replay = self._check_permitted(
-            path, detail={"content": content, "overwrite": overwrite}, tool="write_file"
+        self._check_permitted(path, tool="write_file")
+        replay = self._enforce_mission(
+            "edit", detail={"path": path, "content": content, "overwrite": overwrite}
         )
         if replay is not None:
             return self._replay_text(replay)
@@ -912,11 +887,26 @@ class Toolbox:
             )
         _atomic_write(p, content)
         self.remember(p)
-        self._record_mission(path, "edit", {"content": content, "overwrite": overwrite})
+        self._record_mission()
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
+    def _authorize_command(self, command: str, *, check: bool = False) -> None:
+        self._refuse_if_restricted("bash", command=command)
+        try:
+            is_test = check or _is_test_runner_invocation(shlex.split(command))
+        except ValueError:
+            is_test = False
+        replay = self._enforce_mission("test" if is_test else "build", detail={"command": command})
+        if replay is not None:
+            raise _CommandReplay(self._replay_text(replay))
+
     def _run_shell_bounded(self, command: str, env: dict[str, str], *, require_sandbox: bool = False) -> tuple[int, str]:
+        # Both structured test inspection and ordinary commands arrive here.
+        require_sandbox = self.require_os_sandbox or require_sandbox or self.governed
+        if require_sandbox and not self.use_os_sandbox:
+            raise ToolError_("refused [CONTAINMENT_REQUIRED]: OS sandbox disabled")
+        self._authorize_command(command)
         if self.use_os_sandbox:
             ro_subs: list[Path] = []
             if self.protect_tests:
@@ -934,15 +924,16 @@ class Toolbox:
                     max_output_bytes=self.cmd_max_output_bytes,
                     allow_network=False,
                     ro_subpaths=ro_subs,
-                    require_os_sandbox=self.require_os_sandbox or require_sandbox,
+                    require_os_sandbox=require_sandbox,
                     # In a question: read-only mount wherever the sandbox exists; a test run needs it
                     # (no bwrap on Termux: `ls` or `git status` still run, a test run is refused).
-                    workspace_read_only=self.read_only and (
+                    workspace_read_only=self.governed or (self.read_only and (
                         not command_reads_only(command) or bool(probe_bwrap_sandbox().get("available"))
-                    ),
+                    )),
                 )
             except SandboxUnavailableError as exc:
                 raise ToolError_(str(exc)) from exc
+            self._record_mission()
             self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
             if meta.get("timed_out"):
                 raise ToolError_(f"command timed out after {self.cmd_timeout_s}s: {command!r}")
@@ -993,6 +984,14 @@ class Toolbox:
                 raise ToolError_(f"{READ_ONLY_REFUSAL} {seg.strip()!r} may change files.")
 
     def run_command(self, command: str) -> str:
+        try:
+            rc, out = self.run_command_result(command)
+        except _CommandReplay as replay:
+            return str(replay)
+        return f"exit={rc}\n{out[-4000:]}"
+
+    def run_command_result(self, command: str) -> tuple[int, str]:
+        """Shared execution path for model tools and approved operator commands."""
         if self.protect_tests and not self.read_only:
             self._initial_test_files()  # before the command can create or change a test file
         if self.read_only:
@@ -1012,13 +1011,6 @@ class Toolbox:
             refusal = restrictions.refusal(tool="bash", containment=self.use_os_sandbox)
             if refusal:
                 raise ToolError_(f"{refusal}. Nothing was run.")
-        try:
-            is_test = _is_test_runner_invocation(shlex.split(command))
-        except ValueError:  # unbalanced quote; the shell will report it
-            is_test = False
-        replay = self._enforce_mission("test" if is_test else "build", detail={"command": command}, record_now=True)
-        if replay is not None:
-            return self._replay_text(replay)
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_(f"command rejected by safety denylist: {command!r}")
@@ -1074,14 +1066,29 @@ class Toolbox:
                 r"\1python3",
                 resolved_cmd,
             )
-        rc, out = self._run_shell_bounded(resolved_cmd, env, require_sandbox=restrictions.active)
-        return f"exit={rc}\n{out[-4000:]}"
+        return self._run_shell_bounded(resolved_cmd, env, require_sandbox=restrictions.active)
+
+    def run_verification_argv(
+        self, argv: list[str], *, timeout_s: float, env: dict[str, str] | None = None,
+    ) -> tuple[int, str, str, dict[str, Any]]:
+        """Trusted runner argv still needs the same policy, grant and containment."""
+        if not self.use_os_sandbox:
+            raise ToolError_("refused [CONTAINMENT_REQUIRED]: verification needs the OS sandbox")
+        self._authorize_command(shlex.join(argv))
+        result = run_in_os_sandbox(
+            argv, self.root, shell=False, timeout_s=timeout_s, env=env or self._sanitized_env(),
+            max_output_bytes=self.cmd_max_output_bytes, allow_network=False,
+            require_os_sandbox=True, workspace_read_only=True,
+        )
+        self._record_mission()
+        return result
 
     def run_check(self, command: str, timeout_s: int) -> tuple[int, str]:
         """Run an engine-built behaviour check. Unlike run_command it never falls back to the host."""
         for pat in DANGEROUS_PATTERNS:
             if re.search(pat, command):
                 raise ToolError_("check rejected by safety denylist")
+        self._authorize_command(command, check=True)
         try:
             rc, stdout, stderr, meta = run_in_os_sandbox(
                 command,
@@ -1092,9 +1099,11 @@ class Toolbox:
                 max_output_bytes=self.cmd_max_output_bytes,
                 allow_network=False,
                 require_os_sandbox=True,
+                workspace_read_only=self.read_only or self.governed,
             )
         except SandboxUnavailableError as exc:
             raise ToolError_(str(exc)) from exc
+        self._record_mission()
         self.last_sandbox_mode = str(meta.get("sandbox_mode") or "unknown")
         if meta.get("timed_out"):
             raise ToolError_(f"check timed out after {timeout_s}s: the code under test may never finish for one of these cases")
@@ -1125,6 +1134,12 @@ class Toolbox:
         ]
         self._extra_schemas.append(schema)
         self._extra_handlers[clean_name] = handler
+        self._governed_handlers.discard(clean_name)
+
+    def _register_governed_tool(self, schema: dict[str, Any], handler: Callable[[dict[str, Any]], str]) -> None:
+        """Reserved for native handlers that route effects through this toolbox."""
+        self.register_tool(schema, handler)
+        self._governed_handlers.add(schema["function"]["name"].strip())
 
     # --- schema + dispatch ---
 
@@ -1258,6 +1273,8 @@ class Toolbox:
         if name == "run_command":
             return self.run_command(arguments["command"])
         if name in self._extra_handlers:
+            if self.governed and name not in self._governed_handlers:
+                raise ToolError_(f"refused: {name!r} is not a governed native tool")
             if self.protect_tests and not self.read_only:
                 self._initial_test_files()  # an added tool may change files: list the tests first
             return self._extra_handlers[name](arguments)

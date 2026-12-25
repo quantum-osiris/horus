@@ -41,6 +41,17 @@ def normalize_model_name(name: str) -> str:
     return clean
 
 
+def is_remote_ollama_model(name: str, metadata: dict[str, Any] | None = None) -> bool:
+    """A loopback Ollama server may also advertise cloud-backed aliases."""
+    if normalize_model_name(name.lower()).endswith((":cloud", "-cloud")):
+        return True
+    metadata = metadata or {}
+    return any(
+        isinstance(record, dict) and (record.get("remote_model") or record.get("remote_host"))
+        for record in (metadata, metadata.get("details"))
+    )
+
+
 def resolve_model_tag(model: str, tags_map: dict[str, dict[str, Any]]) -> str:
     """Resolve requested model name against installed /api/tags names (handling ':latest')."""
     if model in tags_map:
@@ -366,7 +377,8 @@ def _validate_ollama_url(base_url: str, *, allow_non_loopback: bool) -> str:
         raise ProviderUnavailableError(
             f"Non-loopback Ollama host {host!r} rejected; only {sorted(LOOPBACK_HOSTS)} allowed"
         )
-    return base_url.rstrip("/")
+    # Profiles commonly declare the OpenAI-compatible base. Native routes start at /api.
+    return base_url.strip().rstrip("/").removesuffix("/v1")
 
 
 class OllamaInferenceProvider(InferenceProvider):
@@ -468,11 +480,15 @@ class OllamaInferenceProvider(InferenceProvider):
         data, hdrs = self._request_json_with_headers(
             "GET", "/api/tags", timeout_s=self.probe_timeout_s
         )
-        models = data.get("models") or []
+        models = data.get("models")
+        if not isinstance(models, list):
+            raise ProviderUnavailableError("Invalid Ollama inventory response from /api/tags")
         out: dict[str, dict[str, Any]] = {}
         for entry in models:
-            if isinstance(entry, dict) and entry.get("name"):
-                name = str(entry["name"])
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip():
+                name = entry["name"]
+                if is_remote_ollama_model(name, entry):
+                    continue
                 out[name] = {
                     "digest": entry.get("digest"),
                     "size": entry.get("size"),
@@ -489,11 +505,15 @@ class OllamaInferenceProvider(InferenceProvider):
     def probe_ps(self) -> list[str]:
         """Query GET /api/ps and return active GPU-resident model names."""
         data = self._request_json("GET", "/api/ps", timeout_s=self.probe_timeout_s)
-        models = data.get("models") or []
-        names: list[str] = []
-        for entry in models:
-            if isinstance(entry, dict) and entry.get("name"):
-                names.append(str(entry["name"]))
+        models = data.get("models")
+        if not isinstance(models, list):
+            raise ProviderUnavailableError("Invalid Ollama residency response from /api/ps")
+        names = [
+            entry["name"] for entry in models
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"].strip()
+        ]
+        if models and not names:
+            raise ProviderUnavailableError("Invalid Ollama residency entries in /api/ps")
         return names
 
     def health(self) -> ProviderHealth:
@@ -647,11 +667,23 @@ class OllamaInferenceProvider(InferenceProvider):
                 "No Ollama model specified and /api/tags returned no installed models"
             )
         model = resolve_model_tag(raw_model, tags_map)
-        if tags_map and model not in tags_map:
+        if model not in tags_map:
             raise ProviderUnavailableError(
-                f"Requested Ollama model {raw_model!r} is not installed in /api/tags "
+                f"Requested Ollama model {raw_model!r} is not installed locally in /api/tags "
                 f"(available: {tags}); /api/pull is forbidden"
             )
+
+        # Ollama aliases may only reveal their remote backing in /api/show.
+        try:
+            info = self._request_json(
+                "POST", "/api/show", payload={"name": model}, timeout_s=self.probe_timeout_s
+            )
+        except ProviderUnavailableError as exc:
+            if not isinstance(exc.__cause__, urllib.error.HTTPError) or exc.__cause__.code != 404:
+                raise
+        else:
+            if is_remote_ollama_model(model, info):
+                raise ProviderUnavailableError(f"Ollama model {model!r} is remote, local inference required")
 
         version_str, ver_hdrs = self.probe_version()
 

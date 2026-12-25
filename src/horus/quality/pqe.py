@@ -483,7 +483,12 @@ def _run_pytest_targets(
         argv.extend(valid_targets)
     elif (repo / "tests").is_dir():
         argv.append("tests")
-    if use_os_sandbox:
+    from horus.verifier import governed_verification
+
+    guarded = governed_verification(argv, repo, use_os_sandbox=use_os_sandbox, timeout_s=timeout_s)
+    if guarded is not None:
+        rc, out, err, _ = guarded
+    elif use_os_sandbox:
         rc, out, err, _ = run_in_os_sandbox(argv, repo, shell=False, timeout_s=timeout_s)
     else:
         proc = subprocess.run(argv, cwd=str(repo), env=host_test_env(), capture_output=True, text=True, timeout=timeout_s, check=False)
@@ -687,7 +692,17 @@ def run_s10_pqe_procedure(
     base_temp = float(prof.get("temperature", 0.0))
 
     if chat_fn is None:
-        eff_client = client or OllamaChat(timeout_s=min(120.0, max(35.0, timeout_s)))
+        from horus.configuration.settings import load_settings
+
+        settings = load_settings(repo)
+        if settings.get("models.context_tokens"):
+            eff_ctx = min(eff_ctx, settings.get("models.context_tokens"))
+        if not settings.is_default("models.temperature"):
+            base_temp = settings.get("models.temperature")
+        eff_client = client or OllamaChat(
+            base_url=settings.get("models.ollama_url"), guard_dispatch=True,
+            timeout_s=min(120.0, max(35.0, timeout_s)),
+        )
 
         def _live_call(target_model: str, msgs: list[dict[str, Any]], max_tok: int, temp: float) -> dict[str, Any]:
             return eff_client.chat(
@@ -695,7 +710,7 @@ def run_s10_pqe_procedure(
                 msgs,
                 temperature=temp,
                 num_ctx=eff_ctx,
-                num_predict=max_tok,
+                num_predict=min(max_tok, settings.get("models.max_output_tokens"), eff_ctx // 2),
                 think=False,
             )
 

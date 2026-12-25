@@ -50,6 +50,7 @@ from horus.missions.capabilities import (
     ActionResult,
     authorize_action,
 )
+from horus.missions.enforcement import worker_mission
 from horus.missions.lifecycle import MissionState
 from horus.missions.manifest import validate_manifest
 from horus.protocol.assignments import Assignment
@@ -1418,7 +1419,10 @@ def run_s10_independent_qca(
                 num_predict=1024,
             )
         else:
-            c = client or OllamaChat(timeout_s=90.0)
+            from horus.configuration.settings import load_settings
+
+            settings = load_settings(ws)
+            c = client or OllamaChat(base_url=settings.get("models.ollama_url"), guard_dispatch=True, timeout_s=90.0)
             resp = c.chat(
                 model,
                 msgs,
@@ -2018,37 +2022,38 @@ def orchestrate_engineering_task(
                 return _early_orchestration_replay(
                     task_id, pid, proc_engine.load(pid).current_state.value, team_auth, mission_id=mission_id
                 )
-        team_res = run_team_engineering_task(
-            workspace=ws,
-            task_id=task_id,
-            objective=objective,
-            baseline_idx=baseline_idx,
-            baseline_rep=baseline,
-            baseline_tree_sha=baseline_tree_sha,
-            initial_jcs_workspace_sha=initial_jcs_workspace_sha,
-            proc_engine=proc_engine,
-            proc_id=pid,
-            reqs=reqs,
-            protected_tests=protected_tests,
-            required_new_tests=required_new_tests,
-            permitted_files=permitted_files,
-            available_engines=available_engines,
-            available_models=available_models,
-            preferred_engine=preferred_engine,
-            preferred_model=preferred_model,
-            allowed_engines=eff_allowed,
-            timeout_s=timeout_s,
-            use_os_sandbox=use_os_sandbox,
-            conn=qualification_conn,
-            engine_factory=engine_factory,
-            reviewer_chat_fn=reviewer_chat_fn,
-            operator_tests=operator_tests,
-            external_verification_required=external_verification_required,
-            cancel_event=cancel_event,
-            on_event=on_event,
-            original_files=original_files,
-            resumes_task_id=resumes_task_id,
-        )
+        with worker_mission(mission_context):
+            team_res = run_team_engineering_task(
+                workspace=ws,
+                task_id=task_id,
+                objective=objective,
+                baseline_idx=baseline_idx,
+                baseline_rep=baseline,
+                baseline_tree_sha=baseline_tree_sha,
+                initial_jcs_workspace_sha=initial_jcs_workspace_sha,
+                proc_engine=proc_engine,
+                proc_id=pid,
+                reqs=reqs,
+                protected_tests=protected_tests,
+                required_new_tests=required_new_tests,
+                permitted_files=permitted_files,
+                available_engines=available_engines,
+                available_models=available_models,
+                preferred_engine=preferred_engine,
+                preferred_model=preferred_model,
+                allowed_engines=eff_allowed,
+                timeout_s=timeout_s,
+                use_os_sandbox=use_os_sandbox,
+                conn=qualification_conn,
+                engine_factory=engine_factory,
+                reviewer_chat_fn=reviewer_chat_fn,
+                operator_tests=operator_tests,
+                external_verification_required=external_verification_required,
+                cancel_event=cancel_event,
+                on_event=on_event,
+                original_files=original_files,
+                resumes_task_id=resumes_task_id,
+            )
         if mission_context is not None:
             final_auth = _authorize_mission_request(
                 mission_context, _mission_request(mission_context, "verification", cost_usd=0.0)
@@ -2272,12 +2277,7 @@ def orchestrate_engineering_task(
                 ),
             )
 
-        if engine_factory is None and reviewer_chat_fn is None:
-            try:
-                OllamaChat(timeout_s=15.0).unload_other_models(keep_model=cur_model)
-            except Exception:
-                pass
-
+        # The selected provider checks residency. Never evict unrelated models to pass that check.
         provider = factory(cur_engine_id)
         spec = EngineTaskSpec(
             task_id=f"{task_id}_att{attempt}",
@@ -2298,7 +2298,8 @@ def orchestrate_engineering_task(
         lifecycle.transition(AcceptanceLifecycleState.IMPLEMENTING, actor="horus.eqd.dispatcher", reason=f"attempt_{attempt}")
         prompt_hash_now = hashlib.sha256(f"{objective}\n{corrective_note}".encode("utf-8")).hexdigest()[:24]
         hooks = {k: v for k, v in (("cancel_event", cancel_event), ("on_event", on_event)) if v is not None}
-        res = provider.execute(spec, **hooks)
+        with worker_mission(mission_context):
+            res = provider.execute(spec, **hooks)
         final_res = res
         if mission_context is not None and mission_attempt_request is not None:
             post_attempt_auth = _authorize_mission_request(mission_context, mission_attempt_request)

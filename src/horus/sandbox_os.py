@@ -178,6 +178,46 @@ def _runtime_ro_binds(workspace: Path, extra_ro_binds: list[Path] | None = None)
     return deduped
 
 
+def _profile_read_masks(workspace: Path, restrictions: Any) -> list[str]:
+    """Hide protected bytes even from indirect reads by an allowed script.
+
+    Scan metadata only. Apply masks last, including every hard link to each
+    protected file. Symlinks to a masked file reach the same empty mount.
+    """
+    from horus.security import is_forbidden_secret_name
+    from horus.workspace_scan import ScanError, WorkspaceScan
+
+    if refusal := restrictions.refusal(tool="read_file"):
+        raise SandboxUnavailableError(refusal)
+    mounts: list[str] = []
+    hidden: set[tuple[int, int]] = set()
+    scan = WorkspaceScan(workspace)
+
+    def protected(path: Path) -> bool:
+        rel = path.relative_to(workspace)
+        return (any(is_forbidden_secret_name(p) or p == ".git" for p in rel.parts)
+                or bool(restrictions.refusal(tool="read_file", path=rel.as_posix())))
+
+    def check_skipped(path: Path, reason: str) -> None:
+        if reason == "skipped_vcs_or_cache_dir" and path.name == ".git":
+            # History can contain older versions of protected files.
+            mounts.extend(["--tmpfs", str(path), "--remount-ro", str(path)])
+        elif protected(path):
+            raise ScanError("cannot safely mask a protected link or special file")
+
+    try:
+        for path in scan.files(skip_dirs={".git"}, on_skip=check_skipped):
+            if protected(path):
+                info = scan.info[path]
+                hidden.add((info.st_dev, info.st_ino))
+    except ScanError as exc:
+        raise SandboxUnavailableError(f"restrictions profile workspace scan failed: {exc}") from exc
+    for path, info in scan.info.items():
+        if (info.st_dev, info.st_ino) in hidden:
+            mounts.extend(["--ro-bind", "/dev/null", str(path)])
+    return mounts
+
+
 def _build_bwrap_argv(
     target_argv: list[str],
     workspace: Path,
@@ -189,6 +229,7 @@ def _build_bwrap_argv(
     supports_unshare_ipc: bool = False,
     supports_cap_drop_all: bool = False,
     workspace_read_only: bool = False,
+    profile_masks: Sequence[str] = (),
 ) -> list[str]:
     ws_resolved = workspace.resolve()
     ws = str(ws_resolved)
@@ -265,6 +306,7 @@ def _build_bwrap_argv(
             continue
         seen_subpaths.add(sub_resolved)
         cmd.extend(["--ro-bind", str(sub_resolved), str(sub_resolved)])
+    cmd.extend(profile_masks)
     cmd.extend(["--chdir", ws, "--"])
     cmd.extend(target_argv)
     return cmd
@@ -454,6 +496,12 @@ def run_in_os_sandbox(
     if _is_wsl_escape_path(ws):
         raise ValueError(f"Unsupported WSL host-alias workspace path: {ws}")
 
+    from horus.configuration.enforcement import active_restrictions
+
+    restrictions = active_restrictions()
+    if restrictions.active:
+        workspace_read_only = True
+        allow_network = False
     probe = probe_bwrap_sandbox()
     use_bwrap = bool(probe.get("available"))
     if (require_os_sandbox or workspace_read_only) and not use_bwrap:
@@ -480,6 +528,7 @@ def run_in_os_sandbox(
             supports_unshare_ipc=bool(probe.get("supports_unshare_ipc")),
             supports_cap_drop_all=bool(probe.get("supports_cap_drop_all")),
             workspace_read_only=workspace_read_only,
+            profile_masks=_profile_read_masks(ws, restrictions) if restrictions.active else (),
         )
         run_shell = False
         sandbox_mode = "bwrap_isolated"

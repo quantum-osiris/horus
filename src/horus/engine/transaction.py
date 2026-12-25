@@ -24,14 +24,14 @@ import re
 import time
 
 from horus.workspace_scan import ScanError, WorkspaceScan
-from horus.missions.enforcement import MissionBoundary, MissionDenied
+from horus.missions.enforcement import MissionBoundary, MissionDenied, mission_binding
 import uuid
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from horus.assimilated.vibe_io import atomic_replace_bytes, decode_safe
-from horus.security import is_forbidden_secret_name
+from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
 _RAW_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 _LF_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+")
@@ -99,13 +99,21 @@ class EditTransaction:
         self.root = Path(root).resolve()
         self._sources: dict[Path, _Source] = {}
         self._staged: dict[Path, str | None] = {}
-        # Toolbox-managed transactions already authorize per edit before
-        # staging; only free-standing transactions (procedure engines)
-        # enforce at the commit effect point.
-        self.enforce_mission = bool(enforce_mission)
+        # Keep the legacy keyword for callers. It cannot disable mission
+        # authorization at commit time, even for Toolbox-managed transactions.
+        self._guard = SafePathGuard(self.root)
+        self._binding = mission_binding()
+
+    def _validate_path(self, path: Path) -> None:
+        try:
+            if path == self.root or self._guard.resolve_safe(path) != path:
+                raise TransactionError("invalid or aliased transaction path")
+        except (SafePathError, OSError, RuntimeError) as exc:
+            raise TransactionError(f"unsafe transaction path: {exc}") from exc
 
     def _source(self, path: Path) -> _Source:
         if path not in self._sources:
+            self._validate_path(path)
             if not path.is_file():
                 self._sources[path] = _Source(None, "", "", "utf-8", "\n")
             else:
@@ -180,7 +188,15 @@ class EditTransaction:
                     )
                     if refusal:
                         raise TransactionError(f"{refusal}. Nothing was written.")
-        boundary = MissionBoundary.from_env() if self.enforce_mission else None
+        if pending and self._binding != mission_binding():
+            raise TransactionError("[MISSION_MISMATCH] mission changed during staging. Nothing was written.")
+        # A directory may have been replaced by a link since staging.
+        for path in pending:
+            self._validate_path(path)
+        try:
+            boundary = MissionBoundary.from_env() if pending else None
+        except MissionDenied as exc:
+            raise TransactionError(f"mission boundary denied this batch: {exc}") from exc
         authorized: Any = None
         if boundary is not None and pending:
             detail = {

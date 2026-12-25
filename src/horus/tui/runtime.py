@@ -46,7 +46,7 @@ from horus.quality.test_engineer import register_test_engineering_tools
 from horus.quality.verifier import run_deterministic_quality_checks
 from horus.repository import TraversalLimits, walk_repository
 from horus.resources.discovery import discover_resources
-from horus.sandbox_os import probe_bwrap_sandbox, run_in_os_sandbox
+from horus.sandbox_os import SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
 from horus.tui.intent import asks_about_tests, forbids_changes, is_coding_request, is_planning_request, only_asks
@@ -216,12 +216,12 @@ class HorusRuntimeController:
         self._explicit_engine = bool(explicit_engine)
         self._explicit_policy = bool(explicit_policy)
         self.mode = mode
-        self.num_ctx = int(num_ctx or 16384)  # 0/None: the model's measured profile, set once the session is open
+        self.num_ctx = int(num_ctx or 0)  # 0: resolve the measured profile once the session model is known
         self.temperature = float(temperature)
         self.num_predict = int(num_predict)
         self.use_os_sandbox = bool(use_os_sandbox)
         self.host = host
-        self.client = client or OllamaChat(base_url=host, timeout_s=120.0)
+        self.client = client or OllamaChat(base_url=host, timeout_s=120.0, guard_dispatch=True)
         self.chat_fn = chat_fn
         self.route_coding_chat = chat_fn is None  # an injected chat function stands in for the model
         self._task_note = ""
@@ -237,14 +237,17 @@ class HorusRuntimeController:
         self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
         self._link: Any = None
         self.task_timeout_s = int(task_timeout_s)
-        self._open_session(session_id, resume_last=resume_last)
-        if not num_ctx:  # follow the (possibly resumed) model's measured context window
-            self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or 16384)
-            self.state.num_ctx = self.num_ctx
+        self._floor_owner = object()
+        try:
+            self._open_session(session_id, resume_last=resume_last)
+        except BaseException:
+            from horus.configuration.enforcement import set_session_floor
 
-    def _open_session(self, session_id: str | None, *, resume_last: bool) -> None:
-        substrate_label, self.node_id = _detect_substrate_label()
+            set_session_floor(None, owner=self._floor_owner)
+            self.conn.close()
+            raise
 
+    def _open_session(self, session_id: str | None, *, resume_last: bool, switching: bool = False) -> None:
         sess_dir = (get_horus_home() / "tui_sessions").resolve()
         sess_dir.mkdir(parents=True, exist_ok=True)
 
@@ -262,6 +265,34 @@ class HorusRuntimeController:
 
         if resumed_row is not None and str(resumed_row["workspace_path"]) != str(self.repo):
             raise ValueError("session belongs to a different workspace")
+        # Preflight the exact events we will replay. Recovery may modify the
+        # workspace, and a denied switch must leave the current session live.
+        recorded = None
+        if resumed_row is not None:
+            from horus.configuration.session import check_session_mission, read_runtime_identity
+
+            recorded = read_runtime_identity(resumed_row["configuration"])
+            check_session_mission(recorded)
+            sid = str(resumed_row["session_id"])
+            jpath = Path(str(resumed_row["journal_path"]))
+        else:
+            sid = session_id or f"hsess_{uuid.uuid4().hex[:12]}"
+            jpath = sess_dir / f"{sid}.protocol.jsonl"
+        journal = SessionEventJournal(jpath, session_id=sid)
+        events = journal.load_durable_events()
+        if resumed_row is not None:
+            last = recorded
+            for event in events:
+                if event.event_type == "session.configuration":
+                    if event.payload.get("started_with") != recorded:
+                        raise ValueError("Stored session configuration disagrees with its journal. Restore the backup.")
+                    last = event.payload.get("resumed_with") or recorded or last
+            check_session_mission(last)
+        if switching:
+            self._sync_session_row()
+            self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
+
+        substrate_label, self.node_id = _detect_substrate_label()
         recovery_incomplete = False
         with repo_work_lock(self.repo) as free:
             if free:  # otherwise the unfinished edits belong to a job that is still running
@@ -275,8 +306,6 @@ class HorusRuntimeController:
         cur_tree_sha = INCOMPLETE_TREE if recovery_incomplete else _fast_workspace_fingerprint(self.repo)
 
         if resumed_row is not None:
-            sid = str(resumed_row["session_id"])
-            jpath = Path(str(resumed_row["journal_path"]))
             self.model = str(resumed_row["model"] or self.model)
             if not self._explicit_engine:
                 self.engine_id = str(resumed_row["engine_id"] or self.engine_id)
@@ -285,10 +314,10 @@ class HorusRuntimeController:
             self.provider = str(resumed_row["provider"] or self.provider)
             recorded_sha = str(resumed_row["latest_tree_sha256"] or resumed_row["baseline_tree_sha256"] or "")
         else:
-            sid = session_id or f"hsess_{uuid.uuid4().hex[:12]}"
-            jpath = sess_dir / f"{sid}.protocol.jsonl"
             recorded_sha = cur_tree_sha
 
+        if not self.num_ctx:
+            self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or 16384)
         self.state = TuiState(
             session_id=sid,
             mode=self.mode,
@@ -302,12 +331,14 @@ class HorusRuntimeController:
             policy=self.policy,
             num_ctx=self.num_ctx,
         )
-        self.journal = SessionEventJournal(jpath, session_id=sid)
-        for old_ev in self.journal.load_durable_events():
+        self.journal = journal
+        for old_ev in events:
             reduce_event(self.state, old_ev)
         self.journal.subscribe(self._on_event)
 
-        identity, recorded_identity, config_notice = self._session_configuration(resumed_row)
+        identity, recorded_identity, config_notice = self._session_configuration(
+            recorded, resuming=resumed_row is not None,
+        )
 
         self.loop_session = Session(sess_dir / f"{sid}.engine.jsonl", task="tui-session", model=self.model)
         self.toolbox = Toolbox(
@@ -477,7 +508,7 @@ class HorusRuntimeController:
         return note, original
 
     def _session_configuration(
-        self, resumed_row: sqlite3.Row | None
+        self, recorded: dict[str, Any] | None, *, resuming: bool
     ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
         """Record what this session runs under, and keep the restrictions it started with (HORUS-CFG-006).
 
@@ -492,6 +523,8 @@ class HorusRuntimeController:
         from horus.configuration.settings import load_settings
 
         settings = load_settings(self.repo)
+        self.auto_compact_threshold = settings.get("models.auto_compact_threshold") or None
+        self.context_limit = settings.get("models.context_tokens") or None
         current = current_restrictions(settings)
         identity = runtime_identity(
             settings=settings, restrictions=current, model=self.model, provider=self.provider,
@@ -499,28 +532,18 @@ class HorusRuntimeController:
             temperature=self.temperature, max_output_tokens=self.num_predict,
             mission_id=(os.environ.get("HORUS_MISSION_ID") or "").strip() or None,
         )
-        if resumed_row is None:
-            tools = current.snapshot
-            set_session_floor(restrictions_from_snapshot(
-                tools, f"this session's start ({current.profile})") if tools else None)
+        if not resuming:
+            set_session_floor(current, owner=self._floor_owner)
             return identity, identity, None
-        recorded: dict[str, Any] | None = None
-        raw = resumed_row["configuration"] if "configuration" in resumed_row.keys() else None
-        if raw:
-            try:
-                parsed = json.loads(str(raw))
-                recorded = parsed if isinstance(parsed, dict) else None
-            except ValueError:
-                recorded = None
         recorded_restr = (recorded or {}).get("restrictions") or {}
         recorded_tools = recorded_restr.get("tools") if isinstance(recorded_restr, dict) else None
         floor = None
-        if isinstance(recorded_tools, dict) and recorded_tools:
+        if isinstance(recorded_tools, dict):
             floor = restrictions_from_snapshot(
                 recorded_tools,
                 f"this session's start ({recorded_restr.get('profile')}, {(recorded or {}).get('recorded_at')})",
             )
-        set_session_floor(floor)
+        set_session_floor(floor, owner=self._floor_owner)
         if recorded is None:
             return identity, None, {
                 "message": "This session was recorded before HORUS kept each session's configuration; "
@@ -545,7 +568,7 @@ class HorusRuntimeController:
             return identity, recorded, None
         parts = []
         if report_restrictions and current.error:
-            parts.append(f"The restrictions profile cannot be used now: {current.error}.")
+            parts.append("The restrictions profile cannot be used now: run horus config validate for details.")
         elif report_restrictions and widened:
             parts.append("Your restrictions allow more than when this session started (" + "; ".join(widened)
                          + "). This session keeps the restrictions it started with; start a new session "
@@ -584,10 +607,8 @@ class HorusRuntimeController:
 
     def switch_session(self, session_id: str) -> None:
         """Leave this session as it is and continue another one of the same repository."""
-        self._sync_session_row()
-        self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
         details, tab = self.state.details_expanded, self.state.active_tab
-        self._open_session(session_id, resume_last=False)
+        self._open_session(session_id, resume_last=False, switching=True)
         self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or self.num_ctx)
         self.state.num_ctx = self.num_ctx
         self.state.details_expanded, self.state.active_tab = details, tab
@@ -643,12 +664,12 @@ class HorusRuntimeController:
     def close(self) -> None:
         from horus.configuration.enforcement import set_session_floor
 
-        set_session_floor(None)  # the session's own restrictions end with it
-        self.stop_link()
         try:
+            self.stop_link()
             self._sync_session_row()
             self.journal.emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
         finally:
+            set_session_floor(None, owner=self._floor_owner)
             self.conn.close()
 
     def cancel_active(self, request_id: str | None = None) -> float:
@@ -927,8 +948,20 @@ class HorusRuntimeController:
             execution_node=self.node_id,
         )
         t0 = time.monotonic()
-        if self.use_os_sandbox:
-            rc, out, err, _meta = run_in_os_sandbox(clean_cmd, self.repo, shell=True, timeout_s=30)
+        if self.toolbox.governed:
+            # Approval of !command never substitutes for the profile and mission checks.
+            try:
+                rc, out = self.toolbox.run_command_result(clean_cmd)
+                err = ""
+            except (ToolError_, SandboxUnavailableError) as exc:
+                rc, out, err = 1, "", str(exc)
+        elif self.use_os_sandbox:
+            try:
+                rc, out, err, _meta = run_in_os_sandbox(
+                    clean_cmd, self.repo, shell=True, timeout_s=30, require_os_sandbox=True
+                )
+            except SandboxUnavailableError as exc:
+                rc, out, err = 1, "", str(exc)
         else:
             proc = subprocess.Popen(
                 clean_cmd,
@@ -1251,6 +1284,8 @@ class HorusRuntimeController:
                 use_os_sandbox=self.use_os_sandbox,
                 append_user_turn=True,
                 compact_max_chars=self.compact_max_chars,
+                max_context_length=min(self.num_ctx, self.context_limit) if self.context_limit else None,
+                auto_compact_threshold=self.auto_compact_threshold,
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
                 on_event=_handle_loop_event,

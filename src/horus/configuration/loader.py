@@ -30,10 +30,11 @@ def parse_toml_bytes(data: bytes, source: str = "<bytes>") -> dict[str, Any]:
     except UnicodeDecodeError as exc:
         raise ConfigSyntaxError(f"{source}: profile must be UTF-8: {exc}") from exc
     except tomllib.TOMLDecodeError as exc:
-        line = getattr(exc, "lineno", None)
-        col = getattr(exc, "colno", None)
-        where = f"line {line}, column {col}" if line is not None else "unknown position"
-        raise ConfigSyntaxError(f"{source}: malformed TOML at {where}: {exc}") from exc
+        # Python 3.12 already includes the line/column in the exception text.
+        raise ConfigSyntaxError(f"{source}: malformed TOML: {exc}") from exc
+    except (RecursionError, ValueError, OverflowError) as exc:
+        # CPython can raise these directly for deep arrays or oversized numbers.
+        raise ConfigSyntaxError(f"{source}: TOML nesting or numeric limit exceeded") from exc
     if not isinstance(raw, dict):
         raise ConfigSyntaxError(f"{source}: profile root must be a TOML table")
     return raw

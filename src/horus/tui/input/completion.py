@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Sequence
 
 from horus.assimilated.vibe_io import read_safe
+from horus.configuration.enforcement import active_restrictions
+from horus.configuration.settings import load_settings
 from horus.quality.procedures import index_repository, list_project_files, not_a_project
 from horus.security import SafePathError, SafePathGuard, is_forbidden_secret_name
 
@@ -84,11 +86,16 @@ def complete_at_reference(
 
     # One bounded read of the tree: the index when symbols are wanted, else just the file list.
     # Symbols are never parsed in a home folder: that is every project at once.
-    want_symbols = include_symbols and (":" in raw_q or len(raw_q) >= 2) and not not_a_project(ws)
+    restrictions = active_restrictions()
+    if restrictions.refusal(tool="read_file"):
+        return []
+    # The symbol index reads whole files before filtering. Under a profile use names only.
+    want_symbols = (include_symbols and not restrictions.active
+                    and (":" in raw_q or len(raw_q) >= 2) and not not_a_project(ws))
     idx = index_repository(ws) if want_symbols else None
     rels = idx["files"] if idx is not None else [rel for rel, _ in list_project_files(ws)[0]]
     for rel in rels:
-        if is_forbidden_secret_name(rel):
+        if is_forbidden_secret_name(rel) or restrictions.refusal(tool="read_file", path=rel):
             continue
         tok = "@" + _safe_completion_token(rel)
         sc = _fuzzy_score(raw_q, rel)
@@ -132,6 +139,8 @@ def complete_at_cursor(composer: ComposerState, controller: HorusRuntimeControll
     word = re.search(r'(?:@"[^"]*|\S*)\Z', before)
     token = word.group() if word else ""
     if token.startswith("@"):
+        if not load_settings().get("appearance.file_autocomplete"):
+            return token, []
         return token, complete_at_reference(token.replace('"', ""), controller.repo)
     if token.startswith("#"):
         return token, complete_task_reference(token, controller.state.tasks)
@@ -175,6 +184,10 @@ def expand_safe_file_references(text: str, workspace: str | Path) -> tuple[str, 
             blocked.append(f"@{rel_part} (not found)")
             continue
         rel_posix = resolved.relative_to(ws).as_posix()
+        restrictions = active_restrictions()
+        if any(restrictions.refusal(tool="read_file", path=p) for p in (rel_part, rel_posix)):
+            blocked.append(f"@{rel_part} (restricted by profile)")
+            continue
         try:
             body = read_safe(resolved).text[:8000]
         except OSError as exc:

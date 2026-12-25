@@ -332,7 +332,13 @@ def run_baseline_reproduction(
     targets = [str(t) for t in (test_targets or ()) if (ws / str(t)).exists()]
     if targets:
         argv.extend(targets)
-    if use_os_sandbox:
+    from horus.verifier import governed_verification
+
+    guarded = governed_verification(argv, ws, use_os_sandbox=use_os_sandbox, timeout_s=timeout_s)
+    if guarded is not None:
+        rc, out, err, meta = guarded
+        sandbox_mode = str(meta["sandbox_mode"])
+    elif use_os_sandbox:
         rc, out, err, meta = run_in_os_sandbox(argv, ws, shell=False, timeout_s=timeout_s)
         sandbox_mode = str(meta.get("sandbox_mode") or "bwrap_isolated")
     else:

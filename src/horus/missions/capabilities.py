@@ -83,18 +83,19 @@ def _replay_request_matches(
     try:
         import json
         expected = json.loads(raw)
-        if not isinstance(expected, dict):
+        if not isinstance(expected, dict) or not isinstance(expected.get("action_id"), str) or not expected["action_id"]:
             return False
-        for field in ("mission_id", "op", "repo", "branch", "device"):
-            if field in expected and expected[field] != getattr(req, field):
+        # Missing binding fields are not wildcards. A retry may use a new
+        # action_id but must present the same target, scope, cost and payload.
+        for field in ("mission_id", "idempotency_key", "op", "repo", "branch", "device"):
+            if expected[field] != getattr(req, field):
                 return False
-        if "cost_usd" in expected and float(expected["cost_usd"]) != float(req.cost_usd):
+        if float(expected["cost_usd"]) != float(req.cost_usd):
             return False
-        if "detail_sha256" in expected:
-            detail_json = json.dumps(req.detail, sort_keys=True, separators=(",", ":"))
-            if expected["detail_sha256"] != hashlib.sha256(detail_json.encode("utf-8")).hexdigest():
-                return False
-    except (TypeError, ValueError, json.JSONDecodeError):
+        detail_json = json.dumps(req.detail, sort_keys=True, separators=(",", ":"))
+        if expected["detail_sha256"] != hashlib.sha256(detail_json.encode("utf-8")).hexdigest():
+            return False
+    except (KeyError, TypeError, ValueError, OverflowError):
         return False
     return True
 

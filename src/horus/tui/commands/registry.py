@@ -563,6 +563,12 @@ def execute_slash_command(
         )
 
     if cmd == "/undo":
+        if controller.toolbox.governed:
+            # A checkpoint restore may delete files. It has no per-file mission contract.
+            return CommandResult(command=cmd, ok=False, code="DENIED", text=(
+                "Checkpoint restore is unavailable under a mission or restrictions profile. "
+                "Review /diff and use governed edits to restore individual files."
+            ))
         if controller.checkpointer.count == 0:
             return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="No workspace checkpoints recorded in this session.")
         restored = controller.checkpointer.undo_last()

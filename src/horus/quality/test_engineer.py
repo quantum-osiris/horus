@@ -640,22 +640,19 @@ def register_test_engineering_tools(toolbox: Toolbox) -> None:
         cases = args.get("cases")
         if not rel or not mod_imp or not isinstance(cases, list):
             raise ToolError_("generate_regression_tests requires 'path', 'module_import', and 'cases' list")
-        toolbox._protected(rel, allow_create_new=True)
-        toolbox._check_permitted(rel)
         p = toolbox._resolve(rel, allow_nonexistent=True)
         rel_disp = p.relative_to(toolbox.root).as_posix()
         src = generate_regression_tests_source(mod_imp, cases)
         audit = audit_test_quality_source(src, filename=rel_disp)
         if not audit["ok"]:
             raise ToolError_(f"Generated tests failed quality audit: {audit['issues']}")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(src, encoding="utf-8")
+        toolbox.write_file(rel, src)
         return json.dumps(
             {"path": rel_disp, "test_count": audit["test_count"], "chars": len(src), "quality_ok": True},
             sort_keys=True,
         )
 
-    toolbox.register_tool(
+    toolbox._register_governed_tool(
         {
             "type": "function",
             "function": {

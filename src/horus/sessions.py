@@ -255,11 +255,18 @@ class SessionService:
             key: str(body[name]) for name, key in (("model", "model"), ("engine", "engine_id"), ("policy", "policy")) if body.get(name)
         }
         # A session started here gets the same worker, model and policy as one started in the console.
-        from horus.cli import _console_policy, _console_worker
+        from horus.cli import _console_policy, _console_worker, _generation_settings
+        from horus.configuration.settings import load_settings
 
-        options["engine_id"], options["model"] = _console_worker(options.get("engine_id"), options.get("model"))
+        settings = load_settings(repo, environ=self.worker_env)
+        options.update(_generation_settings(settings))
+        options.pop("tool_details")
+        options["host"] = settings.get("models.ollama_url")
+        options["engine_id"], options["model"] = _console_worker(
+            options.get("engine_id"), options.get("model"), settings
+        )
         try:
-            options["policy"] = _console_policy(options.get("policy"), team=bool(body.get("team", False)))
+            options["policy"] = _console_policy(options.get("policy"), team=bool(body.get("team", False)), settings=settings)
         except ValueError as exc:
             raise SessionError(400, "INVALID_POLICY", str(exc)) from exc
         controller = HorusRuntimeController(

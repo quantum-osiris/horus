@@ -1,110 +1,129 @@
-# CFG-001 — Runtime configuration and enforcement paths (discovery)
+# HORUS configuration and enforcement paths
 
-Issue #32 (epic #31). Recorded 2026-12-19 on Node Beta. Read-only discovery: it changes no active
-configuration. `horus-vibe.toml` stays inactive.
+Issues #31–37. This map covers the Python runtime, console and service workers. The
+review started from `4e4035bd447aef887509a1e430ddcb87eca61d24` on GitHub.
+**Leave the operator's `horus-vibe.toml` inactive.** Local tests use disposable
+settings and a simulated Ollama endpoint. Current Alpha and Beta qualification is pending.
 
-## Runtime revision (Beta)
+## Runtime evidence for #32
 
-| Item | Value |
+The following is the preserved **historical** Node Beta discovery from 2026-12-19.
+It cannot establish which revision either device runs today.
+
+| Item | Historical observation |
 |---|---|
 | Installed command | `~/.local/bin/horus` → `/home/osiris/src/quantum-osiris/horus/.venv/bin/horus` |
 | Import path | `/home/osiris/src/quantum-osiris/horus/src/horus/__init__.py` (Python 3.14.4) |
-| Branch / HEAD | `feat/flagship-foundation` at `2917753` (local only, not pushed) |
-| Dirty state | operator edits in `CLAUDE.md`, `README.md`, untracked `AGILE/`, `horus_directory-12-18-26.txt`; plus this work in progress |
-| Node Alpha | NOT_RUN: the Fold was not attached over adb (`adb devices` empty) during this session |
+| Branch / HEAD | `feat/flagship-foundation` at `2917753` (local only) |
+| Dirty state | Operator edits in `CLAUDE.md`, `README.md`, untracked `AGILE/`, `horus_directory-12-18-26.txt` and work in progress |
+| Node Alpha | The Fold was absent from `adb devices` during the original session. No revision recorded. |
 
-## Where configuration is read
+On each actual device, run the following from the reviewed checkout using the
+interpreter named by its installed launcher. This example assumes the repo venv.
+Keep the normal PATH so a stale installation is detectable.
 
-| Source | Location | Consumers |
-|---|---|---|
-| Layered settings (authoritative) | `src/horus/configuration/settings.py` (`REGISTRY` :172, `load_settings` :392, `update_settings` :504); CLI `src/horus/configuration/cli.py` (`horus config`) | console and `horus run` (`src/horus/cli.py` `_cmd_tui`, `_cmd_headless_run`, `_console_worker`, `_generation_settings`), TUI appearance (`src/horus/tui/rendering/theme.py` `_appearance_settings`), service (`src/horus/service.py` `ServicePlan.from_settings`) |
-| Layers | defaults < `$HORUS_HOME/config.toml` < `<repo>/.horus/config.toml` (project-safe keys only) < env (`HORUS_OLLAMA_HOST`) < flags | every value reports its source (`horus config`) |
-| HORUS home | `src/horus/config.py:39` `get_horus_home` (`HORUS_HOME` or `~/.horus`) | database, journals, token, locks, logs |
-| Vibe profile (strict) | `src/horus/configuration/{loader,schema,validator,models,vibe_adapter}.py` | `settings_from_vibe` / `horus config import-vibe` (dry run unless `--apply`) |
-| Model context sizes | `src/horus/engine/profiles.py` `get_profile` | `HorusRuntimeController` when `models.context_tokens = 0` (auto) |
-| Ollama availability | `src/horus/inference/ollama.py:372` `OllamaInferenceProvider`, `probe_tags` :484 | `horus config validate`, `horus status`, console health |
-| Session persistence | `src/horus/tui/runtime.py:52` `TUI_SESSIONS_SQL`, `_sync_session_row` :372; journals `src/horus/protocol/events.py:281` `SessionEventJournal` | console, `horus run`, service, IDE, phone |
+```sh
+command -v horus
+.venv/bin/python -I -B scripts/inspect_config_runtime.py
+```
 
-Unknown or ill-typed settings are rejected by `validate_value` and reported, never used. Strict
-profile validation rejects unknown security-sensitive keys (`configuration/schema.py:122`).
+Record the JSON separately for WSL2 and Termux. The probe reports the checkout,
+revision, branch, dirty flag, command, resolved launcher, interpreter and module path.
+It uses Git without optional locks, inspects the launcher and locates the module
+without invoking HORUS. It exits nonzero on mismatch or missing evidence. Inspect
+wrappers manually. A dirty bit alone cannot establish which files differ. Preserve
+all local edits and never reset a working tree for this check.
 
-## Mutating tool paths and the mission boundary
+## Source map for #33, #34 and #36
 
-`authorize_action` (`src/horus/missions/capabilities.py:139`) is the only enforcement boundary. A
-mission reaches it either through the environment (`HORUS_MISSION_ID` + `HORUS_MISSION_DB`,
-`src/horus/missions/enforcement.py:46` `MissionBoundary.from_env`) or through the dispatcher's
-`mission_id` (`src/horus/quality/orchestrator.py`, pre-dispatch and post-review authorizations).
+Paths below are relative to `src/horus/`. Symbols identify the entry points across revisions.
 
-| Path | Where | Governed when a mission is set? |
-|---|---|---|
-| `write_file`, SEARCH/REPLACE, unified diff, `*** Begin Patch` | `src/horus/engine/tools.py` `_check_permitted` :414 → `_enforce_mission("edit")` :302; DONE recorded after the write (`_record_mission` :339) | Yes, per edit |
-| Shell commands (`run_command`) | `src/horus/engine/tools.py:740` → `_enforce_mission("test"/"build", record_now=True)`; then denylist, redirect checks, OS sandbox (network off) | Yes, per command |
-| Multi-file transactional commit | `src/horus/engine/transaction.py:159` `EditTransaction.commit` (`enforce_mission=True` by default) | Yes, per batch |
-| PQE FILE/patch blocks | `src/horus/quality/pqe.py:356` `apply_pqe_mutations` → `EditTransaction(repo)` | Yes, per batch |
-| External engines (aider, vibe, opencode, codex, goose, pi, antigravity) | `src/horus/engines/base.py` (subprocesses in the workspace) | **At dispatch and after the run**: the engine must be in the signed manifest's `allowed_engines` (`quality/orchestrator.py`, routing with `mission_context["allowed_engines"]`), and the dispatcher authorizes before and after. The engine's own writes are not authorized one by one; the post-run guard checks file scope, protected tests and secrets, and rolls back a violation |
-| Job cards | `src/horus/job/run.py:127` | Separate model: writes only files named on the approved card, in a work copy |
-| `/undo` | `src/horus/tui/commands/registry.py:324` (`checkpointer.undo_last`) | No (restores a HORUS checkpoint) |
-| Dispatcher rollback | `quality/procedures.py` `TransactionalWorkspaceGuard._restore_file` | No (restores pre-task bytes after a violation) |
+| Path | Responsibility |
+|---|---|
+| `config.py` · `get_horus_home` | Resolve the operator's data directory, including journals and config. |
+| `configuration/settings.py` · `REGISTRY`, `load_settings`, `update_settings` | Merge defaults, user TOML, project-safe keys, environment and flags in increasing precedence. Report each source. A project cannot replace user restrictions. |
+| `configuration/loader.py` · `parse_toml_bytes`, `configuration/schema.py`, `configuration/vibe_adapter.py`, `configuration/validator.py` · `preview`, `validate_runtime` | Parse UTF-8 with `tomllib`, validate nested fields, names, permissions and limits, and resolve provider and model references. Runtime checks take separate inventory and resource inputs. |
+| `configuration/settings.py` · `settings_from_vibe`, `configuration/cli.py` · `_cmd_import_vibe`, `_model_problem` | Preview the resolved model tag, endpoint, generation limits and supported preferences. An explicit apply checks the candidate endpoint before writing, rejects a conflicting environment override and leaves the existing restrictions setting alone. |
+| `cli.py` · `_cmd_tui`, `_cmd_headless_run`, `_generation_settings`, `sessions.py`, `service.py` · `ServicePlan.from_settings` | Supply configuration to console, headless runs and service sessions. |
+| `inference/router.py` · `InferenceRouter.select_provider`, `inference/ollama.py` · `OllamaInferenceProvider`, `resolve_model_tag` | Keep provider selection and native Ollama resolution on the existing inference path. A Vibe alias resolves to the declared tag. Native requests normalize the OpenAI-compatible `/v1` suffix. |
+| `engine/ollama_chat.py` · `OllamaChat.check_dispatch`, `engine/profiles.py` · `get_profile`, `tui/runtime.py`, `quality/{cli,service,orchestrator,pqe}.py` | Guard native chat before sending messages. Check local inventory, measured disqualifications, advertised context capacity and GPU contention. A warm copy of the same model can stay resident. Do not pull, evict or select a cloud fallback. |
+| `tui/rendering/theme.py`, `tui/input/completion.py`, `tui/runtime.py` | Apply Gruvbox and file autocomplete. Filter protected paths from completions. Report unsupported mouse capture, sticky prompt, notifications and concurrent subagent limits when requested. |
 
-**When no mission is set** (the console, `horus run` and service sessions by default), every path
-above runs under the local protections only: OS sandbox for commands (bubblewrap, no network),
-protected tests, permitted-file scope, secret-path refusal, the shell denylist, transactional
-writes and the post-task guard. This is the "routine engineering is authorized" mode.
+`horus config import-vibe /path/to/profile.toml` previews without applying or
+contacting Ollama. A preview does not certify model availability. The apply path
+and `horus config validate` require live metadata. Missing `/api/show` on older
+servers leaves capacity unknown. A measured limit or remote-model declaration
+returned by the server is enforced. The operator separately selects any tool
+restrictions via `security.restrictions_profile`. Importing appearance and model
+settings never enables or replaces that policy.
 
-## CFG-004 (#35): restrictions profile, now enforced (2026-12-19)
+## Authority and mutation map for #35
 
-Turning a profile on is one operator step: `horus config set security.restrictions_profile <file>`
-(user-level only; a repository's `.horus/config.toml` cannot set or clear it). Nothing else activates
-one, so `horus-vibe.toml` stays inactive. `src/horus/configuration/enforcement.py` loads it with the
-strict validator and every check is deny-only (`ConfigurationPolicy`); when a mission is active,
-`authorize_action` still decides after these checks pass.
+`configuration/enforcement.py` combines the current policy and open session
+restrictions. `configuration/policy.py` can only refuse an operation. An
+unreadable selected profile or invalid user security configuration denies tools.
+Neither `ask`, `allow` nor `smart_approve` grants authority. Bypass is rejected.
+With no mission, HORUS retains its ordinary local authorization and protection
+rules, including any configured restrictions. An incomplete mission binding
+fails closed.
 
-| Path | Check | Profile tool |
-|---|---|---|
-| `read_file`, `grep` (files skipped, protected folder refused) | path, and the file a link reaches | `read_file` |
-| `write_file`; any tool that creates a file | path + tool permission | `write_file` |
-| `apply_edit`, SEARCH/REPLACE, diffs, patches, structured edits | path + tool permission | `edit` |
-| `run_command` | tool permission, allowlist, sensitive commands, no chaining or substitution, named paths; OS sandbox required (no host fallback), network off | `bash` |
-| `EditTransaction.commit` (PQE, procedure engines) | every staged path, before any byte is written | `edit` / `write_file` |
-| Job cards (`job/run.py`) | read, run and write actions, even when on the approved card | as above |
-| External engines | refused (BLOCKED) while a profile is in force: their own tool calls cannot be checked one by one | — |
+`missions/enforcement.py` · `MissionBoundary.enforce` calls
+`missions/capabilities.py` · `authorize_action`. The dispatcher also supplies
+explicit worker context via `worker_mission`. Check the current grant and
+request binding on retries. A replay cannot authorize another target or repeat
+a completed effect. Record completion only after the authorized action.
 
-Fail closed: a profile that cannot be read or fails validation (including
-`bypass_tool_permissions = true`) refuses every file and command tool until it is fixed or turned off.
-Never honored, whatever the profile says: `allow`/`ask` grant nothing; `outside_workdir` (HORUS never
-leaves the repository); web tools (none exist, commands run with the network off);
-`utility_models.smart_approve` (a model never approves an action). `horus config validate` and
-`/context` print what is restricted. Operator `!commands` in the console stay under the operator's own
-approval prompt and are not profile tools.
+| Action | Source and decision |
+|---|---|
+| File creation, replacement, edits and patches | `engine/tools.py` · `Toolbox._check_permitted`, `write_file`, `stage_edit` check paths, restrictions and binding. `engine/transaction.py` · `EditTransaction.commit` rechecks the batch before writing and enforces mission edit authorization. This includes `quality/pqe.py` · `apply_pqe_mutations`. |
+| Shell, structured checks and operator `!` | `tui/runtime.py` · `execute_governed_shell`, `engine/{loop,structured_tools}.py`, `engine/tools.py` · `run_command_result`, `run_check` retain approval checks and apply tool, command, mission and sandbox checks. |
+| Baselines, tests and verification | `verifier.py` · `governed_verification` and `quality/{procedures,pqe,test_engineer,verifier}.py` use the governed toolbox for restricted runs. Refusal cannot fall back to an unrestricted host command. Mandatory containment failure remains a failure. |
+| Approved job cards | `job/run.py` · `_job_effect` checks the live grant for effects in the work copy. Card scope, tool permissions, mission checks and isolation all apply. |
+| External engines and checkpoint restore | `engines/base.py` blocks external engines under a mission or restrictions profile. `tui/commands/registry.py` blocks workspace `/undo` in these modes because it cannot authorize each restored path. Use governed edits for individual files. |
+| Recovery | `engine/transaction.py` and `quality/procedures.py` restore original bytes after failed changes. Session validation precedes recovery on a switch. Internal recovery is distinct from an operator-requested workspace restore. |
 
-Found and fixed on the way: `**/x` patterns did not match a file at the repository's top level
-(`**/.env` missed `.env`), so a profile's sensitive patterns could miss top-level files.
+`sandbox_os.py` · `_profile_read_masks` hides protected files and hard-link
+aliases in the isolated workspace. Profile-restricted shell commands see a
+read-only workspace with networking disabled and Git metadata hidden. Commands
+that need writable sources or `.git` may fail. Missing required isolation or
+incomplete mask discovery blocks the command.
 
-Adversarial tests (`tests/test_restrictions_profile.py`, 15): profile off by default even with the
-file present; every write path, creation as `write_file`, a refused batch writing nothing; protected
-files for read, write, grep; a link inside the repository reaching a protected file; commands outside
-the allowlist, sensitive, chained, substituted or naming protected paths never reach the shell; no host
-fallback when the sandbox is missing; a real connection attempt from the sandbox fails (network off) and
-no web tools appear; unreadable, malformed and bypass profiles block tools; `allow` never widens test
-protection, workspace confinement or `permitted_files`; a repository cannot clear the setting; a revoked
-mission still denies under a permissive profile; a recorded write cannot be replayed past a new
-restriction; external engines blocked; job cards checked.
+## Session evidence and rollback for #37
 
-Still open (operator decision, not decided here): whether everyday sessions should run under an
-implicit per-repository mission. It would change the console's behavior.
+`configuration/session.py` · `runtime_identity` records the settings version and
+digest, model, provider, redacted host, context, compaction, generation limits,
+source revision, mission identity, mission store digest and tool restrictions.
+`tui/runtime.py` writes the session row and uses `protocol/events.py` ·
+`SessionEventJournal` for configuration events. `read_runtime_identity` and
+`check_session_mission` distinguish legacy rows with no identity from corrupt
+records or a changed mission. A changed configuration is compared on resume.
 
-## CFG-006 (#37): each session records its configuration
+The initial restrictions remain a floor across restarts. A stricter live profile
+takes effect immediately. Controllers sharing a worker process conservatively
+intersect all open floors, including across threads. Closing a controller removes
+its floor only. Concurrent sessions can therefore be more restricted than they
+would be in separate processes.
 
-New and resumed sessions (console, `horus run`, service, browser) store what they run under in
-`tui_engineering_sessions.configuration` (column added to older databases; their rows stay readable):
-settings digest, model, provider, inference host (credentials and query removed), context window,
-temperature, output limit, mission ID, HORUS source revision, and the restrictions in force (tool
-names, permissions and patterns only). Each resume appends a `session.configuration` event.
+`configuration/settings.py` · `_atomic_write`, `restore_previous` implement
+one-step `horus config undo` for settings, independently of workspace `/undo`.
+`configuration/activation.py` provides private staged replacement and verified
+backup restoration. Tests exercise both on temporary files, including exact
+CRLF preservation and refused writes through sibling symlinks.
 
-A resumed session never runs under looser restrictions than it started with: the recorded ones stay
-in force alongside the current ones until a new session starts. Stricter settings apply at once. A
-`session.configuration_changed` notice says what changed since the session last ran (each setting by
-name, a widening against the start, a profile that can no longer be used), once: the service runs every
-browser request as a resume, so later requests do not repeat it. Putting a profile back as the session
-started needs no notice. Tests: `tests/test_session_configuration.py` (restart, loosen then roll back,
-turned off, stricter, broken mid-session, edited in place, announced once, old records, secrets).
+## Verification and remaining qualification
+
+| Coverage | Tests under `tests/` |
+|---|---|
+| Installation and checkout drift | `test_cfg_discovery.py` |
+| Strict preview, mapping and availability | `test_cfg_registry_regression.py`, `test_cfg_ollama_dispatch.py`, `test_config*.py`, `test_vibe_adapter.py`, `test_inference.py` |
+| Denials, revocation, replay, symlinks, hard links and isolation | `test_cfg_mission_regression.py`, `test_cfg_sandbox.py`, `test_mission*.py`, `test_restrictions_profile.py` |
+| Import, restart, rollback, operator shell and verifier denials | `test_cfg_workflow.py`, `test_settings.py` |
+| Terminal restoration, compact layout, preferences and session identity | `tui/`, `integration/pty/`, `test_cfg_resume_regression.py`, `test_session_configuration.py` |
+
+For release qualification, collect both installation reports, compare the actual
+revision and local edits with the reviewed patch, and repeat the checks using
+disposable settings on each device. Verify native terminal restoration after
+interrupt, narrow Termux layout, local model availability, two conversational
+turns against each node's own Ollama process and rollback. Record any unavailable
+isolation as a blocked capability. Neither a simulated response nor a successful
+desktop test qualifies a physical node.

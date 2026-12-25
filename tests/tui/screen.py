@@ -213,6 +213,9 @@ class FakeOllama(ThreadingHTTPServer):
 
     def __init__(self, *replies: Any) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
+        self.tags = ["alpha:1", "beta:1"]
+        if replies:  # scripted chat also needs the console default installed
+            self.tags.append("qwen25c-7b-16k:latest")
         self.replies = list(replies)
         self.chats: list[dict[str, Any]] = []
         self.url = f"http://127.0.0.1:{self.server_port}"
@@ -233,7 +236,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:  # noqa: N802
-        names = ["alpha:1", "beta:1"]
+        # Installed models and GPU residents are different inventories.
+        names = [] if self.path == "/api/ps" else self.server.tags
         self._json(200, {"version": "0", "models": [{"name": n, "model": n, "digest": "a" * 64} for n in names]})
 
     def do_POST(self) -> None:  # noqa: N802

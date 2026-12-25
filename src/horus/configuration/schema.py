@@ -15,6 +15,7 @@ Fail-closed rules:
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from horus.configuration.models import (
@@ -46,6 +47,18 @@ SECURITY_SENSITIVE_TOKENS = (
     "containment",
     "workdir",
     "workspace",
+    "security",
+    "sensitive",
+    "password",
+    "private_key",
+    "authorization",
+    "command",
+    "policy",
+    "privilege",
+    "capability",
+    "proxy",
+    "endpoint",
+    "cloud",
 )
 
 KNOWN_TOP_LEVEL = frozenset(
@@ -96,7 +109,8 @@ KNOWN_SESSION_LOGGING_KEYS = frozenset({"enabled", "generate_titles"})
 KNOWN_UTILITY_MODEL_KEYS = frozenset({"title", "smart_approve", "prompt_suggestion"})
 
 MIN_CONTEXT_LENGTH = 256
-LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]", "::1"})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MAX_SAFE_INTEGER = 2**53 - 1  # RFC 8785 digest input
 
 
 class ConfigError(ValueError):
@@ -119,9 +133,30 @@ class ConfigSemanticError(ConfigError):
     """Stage B: schema-valid values that are jointly inconsistent."""
 
 
-def _is_security_sensitive_key(key: str) -> bool:
-    lowered = key.lower()
-    return any(tok in lowered for tok in SECURITY_SENSITIVE_TOKENS)
+def _is_security_sensitive_key(key: str, value: Any) -> bool:
+    """Check unknown tables and arrays for nested policy keys too."""
+    pending = [{key: value}]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            for name, child in item.items():
+                lowered = name.casefold().replace("-", "_")
+                if any(token in lowered for token in SECURITY_SENSITIVE_TOKENS):
+                    return True
+                pending.append(child)
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False
+
+
+def require_valid_schema(raw: dict[str, Any]) -> list[str]:
+    """Return explicitly unsupported settings, or raise with all schema errors."""
+    unsupported, errors = validate_schema(raw)
+    if errors:
+        raise ConfigSchemaError(
+            f"profile rejected by schema validation ({len(errors)} error(s))", errors
+        )
+    return unsupported
 
 
 def _type_name(value: Any) -> str:
@@ -161,6 +196,9 @@ def _require_int(errors: list[str], where: str, value: Any, *, minimum: int = 0)
     if value < minimum:
         errors.append(f"{where}: expected an int >= {minimum}, got {value}")
         return None
+    if value > MAX_SAFE_INTEGER:
+        errors.append(f"{where}: exceeds the RFC 8785 safe integer limit {MAX_SAFE_INTEGER}")
+        return None
     return value
 
 
@@ -169,7 +207,13 @@ def _require_number(errors: list[str], where: str, value: Any, *, minimum: float
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         errors.append(f"{where}: expected a number, got {_type_name(value)}")
         return None
+    if isinstance(value, int) and abs(value) > MAX_SAFE_INTEGER:
+        errors.append(f"{where}: exceeds the RFC 8785 safe integer limit {MAX_SAFE_INTEGER}")
+        return None
     v = float(value)
+    if not math.isfinite(v):
+        errors.append(f"{where}: expected a finite number")
+        return None
     if v < minimum or (maximum is not None and v > maximum):
         bound = f"..{maximum}" if maximum is not None else f">={minimum}"
         errors.append(f"{where}: value {v} out of range ({bound})")
@@ -189,23 +233,31 @@ def _validate_api_base(errors: list[str], where: str, api_base: str) -> None:
 
     try:
         parts = urlsplit(api_base)
-    except ValueError as exc:
-        errors.append(f"{where}: invalid api_base {api_base!r}: {exc}")
+        port = parts.port
+    except ValueError:
+        errors.append(f"{where}: invalid api_base host or port")
         return
-    if parts.scheme not in ("http", "https"):
-        errors.append(f"{where}: api_base scheme must be http(s), got {parts.scheme!r}")
+    # Never echo a rejected URL. It may contain credentials or access tokens.
+    if parts.scheme != "http":
+        errors.append(f"{where}: api_base must use http, no network provider is authorized")
         return
     host = (parts.hostname or "").lower()
-    bracketed = f"[{host}]" if ":" in host else host
-    if parts.scheme == "http" and bracketed not in LOOPBACK_HOSTS and host not in LOOPBACK_HOSTS:
+    if host not in LOOPBACK_HOSTS:
         errors.append(
-            f"{where}: non-loopback api_base host {host!r} is rejected; "
+            f"{where}: non-loopback api_base host is rejected; "
             "only loopback (127.0.0.1/localhost/[::1]) providers are authorized"
         )
-    if parts.scheme == "https":
+        return
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority += f":{port}"
+    if (port == 0 or parts.netloc.lower() != authority
+            or parts.path not in ("", "/", "/v1", "/v1/")
+            or "?" in api_base or "#" in api_base or not api_base.isprintable()
+            or api_base != api_base.strip()):
         errors.append(
-            f"{where}: https api_base {api_base!r} is rejected; "
-            "no network provider is authorized in this schema version"
+            f"{where}: expected a loopback HTTP origin with optional /v1 and valid port, "
+            "without credentials, query or fragment"
         )
 
 
@@ -229,7 +281,7 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
     for key in sorted(raw):
         if key in KNOWN_TOP_LEVEL:
             continue
-        if _is_security_sensitive_key(key):
+        if _is_security_sensitive_key(key, raw[key]):
             errors.append(
                 f"unknown security-sensitive setting {key!r} is rejected "
                 "(configuration may not introduce unrecognized policy levers)"
@@ -287,7 +339,7 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
     else:
         for key in sorted(sl):
             if key not in KNOWN_SESSION_LOGGING_KEYS:
-                if _is_security_sensitive_key(key):
+                if _is_security_sensitive_key(key, sl[key]):
                     errors.append(f"session_logging.{key}: unknown security-sensitive key rejected")
                 else:
                     unsupported.append(f"session_logging.{key}")
@@ -303,7 +355,7 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
     else:
         for key in sorted(um):
             if key not in KNOWN_UTILITY_MODEL_KEYS:
-                if _is_security_sensitive_key(key):
+                if _is_security_sensitive_key(key, um[key]):
                     errors.append(f"utility_models.{key}: unknown security-sensitive key rejected")
                 else:
                     unsupported.append(f"utility_models.{key}")
@@ -315,15 +367,24 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
     if not isinstance(providers, list) or not all(isinstance(p, dict) for p in providers):
         errors.append("providers: expected an array of tables")
         providers = []
+    seen_providers: dict[str, int] = {}
     for i, p in enumerate(providers):
         where = f"providers[{i}]"
         for key in sorted(p):
             if key not in KNOWN_PROVIDER_KEYS:
-                if _is_security_sensitive_key(key):
+                if _is_security_sensitive_key(key, p[key]):
                     errors.append(f"{where}.{key}: unknown security-sensitive key rejected")
                 else:
                     unsupported.append(f"{where}.{key}")
         name = _require_str(errors, f"{where}.name", p.get("name"))
+        if name is not None:
+            if name in seen_providers:
+                errors.append(
+                    f"{where}.name: duplicate provider {name!r} "
+                    f"(first declared at providers[{seen_providers[name]}])"
+                )
+            else:
+                seen_providers[name] = i
         if name is not None and name not in SUPPORTED_PROVIDER_NAMES:
             errors.append(
                 f"{where}.name: unsupported provider {name!r}; "
@@ -332,34 +393,44 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
         api_base = _require_str(errors, f"{where}.api_base", p.get("api_base"))
         if api_base is not None:
             _validate_api_base(errors, f"{where}.api_base", api_base)
-        for opt in ("api_style", "backend"):
+        for opt, choices in (("api_style", ("openai", "ollama")), ("backend", ("generic", "ollama"))):
             if opt in p:
-                _require_str(errors, f"{where}.{opt}", p[opt])
+                choice = _require_str(errors, f"{where}.{opt}", p[opt])
+                if choice is not None and choice not in choices:
+                    errors.append(f"{where}.{opt}: unsupported Ollama {opt}, expected one of {choices}")
 
     # -- [[models]] ----------------------------------------------------------
     models = raw.get("models", [])
     if not isinstance(models, list) or not all(isinstance(m, dict) for m in models):
         errors.append("models: expected an array of tables")
         models = []
-    seen_names: dict[str, int] = {}
-    seen_aliases: dict[str, int] = {}
+    seen_ids: dict[str, int] = {}
     for i, m in enumerate(models):
         where = f"models[{i}]"
         for key in sorted(m):
             if key not in KNOWN_MODEL_KEYS:
-                if _is_security_sensitive_key(key):
+                if _is_security_sensitive_key(key, m[key]):
                     errors.append(f"{where}.{key}: unknown security-sensitive key rejected")
                 else:
                     unsupported.append(f"{where}.{key}")
-        name = _require_str(errors, f"{where}.name", m.get("name"))
-        if name is not None:
-            if name in seen_names:
+        # A model may alias itself. Other models cannot shadow a name or alias,
+        # including the optional :latest spelling used by Ollama.
+        for key, label in (("name", "model identifier"), ("alias", "alias")):
+            if key == "alias" and key not in m:
+                continue
+            value = _require_str(errors, f"{where}.{key}", m.get(key))
+            if value is None:
+                continue
+            ident = value.removesuffix(":latest")
+            if not ident or value != value.strip() or not value.isprintable():
+                errors.append(f"{where}.{key}: invalid {label}")
+                continue
+            first = seen_ids.setdefault(ident, i)
+            if first != i:
                 errors.append(
-                    f"{where}.name: duplicate model identifier {name!r} "
-                    f"(first declared at models[{seen_names[name]}])"
+                    f"{where}.{key}: duplicate {label} {value!r} "
+                    f"(first declared at models[{first}])"
                 )
-            else:
-                seen_names[name] = i
         _require_str(errors, f"{where}.provider", m.get("provider"))
         model_provider = m.get("provider")
         if isinstance(model_provider, str) and model_provider not in SUPPORTED_PROVIDER_NAMES:
@@ -367,17 +438,8 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
                 f"{where}.provider: unsupported provider {model_provider!r}; "
                 f"supported providers are {list(SUPPORTED_PROVIDER_NAMES)}"
             )
-        for opt in ("alias", "display_name"):
-            if opt in m and m[opt] is not None:
-                v = _require_str(errors, f"{where}.{opt}", m[opt])
-                if opt == "alias" and v is not None:
-                    if v in seen_aliases:
-                        errors.append(
-                            f"{where}.alias: duplicate alias {v!r} "
-                            f"(first declared at models[{seen_aliases[v]}])"
-                        )
-                    else:
-                        seen_aliases[v] = i
+        if "display_name" in m:
+            _require_str(errors, f"{where}.display_name", m["display_name"])
         if "temperature" in m:
             _require_number(errors, f"{where}.temperature", m["temperature"],
                             minimum=0.0, maximum=2.0)
@@ -411,13 +473,10 @@ def validate_schema(raw: dict[str, Any]) -> tuple[list[str], list[str]]:
             errors.append(f"tools.{tool}: expected a table")
             continue
         if tool not in SUPPORTED_TOOL_NAMES:
-            if _is_security_sensitive_key(tool):
-                errors.append(f"tools.{tool}: unknown security-sensitive tool rejected")
-            else:
-                unsupported.append(f"tools.{tool}")
+            errors.append(f"tools.{tool}: unknown security-sensitive tool rejected")
         for key in sorted(tdef):
             if key not in KNOWN_TOOL_KEYS:
-                if _is_security_sensitive_key(key):
+                if _is_security_sensitive_key(key, tdef[key]):
                     errors.append(f"tools.{tool}.{key}: unknown security-sensitive key rejected")
                 else:
                     unsupported.append(f"tools.{tool}.{key}")

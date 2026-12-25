@@ -147,13 +147,33 @@ def _cmd_reset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _model_problem(settings: Settings, installed: list[str] | None) -> str | None:
+    """Check only metadata on the same endpoint and with the same guard as the console."""
+    from horus.engine.ollama_chat import OllamaChat, OllamaChatError
+    from horus.engine.profiles import get_profile
+    from horus.inference.ollama import resolve_model_tag
+
+    if installed is None:
+        return "Cannot verify the local Ollama inventory. Check the configured endpoint."
+    tags = {name: {} for name in installed}
+    model = resolve_model_tag(settings.get("models.default"), tags)
+    if model not in tags:
+        return f"models.default {model} is not installed in Ollama (HORUS never downloads models)."
+    context = settings.get("models.context_tokens") or (get_profile(model).get("context") or {}).get("num_ctx")
+    try:
+        client = OllamaChat(base_url=settings.get("models.ollama_url"), timeout_s=2, guard_dispatch=True)
+        client.check_dispatch(model, tags, int(context or 16384))
+    except OllamaChatError as exc:
+        return f"Ollama model check failed: {exc}"
+    return None
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
     settings = load_settings(_repo(args))
     installed = installed_ollama_models(settings)
     problems = list(settings.problems)
-    model = settings.get("models.default")
-    if installed is not None and model not in installed:
-        problems.append(f"models.default {model} is not installed in Ollama (HORUS never downloads models).")
+    if problem := _model_problem(settings, installed):
+        problems.append(problem)
     from horus.configuration.enforcement import current_restrictions, describe
 
     restrictions = current_restrictions(settings)
@@ -173,8 +193,7 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         for problem in problems:
             print(f"  - {problem}")
     else:
-        reach = "reachable" if installed is not None else "not reachable (model not checked)"
-        print(f"Settings are valid. Ollama is {reach}. Digest {settings.digest()[:16]}.")
+        print(f"Settings are valid. Ollama is reachable. Digest {settings.digest()[:16]}.")
     if restrictions.active and not restrictions.error:
         print("\n".join(report))
     return 1 if problems else 0
@@ -205,9 +224,8 @@ def _cmd_import(args: argparse.Namespace) -> int:
 
 
 def _cmd_import_vibe(args: argparse.Namespace) -> int:
-    settings = load_settings()
     try:
-        result = settings_from_vibe(args.file, installed_models=installed_ollama_models(settings))
+        result = settings_from_vibe(args.file)
     except (SettingError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
@@ -223,7 +241,19 @@ def _cmd_import_vibe(args: argparse.Namespace) -> int:
     if not getattr(args, "apply", False):
         print("\nNothing changed. Add --apply to store these settings.")
         return 0
-    path = update_settings(result.changes)
+    try:
+        # Validate the exact candidate before touching either config.toml or its rollback copy.
+        settings = load_settings()
+        candidate = load_settings(flags=result.changes)
+        if (settings.source("models.ollama_url").startswith("environment")
+                and settings.get("models.ollama_url") != candidate.get("models.ollama_url")):
+            raise SettingError("HORUS_OLLAMA_HOST overrides the profile endpoint. Align it before applying.")
+        if problem := _model_problem(candidate, installed_ollama_models(candidate)):
+            raise SettingError(problem)
+        path = update_settings(result.changes)
+    except (SettingError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     print(f"\nStored in {path}. `horus config undo` restores the previous settings.")
     return 0
 
