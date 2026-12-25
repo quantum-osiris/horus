@@ -7,7 +7,9 @@ import subprocess
 from pathlib import Path
 
 from horus.workspace_scan import WorkspaceScan
-from horus.sandbox_os import SOURCE_ONLY_PYTHON_ENV, _runtime_ro_binds, probe_bwrap_sandbox
+from horus.sandbox_os import (
+    SOURCE_ONLY_PYTHON_ENV, SandboxUnavailableError, _profile_read_masks, _runtime_ro_binds, probe_bwrap_sandbox,
+)
 from horus.security import is_forbidden_secret_name
 
 
@@ -33,12 +35,22 @@ def run_locked(command: str, work: Path, writable: tuple[str, ...], *, timeout_s
     for path in runtime:
         argv += ["--ro-bind", str(path), str(path)]
     argv += ["--ro-bind", str(work), str(work)]
-    argv += ["--tmpfs", str(work / ".git"), "--remount-ro", str(work / ".git")]  # no history: old secrets live there
-    for rel in writable:
-        argv += ["--bind", str(work / rel), str(work / rel)]
-    for path in WorkspaceScan(work).files(skip_dirs={".git"}):  # secrets committed to the project stay unreadable
-        if is_forbidden_secret_name(path.name):
-            argv += ["--ro-bind", "/dev/null", str(path)]
+    from horus.configuration.enforcement import active_restrictions
+
+    restrictions = active_restrictions()
+    if restrictions.active:
+        # As for the toolbox, only the explicit edit path may write.
+        try:
+            argv += _profile_read_masks(work, restrictions)
+        except SandboxUnavailableError as exc:
+            raise LockUnavailable(str(exc)) from exc
+    else:
+        argv += ["--tmpfs", str(work / ".git"), "--remount-ro", str(work / ".git")]
+        for rel in writable:
+            argv += ["--bind", str(work / rel), str(work / rel)]
+        for path in WorkspaceScan(work).files(skip_dirs={".git"}):
+            if is_forbidden_secret_name(path.name):
+                argv += ["--ro-bind", "/dev/null", str(path)]
     bin_dirs = [str(p / "bin") for p in runtime if (p / "bin").is_dir()]
     env = {
         "PATH": ":".join([*bin_dirs, "/usr/bin"]),

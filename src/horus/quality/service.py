@@ -735,11 +735,15 @@ def run_eqd_pipeline(
     try:
         _clone_candidate_workspace(source_repo, cand_root)
 
+        from horus.configuration.settings import load_settings
+
+        settings = load_settings(source_repo)
+        endpoint = settings.get("models.ollama_url")
         eff_client = client
         if eff_client is None and (pqe_chat_fn is None or qca_chat_fn is None):
             from horus.engine.ollama_chat import OllamaChat
 
-            eff_client = OllamaChat(timeout_s=180.0)
+            eff_client = OllamaChat(base_url=endpoint, guard_dispatch=True, timeout_s=180.0)
 
         steps = list(sub_assignments) if sub_assignments else [{"id": "EQD-IMPL", "objective": objective, "allow_new_tests": bool(required_new_tests)}]
 
@@ -778,7 +782,7 @@ def run_eqd_pipeline(
                 if step.get("timeout_s") and pqe_chat_fn is None:
                     from horus.engine.ollama_chat import OllamaChat
 
-                    step_client = OllamaChat(timeout_s=float(step["timeout_s"]))
+                    step_client = OllamaChat(base_url=endpoint, guard_dispatch=True, timeout_s=float(step["timeout_s"]))
                 step_turns = int(step.get("max_turns") or max_turns_per_step)
                 step_permitted = step.get("permitted_files", permitted_files)
                 sess_path = cand_root / ".horus_eqd_session.jsonl"
@@ -791,6 +795,10 @@ def run_eqd_pipeline(
                     client=step_client,
                     session=Session(sess_path, task=f"{task_id}:it{it}:{idx}", model=step_model),
                     max_turns=step_turns,
+                    max_context_length=settings.get("models.context_tokens") or None,
+                    auto_compact_threshold=settings.get("models.auto_compact_threshold") or None,
+                    temperature=settings.get("models.temperature"),
+                    num_predict=settings.get("models.max_output_tokens"),
                     protect_tests=True,
                     allow_new_tests=list(required_new_tests) if required_new_tests else allow_new,
                     required_new_tests=list(required_new_tests) if required_new_tests else None,

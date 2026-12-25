@@ -129,7 +129,16 @@ def run_deterministic_quality_checks(
     if run_optional_linters and py_files and tools["ruff"]["available"]:
         ruff_argv = [tools["ruff"]["path"], "check", "--no-fix", "."]
         ruff_env = _isolated_verifier_env(ws, sys.executable)
-        if use_os_sandbox:
+        from horus.verifier import governed_verification
+
+        guarded = governed_verification(
+            ruff_argv, ws, use_os_sandbox=use_os_sandbox, timeout_s=15,
+            env=ruff_env, require_os_sandbox=require_os_sandbox,
+        )
+        if guarded is not None:
+            l_rc, l_out, l_err, _ = guarded
+            linter_results["ruff"] = {"returncode": l_rc, "output": (l_out or l_err or "")[:500]}
+        elif use_os_sandbox:
             l_rc, l_out, l_err, _ = run_in_os_sandbox(
                 ruff_argv,
                 ws,

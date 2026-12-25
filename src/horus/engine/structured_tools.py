@@ -388,6 +388,7 @@ def register_structured_tools(toolbox: Toolbox) -> None:
         sym = str(args.get("symbol") or "").strip()
         if not rel or not sym:
             raise ToolError_("read_symbol requires non-empty 'path' and 'symbol'")
+        toolbox._refuse_if_restricted("read_file", rel)
         p = toolbox._resolve(rel, allow_nonexistent=False)
         return read_symbol_in_file(p, sym, p.relative_to(toolbox.root).as_posix())
 
@@ -763,5 +764,11 @@ def register_structured_tools(toolbox: Toolbox) -> None:
             _inspect_test_failures,
         ),
     ]
+    # Broad repository scans and unsandboxed git subprocesses do not
+    # implement per-file profile checks. Keep them off governed sessions.
     for schema, handler in specs:
-        toolbox.register_tool(schema, handler)
+        if handler in (_read_symbol, _replace_symbol, _insert_import, _add_symbol,
+                       _apply_multi_edit, _inspect_test_failures):
+            toolbox._register_governed_tool(schema, handler)
+        else:
+            toolbox.register_tool(schema, handler)

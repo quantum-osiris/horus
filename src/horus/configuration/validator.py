@@ -21,7 +21,7 @@ from typing import Any
 
 from horus.configuration.loader import load_toml_file
 from horus.configuration.models import EffectiveConfiguration
-from horus.configuration.schema import ConfigError
+from horus.configuration.schema import ConfigError, require_valid_schema
 from horus.configuration.vibe_adapter import ModelRegistryReport, VibeProfileAdapter
 
 
@@ -51,11 +51,14 @@ class ConfigurationPreview:
     stage_b_errors: list[str] = field(default_factory=list)
     unsupported: list[str] = field(default_factory=list)
     normalized: dict[str, Any] | None = None
+    supplied_keys: frozenset[str] = frozenset()
 
 
 def validate_syntax(path: str | Any) -> dict[str, Any]:
     """Stage A: parse and schema-check the profile file."""
-    return load_toml_file(path)
+    raw = load_toml_file(path)
+    require_valid_schema(raw)
+    return raw
 
 
 def validate_semantics(raw: dict[str, Any]) -> EffectiveConfiguration:
@@ -71,6 +74,7 @@ def validate_runtime(
     mission_authorized: bool,
     containment_available: bool,
     containment_required: bool = True,
+    device_context_limit: int | None = None,
 ) -> RuntimeValidationReport:
     """Stage C: check the *runtime* preconditions for activation.
 
@@ -79,6 +83,8 @@ def validate_runtime(
     / ``probe_tags()`` and ``horus.sandbox_os.probe_bwrap_sandbox``). A
     failed precondition is a blocked reason, never a silent skip.
     """
+    from horus.configuration.settings import REGISTRY, SettingError, validate_value
+
     adapter = VibeProfileAdapter()
     blocked: list[str] = []
 
@@ -89,14 +95,32 @@ def validate_runtime(
         )
 
     registry = adapter.check_model_registry(config, ollama_tags=ollama_tags)
+    active = registry.active_model
     if not registry.active_model_available:
         blocked.append(
-            f"active model unavailable: {config.active_model!r} is not installed "
+            f"active model unavailable: {active.name if active else config.active_model!r} is not installed "
             "locally; HORUS does not download models"
         )
     # Non-active unavailable models are reported by the registry (explicit,
     # never silently substituted) but do not block activation: only the
     # active model is required at runtime.
+
+    if active:
+        for key, value in (("models.context_tokens", active.max_context_length),
+                           ("models.temperature", active.temperature)):
+            if value is not None:
+                try:
+                    validate_value(REGISTRY[key], value)
+                except SettingError as exc:
+                    blocked.append(str(exc))
+        if device_context_limit is not None:
+            if type(device_context_limit) is not int or device_context_limit <= 0:
+                blocked.append("device context limit must be a positive token count")
+            elif active.max_context_length and active.max_context_length > device_context_limit:
+                blocked.append(
+                    f"requested context {active.max_context_length} exceeds the device "
+                    f"context limit of {device_context_limit} tokens"
+                )
 
     if not mission_authorized:
         blocked.append(
@@ -123,7 +147,8 @@ def validate_runtime(
 def preview(path: str | Any) -> ConfigurationPreview:
     """Phase 1 deployment: parse + validate + report. Makes no runtime changes."""
     try:
-        raw = validate_syntax(path)
+        # The adapter checks the schema as part of validate_semantics below.
+        raw = load_toml_file(path)
     except ConfigError as exc:
         return ConfigurationPreview(
             valid=False,
@@ -138,12 +163,13 @@ def preview(path: str | Any) -> ConfigurationPreview:
             stage_b_errors=list(getattr(exc, "errors", [])) or [str(exc)],
         )
     unsupported = [u.key for u in config.unsupported]
-    unsupported.extend(
-        u.key for u in VibeProfileAdapter().resolve_tui_preferences(config).unsupported
-    )
+    prefs = VibeProfileAdapter().resolve_tui_preferences(config)
+    unsupported.extend(u.key for u in prefs.unsupported if u.key in raw)
+    unsupported.extend(key for key in prefs.deferred if key in raw)
     return ConfigurationPreview(
         valid=True,
         config=config,
         unsupported=unsupported,
         normalized=config.normalized_dict(),
+        supplied_keys=frozenset(raw),
     )

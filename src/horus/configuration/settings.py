@@ -21,9 +21,9 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import math
 import os
 import re
-import shutil
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -104,6 +104,11 @@ _REGISTRY: tuple[Setting, ...] = (
         "horus.tui.rendering.theme:detect_render_profile",
     ),
     Setting(
+        "appearance.file_autocomplete", "bool", True, "Appearance",
+        "Suggest repository files and symbols when pressing Tab on an @ reference.",
+        "horus.tui.input.completion:complete_at_cursor", applies="next Tab",
+    ),
+    Setting(
         "appearance.tool_details", "bool", False, "Appearance",
         "Show tool activity expanded instead of collapsed.",
         "horus.tui:launch_horus_tui", applies="next start (or now with /settings details=on)",
@@ -122,6 +127,11 @@ _REGISTRY: tuple[Setting, ...] = (
         "models.context_tokens", "int", 0, "Models",
         "Context window requested from Ollama (num_ctx); 0 uses the model's measured profile.",
         "horus.tui:launch_horus_tui", minimum=2048, maximum=262144, project=True, auto_zero=True,
+    ),
+    Setting(
+        "models.auto_compact_threshold", "int", 0, "Models",
+        "Start compacting at this many prompt tokens. Zero uses the engine budget.",
+        "horus.tui.runtime:HorusRuntimeController", minimum=1, maximum=262143, project=True, auto_zero=True,
     ),
     Setting(
         "models.max_output_tokens", "int", 2048, "Models",
@@ -244,10 +254,14 @@ def _clean_path(setting: Setting, raw: Any) -> str:
     text = raw.strip()
     if not text:
         return ""
-    path = Path(text).expanduser()
-    if not path.is_absolute():
+    try:
+        path = Path(text).expanduser()
+        resolved = path.resolve() if path.is_absolute() else None
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise SettingError(f"{setting.key} must be a valid absolute path.") from exc
+    if resolved is None:
         raise SettingError(f"{setting.key} must be an absolute path (got {raw!r}).")
-    return str(path.resolve())
+    return str(resolved)
 
 
 def validate_value(setting: Setting, value: Any) -> Any:
@@ -265,6 +279,8 @@ def validate_value(setting: Setting, value: Any) -> Any:
     if kind == "float":
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise SettingError(f"{setting.key} must be a number.")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise SettingError(f"{setting.key} must be finite.")
         _check_range(setting, float(value))
         return float(value)
     if kind == "enum":
@@ -286,13 +302,13 @@ def validate_value(setting: Setting, value: Any) -> Any:
     if kind == "url":
         if not isinstance(value, str):
             raise SettingError(f"{setting.key} must be a URL.")
-        parts = urlsplit(value.strip())
+        try:
+            parts = urlsplit(value.strip())
+            parts.port  # noqa: B018 - raises on a malformed port
+        except ValueError:
+            raise SettingError(f"{setting.key} has a malformed address or port.") from None
         if parts.scheme not in ("http", "https") or (parts.hostname or "").lower() not in _LOOPBACK:
             raise SettingError(f"{setting.key} must be an http address on this machine (127.0.0.1, localhost or ::1).")
-        try:
-            parts.port  # noqa: B018 - raises on a malformed port
-        except ValueError as exc:
-            raise SettingError(f"{setting.key} has a malformed port: {value!r}.") from exc
         return value.strip().rstrip("/")
     raise SettingError(f"{setting.key} has an unknown kind {kind!r}.")  # pragma: no cover - registry bug
 
@@ -364,7 +380,7 @@ def _flatten(raw: Mapping[str, Any], origin: str, problems: list[str]) -> dict[s
     out: dict[str, Any] = {}
     for section, body in raw.items():
         if section == "schema_version":
-            if body != SCHEMA_VERSION:
+            if type(body) is not int or body != SCHEMA_VERSION:
                 problems.append(f"{origin}: schema_version {body!r} is not supported (expected {SCHEMA_VERSION}).")
             continue
         if not isinstance(body, dict):
@@ -375,13 +391,19 @@ def _flatten(raw: Mapping[str, Any], origin: str, problems: list[str]) -> dict[s
     return out
 
 
-def _read_toml(path: Path, problems: list[str]) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
+def _read_toml(path: Path, problems: list[str], *, required: bool = False) -> dict[str, Any]:
     try:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            if required:
+                raise
+            return {}
+        if not path.is_file():
+            raise OSError("expected a regular settings file")
         with path.open("rb") as fh:
             return tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         problems.append(f"{path}: cannot be read ({exc}); its settings are ignored.")
         return {}
 
@@ -395,6 +417,7 @@ class Settings:
     problems: list[str] = field(default_factory=list)
     user_path: Path | None = None
     project_path: Path | None = None
+    security_invalid: bool = False
 
     def get(self, key: str) -> Any:
         return self.values[resolve_key(key).key]
@@ -474,7 +497,16 @@ def load_settings(
             sources[key] = label
 
     user_path = user_config_path(home)
-    apply(_flatten(_read_toml(user_path, problems), str(user_path), problems), f"user ({user_path})", project=False)
+    # A damaged user file can hide an active restrictions profile. A project
+    # cannot control this flag, and an invalid appearance preference is benign.
+    user_raw = _read_toml(user_path, problems)
+    version = user_raw.get("schema_version", SCHEMA_VERSION)
+    security_invalid = (bool(problems) or type(version) is not int or version != SCHEMA_VERSION
+                        or not isinstance(user_raw.get("security", {}), dict))
+    user_layer = _flatten(user_raw, str(user_path), problems)
+    apply(user_layer, f"user ({user_path})", project=False)
+    security_invalid |= any(key.casefold().startswith("security.") and sources.get(key, "default") == "default"
+                            for key in user_layer)
     project_path = project_config_path(repo) if repo is not None else None
     if project_path is not None and not is_user_file(project_path, home):
         layer = _flatten(_read_toml(project_path, problems), str(project_path), problems)
@@ -492,7 +524,8 @@ def load_settings(
         setting = resolve_key(key)
         values[setting.key] = validate_value(setting, value)
         sources[setting.key] = "command line"
-    return Settings(values, sources, problems, user_path=user_path, project_path=project_path)
+    return Settings(values, sources, problems, user_path=user_path, project_path=project_path,
+                    security_invalid=security_invalid)
 
 
 # -- writing
@@ -528,23 +561,20 @@ def dump_toml(sections: Mapping[str, Mapping[str, Any]]) -> str:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from horus.configuration.activation import _replace_private
+
+    if path.is_symlink():
+        raise SettingError(f"Refusing to replace a symlink at {path}.")
     backup = path.with_name(path.name + ".bak")
-    if path.is_file():
-        shutil.copy2(path, backup)  # one-step rollback
-    else:
-        backup.write_text(dump_toml({}), encoding="utf-8")  # undoing the first change restores the defaults
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    previous = path.read_bytes() if path.exists() else dump_toml({}).encode("utf-8")
+    _replace_private(backup, previous)
+    _replace_private(path, text.encode("utf-8"))
 
 
-def _sections_of(path: Path) -> dict[str, dict[str, Any]]:
+def _sections_of(path: Path, *, required: bool = False) -> dict[str, dict[str, Any]]:
     problems: list[str] = []
-    raw = _read_toml(path, problems)
+    raw = _read_toml(path, problems, required=required)
+    _flatten(raw, str(path), problems)  # check version and table types before discarding metadata
     if problems:
         raise SettingError(f"{problems[0]} Fix or remove the file first (a copy may be in {path.name}.bak).")
     return {k: dict(v) for k, v in raw.items() if isinstance(v, dict)}
@@ -618,10 +648,10 @@ def restore_previous(*, home: Path | None = None) -> Path:
     """Undo the last write of the user file (one step), keeping the replaced version as the new backup."""
     path = user_config_path(home)
     backup = path.with_name(path.name + ".bak")
-    if not backup.is_file():
+    if backup.is_symlink() or not backup.is_file():
         raise SettingError("There is no earlier version to restore.")
     _sections_of(backup)  # refuse to restore a file that does not parse
-    text = backup.read_text(encoding="utf-8")
+    text = backup.read_bytes().decode("utf-8")  # Preserve CRLF and mixed line endings.
     _atomic_write(path, text)
     return path
 
@@ -648,7 +678,7 @@ def save_profile(name: str, *, home: Path | None = None) -> Path:
 
 
 def _validated_sections(path: Path) -> dict[str, dict[str, Any]]:
-    sections = _sections_of(path)
+    sections = _sections_of(path, required=True)
     problems: list[str] = []
     flat = _flatten(sections, str(path), problems)
     for key, value in flat.items():
@@ -667,8 +697,10 @@ def _validated_sections(path: Path) -> dict[str, dict[str, Any]]:
 
 def apply_profile(name: str, *, home: Path | None = None) -> Path:
     """Make a saved profile the user settings (the replaced settings stay restorable)."""
+    if not _NAME_RE.fullmatch(name or ""):
+        raise SettingError("A profile name is letters, digits, '.', '_' or '-' (up to 64).")
     source = profiles_dir(home) / f"{name}.toml"
-    if not source.is_file():
+    if source.is_symlink() or not source.is_file():
         known = ", ".join(list_profiles(home)) or "none yet"
         raise SettingError(f"No profile `{name}` (saved profiles: {known}).")
     sections = _validated_sections(source)
@@ -718,31 +750,28 @@ def settings_from_vibe(profile: str | Path, *, installed_models: Iterable[str] |
     norm = result.normalized
     changes: dict[str, Any] = {}
     notes: list[str] = []
-    unsupported: list[str] = [f"{key} (not applied)" for key in result.unsupported]
+    # A standalone adapter preview has no theme setter. The console does.
+    unsupported = [f"{key} (not applied)" for key in result.unsupported
+                   if key not in ("theme", "max_concurrent_subagents")]
 
-    active = str(norm.get("active_model") or "")
-    if active:
-        changes["models.default"] = active
-        if installed_models is not None and active not in set(installed_models):
-            notes.append(f"{active} is not installed in Ollama; HORUS will say so instead of using another model.")
-    model_def = next((m for m in norm.get("models", []) if active in (m.get("name"), m.get("alias"))), None)
-    if model_def:
-        if model_def.get("temperature") is not None:
-            changes["models.temperature"] = float(model_def["temperature"])
-        ctx = model_def.get("max_context_length")
-        if isinstance(ctx, int):
-            if REGISTRY["models.context_tokens"].minimum <= ctx <= REGISTRY["models.context_tokens"].maximum:  # type: ignore[operator]
-                changes["models.context_tokens"] = ctx
-            else:
-                notes.append(f"max_context_length {ctx} is outside what HORUS requests; kept the current value.")
-    for provider in norm.get("providers", []):
-        if provider.get("name") == "ollama" and provider.get("api_base"):
-            base = str(provider["api_base"]).rstrip("/")
-            base = base[: -len("/v1")] if base.endswith("/v1") else base
-            try:
-                changes["models.ollama_url"] = validate_value(REGISTRY["models.ollama_url"], base)
-            except SettingError as exc:
-                notes.append(str(exc))
+    from horus.inference.ollama import resolve_model_tag
+
+    config = result.config
+    model = config.active_model_def() if config else None
+    provider = config.provider_by_name(model.provider) if config and model else None
+    if not model or not provider or provider.name != "ollama":
+        raise SettingError("An active model with a declared local Ollama provider is required.")
+    changes.update({
+        "models.default": model.name,
+        "models.temperature": model.temperature,
+        "models.context_tokens": model.max_context_length or 0,
+        "models.auto_compact_threshold": model.auto_compact_threshold or 0,
+        "models.ollama_url": provider.api_base.rstrip("/").removesuffix("/v1"),
+    })
+    if installed_models is not None:
+        tags = {name: {} for name in installed_models}
+        if resolve_model_tag(model.name, tags) not in tags:
+            notes.append(f"{model.name} is not installed in Ollama. Import cannot be applied.")
     tui = norm.get("tui", {})
     theme = str(tui.get("theme") or "").strip().lower()
     if theme:
@@ -750,11 +779,12 @@ def settings_from_vibe(profile: str | Path, *, installed_models: Iterable[str] |
             changes["appearance.theme"] = theme
         else:
             unsupported.append(f"theme {theme!r} (HORUS themes: {', '.join(THEMES)})")
-    for vibe_key in ("enable_mouse_capture", "enable_sticky_prompt", "enable_notifications", "enable_file_autocomplete"):
-        if vibe_key in tui:
-            unsupported.append(f"{vibe_key} (HORUS keeps its own behaviour)")
+    if "enable_file_autocomplete" in result.supplied_keys:
+        changes["appearance.file_autocomplete"] = tui["enable_file_autocomplete"]
+    if "max_concurrent_subagents" in result.supplied_keys:
+        unsupported.append("max_concurrent_subagents (the console cannot enforce a subagent cap)")
     if norm.get("tool_permissions") or norm.get("tools"):
-        unsupported.append("tool permissions (missions decide what may run; profile restrictions are not merged yet)")
+        unsupported.append("tool permissions (separate operator setting security.restrictions_profile, unchanged)")
     for key, value in changes.items():
         validate_value(REGISTRY[key], value)
     return VibeImport(changes=changes, notes=notes, unsupported=unsupported)

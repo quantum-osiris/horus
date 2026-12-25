@@ -49,12 +49,18 @@ class _ModelHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def do_GET(self) -> None:  # noqa: N802
-        self._reply({"models": [{"name": "fixture:latest", "digest": "d"}]} if "tags" in self.path else {"version": "1"})
+        if self.path == "/api/ps":
+            self._reply({"models": []})
+        else:
+            self._reply({"models": [{"name": "fixture:latest", "digest": "d"}]} if "tags" in self.path else {"version": "1"})
 
     def do_POST(self) -> None:  # noqa: N802
         server = self.server
         assert isinstance(server, FakeModel)
         self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/api/show":
+            self._reply({"model_info": {"fixture.context_length": 16384}})
+            return
         server.chats += 1
         self._reply({"message": {"role": "assistant", "content": "Hello "}})
         if server.hang.is_set():

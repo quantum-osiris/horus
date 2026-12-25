@@ -330,7 +330,14 @@ def run_contained_external_engine(
         )
     from horus.configuration.enforcement import active_restrictions
 
+    from horus.missions.enforcement import mission_binding
+
     restrictions = active_restrictions()
+    if any(mission_binding()):
+        return EngineRunResult(
+            engine_id=engine_id, model=spec.model, outcome=EngineOutcome.BLOCKED,
+            error=f"{engine_id} cannot provide per-tool mission authorization. Use the native engine.",
+        )
     if restrictions.active:  # HORUS-CFG-004: no tool path may run outside the operator's restrictions
         return EngineRunResult(
             engine_id=engine_id,

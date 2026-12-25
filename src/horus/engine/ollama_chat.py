@@ -24,11 +24,14 @@ from horus.assimilated.aider_reasoning import (
     ReasoningStreamFilter,
     strip_all_reasoning_blocks,
 )
+from horus.engine.profiles import select_qualified_models
 from horus.engine.recovery import backoff_delay, classify_tool_failure
 from horus.inference.base import ProviderUnavailableError
 from horus.inference.ollama import (
     _validate_ollama_url,
     build_ollama_attestation,
+    is_remote_ollama_model,
+    normalize_model_name,
     resolve_model_tag,
 )
 
@@ -272,11 +275,18 @@ class OllamaChat:
         *,
         timeout_s: float = 300.0,
         allow_non_loopback: bool = False,
+        guard_dispatch: bool = False,
+        allow_gpu_contend: bool | None = None,
         cold_load_retries: int = 3,
         cold_load_retry_delay_s: float = 2.0,
     ) -> None:
         raw = base_url or os.environ.get("HORUS_OLLAMA_HOST") or DEFAULT_HOST
         self.base_url = _validate_ollama_url(raw, allow_non_loopback=allow_non_loopback)
+        self.guard_dispatch = guard_dispatch
+        self.allow_gpu_contend = (
+            os.environ.get("HORUS_ALLOW_GPU_CONTEND", "").strip() == "1"
+            if allow_gpu_contend is None else allow_gpu_contend
+        )
         self.timeout_s = timeout_s
         self.cold_load_retries = max(0, int(cold_load_retries))
         self.cold_load_retry_delay_s = max(0.0, float(cold_load_retry_delay_s))
@@ -355,6 +365,8 @@ class OllamaChat:
             return {}, {}
         for m in models:
             if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]:
+                if is_remote_ollama_model(m["name"], m):
+                    continue
                 out[str(m["name"])] = {
                     "digest": m.get("digest"),
                     "size": m.get("size"),
@@ -374,13 +386,17 @@ class OllamaChat:
             return []
         return self._ps_rows(data) or []
 
-    def probe_ps_live(self) -> list[dict[str, Any]] | None:
+    def probe_ps_live(self, *, strict: bool = False) -> list[dict[str, Any]] | None:
         """Fetch live residency. None means unavailable or unusable, [] means no loaded models."""
         try:
             data, _ = self._request_with_headers("GET", "/api/ps", timeout_s=5.0)
         except OllamaChatError:
             return None
-        return self._ps_rows(data)
+        rows = self._ps_rows(data)
+        # Telemetry may display partial data. Dispatch needs every occupant.
+        if strict and rows is not None and len(rows) != len(data["models"]):
+            return None
+        return rows
 
     @staticmethod
     def _ps_rows(data: Any) -> list[dict[str, Any]] | None:
@@ -400,17 +416,51 @@ class OllamaChat:
 
     def list_models(self) -> list[str]:
         data, _ = self._request_with_headers("GET", "/api/tags", timeout_s=10.0)
-        return [m["name"] for m in data.get("models", []) if m.get("name")]
+        return [
+            m["name"] for m in data.get("models", [])
+            if isinstance(m, dict) and isinstance(m.get("name"), str)
+            and m["name"] and not is_remote_ollama_model(m["name"], m)
+        ]
 
     def probe_context_capacity(self, model: str) -> int | None:
         """Probe optional model metadata; ambiguous or unavailable data returns None."""
         tags, _ = self.probe_tags_detailed()
         resolved_model = resolve_model_tag(model, tags) if tags else model
-        data, _ = self._request_with_headers(
-            "POST", "/api/show", payload={"name": resolved_model},
-            timeout_s=min(5.0, max(0.1, self.timeout_s)),
-        )
+        try:
+            data, _ = self._request_with_headers(
+                "POST", "/api/show", payload={"name": resolved_model},
+                timeout_s=min(5.0, max(0.1, self.timeout_s)),
+            )
+        except OllamaChatError as exc:
+            if isinstance(exc.__cause__, urllib.error.HTTPError) and exc.__cause__.code == 404:
+                return None
+            raise
+        if is_remote_ollama_model(resolved_model, data):
+            raise OllamaChatError(f"Ollama model {resolved_model!r} is remote, local inference required")
         return extract_context_length(data)
+
+    def check_dispatch(self, model: str, tags: dict[str, Any], num_ctx: int) -> None:
+        """Check the selected local tag and device before sending any messages."""
+        if not tags:
+            raise OllamaChatError("Ollama inventory unavailable or empty at /api/tags")
+        if model not in tags:
+            raise OllamaChatError(f"Requested Ollama model {model!r} is not installed in /api/tags")
+        if not select_qualified_models([model]):
+            raise OllamaChatError(f"Model {model!r} exceeds the measured device resource budget")
+        # /api/show is optional on older endpoints. Respect any unambiguous limit.
+        capacity = self.probe_context_capacity(model)
+        if capacity is not None and num_ctx > capacity:
+            raise OllamaChatError(
+                f"Requested context {num_ctx} exceeds {model!r} context limit {capacity}"
+            )
+        resident = self.probe_ps_live(strict=True)
+        if resident is None:
+            raise OllamaChatError("Cannot verify Ollama GPU residency at /api/ps")
+        # Chat keeps its own model warm between turns. Never evict another model.
+        if not self.allow_gpu_contend and any(
+            normalize_model_name(row["name"]) != normalize_model_name(model) for row in resident
+        ):
+            raise OllamaChatError("GPU contention at /api/ps: another model is resident")
 
     def _stream_chat_with_headers(
         self,
@@ -489,6 +539,10 @@ class OllamaChat:
         on_token: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         """One chat turn (non-streaming by default, or streaming when `on_token` is supplied)."""
+        if is_remote_ollama_model(model):
+            raise OllamaChatError(f"Ollama model {model!r} is remote, local inference required")
+        if self.guard_dispatch:
+            self._tags_cache = None
         tags_map, tags_hdrs = self.probe_tags_detailed()
         resolved_model = resolve_model_tag(model, tags_map) if tags_map else model
         version_str, ver_hdrs = self.probe_version()
@@ -520,6 +574,11 @@ class OllamaChat:
         # Goose-style transient 500/503 cold-load retry backoff for Ollama model loading
         attempt = 0
         while True:
+            if self.guard_dispatch:
+                if attempt:
+                    self._tags_cache = None
+                    tags_map, tags_hdrs = self.probe_tags_detailed()
+                self.check_dispatch(resolved_model, tags_map, num_ctx)
             try:
                 if on_token is not None:
                     resp, chat_hdrs = self._stream_chat_with_headers(payload, on_token)

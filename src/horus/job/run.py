@@ -7,16 +7,23 @@ a job that passes its check arrives there as a new branch.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shlex
 import shutil
 import subprocess
 import time
 import uuid
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from horus.assimilated.vibe_shell_policy import path_candidates
 from horus.config import ensure_horus_home
+from horus.configuration.enforcement import active_restrictions
+from horus.missions.capabilities import ActionResult
+from horus.missions.enforcement import MissionBoundary, MissionDenied
 from horus.job.card import Card, CardError, safe_relpath
 from horus.job.lock import lock_binary, run_locked
 
@@ -86,11 +93,51 @@ def _calls(reply: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     return calls
 
 
-def _read(root: Path, raw: Any) -> str:
+@contextmanager
+def _job_effect(work: Path, op: str, **detail: Any):
+    """An approved card never substitutes for an active mission grant."""
+    try:
+        boundary = MissionBoundary.from_env()
+        if boundary is None:
+            yield False
+            return
+        with closing(boundary):
+            request = boundary.enforce(op, {"job": work.name, **detail})
+            if isinstance(request, ActionResult):
+                raise Violation("mission replay: refusing to repeat a completed job effect")
+            yield True
+            boundary.record_authorized(request)
+    except MissionDenied as exc:
+        raise Violation(str(exc)) from exc
+
+
+def _checked_path(root: Path, raw: Any, tool: str) -> str:
     try:
         rel = safe_relpath(root, raw)
     except CardError as exc:
-        raise Violation(f"read: {exc}") from exc
+        raise Violation(f"{tool}: {exc}") from exc
+    if refusal := active_restrictions().refusal(tool=tool, path=rel):
+        raise Violation(refusal)
+    return rel
+
+
+def _run(card: Card, work: Path, command: str, *, supervisor: bool = False) -> tuple[int, str]:
+    restrictions = active_restrictions()
+    if refusal := restrictions.refusal(tool="bash", command=command, containment=True):
+        raise Violation(refusal)
+    if restrictions.active:
+        for arg in path_candidates(shlex.split(command), inspect_positional_paths=True):
+            if refusal := restrictions.refusal(tool="bash", path=arg):
+                raise Violation(refusal)
+    op = "test" if command == card.check else "build"
+    with _job_effect(work, op, command=command, supervisor=supervisor) as mission:
+        # Only explicit edit actions may mutate a governed work copy.
+        writable = () if mission or restrictions.active else card.change
+        return run_locked(command, work, writable)
+
+
+def _read(root: Path, raw: Any) -> str:
+    rel = _checked_path(root, raw, "read_file")
     try:
         return (root / rel).read_text(encoding="utf-8", errors="replace")[:20000]
     except OSError as exc:
@@ -98,34 +145,21 @@ def _read(root: Path, raw: Any) -> str:
 
 
 def _act(card: Card, work: Path, name: str, args: dict[str, Any]) -> str:
-    from horus.configuration.enforcement import active_restrictions
-
-    restrictions = active_restrictions()
     if name == "read":
-        refusal = restrictions.refusal(tool="read_file", path=str(args.get("path")))
-        if refusal:
-            raise Violation(refusal)
         return _read(work, args.get("path"))
     if name == "run":
         command = args.get("command")
         if command not in card.run:
             raise Violation(f"ran a command that is not on the card: {str(command)[:200]!r}")
-        refusal = restrictions.refusal(tool="bash", command=str(command))
-        if refusal:
-            raise Violation(refusal)
-        code, output = run_locked(command, work, card.change)
+        code, output = _run(card, work, command)
         return f"exit {code}\n{output}"
     if name not in ("write", "edit"):
         raise Violation(f"used a tool that is not on the card: {name[:80]!r}")
     path = args.get("path")
     if path not in card.change:
         raise Violation(f"tried to change a file that is not on the card: {str(path)[:200]!r}")
-    refusal = restrictions.refusal(
-        tool="write_file" if name == "write" or not (work / path).exists() else "edit", path=str(path)
-    )
-    if refusal:  # an approved card does not lift the operator's restrictions profile (HORUS-CFG-004)
-        raise Violation(refusal)
-    target = work / path
+    tool = "write_file" if name == "write" or not (work / path).exists() else "edit"
+    target = work / _checked_path(work, path, tool)
     if name == "write":
         content = args.get("content")
         if not isinstance(content, str):
@@ -138,7 +172,8 @@ def _act(card: Card, work: Path, name: str, args: dict[str, Any]) -> str:
         if content.count(old) != 1:
             return f"error: 'old' occurs {content.count(old)} times; it must occur exactly once"
         content = content.replace(old, new)
-    target.write_text(content, encoding="utf-8")
+    with _job_effect(work, "edit", path=path, content_sha256=hashlib.sha256(content.encode()).hexdigest()):
+        target.write_text(content, encoding="utf-8")
     return f"wrote {path}"
 
 
@@ -195,8 +230,10 @@ def run_job(repo: Path, card: Card, chat: ChatFn, *, max_turns: int = 25) -> Res
         _git(repo.parent, "clone", "--quiet", "--no-hardlinks", str(repo), str(work))
         created = [p for p in card.change if not (work / p).exists()]
         for rel in created:
-            (work / rel).parent.mkdir(parents=True, exist_ok=True)
-            (work / rel).touch()
+            target = work / _checked_path(work, rel, "write_file")
+            with _job_effect(work, "edit", path=rel, create=True):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.touch()
         result = _work(repo, card, work, job_id, chat, created, max_turns)
     except Violation as exc:
         result = Result(job_id, "killed", str(exc))
@@ -223,7 +260,7 @@ def _work(repo: Path, card: Card, work: Path, job_id: str, chat: ChatFn, created
             messages.append({"role": "tool", "tool_name": name, "content": _act(card, work, name, args)})
         if calls:
             continue
-        code, output = run_locked(card.check, work, card.change)  # the supervisor's own run decides
+        code, output = _run(card, work, card.check, supervisor=True)  # the supervisor's own run decides
         if code == 0:
             return _deliver(repo, card, work, job_id, created)
         messages.append({"role": "user", "content": f"The check failed (exit {code}):\n{output}"})
@@ -241,8 +278,11 @@ def _deliver(repo: Path, card: Card, work: Path, job_id: str, created: list[str]
     if not changed:
         return Result(job_id, "unchanged", "the check passed without any change")
     branch = f"horus/job-{job_id}"
-    _git(work, "add", "-f", "--", *changed)
-    _git(work, "-c", "user.name=HORUS", "-c", "user.email=horus@localhost", "-c", "core.hooksPath=/dev/null",
-         "commit", "--quiet", "--no-gpg-sign", "-m", card.job)
-    _git(repo, "fetch", "--quiet", "--no-tags", str(work), f"HEAD:refs/heads/{branch}")
+    for rel in changed:
+        _checked_path(work, rel, "write_file" if rel in created else "edit")
+    with _job_effect(work, "commit", branch=branch, paths=changed):
+        _git(work, "add", "-f", "--", *changed)
+        _git(work, "-c", "user.name=HORUS", "-c", "user.email=horus@localhost", "-c", "core.hooksPath=/dev/null",
+             "commit", "--quiet", "--no-gpg-sign", "-m", card.job)
+        _git(repo, "fetch", "--quiet", "--no-tags", str(work), f"HEAD:refs/heads/{branch}")
     return Result(job_id, "done", f"changed {', '.join(changed)}", branch)

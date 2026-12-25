@@ -24,6 +24,7 @@ from typing import Any
 
 from horus.configuration.models import (
     CONFIG_SCHEMA_VERSION,
+    SUPPORTED_TOOL_NAMES,
     EffectiveConfiguration,
     ModelAvailability,
     ModelDef,
@@ -36,8 +37,7 @@ from horus.configuration.models import (
 )
 from horus.configuration.schema import (
     ConfigSemanticError,
-    ConfigSchemaError,
-    validate_schema,
+    require_valid_schema,
 )
 
 
@@ -99,14 +99,18 @@ def _build_models(raw_models: list[Any]) -> tuple[ModelDef, ...]:
     return tuple(out)
 
 
-def _build_tool_permissions(raw_tools: dict[str, Any]) -> dict[str, ToolPermissionDef]:
-    out: dict[str, ToolPermissionDef] = {}
+def _build_tool_permissions(raw_tools: dict[str, Any], default: str) -> dict[str, ToolPermissionDef]:
+    # Session snapshots store tool entries, so materialize every inherited denial.
+    out = {
+        name: ToolPermissionDef(tool=name, permission="deny")
+        for name in SUPPORTED_TOOL_NAMES if default == "deny"
+    }
     for tool, tdef in raw_tools.items():
         if not isinstance(tdef, dict):
             continue
         out[str(tool)] = ToolPermissionDef(
             tool=str(tool),
-            permission=str(tdef.get("permission", "ask")),
+            permission=str(tdef.get("permission", default)),
             allowlist=tuple(tdef.get("allowlist", ())),
             allowlist_extra=tuple(tdef.get("allowlist_extra", ())),
             sensitive_patterns=tuple(tdef.get("sensitive_patterns", ())),
@@ -119,11 +123,7 @@ class VibeProfileAdapter:
     """Translate a schema-valid Vibe profile into an ``EffectiveConfiguration``."""
 
     def adapt(self, raw: dict[str, Any]) -> EffectiveConfiguration:
-        unsupported_keys, errors = validate_schema(raw)
-        if errors:
-            raise ConfigSchemaError(
-                f"profile rejected by schema validation ({len(errors)} error(s))", errors
-            )
+        unsupported_keys = require_valid_schema(raw)
 
         providers = _build_providers(raw.get("providers", []))
         models = _build_models(raw.get("models", []))
@@ -169,6 +169,7 @@ class VibeProfileAdapter:
             prompt_suggestion=str(utility_raw.get("prompt_suggestion", "active")),
         )
 
+        default_policy = raw.get("default_approval_policy", "ask")
         return EffectiveConfiguration(
             version=int(raw.get("version", CONFIG_SCHEMA_VERSION)),
             active_model=str(active_model),
@@ -177,8 +178,8 @@ class VibeProfileAdapter:
             tui=tui,
             session_logging=session_logging,
             utility_models=utility_models,
-            tool_permissions=_build_tool_permissions(raw.get("tools", {})),
-            default_approval_policy=str(raw.get("default_approval_policy", "ask")),
+            tool_permissions=_build_tool_permissions(raw.get("tools", {}), default_policy),
+            default_approval_policy=default_policy,
             outside_workdir=str(raw.get("outside_workdir", "ask")),
             enable_telemetry=bool(raw.get("enable_telemetry", False)),
             unsupported=tuple(
@@ -204,16 +205,16 @@ class VibeProfileAdapter:
         is reported as unavailable with an explicit reason; the adapter never
         downloads a model and never substitutes a different one.
         """
-        from horus.inference.ollama import normalize_model_name, resolve_model_tag
+        from horus.inference.ollama import is_remote_ollama_model, resolve_model_tag
 
-        tags = ollama_tags if ollama_tags is not None else []
-        tags_map = {normalize_model_name(t): {"name": t} for t in tags}
-        installed = {normalize_model_name(t) for t in tags}
+        # Preserve actual /api/tags names. The resolver handles only an optional
+        # :latest and returns its input on a miss, so require membership too.
+        tags_map = {tag: {} for tag in ollama_tags or () if not is_remote_ollama_model(tag)}
 
         checked: list[ModelAvailability] = []
         for m in config.models:
-            resolved = resolve_model_tag(m.name, tags_map) if tags_map else None
-            if resolved is not None and normalize_model_name(resolved) in installed:
+            resolved = resolve_model_tag(m.name, tags_map)
+            if resolved in tags_map:
                 checked.append(
                     ModelAvailability(name=m.name, resolved_tag=resolved, available=True)
                 )
@@ -291,8 +292,8 @@ class VibeProfileAdapter:
         Supported today: file autocomplete (``horus.tui.input.completion``).
         Deferred (recorded, enforcement pending runtime wiring):
         ``max_concurrent_subagents``. Unsupported (no existing TUI surface,
-        current behavior preserved): theme, mouse capture, sticky prompt,
-        notifications.
+        current behavior preserved): mouse capture, sticky prompt and
+        notifications. Theme selection requires the console settings importer.
         """
         applied: dict[str, Any] = {}
         deferred: dict[str, Any] = {}
@@ -307,9 +308,8 @@ class VibeProfileAdapter:
                     key="theme",
                     value_type="str",
                     reason=(
-                        f"theme {config.tui.theme!r} has no HORUS TUI surface; "
-                        "HORUS auto-detects its render profile (Termux compact "
-                        "rendering included) and current rendering is preserved"
+                        f"theme {config.tui.theme!r} requires the console settings importer "
+                        "(`horus config import-vibe`); standalone previews preserve rendering"
                     ),
                 )
             )

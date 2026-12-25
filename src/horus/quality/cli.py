@@ -82,9 +82,13 @@ def _cmd_q_review(args: argparse.Namespace) -> int:
         conn.commit()
         client = None
         if args.model:
+            from horus.configuration.settings import load_settings
             from horus.engine.ollama_chat import OllamaChat
 
-            client = OllamaChat(host=args.host, timeout_s=args.timeout)
+            client = OllamaChat(
+                base_url=args.host or load_settings(args.repo).get("models.ollama_url"),
+                timeout_s=args.timeout, guard_dispatch=True,
+            )
         rev = run_independent_qc_review(
             conn,
             workspace=args.repo,
@@ -210,7 +214,7 @@ def register_cli(subparsers: Any) -> None:
     pr.add_argument("--objective", required=True)
     pr.add_argument("--permit-file", action="append", default=[])
     pr.add_argument("--model", default=None)
-    pr.add_argument("--host", default="http://127.0.0.1:11434")
+    pr.add_argument("--host", help="Override the configured local Ollama endpoint")
     pr.add_argument("--timeout", type=float, default=180.0)
     pr.add_argument("--no-sandbox", action="store_true")
     pr.add_argument("--require-sandbox", action="store_true")

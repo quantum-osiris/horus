@@ -290,6 +290,29 @@ def _required_test_argv(argv: list[str], relative_path: str) -> list[str]:
     )
 
 
+def governed_verification(
+    argv: list[str], workspace: Path, *, use_os_sandbox: bool, timeout_s: float,
+    env: dict[str, str] | None = None, max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    require_os_sandbox: bool = False,
+) -> tuple[int, str, str, dict[str, Any]] | None:
+    """Return None only for an ordinary ungoverned run. A refusal is a failed check."""
+    from horus.engine.tools import Toolbox, ToolError_
+    from horus.sandbox_os import SandboxUnavailableError
+
+    box = Toolbox(workspace, use_os_sandbox=use_os_sandbox, cmd_max_output_bytes=max_output_bytes)
+    if not box.governed:
+        # Preserve the verifier's exception contract for mandatory isolation.
+        if require_os_sandbox and not use_os_sandbox:
+            raise SandboxUnavailableError("Required verification sandbox is disabled")
+        return None
+    try:
+        return box.run_verification_argv(argv, timeout_s=timeout_s, env=env)
+    except (ToolError_, SandboxUnavailableError) as exc:
+        if require_os_sandbox and isinstance(exc, SandboxUnavailableError):
+            raise
+        return 126, "", str(exc), {"sandbox_mode": "blocked", "network_isolated": False}
+
+
 def run_independent_verification(
     workspace: str | Path,
     *,
@@ -335,7 +358,13 @@ def run_independent_verification(
     )
 
     env = _isolated_verifier_env(ws, argv[0] if Path(argv[0]).is_file() else sys.executable)
-    if use_os_sandbox:
+    guarded = governed_verification(
+        argv, ws, use_os_sandbox=use_os_sandbox, timeout_s=timeout_s, env=env,
+        max_output_bytes=max_output_bytes, require_os_sandbox=require_os_sandbox,
+    )
+    if guarded is not None:
+        rc, stdout, stderr, sbx_meta = guarded
+    elif use_os_sandbox:
         rc, stdout, stderr, sbx_meta = run_in_os_sandbox(
             argv,
             ws,
@@ -395,7 +424,13 @@ def run_independent_verification(
             )
             req_all_ok = False
             continue
-        if use_os_sandbox:
+        guarded = governed_verification(
+            req_argv, ws, use_os_sandbox=use_os_sandbox, timeout_s=timeout_s, env=env,
+            max_output_bytes=max_output_bytes, require_os_sandbox=require_os_sandbox,
+        )
+        if guarded is not None:
+            r_rc, r_out, r_err, r_meta = guarded
+        elif use_os_sandbox:
             r_rc, r_out, r_err, r_meta = run_in_os_sandbox(
                 req_argv,
                 ws,

@@ -160,17 +160,19 @@ def load_profile(path: str | Path) -> Restrictions:
     )
 
 
-_CACHE: dict[str, tuple[tuple[int, int] | None, Restrictions]] = {}
-_FLOOR: Restrictions | None = None
+_CACHE: dict[str, tuple[tuple[int, ...] | None, Restrictions]] = {}
+_FLOORS: dict[object | None, Restrictions] = {}
 _LOCK = threading.Lock()
 
 
-def _stat_key(path: Path) -> tuple[int, int] | None:
+def _stat_key(path: Path) -> tuple[int, ...] | None:
     try:
         st = path.stat()
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size)
+    # Atomic replacement may preserve mtime and length. Include file identity
+    # and the metadata change time so a newly tightened profile takes effect.
+    return (st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size)
 
 
 def current_restrictions(settings: Any = None) -> Restrictions:
@@ -179,6 +181,8 @@ def current_restrictions(settings: Any = None) -> Restrictions:
         from horus.configuration.settings import load_settings
 
         settings = load_settings()
+    if getattr(settings, "security_invalid", False):
+        return Restrictions(error="User security settings cannot be validated. Run horus config validate.")
     raw = str(settings.values.get(SETTING_KEY) or "").strip()
     if not raw:
         return NO_RESTRICTIONS
@@ -210,24 +214,27 @@ def combine(*parts: Restrictions) -> Restrictions:
     )
 
 
-def set_session_floor(floor: Restrictions | None) -> None:
-    """Restrictions the open session started with; later settings add to them, never remove them."""
-    global _FLOOR
+def set_session_floor(floor: Restrictions | None, *, owner: object | None = None) -> None:
+    """Opening or closing a second controller cannot remove another live session's floor."""
     with _LOCK:
-        _FLOOR = floor if floor is not None and floor.active else None
+        if floor is not None and floor.active:
+            _FLOORS[owner] = floor
+        else:
+            _FLOORS.pop(owner, None)
 
 
 def session_floor() -> Restrictions | None:
-    return _FLOOR
+    with _LOCK:
+        return combine(*_FLOORS.values()) if _FLOORS else None
 
 
 def active_restrictions(settings: Any = None) -> Restrictions:
-    """What every HORUS tool checks: the current profile plus the open session's floor."""
+    """Workers may cross threads. Enforce every live floor in this worker process."""
     current = current_restrictions(settings)
-    floor = _FLOOR
-    if floor is None or snapshot_digest(floor.snapshot) == snapshot_digest(current.snapshot):
-        return current
-    return combine(current, floor)
+    with _LOCK:
+        floors = tuple(f for f in _FLOORS.values()
+                       if f.error or not current.active or f.snapshot != current.snapshot)
+    return combine(current, *floors) if floors else current
 
 
 def expansions(old: dict[str, Any] | None, new: dict[str, Any] | None) -> list[str]:

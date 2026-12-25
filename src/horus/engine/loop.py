@@ -525,6 +525,7 @@ def run_loop(
     if not plan.has_tests:
         def _check_behavior(call_args: dict[str, Any]) -> str:
             rel = box.canonicalize_path(str(call_args.get("path", "")))
+            box._refuse_if_restricted("read_file", rel)
             source = box._resolve(rel, allow_nonexistent=False).read_text(encoding="utf-8", errors="replace")
             cases = call_args.get("cases")
             rc, raw = box.run_check(build_check_command(rel, cases, source), CHECK_TIMEOUT_S)
@@ -534,7 +535,7 @@ def run_loop(
                 text += f"\n[engine] Incomplete check: {MISSING_REJECTION_CASE}."
             return text
 
-        box.register_tool(CHECK_TOOL_SCHEMA, _check_behavior)
+        box._register_governed_tool(CHECK_TOOL_SCHEMA, _check_behavior)
     tools = box.schemas()
     req_test_targets: list[str] = [str(p).strip() for p in (required_new_tests or ()) if str(p).strip()]
     if not req_test_targets and isinstance(allow_new_tests, (list, tuple, set, frozenset)):

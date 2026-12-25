@@ -33,6 +33,7 @@ from __future__ import annotations
 import dataclasses
 import fnmatch
 import re
+import shlex
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -41,7 +42,7 @@ from horus.missions.capabilities import ActionRequest, ActionResult, authorize_a
 
 CONFIG_RESTRICTED = "CONFIG_RESTRICTED"
 CONTAINMENT_REQUIRED = "CONTAINMENT_REQUIRED"
-MUTATING_OPS = frozenset({"edit", "write_file", "bash", "commit", "push", "run"})
+MUTATING_OPS = frozenset({"edit", "write_file", "bash", "commit", "push", "run", "build", "test"})
 
 # ACT-07 enriched denials exist only in newer missions trees; older
 # ActionResult shapes (e.g. the horus-editor deployment copy) lack them.
@@ -49,7 +50,7 @@ _RESULT_HAS_ACT07 = {"rule", "covered_by", "remediation"} <= {
     f.name for f in dataclasses.fields(ActionResult)
 }
 
-_BASH_SENSITIVE_RE = re.compile(r"[;&|`]|\$\(")
+_BASH_SENSITIVE_RE = re.compile(r"[;&|`<>$\r\n]")
 
 
 def _deny_config(reason: str, code: str, rule: str, remediation: str) -> ActionResult:
@@ -63,10 +64,6 @@ def _deny_config(reason: str, code: str, rule: str, remediation: str) -> ActionR
             remediation=remediation,
         )
     return ActionResult(False, reason, code)
-
-
-def _first_token(command: str) -> str:
-    return command.strip().split(None, 1)[0] if command.strip() else ""
 
 
 def _command_in_allowlist(command: str, allowlist: tuple[str, ...]) -> bool:
@@ -152,9 +149,7 @@ class ConfigurationPolicy:
 
     def command_restriction(self, command: str) -> ActionResult | None:
         bash = self._tools.get("bash")
-        if bash is None:
-            return None
-        if bash.permission == "deny":
+        if bash is not None and bash.permission == "deny":
             return self.tool_restriction("bash")
         if _BASH_SENSITIVE_RE.search(command):
             return _deny_config(
@@ -163,9 +158,18 @@ class ConfigurationPolicy:
                 "configuration forbids shell chaining/substitution",
                 "run the command as a single simple command",
             )
-        first = _first_token(command)
+        if bash is None:
+            return None
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            argv = []
+        if not argv:
+            return _deny_config("invalid command", CONFIG_RESTRICTED,
+                                "the command must parse", "supply one complete command")
+        first = PurePosixPath(argv[0]).name
         for pat in bash.sensitive_patterns:
-            if fnmatch.fnmatchcase(first, pat) or pat == first:
+            if any(fnmatch.fnmatchcase(value, pat) for value in (first, argv[0], " ".join(argv))):
                 return _deny_config(
                     f"command {command!r} matches configured sensitive pattern {pat!r}",
                     CONFIG_RESTRICTED,
@@ -186,13 +190,10 @@ class ConfigurationPolicy:
         tdef: ToolPermissionDef | None = None
         if tool is not None:
             tdef = self._tools.get(tool)
-        patterns: tuple[str, ...] = ()
-        if tdef is not None:
-            patterns = tdef.sensitive_file_patterns or tdef.sensitive_patterns
-        if not patterns:
-            for candidate in self._tools.values():
-                if candidate.sensitive_file_patterns:
-                    patterns = patterns + candidate.sensitive_file_patterns
+        # A tool-specific list must never shadow another tool's protected files.
+        patterns = [p for spec in self._tools.values() for p in spec.sensitive_file_patterns]
+        if tdef is not None and tool != "bash":
+            patterns.extend(tdef.sensitive_patterns)
         for pat in patterns:
             if _path_matches_pattern(path, pat):
                 return _deny_config(
