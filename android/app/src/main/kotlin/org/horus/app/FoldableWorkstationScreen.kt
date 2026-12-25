@@ -21,13 +21,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DevicesFold
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
@@ -187,8 +184,8 @@ fun FoldableWorkstationScreen(
     onChangePostureOverride: (HorusPostureOverride) -> Unit,
     activeNexusProfile: WorkstationNexusProfile,
     onSelectNexusProfile: (WorkstationNexusProfile) -> Unit,
-    approvalController: HorusApprovalGateController,
     continuityLedger: HorusContinuitySessionLedger,
+    /** Bumped after a node handoff so the handoff chip shows the new owner and revision. */
     approvalRevision: Int,
     onMutateApprovals: () -> Unit,
     connectivity: NodeConnectivitySnapshot?,
@@ -213,7 +210,6 @@ fun FoldableWorkstationScreen(
         label = "tabletop_split_anim",
     )
 
-    var showNexusDock by rememberSaveable { mutableStateOf(layoutStore.showNexusKeyboardDock) }
     var explicitAiConsent by rememberSaveable { mutableStateOf(layoutStore.explicitAiContextConsent) }
 
     // Shared stateful editor & console buffers preserved seamlessly across Folded / Book / Tabletop / Expanded
@@ -301,37 +297,6 @@ fun FoldableWorkstationScreen(
         appendLog("[AI] ${action.label} on $activeFilePath")
     }
 
-    fun stageGovernedExecution(commandTitle: String, commandPreview: String? = null) {
-        val actionId = "act-${activeFilePath.hashCode()}-${commandTitle.hashCode()}"
-        val staged = GovernedMissionApprovalItem(
-            actionId = actionId,
-            missionId = continuityLedger.missionId,
-            title = if (commandPreview != null) commandTitle else "$commandTitle ($activeFilePath)",
-            agentName = "HORUS + NEXUS",
-            actionKind = WorkstationActionKind.EXECUTE,
-            status = GovernedApprovalStatus.PENDING_APPROVAL,
-            targetNode = if (connectivity?.betaOnline == true) "Node Beta (${connectivity.betaHost})" else "Node Alpha (Local)",
-            diffOrCommandSummary = commandPreview?.let { "$ $it" }
-                ?: "Buffer ${editorValue.text.lines().size}L • cursor=$cursorOffset • profile=${activeNexusProfile.id}",
-            receiptHashShort = Integer.toHexString((commandPreview ?: editorValue.text).hashCode()).padStart(8, '0') + "a91f",
-            checks = listOf(
-                VerificationEvidenceCheck("syntax", "Syntax", "${activeNexusProfile.label} token check clean", true),
-                VerificationEvidenceCheck("consent", "Consent", "Explicit user EXECUTE tap confirmed", true),
-                VerificationEvidenceCheck("idempotency", "Continuity", "Checkpoint rev #${continuityLedger.checkpointRevision} dedup-safe", true),
-            ),
-        )
-        val added = approvalController.stageActionForApproval(staged)
-        onMutateApprovals()
-        bottomConsoleTab = "Log"
-        appendLog(
-            if (added) {
-                "[HORUS Gate] Staged '$commandTitle' -> AWAITING HUMAN APPROVAL ($actionId)"
-            } else {
-                "[Continuity Guard] Skipped duplicate execution of already-completed action ($actionId)"
-            }
-        )
-    }
-
     fun triggerNodeContinuityHandoff() {
         val target = if (continuityLedger.activeNodeOwner == "Node Alpha") "Node Beta" else "Node Alpha"
         val env = continuityLedger.buildHandoffEnvelope(activeFilePath, cursorOffset, target)
@@ -340,9 +305,6 @@ fun FoldableWorkstationScreen(
         appendLog("[Continuity] Idempotent handoff -> ${env.targetNode} (rev #${continuityLedger.checkpointRevision}, file=${env.activeFilePath}, cursor=${env.cursorOffset}, dedup=${env.completedActionIds.size} actions)")
     }
 
-    val approvalItems = remember(approvalRevision) { approvalController.allItems() }
-    val pendingApprovalCount = approvalItems.count { it.status == GovernedApprovalStatus.PENDING_APPROVAL }
-    val systemKeyboardOpen = WindowInsets.isImeVisible
     val selectionSummary = remember(editorValue.text, editorValue.selection) {
         val sel = editorValue.selection
         if (sel.collapsed) {
@@ -386,8 +348,8 @@ fun FoldableWorkstationScreen(
     val pad = (10.dp * uiDensity.padScale)
 
     Column(Modifier.fillMaxSize().testTag("foldable_workstation_root")) {
-        // 1. One toolbar row: layout menu, node handoff, NEXUS keys. Posture buttons, density, the duplicate
-        //    command palette button and the decorative agent bar are gone; the palette stays in the header.
+        // 1. One toolbar row: layout menu and node handoff. Typing uses the system keyboard, so there is
+        //    no keyboard of the app's own here; the command palette stays in the header.
         Surface(color = HorusPalette.BgElevated) {
             Row(
                 modifier = Modifier
@@ -449,16 +411,6 @@ fun FoldableWorkstationScreen(
                     },
                     modifier = Modifier.testTag("workstation_handoff_btn"),
                 )
-                FilterChip(
-                    selected = showNexusDock,
-                    onClick = {
-                        showNexusDock = !showNexusDock
-                        layoutStore.showNexusKeyboardDock = showNexusDock
-                    },
-                    leadingIcon = { Icon(Icons.Default.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("NEXUS keys", fontSize = 11.sp) },
-                    modifier = Modifier.testTag("toggle_nexus_dock_chip"),
-                )
             }
         }
         HorizontalDivider(color = borderColor)
@@ -482,16 +434,11 @@ fun FoldableWorkstationScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (sub in listOf("Code", "Gate", "Console")) {
+                                for (sub in listOf("Code", "Console")) {
                                     FilterChip(
                                         selected = foldedSubTab == sub,
                                         onClick = { foldedSubTab = sub },
-                                        label = {
-                                            Text(
-                                                if (sub == "Gate" && pendingApprovalCount > 0) "Gate ($pendingApprovalCount)" else sub,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        },
+                                        label = { Text(sub, fontWeight = FontWeight.SemiBold) },
                                         modifier = Modifier.testTag("folded_subtab_$sub"),
                                     )
                                 }
@@ -517,15 +464,6 @@ fun FoldableWorkstationScreen(
                                     }
                                 }
 
-                                "Gate" -> {
-                                    VerificationAndEvidenceChecklistCard(
-                                        items = approvalItems,
-                                        onApprove = { approvalController.approve(it); onMutateApprovals() },
-                                        onPause = { approvalController.pause(it); onMutateApprovals() },
-                                        onReject = { approvalController.reject(it); onMutateApprovals() },
-                                    )
-                                }
-
                                 else -> {
                                     ConsoleOutputCard(
                                         activeTab = bottomConsoleTab,
@@ -538,8 +476,7 @@ fun FoldableWorkstationScreen(
                                         activeFilePath = activeFilePath,
                                         workspaceBuffers = fileContents,
                                         onJumpToEditorLocation = ::jumpToFileAndLine,
-                                        onStageApprovalCommand = { title, cmd -> stageGovernedExecution(title, cmd) },
-                                        onPromoteSeed = onPromoteSeed,
+                                                                                onPromoteSeed = onPromoteSeed,
                                     )
                                 }
                             }
@@ -562,12 +499,6 @@ fun FoldableWorkstationScreen(
                                     faultFiles = faultLinesByFile.keys,
                                     onSelectFile = { activeFilePath = it },
                                     borderColor = borderColor,
-                                )
-                                VerificationAndEvidenceChecklistCard(
-                                    items = approvalItems,
-                                    onApprove = { approvalController.approve(it); onMutateApprovals() },
-                                    onPause = { approvalController.pause(it); onMutateApprovals() },
-                                    onReject = { approvalController.reject(it); onMutateApprovals() },
                                 )
                             }
 
@@ -632,8 +563,7 @@ fun FoldableWorkstationScreen(
                                     activeFilePath = activeFilePath,
                                     workspaceBuffers = fileContents,
                                     onJumpToEditorLocation = ::jumpToFileAndLine,
-                                    onStageApprovalCommand = { title, cmd -> stageGovernedExecution(title, cmd) },
-                                    onPromoteSeed = onPromoteSeed,
+                                                                        onPromoteSeed = onPromoteSeed,
                                 )
                             }
                         }
@@ -660,8 +590,7 @@ fun FoldableWorkstationScreen(
                                     activeFilePath = activeFilePath,
                                     workspaceBuffers = fileContents,
                                     onJumpToEditorLocation = ::jumpToFileAndLine,
-                                    onStageApprovalCommand = { title, cmd -> stageGovernedExecution(title, cmd) },
-                                    onPromoteSeed = onPromoteSeed,
+                                                                        onPromoteSeed = onPromoteSeed,
                                 )
                                 EditorBufferCard(
                                     activeFilePath = activeFilePath,
@@ -729,11 +658,12 @@ fun FoldableWorkstationScreen(
                                     .padding(pad),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                VerificationAndEvidenceChecklistCard(
-                                    items = approvalItems,
-                                    onApprove = { approvalController.approve(it); onMutateApprovals() },
-                                    onPause = { approvalController.pause(it); onMutateApprovals() },
-                                    onReject = { approvalController.reject(it); onMutateApprovals() },
+                                ProjectNavigatorCard(
+                                    activeFilePath = activeFilePath,
+                                    allFilePaths = fileContents.keys.toList(),
+                                    faultFiles = faultLinesByFile.keys,
+                                    onSelectFile = { activeFilePath = it },
+                                    borderColor = borderColor,
                                 )
                             }
                         }
@@ -785,13 +715,13 @@ fun FoldableWorkstationScreen(
                                     onSelectTab = { bottomConsoleTab = it },
                                     transcript = terminalTranscript,
                                     aiPanel = aiPanelContent,
+                                    showAiTab = false,
                                     borderColor = borderColor,
                                     coordinator = coordinator,
                                     activeFilePath = activeFilePath,
                                     workspaceBuffers = fileContents,
                                     onJumpToEditorLocation = ::jumpToFileAndLine,
-                                    onStageApprovalCommand = { title, cmd -> stageGovernedExecution(title, cmd) },
-                                    onPromoteSeed = onPromoteSeed,
+                                                                        onPromoteSeed = onPromoteSeed,
                                 )
                             }
                             VerticalDivider(color = borderColor)
@@ -804,50 +734,14 @@ fun FoldableWorkstationScreen(
                                     .padding(pad),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                VerificationAndEvidenceChecklistCard(
-                                    items = approvalItems,
-                                    onApprove = { approvalController.approve(it); onMutateApprovals() },
-                                    onPause = { approvalController.pause(it); onMutateApprovals() },
-                                    onReject = { approvalController.reject(it); onMutateApprovals() },
-                                )
+                                SectionCard(title = "AI", accentBorder = borderColor) {
+                                    aiPanelContent()
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-
-        // 3. Dockable Posture-Adaptive NEXUS Intelligent Keyboard
-        if (showNexusDock) {
-            NexusWorkstationKeyboardDock(
-                postureMode = resolvedPosture.mode,
-                activeProfile = activeNexusProfile,
-                onSelectProfile = onSelectNexusProfile,
-                aiEnabled = explicitAiConsent,
-                systemKeyboardOpen = systemKeyboardOpen,
-                onInsertLiteral = { tok -> updateEditorBuffer(NexusBufferEditOps.insertLiteral(editorValue, tok)) },
-                onInsertPair = { open, close -> updateEditorBuffer(NexusBufferEditOps.insertSymmetricPair(editorValue, open, close)) },
-                onBackspace = { updateEditorBuffer(NexusBufferEditOps.backspace(editorValue)) },
-                onMoveCursor = { delta -> updateEditorBuffer(NexusBufferEditOps.moveCursor(editorValue, delta)) },
-                onMoveLine = { up -> updateEditorBuffer(NexusBufferEditOps.moveLine(editorValue, up)) },
-                onMoveLineEdge = { home -> updateEditorBuffer(NexusBufferEditOps.moveHomeOrEnd(editorValue, home)) },
-                onAiAction = ::runAi,
-                onExecuteGovernedAction = { cmd -> stageGovernedExecution(cmd) },
-                onApprovePendingGate = {
-                    approvalItems.firstOrNull { it.status == GovernedApprovalStatus.PENDING_APPROVAL }?.let {
-                        approvalController.approve(it.actionId)
-                        onMutateApprovals()
-                        appendLog("[Verifier] Human APPROVED ${it.actionId} (receipt ${it.receiptHashShort})")
-                    }
-                },
-                onVoiceTrigger = {
-                    isis.startListening { spoken ->
-                        if (spoken.isNotBlank()) {
-                            updateEditorBuffer(NexusBufferEditOps.insertLiteral(editorValue, spoken))
-                        }
-                    }
-                },
-            )
         }
     }
 }
@@ -1112,7 +1006,6 @@ private fun ConsoleOutputCard(
     activeFilePath: String = "",
     workspaceBuffers: Map<String, String> = emptyMap(),
     onJumpToEditorLocation: ((filePath: String, line1Based: Int, col1Based: Int) -> Unit)? = null,
-    onStageApprovalCommand: ((title: String, command: String) -> Unit)? = null,
     onPromoteSeed: ((MissionDraftSeed) -> Unit)? = null,
     /** Folded screens already show the AI tools under the editor, so their console leaves the AI tab out. */
     showAiTab: Boolean = true,
@@ -1148,7 +1041,6 @@ private fun ConsoleOutputCard(
                 workspaceBuffers = workspaceBuffers,
                 compactPane = true,
                 onJumpToEditorLocation = onJumpToEditorLocation,
-                onStageApprovalCommand = onStageApprovalCommand,
                 onPromoteMission = onPromoteSeed,
             )
             "AI" -> aiPanel()

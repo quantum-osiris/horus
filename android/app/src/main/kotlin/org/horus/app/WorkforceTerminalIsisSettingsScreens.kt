@@ -372,7 +372,6 @@ fun TerminalScreen(
     activeSessionId: String?,
     workspaceBuffers: Map<String, String> = emptyMap(),
     onJumpToEditorLocation: ((filePath: String, line1Based: Int, col1Based: Int) -> Unit)? = null,
-    onStageApprovalCommand: ((title: String, command: String) -> Unit)? = null,
     onPromoteSeed: ((MissionDraftSeed) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -397,7 +396,6 @@ fun TerminalScreen(
                     workspaceBuffers = workspaceBuffers,
                     compactPane = false,
                     onJumpToEditorLocation = onJumpToEditorLocation,
-                    onStageApprovalCommand = onStageApprovalCommand,
                     onPromoteMission = onPromoteSeed,
                 )
             }

@@ -10,23 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -339,129 +330,4 @@ fun HorusCommandPaletteDialog(
             }
         },
     )
-}
-
-@Composable
-fun VerificationAndEvidenceChecklistCard(
-    items: List<GovernedMissionApprovalItem>,
-    onApprove: (String) -> Unit,
-    onPause: (String) -> Unit,
-    onReject: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var inspectedItem by remember { mutableStateOf<GovernedMissionApprovalItem?>(null) }
-    val pending = items.count { it.status == GovernedApprovalStatus.PENDING_APPROVAL }
-
-    SectionCard(
-        title = "Verification & Evidence",
-        subtitle = "Human-in-the-loop governance & EQD receipts",
-        badge = if (pending > 0) "$pending PENDING" else "ALL VERIFIED",
-        badgeColor = if (pending > 0) HorusPalette.WarningAmber else HorusPalette.VerifiedGreen,
-        accentBorder = if (pending > 0) HorusPalette.WarningAmber.copy(alpha = 0.55f) else HorusPalette.BorderSubtle,
-        modifier = modifier.testTag("verification_evidence_card"),
-    ) {
-        for (item in items) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = HorusPalette.BgElevated,
-                border = BorderStroke(1.dp, item.status.color.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusBadge(item.missionId, HorusPalette.AccentCyan)
-                        StatusBadge(item.actionKind.badge, item.actionKind.accent)
-                        Spacer(Modifier.weight(1f))
-                        StatusBadge(item.status.label, item.status.color)
-                    }
-                    Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = HorusPalette.TextPrimary)
-                    Text(
-                        "${item.agentName} • ${item.targetNode} • sha256:${item.receiptHashShort}",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = HorusPalette.TextMuted,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (chk in item.checks) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(
-                                    imageVector = if (chk.passed) Icons.Default.CheckCircle else Icons.Default.PauseCircle,
-                                    contentDescription = chk.label,
-                                    tint = if (chk.passed) HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
-                                )
-                                Text(chk.label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = HorusPalette.TextPrimary)
-                                Text("— ${chk.detail}", fontSize = 11.5.sp, color = HorusPalette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    HorizontalDivider(color = HorusPalette.BorderSubtle)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            onClick = { inspectedItem = item },
-                            modifier = Modifier.testTag("inspect_evidence_${item.actionId}"),
-                        ) {
-                            Text("Evidence", fontSize = 11.5.sp)
-                        }
-                        if (item.status == GovernedApprovalStatus.PENDING_APPROVAL || item.status == GovernedApprovalStatus.PAUSED) {
-                            Button(
-                                onClick = { onApprove(item.actionId) },
-                                colors = ButtonDefaults.buttonColors(containerColor = HorusPalette.VerifiedGreen, contentColor = Color(0xFF04131D)),
-                                modifier = Modifier.testTag("approve_action_${item.actionId}"),
-                            ) {
-                                Icon(Icons.Default.VerifiedUser, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Approve", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                            FilledTonalButton(
-                                onClick = { onPause(item.actionId) },
-                                modifier = Modifier.testTag("pause_action_${item.actionId}"),
-                            ) {
-                                Text("Pause", fontSize = 11.5.sp)
-                            }
-                            TextButton(
-                                onClick = { onReject(item.actionId) },
-                                modifier = Modifier.testTag("reject_action_${item.actionId}"),
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Reject action", tint = HorusPalette.ErrorRose)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    inspectedItem?.let { ev ->
-        AlertDialog(
-            onDismissRequest = { inspectedItem = null },
-            containerColor = HorusPalette.BgCard,
-            title = { Text("Evidence Receipt • ${ev.missionId}", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(ev.title, fontWeight = FontWeight.SemiBold, color = HorusPalette.TextPrimary)
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = HorusPalette.BgCode,
-                        border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Agent: ${ev.agentName}\nSubstrate: ${ev.targetNode}\nJCS SHA-256: ${ev.receiptHashShort}\nSummary: ${ev.diffOrCommandSummary}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            color = HorusPalette.VerifiedGreen,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { inspectedItem = null }) { Text("Done") }
-            },
-        )
-    }
 }
