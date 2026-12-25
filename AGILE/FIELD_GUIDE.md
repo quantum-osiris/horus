@@ -1,5 +1,7 @@
 # HORUS Agile field guide
 
+> Historical baseline and prior adoption procedure. See [current operations](README.md) for the integrated CLI. This checkout already includes the planner. Skip the archive installer and adoption patch.
+
 Read `HORUS_AGILE_PLAN.md` for objectives and sprint order. `AGENTS.md` in this directory is the short agent handoff. `templates/records.md` supplies optional field lists for existing records. `Backlog/roadmap.json` contains 14 proposed work items. The code has no scheduling or production write commands.
 
 ## Reconcile the starting point

@@ -1,0 +1,97 @@
+{
+  "schema": "horus.agile.guide.v1",
+  "roadmap_sha256": "52e294f428cf4fb7d9e164ed38fc3d1338afc8c82ead4b48e9377a24e3a2d49b",
+  "demos": [
+    "Change a rule during review, retry a lost acknowledgement and interrupt a writer. Show the surviving receipt, one accepted task and no writes by the expired owner.",
+    "Interrupt an authorized two-file repair and resume it. Demonstrate the original failure, the passing fix, a refused out-of-scope edit and rejection of invalid experiment evidence.",
+    "Trace the same result from compiler to Lab and a reconnected Fold. Preserve drafts, provenance and private input while interrupting the link.",
+    "Reproduce an archived null, independently evaluate a lesson on fresh tasks and preview a correction with its evidence trail intact.",
+    "Restore a local backup in isolation, reconcile interrupted work, revoke the retired worker and have another agent reproduce the handoff."
+  ],
+  "stories": {
+    "HA-01": {
+      "user_story": "As a reviewer, I want each receipt tied to the exact rules I checked so that a later edit cannot inherit my approval.",
+      "assessment": "Local candidate",
+      "observed": "A stale reviewer could certify changed text. The candidate in src/horus/quality/service.py freezes the accepted set and rejects changed, omitted or added rules. The original links survive identical retries.",
+      "next_check": "Independently repeat tests/test_agile_requirements.py with two connections. Compare every prior receipt after a failed rebind and verify that the published verdict matches the frozen set."
+    },
+    "HA-02": {
+      "user_story": "As an operator on a flaky connection, I want one decision to create one task so that retrying cannot spend my budget twice.",
+      "assessment": "Partial repair",
+      "observed": "Concurrent submissions could raise an integrity error. The candidate in src/horus/projects/service.py reconciles key races and checks the stored task fields. Mobile retries reuse one intent without repeating dispatch. A shared decision across all clients remains open.",
+      "next_check": "Extend tests/test_agile_admission.py through all entry routes. Vary requirement revision, budget and destination individually, lose a reply and compare intent, task and effect counts after restart."
+    },
+    "HA-03": {
+      "user_story": "As a maintainer, I want expired workers fenced off so that recovery cannot overwrite my newer edits.",
+      "assessment": "Partial",
+      "observed": "src/horus/task_fence.py checks ownership. tests/test_scheduler_fencing.py exercises late edits, revocation and rollback on failed publication.",
+      "next_check": "Kill the owner between a write and its acknowledgement. Advance a controlled clock, renew the lease, edit a neighbor and compare the bytes and attempt IDs after recovery."
+    },
+    "HA-04": {
+      "user_story": "As a project owner, I want every worker to honor the same approved scope so that switching tools cannot expand permissions.",
+      "assessment": "Partial",
+      "observed": "src/horus/missions/enforcement.py defines MissionBoundary. tests/test_cfg_mission_regression.py exercises revocation and containment.",
+      "next_check": "Trace one assignment through chat, procedure, scheduler and retry. Change the model and exhaust the budget. Compare each refusal and the files on disk."
+    },
+    "HA-05": {
+      "user_story": "As a developer, I want to resume an interrupted fix so that I keep my edits and get proof of the repair.",
+      "assessment": "Partial",
+      "observed": "tests/test_chat_resume_effects.py covers continuity and tests/test_requested_regression_test.py checks missing regression coverage. A real interrupted local Ollama repair is outstanding.",
+      "next_check": "Interrupt between edits in two modules, change a neighboring file and resume the same session. Run a protected regression on the original and candidate trees."
+    },
+    "HA-06": {
+      "user_story": "As a researcher, I want invalid counts and changed toolchains called out so that I can tell which results are reproducible.",
+      "assessment": "Partial",
+      "observed": "src/horus/research/experiments.py supports replay. tests/test_research_integrity_ha06.py covers source snapshots. The local DNA-Lang and Aer integration was unavailable.",
+      "next_check": "Corrupt the shot total, then change only the toolchain. Verify a visible failure and a replay mismatch. Preserve the original run as classical simulation."
+    },
+    "HA-07": {
+      "user_story": "As a circuit author, I want to trace a circuit through lowering so that a tool change cannot silently change its meaning.",
+      "assessment": "External check",
+      "observed": "HORUS checks timing and order in tests/test_research_integrity.py. The separate dnalang-core lowering and portability suite still needs evaluation.",
+      "next_check": "Run five fixtures against the pinned compiler and independently check bit order with an asymmetric example. Compare source, grammar, lowering and IR identifiers."
+    },
+    "HA-08": {
+      "user_story": "As a Lab reviewer, I want to inspect a local result offline so that I can check its origin and limitations before relying on it.",
+      "assessment": "External check",
+      "observed": "HORUS has export coverage in tests/test_research_workbench.py. The quantum-ide import and rendered states have yet to be examined.",
+      "next_check": "Open a redacted export offline in the Lab, then change a digest and remove provenance. Verify distinct rejection states and no promotion to hardware evidence."
+    },
+    "HA-09": {
+      "user_story": "As a Fold user, I want reconnecting to resume my session exactly once so that my draft and pending diff survive.",
+      "assessment": "Partial",
+      "observed": "tests/test_unified_mobile_workbench_api.py covers paired access in a fixture. No physical Fold recovery was observed.",
+      "next_check": "Drop the link mid-edit, reconnect twice and compare draft, session, pending diff, task identity and final receipt on both endpoints."
+    },
+    "HA-10": {
+      "user_story": "As a mobile user, I want reliable offline typing and explicit text sharing so that private input stays on my device.",
+      "assessment": "Partial",
+      "observed": "The HORUS Android keyboard includes Ha10PrivacyHardeningTest.kt and NexusImeV3WindowContextAndAdvanceTest.kt. The roadmap targeting test alone cannot establish device behavior.",
+      "next_check": "Exercise NEXUS and ISIS offline across Fold postures. Check a sensitive field, empty selection and approved selection, then verify broker traffic, no crash and no implicit send."
+    },
+    "HA-11": {
+      "user_story": "As an analyst, I want to reproduce an archived null result so that I can explain the reported values without rewriting history.",
+      "assessment": "External check",
+      "observed": "tests/test_shared_research_contracts.py checks receipt contracts. The osiris-cli archive and three original Ramsey cohorts were outside this checkout.",
+      "next_check": "Independently recompute all three estimates from the archived cohorts. Swap a cohort and verify rejection. Preserve the original null and uncertainty."
+    },
+    "HA-12": {
+      "user_story": "As a team lead, I want to evaluate a lesson on unfamiliar tasks so that future agents learn only methods that actually help.",
+      "assessment": "Partial",
+      "observed": "src/horus/experiments/memory_transfer.py contains a three-condition smoke study. tests/test_experience_retrieval.py checks stale and incompatible lessons.",
+      "next_check": "Freeze the five study arms and at least 50 comparable pairs before evaluation. Have a separate reviewer reproduce denominators, failures and transfer results."
+    },
+    "HA-13": {
+      "user_story": "As a reader, I want to follow a correction back to the reviewed evidence so that I can see what changed and why.",
+      "assessment": "External check",
+      "observed": "HORUS has execution-tier checks in tests/test_shared_research_contracts.py. The quantumosiris-site verifier and redacted preview remain untested.",
+      "next_check": "Preview a redacted original, correction and withdrawn claim locally. Check links in both directions and reject private fields, broken lineage and inflated execution tiers."
+    },
+    "HA-14": {
+      "user_story": "As the release owner, I want another operator to recover the project from records so that handoff works without private chat history.",
+      "assessment": "Rehearsal pending",
+      "observed": "src/horus/service.py and tests/test_service_recovery.py cover restart behavior. A full cross-client restoration and retirement rehearsal remains open.",
+      "next_check": "Restore a private backup in isolation, replay a lost acknowledgement, retire an agent and verify that a fresh operator can explain the state with no additional effects."
+    }
+  }
+}

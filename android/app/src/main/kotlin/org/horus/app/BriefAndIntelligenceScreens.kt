@@ -105,7 +105,7 @@ fun DailyBriefScreen(
     val generatedAt = brief?.str("generated_at").orEmpty()
     val activePeriod = brief?.str("period")?.ifBlank { "daily" }.orEmpty()
     val modelsCard = cards.obj("local_models")
-    val agileCard = cards.obj("agile_backlog")
+    val agile = agileBriefStatus(cards.obj("agile_backlog"))
     val missionsList = cards.obj("missions").arr("items")
     val quantumCard = cards.obj("quantum_research")
 
@@ -117,7 +117,7 @@ fun DailyBriefScreen(
             KpiMetricRow(
                 metrics = listOf(
                     KpiMetric("Local Models", "${modelsCard.int("count")}", HorusPalette.VerifiedGreen),
-                    KpiMetric("Sprint", "${agileCard.int("done_count")}/${agileCard.int("total_count")}", HorusPalette.AccentCyan),
+                    KpiMetric("Backlog", agile.metric, HorusPalette.AccentCyan),
                     KpiMetric("Missions", "${missionsList.size}", HorusPalette.WarningAmber),
                     KpiMetric("Quantum Lab", "${quantumCard.arr("recent_experiments").size}", HorusPalette.ResearchViolet),
                 )
@@ -339,18 +339,13 @@ fun DailyBriefScreen(
 
         // 3. Engineering Sprint & AGILE Backlog
         item {
-            val stories = agileCard.arr("ready_stories")
             SectionCard(
-                title = "Engineering Sprint & AGILE Backlog",
-                subtitle = "Source: AGILE/Backlog/roadmap.json",
-                badge = "${agileCard.int("done_count")}/${agileCard.int("total_count")} done",
-                badgeColor = HorusPalette.AccentCyan,
+                title = "Agile backlog",
+                subtitle = "AGILE/Backlog/roadmap.json",
                 trailing = { TextButton(onClick = { onNavigate(HorusModeTab.DEVELOPER) }) { Text("Open Dev") } },
             ) {
-                if (stories.isEmpty()) {
-                    Text("No ready backlog stories found.", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
-                }
-                for (story in stories.take(5)) {
+                Text("${agile.summary} • ${agile.focus}", fontSize = 12.5.sp, color = HorusPalette.TextMuted)
+                for (story in agile.proposals.take(5)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text(

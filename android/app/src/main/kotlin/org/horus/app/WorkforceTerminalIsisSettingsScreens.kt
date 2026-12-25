@@ -499,8 +499,8 @@ fun IsisScreen(
                                 val cards = brief?.obj("cards") ?: JsonObject(emptyMap())
                                 val mCount = cards.obj("missions").arr("items").size
                                 val modelsCount = cards.obj("local_models").int("count")
-                                val agile = cards.obj("agile_backlog")
-                                "HORUS workstation nominal with $modelsCount local Ollama models online. $mCount tracked missions. Sprint progress is ${agile.int("done_count")} of ${agile.int("total_count")} items complete."
+                                val agile = agileBriefStatus(cards.obj("agile_backlog"))
+                                "HORUS workstation nominal with $modelsCount local Ollama models online. $mCount tracked missions. ${agile.summary}. ${agile.focus}."
                             }
                             spokenAnswer = text
                             answerModel = "deterministic-brief"

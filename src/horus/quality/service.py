@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.workspace_scan import WorkspaceScan, git_read
-from horus.db import record_verification_receipt, sha256_text, utc_now_iso
+from horus.db import admission_savepoint, record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
 from horus.engine.structured_tools import recover_incomplete_transactions
@@ -173,58 +173,59 @@ def seed_eqd_roles_and_qualifications(conn: sqlite3.Connection) -> dict[str, Any
     }
 
 
+def _requirement_specs(requirements: Sequence[dict[str, Any]]) -> dict[str, tuple[str, bool]]:
+    """Copy and validate the complete acceptance set, excluding mutable review metadata."""
+    specs: dict[str, tuple[str, bool]] = {}
+    for item in requirements:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid requirement entry")
+        key = item.get("id", item.get("req_key"))
+        behavior = item.get("behavior")
+        mandatory = item.get("mandatory", True)
+        if not isinstance(key, str) or not isinstance(behavior, str) or not isinstance(mandatory, bool):
+            raise ValueError("Expected a requirement ID, behavior string and boolean mandatory flag")
+        key = key.strip()
+        if not key or not behavior.strip() or key in specs:
+            raise ValueError(f"Invalid or duplicate requirement {key!r}")
+        if "req_key" in item and (not isinstance(item["req_key"], str) or item["req_key"].strip() != key):
+            raise ValueError(f"Conflicting requirement IDs for {key!r}")
+        specs[key] = (behavior.strip(), mandatory)
+    return specs
+
+
 def bind_task_requirements(
     conn: sqlite3.Connection,
     task_id: str,
     requirements: Sequence[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Bind structured R1..Rn requirements to a scheduled task (HA-01 evidence-freeze enforced)."""
-    validated: list[tuple[str, str, int]] = []
-    seen_keys: set[str] = set()
-    for item in requirements:
-        if not isinstance(item, dict):
-            raise ValueError(f"Invalid requirement entry: {item!r}")
-        req_key = str(item.get("id") or item.get("req_key") or "").strip()
-        behavior = str(item.get("behavior") or "").strip()
-        if not req_key or not behavior or req_key in seen_keys:
-            raise ValueError(f"Invalid or duplicate requirement entry: {item!r}")
-        seen_keys.add(req_key)
-        mandatory = 1 if item.get("mandatory", True) else 0
-        validated.append((req_key, behavior, mandatory))
+    """Freeze the complete HA-01 set on first bind. Replays never rewrite evidence."""
+    specs = _requirement_specs(requirements)
+    if not specs:
+        raise ValueError("A task requires at least one requirement")
 
-    ts = utc_now_iso()
-    with conn:
-        for req_key, behavior, mandatory in validated:
-            conn.execute(
+    # A savepoint works both in autocommit mode and under a scheduler fence.
+    # Reserve the writer before reading without modifying any existing rows.
+    with admission_savepoint(conn):
+        conn.execute("UPDATE eqd_requirements SET status = status WHERE 0")
+        rows = get_task_requirements(conn, task_id)
+        if rows:
+            previous = _requirement_specs(rows)
+            if previous != specs:
+                changed = sorted(k for k in previous.keys() | specs.keys() if previous.get(k) != specs.get(k))
+                raise ValueError(f"Requirement conflict on {task_id} for {changed}. Create a new task.")
+        else:
+            ts = utc_now_iso()
+            conn.executemany(
                 """
                 INSERT INTO eqd_requirements (
                     req_id, task_id, req_key, behavior, mandatory, status, evidence_receipt_id, updated_at
                 ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?)
-                ON CONFLICT(task_id, req_key) DO UPDATE SET
-                    status = CASE
-                        WHEN eqd_requirements.behavior = excluded.behavior
-                         AND eqd_requirements.mandatory = excluded.mandatory
-                        THEN eqd_requirements.status
-                        ELSE 'pending'
-                    END,
-                    evidence_receipt_id = CASE
-                        WHEN eqd_requirements.behavior = excluded.behavior
-                         AND eqd_requirements.mandatory = excluded.mandatory
-                        THEN eqd_requirements.evidence_receipt_id
-                        ELSE NULL
-                    END,
-                    behavior = excluded.behavior,
-                    mandatory = excluded.mandatory,
-                    updated_at = CASE
-                        WHEN eqd_requirements.behavior = excluded.behavior
-                         AND eqd_requirements.mandatory = excluded.mandatory
-                        THEN eqd_requirements.updated_at
-                        ELSE excluded.updated_at
-                    END
                 """,
-                (f"eqdr_{uuid.uuid4().hex[:12]}", task_id, req_key, behavior, mandatory, ts),
+                [(f"eqdr_{uuid.uuid4().hex[:12]}", task_id, key, text, mandatory, ts)
+                 for key, (text, mandatory) in specs.items()],
             )
-    return get_task_requirements(conn, task_id)
+            rows = get_task_requirements(conn, task_id)
+    return rows
 
 
 def get_task_requirements(conn: sqlite3.Connection, task_id: str) -> list[dict[str, Any]]:
@@ -332,6 +333,7 @@ def run_independent_qc_review(
     deferred_writes: list[Callable[[sqlite3.Connection], None]] | None = None,
 ) -> dict[str, Any]:
     """Read-only independent quality control review grounded in disk state and deterministic checks."""
+    reviewed = _requirement_specs(requirements)
     ws = Path(workspace).expanduser().resolve()
     digest_before = _workspace_tree_digest(ws)
     head_sha, diff_text = _git_diff_snapshot(ws)
@@ -441,7 +443,9 @@ def run_independent_qc_review(
     model_audit_indeterminate_reasons: list[str] = []
     model_explicit_reject = False
     if model_audit_requested:
-        req_lines = "\n".join(f"- {r.get('id') or r.get('req_key')}: {r.get('behavior')} (mandatory={r.get('mandatory', True)})" for r in requirements)
+        req_lines = "\n".join(
+            f"- {key}: {text} (mandatory={mandatory})" for key, (text, mandatory) in reviewed.items()
+        )
         from horus.quality.verifier import _detect_workspace_changed_files
 
         changed_rels = set(_detect_workspace_changed_files(ws))
@@ -527,7 +531,7 @@ def run_independent_qc_review(
     if digest_after != digest_before:
         raise RuntimeError("EQD QCA read-only violation: workspace mutated during independent review")
 
-    known_req_keys = {str(r.get("id") or r.get("req_key")).strip() for r in requirements if str(r.get("id") or r.get("req_key") or "").strip()}
+    known_req_keys = set(reviewed)
     model_req_map: dict[str, str] = {}
     if isinstance(model_qca_raw, dict) and "requirement_statuses" in model_qca_raw:
         rs_obj = model_qca_raw["requirement_statuses"]
@@ -567,7 +571,7 @@ def run_independent_qc_review(
             }
         )
 
-    mandatory_keys = {str(r.get("id") or r.get("req_key")) for r in requirements if r.get("mandatory", True)}
+    mandatory_keys = {key for key, (_, mandatory) in reviewed.items() if mandatory}
     mandatory_req_failed = any(model_req_map.get(rk) == "failed" for rk in mandatory_keys)
 
     confirmed_blockers = [
@@ -590,16 +594,26 @@ def run_independent_qc_review(
         verdict = "accepted"
 
     upserted_gap_ids: list[str] = []
-    rev_id = f"eqdrev_{uuid.uuid4().hex[:12]}"
+    rev_id: str | None = f"eqdrev_{uuid.uuid4().hex[:12]}"
 
     def publish(conn: sqlite3.Connection) -> None:
+        nonlocal rev_id
+        bound = _requirement_specs(get_task_requirements(conn, task_id))
+        if deferred_writes is not None and (not bound or bound != reviewed):
+            raise ValueError(f"Requirement conflict publishing review for {task_id}")
+
         for f in blocking_findings:
             upserted_gap_ids.append(_upsert_gap_finding(conn, task_id=task_id, finding=f))
 
+        # Standalone calibration can surface defects for a different question,
+        # but it cannot publish a task verdict or change that task's evidence.
+        if bound and bound != reviewed:
+            rev_id = None
+            return
+
         vrid = str(receipt.get("receipt_id") or "")
-        for r in requirements:
-            rk = str(r.get("id") or r.get("req_key"))
-            behavior_low = str(r.get("behavior") or "").lower()
+        for rk, (behavior, _) in reviewed.items():
+            behavior_low = behavior.lower()
             if verdict == "accepted" and deterministic_report.get("all_passed"):
                 r_status = "verified"
             elif rk in model_req_map:
@@ -652,11 +666,14 @@ def run_independent_qc_review(
     # Keep model inference outside the writer lock. A scheduled attempt
     # publishes its prepared review inside the fenced receipt transaction.
     if deferred_writes is None:
-        publish(conn)
+        with atomic(conn) as tx:
+            publish(tx)
     else:
         deferred_writes.append(publish)
     return {
         "review_id": rev_id,
+        "requirement_conflict": rev_id is None,
+        "published": deferred_writes is None and rev_id is not None,
         "verdict": verdict,
         "indeterminate": bool(model_audit_indeterminate_reasons),
         "indeterminate_reasons": model_audit_indeterminate_reasons,

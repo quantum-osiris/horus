@@ -190,10 +190,9 @@ class AskProvider : ContentProvider() {
             append("Alpha Ollama: ${if (snap.alphaOllamaOnline) "ONLINE" else "offline"}")
             if (snap.offlineQueueCount > 0) append(" • Queued drafts: ${snap.offlineQueueCount}")
             if (brief != null) {
-                val agile = brief.obj("cards").obj("agile_backlog")
+                val agile = agileBriefStatus(brief.obj("cards").obj("agile_backlog"))
                 val missions = brief.obj("cards").obj("missions").arr("items")
-                val topStory = agile.arr("ready_stories").firstOrNull()?.str("id").orEmpty()
-                if (topStory.isNotBlank()) append("\nAGILE focus: $topStory (${agile.int("done_count")}/${agile.int("total_count")} done)")
+                append("\n${agile.summary} • ${agile.focus}")
                 append(" • Active missions: ${missions.size}")
             }
         }

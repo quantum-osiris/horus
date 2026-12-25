@@ -9,9 +9,10 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from horus.config import default_db_path
 
@@ -1186,6 +1187,22 @@ def resolve_db_path(db_path: str | Path | None = None) -> Path | str:
     if str(db_path) == ":memory:":
         return ":memory:"
     return Path(db_path).expanduser().resolve()
+
+
+@contextmanager
+def admission_savepoint(conn: sqlite3.Connection) -> Iterator[None]:
+    """Atomically bind an admission step without committing or losing a caller's edits."""
+    cursor = conn.execute("SAVEPOINT horus_admission")
+    try:
+        yield
+        conn.execute("RELEASE horus_admission")
+    except BaseException:
+        # RAISE(ROLLBACK) in a trigger already removed the savepoint. The
+        # cursor also exposes the underlying transaction for fenced writers.
+        if cursor.connection.in_transaction:
+            conn.execute("ROLLBACK TO horus_admission")
+            conn.execute("RELEASE horus_admission")
+        raise
 
 
 def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
