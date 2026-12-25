@@ -173,8 +173,44 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             raise SessionError(403, "BAD_HOST", "Use a loopback address.")
         return []
 
+    def _handle_backends(self, method: str) -> bool:
+        url = urlsplit(self.path)
+        if url.path != "/api/research/backends":
+            return False
+        from horus.research import backends
+
+        # The general workspace routes allow unauthenticated loopback if sessions
+        # are disabled. Provider configuration always requires a session token.
+        try:
+            service = self._horus_server.sessions
+            if service is None:
+                raise SessionError(404, "SESSIONS_OFF", "Start HORUS with --repo.")
+            self._check_caller(service)
+            if url.query:
+                raise ValueError
+            if method == "GET":
+                payload = backends.inventory()
+            else:
+                length = int(self.headers.get("Content-Length", "0"))
+                if (not 0 < length <= backends.LIMIT or self.headers.get("Transfer-Encoding")
+                        or self.headers.get("Content-Encoding")
+                        or self.headers.get("Content-Type", "").partition(";")[0].strip() != "application/json"):
+                    raise ValueError
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError
+                payload = backends.local_review(backends.decode(raw))
+            self._send_json(HTTPStatus.OK, payload)
+        except SessionError as exc:
+            self.close_connection = True
+            self._send_json(exc.status, {"code": exc.code, "error": str(exc)})
+        except (ValueError, RecursionError):
+            self.close_connection = True
+            self._send_json(HTTPStatus.BAD_REQUEST, {"code": "INVALID_REVIEW"})
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
-        if self._handle_sessions("GET"):
+        if self._handle_sessions("GET") or self._handle_backends("GET"):
             return
         path = urlsplit(self.path).path
         srv = self._horus_server
@@ -465,7 +501,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             conn.close()
 
     def do_POST(self) -> None:  # noqa: N802
-        if self._handle_sessions("POST"):
+        if self._handle_sessions("POST") or self._handle_backends("POST"):
             return
         path = urlsplit(self.path).path
         srv = self._horus_server

@@ -85,6 +85,36 @@ horus capture bell.horus.json --check
 horus capture bell.horus.json --qasm --out bell.qasm
 ```
 
+### Review a provider target offline
+
+Use `horus backends` to list catalog targets and check whether this process has
+`IBM_QUANTUM_TOKEN` with `IBM_QUANTUM_CRN`, `BLUEQUBIT_API_TOKEN`, or Open Quantum
+SDK credentials. The inventory displays no credentials and makes no provider
+requests. BlueQubit CPU is a simulator.
+An IBM catalog entry says nothing about current access or availability.
+
+For explicit [Open Quantum discovery](https://docs.openquantum.com/core-sdk/backend-discovery/),
+install the `openquantum` extra and provision `OPENQUANTUM_CLIENT_ID` and
+`OPENQUANTUM_CLIENT_SECRET` from the [SDK Keys portal](https://www.openquantum.com/settings/keys).
+When both variables are absent, `OPENQUANTUM_SDK_KEY_JSON` accepts the downloaded
+JSON with `client_id`, `client_secret` and optional string metadata `created_at` and `warning` (8 KiB maximum). Use a secret
+manager. Never pass keys on the command line. The command
+`HORUS_BACKEND_CHECKS=1 horus backends --check open_quantum` uses the official
+SDK to authenticate and count classes on the first catalog page (up to 20).
+It never selects a billing organization, calls the scheduler or submits a job.
+
+Download a backend review from Workbench and run
+`horus backends --inspect backend-review.json`. This checks the format and
+canonical digest locally. Compare its source and OpenQASM hashes against
+the original files. A matching digest cannot authenticate a reviewer, attest
+an execution, or authorize a job.
+
+On a loopback server started with `horus serve --repo <path>`, authenticated
+`GET /api/research/backends` returns the local inventory. A bearer-authenticated
+`POST` to the same path accepts only `provider`, `target`, `sourceSha256`,
+`qasmSha256` and `shots` (1–4,096) as JSON. It returns a local review record.
+Neither endpoint can run a circuit or charge a provider account.
+
 ---
 
 ## Quickstart
