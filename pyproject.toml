@@ -28,7 +28,11 @@ mission = ["rfc8785>=0.1.4", "cryptography>=41"]
 # Official Google Antigravity SDK is operator-approved and installed out-of-band
 # (no verified PyPI distribution); the adapter probes HORUS_ANTIGRAVITY_BIN / PATH at runtime.
 antigravity = []
-full = ["rfc8785>=0.1.4", "cryptography>=41", "PyYAML>=6.0", "rich>=13.0", "pytest>=8.0"]
+full = [
+    "rfc8785>=0.1.4", "cryptography>=41", "PyYAML>=6.0", "rich>=13.0", "pytest>=8.0",
+    # The offline adapter and solver suites load Aer and parse OpenQASM 3.
+    "numpy>=1.26", "qiskit[qasm3-import]>=2.0", "qiskit-aer>=0.17",
+]
 
 [project.scripts]
 horus = "horus.cli:main"
