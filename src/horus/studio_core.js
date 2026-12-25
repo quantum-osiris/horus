@@ -4,8 +4,10 @@
 function studioIntent(text) {
   if (typeof text !== "string" || !text.trim() || new TextEncoder().encode(text).length > 300000 || text.includes("\0") || /[\ud800-\udfff]/u.test(text))
     throw Error("Use 1–300,000 bytes of valid UTF-8 text.");
-  const clean = text.replace(/^\ufeff/,"").replace(/^[ \t]*\/\/[^\n]*\n/gm,"").trimStart();
-  const native = /^organism\s+\w+\s*\{/.test(clean) && /\bgene\s+\w+\s*\(/.test(clean) && /\bgenome\s*\{/.test(clean);
+  // Recognize source before looking for template keywords. Keep malformed and
+  // versioned organisms intact so the compiler checks the actual input.
+  const clean = text.replace(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, "");
+  const native = /^(?:lang\s+dna\b|organism\s+\w+\s*\{)/.test(clean);
   const qasm = /^OPENQASM\s+(?:2|3)\b/i.test(clean);
   const url = /^https?:\/\/\S+$/i.test(text.trim());
   const rules = [
