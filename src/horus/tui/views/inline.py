@@ -53,6 +53,7 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
     badge = profile.state_badge(st.acceptance_state.value)
     if controller.chat_only and st.acceptance_state.value in {"BLOCKED", "PROPOSED"}:
         badge = profile.style("slate_blue", "CHAT · no project")
+    badge_w = display_width(strip_ansi(badge))
     pol_tag = f"/{st.policy}" if st.policy != "single" else ""
     running_part = next(
         (f" [{pid}:{info.get('engine')}]" for pid, info in st.team_parts.items() if info.get("status") == "RUNNING"),
@@ -60,18 +61,17 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
     )
     if cols <= 60 or st.mode == "compact":
         txt = f"[{Path(st.repo_path).name}:{st.repo_branch}] {st.model.split(':')[0]}{pol_tag} · {st.procedure_state}"
-        return f"{profile.style('fg_muted', clip_to_width(txt, max(20, cols - 18)))} {badge}"
+        return f"{profile.style('fg_muted', clip_to_width(txt, cols - badge_w - 1))} {badge}"
     meta = (
         f"{Path(st.repo_path).name} ({st.repo_branch}) · {st.model} · {st.engine_id}{pol_tag}{running_part}"
         f"{'' if st.procedure_state == 'IDLE' else ' · ' + st.procedure_state}"
     )
     # The gauge sits outside the clipped meta so a long model name cannot push it off the line.
     used, window = controller.context_tokens(), int(controller.num_ctx or 0)
-    badge_w = display_width(strip_ansi(badge))
     gauge = render_context_gauge(used, window, profile, bar=cols >= 80)
     if 28 + 3 + display_width(strip_ansi(gauge)) + 2 + badge_w > cols:  # no room for the bar: keep the number
         gauge = render_context_gauge(used, window, profile, bar=False)
-    meta = clip_to_width(meta, max(28, cols - badge_w - 2 - display_width(strip_ansi(gauge)) - 3))
+    meta = clip_to_width(meta, cols - badge_w - 2 - display_width(strip_ansi(gauge)) - 3)
     return f"{profile.style('fg_muted', meta + ' · ')}{gauge}  {badge}"
 
 
