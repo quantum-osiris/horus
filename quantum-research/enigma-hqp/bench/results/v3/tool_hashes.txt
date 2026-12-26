@@ -1,0 +1,18 @@
+41c3f06913294159276f725edea0b0956d1cfcfc2ff23b420010753d212cb69a  quantum-research/enigma-hqp/generator/hqp_gen.py
+7d14418e8c028d6ee68f14fc67e2576fc862910f6b79a272e00199a6babbd568  quantum-research/enigma-hqp/generator/verify_generated.py
+5e4c47bca12f35e29479dc838d96e51c2a250152a380a47422cc9694d31d52d4  quantum-research/enigma-hqp/bench/calib_residual.py
+166b153d9c50b7829dac8a547f32f096a06ad519ff977cee8c3625fa5fce73d4  quantum-research/enigma-hqp/bench/run_v3_case.sh
+876edc300c5ef05e45a98b50f102e5c82f94326ac8cfe575127ab67d46465c5d  quantum-research/enigma-hqp/bench/run_hqp4.sh
+ffc40663948940ecfa4adf368be8cf3bb21de590874b26e836336aa3229c2ce0  quantum-research/enigma-hqp/bench/run_peak.sh
+89e5963bd51b4d9371ab6a19b02f9ddd321910814a5848129d8790172e7186e9  quantum-research/enigma-hqp/bench/score.py
+7dcf5f00547fc0a6edd86eb023ba687676f715ce0f724f8fcea9b32f6e682caa  quantum-research/enigma-hqp/generator/hqp_gen.py
+# hqp_gen.py above installed at 19:15:25 before seed 303's generation; adds recorded mask_free_* meta fields only (QASM/tags byte-identical, checked on n20 s1 and n52 s301)
+95e54273bf2c5a40a42a445ce69efe38c7d77698dec0f0c9915ca9c63dc2931f  quantum-research/enigma-hqp/bench/calib_residual.py
+# calib_residual.py above (probe budget 240 s, was 900 s) installed 19:24:43, during seed 303's calibration; used from seed 304 on
+# calib_residual.py restored to 5e4c47bc... (900 s probe budget) at 19:26:32, before seed 303's measure step: the 240 s version was never run (seed 303's 0.6 rad probe took 366 s and was still EXCISED, so a cap could misrecord excisable angles)
+b003643d491a2c1b678f0e46c93f067bf52d1d1348d35615f8c11f09f59a3c75  quantum-research/enigma-hqp/bench/run_v3_case.sh
+# run_v3_case.sh above (adds EPS=... fixed mode) installed 20:52:38, after Regime A
+# 2026-12-24 06:16 UTC: the latest hash of each script above re-checked against the committed files; all 7 match (calib_residual.py at the restored 5e4c47bc...).
+# Another session switched the shared checkout these scripts ran from. At 21:40:14 UTC (Regime B, while seed 311's 1e-3 circuit was being generated) it went from this branch to an older main that lacked this folder and was fast-forwarded within the same second, so git removed and rewrote the folder's 33 tracked files, byte-identical; no log shows a missing file. At 02:04:19 UTC (seed 305's rerun) it went to a new branch at the same commit, which left the files alone.
+# The generator also matches the committed one; the regeneration check (regen_check.json) found all 16 circuits byte-identical.
+# 2026-12-24 06:22:20-06:40:41 UTC: seed 311's 2e-4 rerun (14,400 s cap) ran bench/run_hqp4.sh (876edc30...); it was then scored with bench/score.py (89e59631...). Both from the committed tree, unchanged.

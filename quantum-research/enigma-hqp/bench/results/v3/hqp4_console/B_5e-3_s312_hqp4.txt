@@ -1,0 +1,19 @@
+[23:31:00 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/B_5e-3_s312/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[23:31:00 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/B_5e-3_s312/input/circuit.qasm --out <work>/v3bench/B_5e-3_s312/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   17.9s] undo+fold: cz_before=1838, cz_after=1412, secs=17.9
+    | [   56.6s] round 0 candidates: cz=1412, gates=4714, census=[(1060, 0.56)], nets=[(1078, 1.0), (3531, 1.0)], cands=[('census', 1060, 1200), ('net-whole', 1078, 4714), ('net', 3531, 1200), ('net-whole', 3531, 4714)]
+    | [   72.7s] round 0 results: results=[('census', 1060, 1200, True, 0.016330728889085978, 622, 12.0), ('net-whole', 1078, 4714, True, 0.0023828262281981555, 588, 14.0), ('net', 3531, 1200, True, 0.0675992706180294, 686, 16
+    | [   72.7s] round 0 applied: kind=net-whole, centre=1078, win=4714, err=0.0023828262281981555, cz_removed=588, cz_left=896
+    | [  102.5s] round 1 candidates: cz=896, gates=3199, census=[(2015, 0.53)], nets=[(2016, 1.0)], cands=[('census', 2015, 1200), ('net', 2016, 1200), ('net-whole', 2016, 3199)]
+    | [  116.5s] round 1 results: results=[('census', 2015, 1200, True, 0.025331264258033906, 694, 14.0), ('net', 2016, 1200, True, 0.04481261220999351, 686, 6.0), ('net-whole', 2016, 3199, True, 0.003945944961993255, 680, 6.0
+    | [  116.5s] round 1 applied: kind=net-whole, centre=2016, win=3199, err=0.003945944961993255, cz_removed=680, cz_left=232
+    | [  120.7s] round 2 candidates: cz=232, gates=1142, census=[(315, 0.72)], nets=[], cands=[('census', 315, 1200)]
+    | [  124.7s] round 2 results: results=[('census', 315, 1200, True, 0.0039013196447766026, 89, 4.0)]
+    | [  124.7s] round 2 applied: kind=census, centre=315, win=1200, err=0.0039013196447766026, cz_removed=89, cz_left=157
+    | [  127.8s] round 3 candidates: cz=157, gates=894, census=[], nets=[], cands=[]
+    | [  979.8s] p9solve: centre=0.5, cz=157, rc=0, secs=851.9, termination=early_stopping_gates, samples=True
+    | [  979.8s] answer: ratio=22.53
+    | ANSWER (q0_left) <bits>  ratio 22.53  total 979.8 s
+[23:47:20 +  980.2s] attempt 1 ended rc 0 in 980.1 s: ratio 22.53, from p9solve, mps_agrees None
+[23:47:20 +  980.2s] stop: attempt 1 (v3) reached top1/top2 22.53 >= 5.0
+[23:47:20 +  980.2s] EMIT (final): source v3, ratio 22.53, n 52

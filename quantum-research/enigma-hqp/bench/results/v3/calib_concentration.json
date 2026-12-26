@@ -1,0 +1,212 @@
+[
+ {
+  "seed": 401,
+  "mode": "band",
+  "mask_eps": 0.3,
+  "seconds": 117.7,
+  "top1": 0.21939404975036042,
+  "ratio": 14.986961950687515,
+  "cluster_top1": [
+   0.691697613562899,
+   0.7161542077465695,
+   0.6338329723057978,
+   0.6987586415468958
+  ],
+  "cluster_ratio": [
+   25.34541729591135,
+   14.986961950687515,
+   16.204854332710845,
+   18.06909248038963
+  ],
+  "cluster_target_is_peak": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "zero_cz_collapse_hamming": 17,
+  "zero_cz_full_circuit_hamming": 30,
+  "hamming_peak_vs_input_string": 30,
+  "mask_free_hamming": {
+   "A": 0,
+   "B": 0,
+   "AB": 0
+  },
+  "mask_free_certified": true
+ },
+ {
+  "seed": 402,
+  "mode": "band",
+  "mask_eps": 0.3,
+  "seconds": 102.4,
+  "top1": 0.24007453543990523,
+  "ratio": 26.977833973581564,
+  "cluster_top1": [
+   0.6945728673326514,
+   0.705662890658655,
+   0.7272408896358104,
+   0.6735234393342652
+  ],
+  "cluster_ratio": [
+   32.56390326848193,
+   36.34896415066848,
+   39.88132501634281,
+   26.977833973581564
+  ],
+  "cluster_target_is_peak": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "zero_cz_collapse_hamming": 18,
+  "zero_cz_full_circuit_hamming": 26,
+  "hamming_peak_vs_input_string": 26,
+  "mask_free_hamming": {
+   "A": 0,
+   "B": 0,
+   "AB": 0
+  },
+  "mask_free_certified": true
+ },
+ {
+  "seed": 403,
+  "mode": "band",
+  "mask_eps": 0.3,
+  "seconds": 93.5,
+  "top1": 0.203730131360588,
+  "ratio": 14.25299566287791,
+  "cluster_top1": [
+   0.6275315792006843,
+   0.7021223488844635,
+   0.6839894958132796,
+   0.6760167398663891
+  ],
+  "cluster_ratio": [
+   28.90633727404411,
+   41.022518349393515,
+   26.55076890608194,
+   14.252995662877908
+  ],
+  "cluster_target_is_peak": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "zero_cz_collapse_hamming": 18,
+  "zero_cz_full_circuit_hamming": 27,
+  "hamming_peak_vs_input_string": 23,
+  "mask_free_hamming": {
+   "A": 0,
+   "B": 0,
+   "AB": 0
+  },
+  "mask_free_certified": true
+ },
+ {
+  "seed": 401,
+  "mode": "frozen",
+  "mask_eps": 0.3,
+  "seconds": 60.5,
+  "top1": 7.576183248139028e-05,
+  "ratio": 1.4611774780308953,
+  "cluster_top1": [
+   0.08340173230529442,
+   0.14087898408046068,
+   0.06348790588473437,
+   0.10156362325065123
+  ],
+  "cluster_ratio": [
+   2.9708669315348235,
+   3.770573615889376,
+   1.4611774780308953,
+   2.6918617489258834
+  ],
+  "cluster_target_is_peak": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "zero_cz_collapse_hamming": 21,
+  "zero_cz_full_circuit_hamming": 26,
+  "hamming_peak_vs_input_string": 30,
+  "mask_free_hamming": {
+   "A": 0,
+   "B": 0,
+   "AB": 0
+  },
+  "mask_free_certified": false
+ },
+ {
+  "seed": 402,
+  "mode": "frozen",
+  "mask_eps": 0.3,
+  "seconds": 58.4,
+  "top1": 0.00023645847856430948,
+  "ratio": 2.8343676199109185,
+  "cluster_top1": [
+   0.10228899026889102,
+   0.09543580990414609,
+   0.11357385257724728,
+   0.21327319644553194
+  ],
+  "cluster_ratio": [
+   2.8343676199109185,
+   3.8850640459863826,
+   2.8662269037542263,
+   8.32379220580946
+  ],
+  "cluster_target_is_peak": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "zero_cz_collapse_hamming": 24,
+  "zero_cz_full_circuit_hamming": 24,
+  "hamming_peak_vs_input_string": 26,
+  "mask_free_hamming": {
+   "A": 0,
+   "B": 0,
+   "AB": 0
+  },
+  "mask_free_certified": false
+ },
+ {
+  "seed": 403,
+  "mode": "frozen",
+  "mask_eps": 0.3,
+  "seconds": 60.0,
+  "top1": 0.0001583477225886885,
+  "ratio": 4.196157343006746,
+  "cluster_top1": [
+   0.1354799986752598,
+   0.09565926982897768,
+   0.10725185309270305,
+   0.11392125787968839
+  ],
+  "cluster_ratio": [
+   6.668556252835063,
+   4.196157343006746,
+   5.578588915754822,
+   5.8548032308278355
+  ],
+  "cluster_target_is_peak": [
+   true,
+   true,
+   true,
+   true
+  ],
+  "zero_cz_collapse_hamming": 26,
+  "zero_cz_full_circuit_hamming": 30,
+  "hamming_peak_vs_input_string": 32,
+  "mask_free_hamming": {
+   "A": 0,
+   "B": 0,
+   "AB": 0
+  },
+  "mask_free_certified": false
+ }
+]

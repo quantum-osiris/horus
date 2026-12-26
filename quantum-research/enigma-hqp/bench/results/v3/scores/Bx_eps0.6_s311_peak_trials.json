@@ -1,0 +1,36 @@
+{
+ "method": "local contractions and canonical MPS",
+ "approximate": true,
+ "agreeing_trials": 2,
+ "distinct_candidates": 1,
+ "selected_trial": 0,
+ "duration_sec": 0.194365,
+ "qasm_sha256": "af69e0a17959d9fbe1e892f5ecd8aad96018dc9856ad588c918a5035a3652e81",
+ "cz_count": 1838,
+ "trials": [
+  {
+   "profile": 1,
+   "remaining_cz": 254,
+   "local_loss_sum": 0.3320111067527883,
+   "readout": "components",
+   "weight": 0.13405015389624475,
+   "operations": {
+    "exchange": 52,
+    "fold": 1951,
+    "triangle": 9
+   }
+  },
+  {
+   "profile": 2,
+   "remaining_cz": 93,
+   "local_loss_sum": 3.173800868944198,
+   "readout": "components",
+   "weight": 0.05329799939475594,
+   "operations": {
+    "exchange": 52,
+    "fold": 2049,
+    "triangle": 22
+   }
+  }
+ ]
+}

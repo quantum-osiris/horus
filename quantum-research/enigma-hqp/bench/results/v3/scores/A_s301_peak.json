@@ -1,0 +1,1 @@
+{"seed": 301, "solver": "peak", "exit": 0, "wall_s": 0.43, "status": "success", "hamming_fwd": 0, "hamming_rev": 20, "correct": true, "peak_weight": 0.20529540654588022, "remaining_cz": 96, "local_loss_sum": 0.10487791409180046, "readout": "components", "agreeing_trials": 2, "distinct_candidates": 1}

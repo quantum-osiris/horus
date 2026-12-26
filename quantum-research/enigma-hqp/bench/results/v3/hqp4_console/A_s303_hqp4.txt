@@ -1,0 +1,16 @@
+[19:29:15 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/A_s303/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[19:29:15 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/A_s303/input/circuit.qasm --out <work>/v3bench/A_s303/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   17.6s] undo+fold: cz_before=1838, cz_after=1412, secs=17.6
+    | [   55.3s] round 0 candidates: cz=1412, gates=4714, census=[(775, 0.31), (1190, 0.53)], nets=[(1043, 1.0), (3447, 1.0)], cands=[('census', 1190, 1200), ('census', 775, 1200), ('net', 1043, 1200), ('net-whole', 1043, 4714
+    | [   79.3s] round 0 results: results=[('census', 1190, 1200, True, 3.3634166992691787e-05, 708, 24.0), ('census', 775, 1200, True, 6.595322839099843e-15, 490, 24.1), ('net', 1043, 1200, True, 0.00020290071020078457, 652,
+    | [   79.4s] round 0 applied: kind=census, centre=1190, win=1200, err=3.3634166992691787e-05, cz_removed=708, cz_left=706
+    | [  106.2s] round 1 candidates: cz=706, gates=2520, census=[(1480, 0.55)], nets=[(1253, 1.0)], cands=[('census', 1480, 1200), ('net', 1253, 1200), ('net-whole', 1253, 2520), ('midpoint', 1366, 1200)]
+    | [  120.2s] round 1 results: results=[('census', 1480, 1200, True, 0.0013432353396468318, 608, 14.0), ('net', 1253, 1200, True, 0.00030765583722281565, 600, 14.0), ('net-whole', 1253, 2520, True, 9.749543659147471e-05, 60
+    | [  120.2s] round 1 applied: kind=census, centre=1480, win=1200, err=0.0013432353396468318, cz_removed=608, cz_left=102
+    | [  120.2s] round 2: note=102 CZ <= target 150: stop
+    | [ 1000.0s] p9solve: centre=0.5, cz=102, rc=0, secs=879.7, termination=early_stopping_gates, samples=True
+    | [ 1000.0s] answer: ratio=11.57
+    | ANSWER (q0_left) <bits>  ratio 11.57  total 1000.0 s
+[19:45:57 + 1001.3s] attempt 1 ended rc 0 in 1001.2 s: ratio 11.57, from p9solve, mps_agrees None
+[19:45:57 + 1001.3s] stop: attempt 1 (v3) reached top1/top2 11.57 >= 5.0
+[19:45:57 + 1001.3s] EMIT (final): source v3, ratio 11.57, n 52

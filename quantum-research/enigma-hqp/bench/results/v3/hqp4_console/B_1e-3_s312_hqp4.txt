@@ -1,0 +1,16 @@
+[23:03:19 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/B_1e-3_s312/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[23:03:19 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/B_1e-3_s312/input/circuit.qasm --out <work>/v3bench/B_1e-3_s312/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   14.8s] undo+fold: cz_before=1838, cz_after=1412, secs=14.8
+    | [   43.9s] round 0 candidates: cz=1412, gates=4714, census=[(1060, 0.56)], nets=[(1078, 1.0), (3531, 1.0)], cands=[('census', 1060, 1200), ('net-whole', 1078, 4714), ('net', 3531, 1200), ('net-whole', 3531, 4714)]
+    | [   55.9s] round 0 results: results=[('census', 1060, 1200, True, 0.0017548635253785876, 622, 10.0), ('net-whole', 1078, 4714, True, 0.0017280041296173908, 588, 12.0), ('net', 3531, 1200, True, 0.008644727361195138, 686,
+    | [   55.9s] round 0 applied: kind=net, centre=3531, win=1200, err=0.008644727361195138, cz_removed=686, cz_left=762
+    | [   82.4s] round 1 candidates: cz=762, gates=2723, census=[(1060, 0.56)], nets=[(1078, 1.0)], cands=[('census', 1060, 1200), ('net-whole', 1078, 2723)]
+    | [   86.4s] round 1 results: results=[('census', 1060, 1200, True, 0.0017548635253785876, 622, 4.0), ('net-whole', 1078, 2723, True, 0.00017614427585839042, 620, 4.0)]
+    | [   86.4s] round 1 applied: kind=census, centre=1060, win=1200, err=0.0017548635253785876, cz_removed=622, cz_left=149
+    | [   86.4s] round 2: note=149 CZ <= target 150: stop
+    | [ 1427.9s] p9solve: centre=0.5, cz=149, rc=0, secs=1341.4, termination=early_stopping_gates, samples=True
+    | [ 1427.9s] answer: ratio=18.53
+    | ANSWER (q0_left) <bits>  ratio 18.53  total 1427.9 s
+[23:27:09 + 1430.2s] attempt 1 ended rc 0 in 1430.2 s: ratio 18.53, from p9solve, mps_agrees None
+[23:27:09 + 1430.2s] stop: attempt 1 (v3) reached top1/top2 18.53 >= 5.0
+[23:27:09 + 1430.2s] EMIT (final): source v3, ratio 18.53, n 52

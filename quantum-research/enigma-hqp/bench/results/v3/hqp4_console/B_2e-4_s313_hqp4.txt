@@ -1,0 +1,16 @@
+[23:50:35 +    0.1s] HQP hqp4-v7 | bench-circuit difficulty=4 qasm=<work>/v3bench/B_2e-4_s313/input/circuit.qasm n=52 cpus=24 watchdog=1700s deadline=1500s
+[23:50:35 +    0.1s] attempt 1: undo 0.50, threads 24: hqp4.solve3 <work>/v3bench/B_2e-4_s313/input/circuit.qasm --out <work>/v3bench/B_2e-4_s313/hqp4/work/a1_v3 --threads 24 --undo-threshold 0.50
+    | [   16.9s] undo+fold: cz_before=1838, cz_after=1412, secs=16.9
+    | [   47.5s] round 0 candidates: cz=1412, gates=4714, census=[(1060, 0.56)], nets=[(924, 1.0), (3320, 1.0)], cands=[('census', 1060, 1200), ('net', 924, 1200), ('net-whole', 924, 4714), ('net', 3320, 1200), ('net-whole', 3
+    | [   57.5s] round 0 results: results=[('census', 1060, 1200, True, 0.0003006542025731583, 632, 10.0), ('net', 924, 1200, True, 0.00028272164101387565, 632, 10.0), ('net-whole', 924, 4714, True, 2.8576278278797435e-05, 610
+    | [   57.5s] round 0 applied: kind=net-whole, centre=3320, win=4714, err=9.433739066272153e-05, cz_removed=642, cz_left=784
+    | [   83.7s] round 1 candidates: cz=784, gates=2759, census=[(1060, 0.56)], nets=[(924, 1.0)], cands=[('census', 1060, 1200), ('net', 924, 1200), ('net-whole', 924, 2759), ('midpoint', 992, 1200)]
+    | [   87.7s] round 1 results: results=[('census', 1060, 1200, True, 0.0003006542025731583, 632, 4.0), ('net', 924, 1200, True, 0.00028272164101387565, 632, 4.0), ('net-whole', 924, 2759, True, 0.0009715830258909598, 626, 4
+    | [   87.7s] round 1 applied: kind=census, centre=1060, win=1200, err=0.0003006542025731583, cz_removed=632, cz_left=168
+    | [   90.5s] round 2 candidates: cz=168, gates=889, census=[], nets=[], cands=[]
+    | [ 1081.4s] p9solve: centre=0.5, cz=168, rc=0, secs=990.9, termination=early_stopping_gates, samples=True
+    | [ 1081.4s] answer: ratio=20.88
+    | ANSWER (q0_left) <bits>  ratio 20.88  total 1081.4 s
+[00:08:40 + 1085.2s] attempt 1 ended rc 0 in 1085.1 s: ratio 20.88, from p9solve, mps_agrees None
+[00:08:40 + 1085.2s] stop: attempt 1 (v3) reached top1/top2 20.88 >= 5.0
+[00:08:40 + 1085.2s] EMIT (final): source v3, ratio 20.88, n 52
