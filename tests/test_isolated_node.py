@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline checks on the isolated CI launcher's policy. No binary is executed."""
 
+import hashlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -63,8 +64,10 @@ def test_pinned_node_requires_isolated_probe_before_pytest(runner, capsys, diges
 
 
 def test_unknown_binary_never_reaches_probe_or_pytest(runner):
-    with pytest.raises(SystemExit, match="Refusing unpinned Node executable"):
+    digest = hashlib.sha256(b"unrecognized executable").hexdigest()
+    with pytest.raises(SystemExit, match="Refusing unpinned Node executable") as refusal:
         runner.main([])
+    assert digest in str(refusal.value)
     runner.run_in_os_sandbox.assert_not_called()
     runner.subprocess.run.assert_not_called()
 
