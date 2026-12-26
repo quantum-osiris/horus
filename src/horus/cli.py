@@ -62,6 +62,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.job.cli",
     "horus.configuration.cli",
     "horus.service",
+    "horus.worker.cli",
 )
 
 

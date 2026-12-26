@@ -224,7 +224,9 @@ object SameProfileLoopbackGuard {
         require(uri.scheme == "http") {
             "Loopback IPC requires http://127.0.0.1:<port>, got scheme '${uri.scheme}'"
         }
-        require(uri.host in ALLOWED_LOOPBACK_HOSTS) {
+        val tailnetBeta = uri.host == BetaClientRequestSigner.BETA_TAILNET_HOST &&
+            uri.port == BetaClientRequestSigner.BETA_WORKER_PORT
+        require(uri.host in ALLOWED_LOOPBACK_HOSTS || tailnetBeta) {
             "SYS-025 / API 37 violation: non-loopback host '${uri.host}' forbidden"
         }
         require(uri.port in 1024..65535 && uri.port !in FORBIDDEN_EXTERNAL_FORWARD_PORTS) {

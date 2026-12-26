@@ -37,6 +37,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "HORUS_GEMINI_KEY", "\"${horusLocalKey("GEMINI_API_KEY")}\"")
         buildConfigField("String", "HORUS_MISTRAL_KEY", "\"${horusLocalKey("MISTRAL_API_KEY")}\"")
+        // Bearer token for the HORUS :8790 worker when reached over Tailscale (from ~/.env.local, never committed).
+        buildConfigField("String", "HORUS_WORKER_TOKEN", "\"${horusLocalKey("HORUS_WORKER_TOKEN")}\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

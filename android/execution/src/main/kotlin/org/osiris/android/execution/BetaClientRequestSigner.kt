@@ -29,9 +29,13 @@ class BetaClientRequestSigner(
 
         private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost")
 
+        /** Node Beta's own Tailscale address: the only off-device host the worker client may call. */
+        const val BETA_TAILNET_HOST = "100.116.225.71"
+
         fun isBetaWorkerUrl(url: String): Boolean {
             val uri = runCatching { URI(url) }.getOrNull() ?: return false
-            return uri.scheme == "http" && uri.host in LOOPBACK_HOSTS && uri.port == BETA_WORKER_PORT
+            return uri.scheme == "http" && (uri.host in LOOPBACK_HOSTS || uri.host == BETA_TAILNET_HOST) &&
+                uri.port == BETA_WORKER_PORT
         }
     }
 
@@ -60,6 +64,8 @@ class BetaClientRequestSigner(
 /** A [FixedLengthLoopbackPoster] that signs requests to the Node Beta worker and leaves every other endpoint unsigned. */
 class SignedBetaLoopbackPoster(
     private val requestSigner: BetaClientRequestSigner,
+    /** HORUS worker bearer token; sent to the β worker only, never to other hosts. */
+    private val bearerToken: String = "",
     private val send: (String, ByteArray, Int, Int, Map<String, String>) -> LoopbackHttpResult =
         DefaultFixedLengthLoopbackPoster::postJsonWithHeaders
 ) : FixedLengthLoopbackPoster {
@@ -70,7 +76,8 @@ class SignedBetaLoopbackPoster(
         readTimeoutMs: Int
     ): LoopbackHttpResult {
         val headers = if (BetaClientRequestSigner.isBetaWorkerUrl(endpointUrl)) {
-            requestSigner.headersFor("POST", endpointUrl, payloadBytes)
+            requestSigner.headersFor("POST", endpointUrl, payloadBytes) +
+                (if (bearerToken.isNotBlank()) mapOf("Authorization" to "Bearer $bearerToken") else emptyMap())
         } else {
             emptyMap()
         }
