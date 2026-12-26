@@ -147,10 +147,17 @@ fun HorusIntelligentTerminalPanel(
                     scope.launch { streamingLines.add(line) }
                 },
             )
-            blocks.add(completed)
-            if (blocks.size > 30) {
-                blocks.removeAt(0)
-            }
+            // A run that printed exactly what an earlier run of the same command printed replaces
+            // that card, so repeated `horus status` runs show once with a run count.
+            val merged = TerminalScrollback.append(
+                blocks = blocks.toList(),
+                next = completed,
+                sameRun = { earlier, next -> earlier.printedSameAs(next) },
+                runsOf = { it.runCount },
+                withRuns = { blk, runs -> blk.copy(runCount = runs) },
+            )
+            blocks.clear()
+            blocks.addAll(merged)
             lastExitCode = completed.exitCode ?: 0
             workingDirLabel = session.displayWorkingDir()
             streamingLines.clear()
@@ -541,7 +548,8 @@ private fun TerminalCommandBlockCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 StatusBadge(
-                    text = "${block.backendLabel} • ${block.durationMs}ms • exit=$exit",
+                    text = "${block.backendLabel} • ${block.durationMs}ms • exit=$exit" +
+                        if (block.runCount > 1) " • ran ${block.runCount}×" else "",
                     color = if (exit == 0) HorusPalette.VerifiedGreen else HorusPalette.ErrorRose,
                 )
                 IconButton(onClick = onCopy) {

@@ -271,4 +271,37 @@ class CenterDeckTest {
         assertTrue(ProposalInsertion.mayCommit(terminalContext = false, result = "a\nb"))
         assertFalse(ProposalInsertion.mayCommit(terminalContext = false, result = "  "))
     }
+
+    // ---- The short strip and the Decks toggle
+
+    @Test
+    fun wideGapsStartAsTheShortStripUntilDecksIsTapped() {
+        assertTrue(CenterDeckModel.showsStrip(CenterDeckMode.FULL, decksOpen = false))
+        assertTrue(CenterDeckModel.showsStrip(CenterDeckMode.COMPACT, decksOpen = false))
+        assertFalse(CenterDeckModel.showsStrip(CenterDeckMode.FULL, decksOpen = true))
+        assertFalse(CenterDeckModel.showsStrip(CenterDeckMode.COMPACT, decksOpen = true))
+        assertFalse(CenterDeckModel.showsStrip(CenterDeckMode.RAIL, decksOpen = false))
+        assertFalse(CenterDeckModel.showsStrip(CenterDeckMode.HIDDEN, decksOpen = false))
+    }
+
+    @Test
+    fun stripLeadsWithTheFieldsTopTwoActions() {
+        assertEquals(
+            listOf(AiAction.ENHANCE_PROMPT, AiAction.LINKEDIN),
+            CenterDeckModel.stripActions(KeyboardContextKind.PROSE)
+        )
+        assertEquals(
+            listOf(AiAction.GENERATE_CODE, AiAction.ENHANCE_PROMPT),
+            CenterDeckModel.stripActions(KeyboardContextKind.TERMINAL)
+        )
+    }
+
+    @Test
+    fun resultsGoAboveTheKeysUnlessTheOpenFullDeckShowsThem() {
+        assertTrue(CenterDeckModel.reviewAboveKeys(CenterDeckMode.FULL, decksOpen = false))
+        assertFalse(CenterDeckModel.reviewAboveKeys(CenterDeckMode.FULL, decksOpen = true))
+        assertTrue(CenterDeckModel.reviewAboveKeys(CenterDeckMode.COMPACT, decksOpen = true))
+        assertTrue(CenterDeckModel.reviewAboveKeys(CenterDeckMode.RAIL, decksOpen = false))
+        assertFalse(CenterDeckModel.reviewAboveKeys(CenterDeckMode.HIDDEN, decksOpen = false))
+    }
 }
