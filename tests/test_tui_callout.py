@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from horus.protocol.events import AcceptanceState
 from horus.tui.rendering.ansi import display_width, strip_ansi
 from horus.tui.rendering.callout import CALLOUT_KINDS, context_percent, render_callout, render_context_gauge
 from horus.tui.rendering.theme import RenderProfile
@@ -143,3 +144,15 @@ def test_status_line_at_80_keeps_engine_and_drops_bar_only_for_a_long_badge() ->
     long_badge = strip_ansi(render_status_line(_controller(state="INDEPENDENT_VERIFICATION_PENDING"), _profile(columns=80)))
     assert display_width(long_badge) <= 80
     assert long_badge.endswith("· ctx 42%  ◆ INDEPENDENT_VERIFICATION_PENDING")
+
+
+@pytest.mark.parametrize("columns", [40, 60, 61, 70, 76, 80])
+@pytest.mark.parametrize("unicode_ok", [False, True])
+def test_status_line_reserves_space_for_every_acceptance_state(columns: int, unicode_ok: bool) -> None:
+    profile = _profile(columns=columns, unicode_ok=unicode_ok)
+    for state in AcceptanceState:
+        shown = strip_ansi(render_status_line(_controller(state=state.value), profile))
+        assert display_width(shown) <= columns, shown
+        assert shown.endswith(strip_ansi(profile.state_badge(state.value)))
+        if columns > 60:
+            assert "ctx 42%" in shown
