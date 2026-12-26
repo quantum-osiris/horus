@@ -407,6 +407,45 @@ def _parse_dispatch_flags(raw_arg: str) -> tuple[str, str | None, str | None]:
     return " ".join(tokens[idx:]).strip(), engine_ov, policy_ov
 
 
+def decide_authorization(
+    controller: HorusRuntimeController, aid: str, decision: str, *, by_key: bool = False
+) -> CommandResult:
+    """Record the operator's answer to a pending request, and run what they approved.
+
+    `by_key`: a single key answered a prompt on the screen. Such a key does not count in the first
+    moment after the prompt appears, when it may have been meant for something else.
+    """
+    cmd = "/deny" if decision == "deny" else "/approve"
+    try:
+        req = controller.auth_broker.decide(
+            aid, decision=decision, actor_source="operator_interactive" if by_key else "operator_command",
+            enforce_grace_period=by_key,
+        )
+    except AuthorizationError as exc:
+        if decision == "deny":
+            return CommandResult(command=cmd, ok=False, code="ERROR", text=f"Deny failed: {exc}")
+        return CommandResult(command=cmd, ok=False, code="DENIED", text=f"Authorization failed: {exc}")
+    controller.journal.emit(
+        "auth.decided",
+        producer="horus.governance",
+        authorization_id=aid,
+        payload={"authorization_id": aid, "decision": decision, "status": req.status},
+        execution_node=controller.node_id,
+    )
+    if decision == "deny":
+        return CommandResult(command=cmd, ok=True, text=f"Denied authorization `{aid}`.", data=req.to_dict())
+    # If the approved action was a `!shell` command, execute it immediately with revalidation!
+    if req.requested_action.startswith("!"):
+        sh_res = controller.execute_governed_shell(req.requested_action[1:], authorization_id=aid)
+        return CommandResult(
+            command=cmd,
+            ok=bool(sh_res.get("ok")),
+            text=f"Approved `{aid}` ({req.status}) & executed `{req.requested_action}`:\n{sh_res.get('output', '')}",
+            data=sh_res,
+        )
+    return CommandResult(command=cmd, ok=True, text=f"Authorized `{aid}` ({req.status}).", data=req.to_dict())
+
+
 def execute_slash_command(
     raw_line: str,
     controller: HorusRuntimeController,
@@ -589,7 +628,8 @@ def execute_slash_command(
         proc = subprocess.run(cmd_argv, capture_output=True, text=True, timeout=10, check=False)
         diff = (proc.stdout or "") + _untracked_diff(controller.repo, arg)
         rendered = render_diff_lines(diff, profile) if diff else []
-        return CommandResult(command=cmd, ok=True, text="\n".join(rendered) or "No changes.", data={"lines": len(rendered)})
+        return CommandResult(command=cmd, ok=True, text="\n".join(rendered) or "No changes.",
+                             data={"lines": len(rendered), "diff": diff})
 
     if cmd == "/test":
         target = arg or ("tests" if (controller.repo / "tests").exists() else ".")
@@ -811,47 +851,13 @@ def execute_slash_command(
         toks = arg.split()
         if not toks:
             return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/approve <authorization_id> [once|scoped]`")
-        aid = toks[0]
-        mode_tok = toks[1].lower() if len(toks) > 1 else "once"
-        dec = "approve_scoped" if mode_tok == "scoped" else "approve_once"
-        try:
-            req = controller.auth_broker.decide(aid, decision=dec, actor_source="operator_command")
-        except AuthorizationError as exc:
-            return CommandResult(command=cmd, ok=False, code="DENIED", text=f"Authorization failed: {exc}")
-        controller.journal.emit(
-            "auth.decided",
-            producer="horus.governance",
-            authorization_id=aid,
-            payload={"authorization_id": aid, "decision": dec, "status": req.status},
-            execution_node=controller.node_id,
-        )
-        # If the approved action was a `!shell` command, execute it immediately with revalidation!
-        if req.requested_action.startswith("!"):
-            sh_res = controller.execute_governed_shell(req.requested_action[1:], authorization_id=aid)
-            return CommandResult(
-                command=cmd,
-                ok=bool(sh_res.get("ok")),
-                text=f"Approved `{aid}` ({req.status}) & executed `{req.requested_action}`:\n{sh_res.get('output', '')}",
-                data=sh_res,
-            )
-        return CommandResult(command=cmd, ok=True, text=f"Authorized `{aid}` ({req.status}).", data=req.to_dict())
+        scoped = len(toks) > 1 and toks[1].lower() == "scoped"
+        return decide_authorization(controller, toks[0], "approve_scoped" if scoped else "approve_once")
 
     if cmd == "/deny":
         if not arg:
             return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/deny <authorization_id>`")
-        aid = arg.split()[0]
-        try:
-            req = controller.auth_broker.decide(aid, decision="deny", actor_source="operator_command")
-        except AuthorizationError as exc:
-            return CommandResult(command=cmd, ok=False, code="ERROR", text=f"Deny failed: {exc}")
-        controller.journal.emit(
-            "auth.decided",
-            producer="horus.governance",
-            authorization_id=aid,
-            payload={"authorization_id": aid, "decision": "deny", "status": req.status},
-            execution_node=controller.node_id,
-        )
-        return CommandResult(command=cmd, ok=True, text=f"Denied authorization `{aid}`.", data=req.to_dict())
+        return decide_authorization(controller, arg.split()[0], "deny")
 
     if cmd == "/audit":
         trail = controller.auth_broker.audit_trail

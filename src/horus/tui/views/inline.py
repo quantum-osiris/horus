@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import re
 import select
 import shutil
 import signal
@@ -26,7 +25,14 @@ from horus.tui.commands.registry import execute_slash_command, palette_text
 from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
 from horus.tui.input.completion import complete_at_cursor
-from horus.tui.input.composer import ComposerEvent, ComposerState, TerminalInput, parse_input_chunk, parse_next_event
+from horus.tui.input.composer import (
+    ComposerEvent,
+    ComposerState,
+    TerminalInput,
+    control_input_refusal,
+    parse_input_chunk,
+    parse_next_event,
+)
 from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width, display_width, sanitize_terminal_output, strip_ansi
 from horus.tui.rendering.callout import render_callout, render_context_gauge
 from horus.tui.rendering.prompt import LiveActivity, PromptPainter
@@ -431,21 +437,9 @@ def run_interactive_session(
                                 frame_hook(controller, profile)
                             continue
 
-                        first_line = text.splitlines()[0].strip() if text else ""
-                        first_token = first_line.split()[0] if first_line else ""
-                        looks_like_slash = bool(re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_token))
-                        is_control_input = (
-                            ev.mode in ("slash", "shell")
-                            or first_line.startswith(("/approve", "/deny"))
-                            or ("\n" not in text and (looks_like_slash or text.startswith("!")))
-                        )
-                        if is_control_input:
-                            reason = (
-                                "pasted control commands are not auto-executed"
-                                if ev.transport_provenance != "typed"
-                                else "control commands must start at column 1 without leading whitespace"
-                            )
-                            say(profile.style("state_red", f"Refused control input ({reason}); not sent to model chat."))
+                        refusal = control_input_refusal(text, ev.mode, ev.transport_provenance)
+                        if refusal:
+                            say(profile.style("state_red", refusal))
                             if frame_hook is not None:
                                 frame_hook(controller, profile)
                             continue

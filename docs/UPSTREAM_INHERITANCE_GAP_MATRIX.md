@@ -4,7 +4,7 @@
 **Machine-Readable Lock:** [`upstream/UPSTREAM_LOCK.json`](../upstream/UPSTREAM_LOCK.json)  
 **Detailed Assimilation Inventory:** [`docs/UPSTREAM_INVENTORY.md`](./UPSTREAM_INVENTORY.md)  
 **Inspected Upstream Workspace Root:** `/home/osiris/src/upstream-agents/`  
-**Core Runtime Invariant:** `src/horus/` remains 100% self-contained Python `>=3.12` stdlib-only (`pyproject.toml` `dependencies = []`), requiring zero external checkouts at runtime or in CI.
+**Core Runtime Invariant:** `src/horus/` remains self-contained Python `>=3.12`, requiring zero external checkouts at runtime or in CI. It is stdlib-only apart from the full-screen workspace (`src/horus/tui/workspace/`), which uses the one declared dependency, `textual`.
 
 ---
 
@@ -25,7 +25,7 @@ Every upstream repository under `/home/osiris/src/upstream-agents/` was audited 
 
 ### Decision Summary & Preserved HORUS Differentiators
 **Decision:** **RETAIN `src/horus/engine/` and selectively inherit proven pure-Python/ported upstream subsystems.**
-No evaluated upstream engine supports HORUS's stdlib-only dual-substrate runtime (Node Beta WSL2 + Node Alpha Termux ARM64) alongside its native governance and scientific stack:
+No evaluated upstream engine supports HORUS's stdlib-only dual-substrate engine runtime (Node Beta WSL2 + Node Alpha Termux ARM64) alongside its native governance and scientific stack:
 1. **THOTH Computational Education & Qualification** (`src/horus/thoth/*`, `db.py` SQL triggers preventing fixture laundering)
 2. **Persistent Engineering Experience** (`src/horus/memory/*`, `engine/experience.py` BM25F/FTS5/RRF + anti-sealed-benchmark promotion)
 3. **Engineering Quality Dispatcher (EQD)** (`src/horus/quality/service.py`, `context.py`)
@@ -88,7 +88,7 @@ Taxonomy labels (strict): `DIRECTLY_INHERITED`, `ADAPTED_UPSTREAM_SOURCE`, `UPST
 | `inference/litert.py` | `UNVERIFIED` *(Node Beta)* | `google-ai-edge/LiteRT-LM` (`77ed337a`, `Apache-2.0`), `antigravity-sdk-python` (`97c5c53d`, `Apache-2.0`) | Adapted to support `Engine.create_conversation()` / `send_message()` & `.generate()`; Node Alpha ARM64 NPU/GPU hardware execution remains `UNVERIFIED` on Node Beta. |
 | `browser/*`, `desktop/*` | `UPSTREAM_DEPENDENCY` / `UNVERIFIED` *(live UI)* | System Chromium CDP (`websocket-client` optional) + PowerShell UIA | Tested on local/mock targets (`tests/test_s3_browser_desktop.py`); live end-to-end Windows desktop UI benchmark remains `UNVERIFIED`. |
 | `benchmarks/{cli,competitive}.py` | `INDEPENDENT_REIMPLEMENTATION` | HORUS native | Controlled Track A diagnostic & held-out harnesses (`horus-baseline`, `horus-s8`, `aider`, `vibe`, `opencode`) with sealed graders & artifacts. |
-| Multi-language non-Python Tree-sitter AST editing | `MISSING` | `Aider-AI/aider` (`tree-sitter`, `grep-ast`) | Intentionally excluded from stdlib zero-dep core to preserve `dependencies = []` and Termux ARM64 portability. |
+| Multi-language non-Python Tree-sitter AST editing | `MISSING` | `Aider-AI/aider` (`tree-sitter`, `grep-ast`) | Intentionally excluded to keep the core stdlib-only and Termux ARM64 portable. |
 
 ---
 

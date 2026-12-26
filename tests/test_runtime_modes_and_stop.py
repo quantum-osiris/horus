@@ -213,6 +213,49 @@ def test_tool_events_carry_the_target_and_the_measured_time(tmp_path: Path) -> N
     assert "VALUE = 1" in done[0]["output"] and all(p["duration_ms"] >= 0 for p in done)
 
 
+def test_an_edit_carries_its_diff_and_the_model_call_its_measured_speed(tmp_path: Path) -> None:
+    replies = iter([
+        {"content": "", "latency_ms": 500, "eval_count": 20, "eval_duration_ns": 400_000_000, "prompt_eval_count": 900,
+         "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "app.py", "content": "VALUE = 2\n"}}}]},
+        {"content": "Done.", "latency_ms": 100},
+    ])
+    c = HorusRuntimeController(repo=_repo(tmp_path / "one"), chat_fn=lambda **kw: next(replies))
+    seen: list[Any] = []
+    c.listener = seen.append
+    try:
+        c.run_conversational_objective("Change VALUE to 2 in app.py")
+        assert "-VALUE = 1" in c.state.tool_cards[-1].diff_preview and "+VALUE = 2" in c.state.tool_cards[-1].diff_preview
+        assert (c.state.telemetry["latency_ms"], c.state.telemetry["gen_tok_s"]) == (100, None)  # unknown, not zero
+    finally:
+        c.close()
+    speeds = [e.payload["gen_tok_s"] for e in seen if e.event_type == "telemetry.snapshot"]
+    assert speeds[0] == 50.0
+
+
+def test_a_delegated_engine_reports_progress_and_can_be_stopped(tmp_path: Path) -> None:
+    from horus.engines.base import EngineCapabilities, EngineTaskSpec, run_contained_external_engine, stop_active_engines
+
+    c = HorusRuntimeController(repo=_repo(tmp_path / "one"), chat_fn=lambda **kw: {"content": "x"})
+    seen: list[Any] = []
+    c.listener = seen.append
+    caps = EngineCapabilities("codex", "Codex", True, "AVAILABLE")
+    out: list[Any] = []
+    try:
+        worker = threading.Thread(daemon=True, target=lambda: out.append(run_contained_external_engine(
+            engine_id="codex", caps=caps, spec=EngineTaskSpec(task_id="t", objective="o", workspace=c.repo, model="m"),
+            argv=["sh", "-c", "echo reading app.py; sleep 60"], env={"PATH": "/usr/bin:/bin"},
+            parse_tokens_fn=lambda o, e: (0, 0), on_event=c._work_events(c._loop_events("work"), "t"))))
+        worker.start()
+        _soon(lambda: [e for e in seen if e.payload.get("detail") == "reading app.py"])
+        assert seen[-1].event_type == "worker.progress" and seen[-1].payload["engine_id"] == "codex"
+        assert stop_active_engines() == 1
+        worker.join(timeout=10)
+        assert out and stop_active_engines() == 0
+        assert not any(e.event_type == "worker.progress" for e in c.journal.load_durable_events())
+    finally:
+        c.close()
+
+
 # Stopping
 
 

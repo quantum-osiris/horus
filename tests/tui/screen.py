@@ -141,11 +141,63 @@ class Screen:
         self.cols, self.y, self.x = cols, cursor[0] - extra, cursor[1]
 
 
-class Console:
-    """One running `horus` with a keyboard and a screen."""
+class FullScreen(Screen):
+    """An xterm as the workspace uses it: absolute positions on the alternate buffer, nothing scrolled away."""
 
-    def __init__(self, repo: Path, home: Path, *args: str, ollama: str = "http://127.0.0.1:9", cols: int = 70, rows: int = 24) -> None:
-        self.screen = Screen(cols, rows)
+    _SEQUENCE = re.compile(r"\x1b(?:\[([<>=?]?)([0-9;:]*)[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[ -/]*[0-~])")
+
+    def __init__(self, cols: int, rows: int) -> None:
+        super().__init__(cols, rows)
+        self.alternate = False
+        self.modes: set[str] = set()
+        self.colours: set[str] = set()  # SGR parameters that choose a colour
+
+    def feed(self, text: str) -> None:
+        text, self._rest = self._rest + text, ""
+        i = 0
+        while i < len(text):
+            if text[i] == "\x1b":
+                m = self._SEQUENCE.match(text, i)
+                if m is None or text[i : i + 2] in ("\x1b[", "\x1b]", "\x1bP") and m.group(0) == text[i : i + 2]:
+                    self._rest = text[i:]
+                    return
+                self._sequence(m.group(1), m.group(2) or "", m.group(3) or "")
+                i = m.end()
+                continue
+            super().feed(text[i])
+            i += 1
+
+    def _sequence(self, private: str, args: str, final: str) -> None:
+        if private == "?" and final in "hl":
+            for mode in args.split(";"):
+                (self.modes.add if final == "h" else self.modes.discard)(mode)
+            if "1049" in args.split(";"):
+                self.alternate = final == "h"
+                self.grid = [[""] * self.cols for _ in range(self.rows)]
+        elif private or not final:
+            return
+        elif final in "Hf":
+            row, _, col = args.partition(";")
+            self.y, self.x = min(self.rows, int(row or 1)) - 1, min(self.cols, int(col or 1)) - 1
+            self._wrap = False
+        elif final == "m":
+            self.colours |= {a for a in re.findall(r"(?:^|;)([34]8;[25](?:;\d+)+|[349]\d|10\d)(?=;|$)", args) if a not in ("39", "49")}
+        elif final in "ABCDJK":
+            self._csi(args, final)
+
+    def resize(self, cols: int, rows: int | None = None) -> None:
+        """The program draws everything again."""
+        self.cols, self.rows = cols, rows or self.rows
+        self.grid = [[""] * self.cols for _ in range(self.rows)]
+        self.x = self.y = 0
+
+
+class Console:
+    """One running `horus` with a keyboard and a screen: the inline console, or with `full` what a terminal gets by default."""
+
+    def __init__(self, repo: Path | None, home: Path, *args: str, ollama: str = "http://127.0.0.1:9", cols: int = 70, rows: int = 24,
+                 full: bool = False, extra_env: dict[str, str] | None = None) -> None:
+        self.screen: Screen = (FullScreen if full else Screen)(cols, rows)
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -157,9 +209,10 @@ class Console:
             "TERM": "xterm-256color",
             "LANG": "C.UTF-8",
             "HORUS_OLLAMA_HOST": ollama,
+            **(extra_env or {}),
         }
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "horus", "--repo", str(repo), "--no-os-sandbox", *args],
+            [sys.executable, "-m", "horus", *(["--repo", str(repo)] if repo else []), "--no-os-sandbox", *([] if full else ["--inline"]), *args],
             stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True,
             preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),  # so that Ctrl+C reaches it
         )  # fmt: skip
@@ -200,8 +253,11 @@ class Console:
         self.keys(data)
         self.wait(lambda: self.screen.line() == line)
 
-    def resize(self, cols: int) -> None:
-        self.screen.resize(cols)
+    def resize(self, cols: int, rows: int | None = None) -> None:
+        if isinstance(self.screen, FullScreen):
+            self.screen.resize(cols, rows)
+        else:
+            self.screen.resize(cols)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", self.screen.rows, cols, 0, 0))
         os.killpg(self.proc.pid, signal.SIGWINCH)
 
@@ -255,9 +311,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if isinstance(part, (int, float)):
                     time.sleep(part)
                     continue
-                message = {"role": "assistant", "content": part} if isinstance(part, str) else {
-                    "role": "assistant", "content": "", "tool_calls": [{"function": part}]
-                }  # fmt: skip
+                message = {"role": "assistant", "content": part} if isinstance(part, str) else {"role": "assistant", "content": "", **(
+                    part if "thinking" in part else {"tool_calls": [{"function": part}]})}  # fmt: skip
                 self._line({"message": message, "done": False})
             self._line({"message": {"role": "assistant", "content": ""}, "done": True, "prompt_eval_count": 5, "eval_count": 2})
         except (BrokenPipeError, ConnectionResetError):

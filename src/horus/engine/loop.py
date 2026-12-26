@@ -1153,6 +1153,10 @@ def run_loop(
         session.event("llm_turn", content=resp.get("content", ""), tool_calls=tool_calls,
                       prompt_tokens=resp.get("prompt_eval_count"), completion_tokens=resp.get("eval_count"),
                       latency_ms=resp.get("latency_ms"))
+        if on_event is not None and resp.get("latency_ms") is not None:
+            on_event({"event": "llm_turn", "turn": stats.turns, "latency_ms": resp["latency_ms"],
+                      "prompt_tokens": resp.get("prompt_eval_count"), "completion_tokens": resp.get("eval_count"),
+                      "eval_duration_ns": resp.get("eval_duration_ns")})
         messages.append(assistant)
 
         if resp.get("done_reason") == "length" and not tool_calls:

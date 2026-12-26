@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import os
@@ -26,12 +27,13 @@ from horus.assimilated.vibe_checkpoints import FileStateError, VibeWorkspaceChec
 from horus.assimilated.vibe_compaction import approx_token_count
 from horus.config import default_db_path, ensure_horus_home, get_horus_home
 from horus.db import connect, init_db, record_verification_receipt, utc_now_iso
-from horus.engine.loop import _compact_messages, run_loop
+from horus.engine.loop import _MUTATING_FILE_TOOLS, _compact_messages, run_loop
 from horus.engine.ollama_chat import OllamaChat, OllamaChatError, abort_active_chats
 from horus.engine.profiles import PROFILES, get_profile
 from horus.engine.session import Session
 from horus.engine.structured_tools import recover_incomplete_transactions, register_structured_tools
 from horus.engine.tools import ToolError_, Toolbox, command_reads_only
+from horus.engines.base import stop_active_engines
 from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
@@ -47,6 +49,7 @@ from horus.quality.verifier import run_deterministic_quality_checks
 from horus.repository import TraversalLimits, walk_repository
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox, stop_active_processes
+from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
 from horus.tui.intent import asks_about_tests, forbids_changes, is_coding_request, is_planning_request, only_asks
@@ -180,6 +183,33 @@ def _verification_evidence(result: dict[str, Any]) -> dict[str, Any]:
         "worker_outcome": result.get("outcome"),
         "outcome": outcome,
     }
+
+
+def _unified_diff(old: dict[str, str], new: dict[str, str]) -> str:
+    """What changed between two readings of the same files."""
+    out: list[str] = []
+    for rel in sorted({*old, *new}):
+        out += difflib.unified_diff(
+            old.get(rel, "").splitlines(), new.get(rel, "").splitlines(), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
+    return "\n".join(out)
+
+
+def _progress_detail(kind: str, ev: dict[str, Any]) -> str:
+    """One line on what a dispatched engine reported, or "" for events that say nothing to the operator."""
+    if kind == "start":
+        return f"started on {ev.get('model')}"
+    if kind == "state_change":
+        return str(ev.get("state") or "").replace("_", " ").lower()
+    if kind == "llm_turn":
+        return f"model reply for {str(ev.get('stage') or 'round ' + str(ev.get('round') or 1)).replace('_', ' ').lower()}"
+    if kind == "static_analysis":
+        found = ev.get("diagnostics") or []
+        return "static analysis passed" if ev.get("ok") else f"static analysis: {len(found)} finding(s)"
+    if kind == "verify_round":
+        return "tests passed" if ev.get("pytest_ok") else "tests failed, repairing"
+    if kind in ("stdout", "stderr"):
+        return str(ev.get("line") or "").strip()
+    return ""
 
 
 class HorusRuntimeController:
@@ -779,6 +809,7 @@ class HorusRuntimeController:
                     pass
         abort_active_chats()
         stop_active_processes()
+        stop_active_engines()
 
     def cancel_active(self, request_id: str | None = None) -> float:
         """Signal immediate cancellation and terminate any active subprocess group; returns ack latency ms."""
@@ -1326,59 +1357,14 @@ class HorusRuntimeController:
             if on_delta is not None:
                 on_delta(clean_tok)
 
-        def _call_ref(ev: dict[str, Any]) -> dict[str, Any]:
-            name = str(ev.get("name") or "tool")
-            target = sanitize_terminal_output(str(ev.get("target") or ""), allow_sgr=False, redact=True)
-            return {"call_id": f"{corr_id}_{ev.get('turn')}_{ev.get('call_id') or name}", "tool_name": name,
-                    "target": target or self.repo.name}
-
-        def _handle_loop_event(ev: dict[str, Any]) -> None:
-            if ev.get("event") == "reasoning":
-                if not self._cancel_event.is_set():
-                    self.journal.emit(
-                        "reasoning.delta",
-                        producer="horus.inference",
-                        correlation_id=corr_id,
-                        durable=False,
-                        payload={"delta": sanitize_terminal_output(str(ev.get("text") or ""), allow_sgr=False, redact=True)},
-                        execution_node=self.node_id,
-                    )
-            elif ev.get("event") == "tool_start":
-                self.journal.emit(
-                    "tool.executing",
-                    producer="horus.engine",
-                    correlation_id=corr_id,
-                    payload={**_call_ref(ev), "authorization_state": "READ_ONLY_POLICY" if read_only else "AUTHORIZED"},
-                    execution_node=self.node_id,
-                )
-            elif ev.get("event") == "tool_result":
-                exit_code = ev.get("exit_code")
-                cmd_failed = exit_code is not None and int(exit_code) != 0
-                denied = bool(ev.get("denied", False))
-                self.journal.emit(
-                    "tool.completed",
-                    producer="horus.engine",
-                    correlation_id=corr_id,
-                    payload={
-                        **_call_ref(ev),
-                        "ok": bool(ev.get("ok")) and not cmd_failed,
-                        "denied": denied,
-                        "exit_code": exit_code,
-                        "duration_ms": int(float(ev.get("duration_s", 0.0)) * 1000),
-                        "summary": str(ev.get("summary") or "")[:180],
-                        "output": sanitize_terminal_output(
-                            str(ev.get("output") or ev.get("summary") or "")[:4000], allow_sgr=False, redact=True),
-                    },
-                    execution_node=self.node_id,
-                )
-
         # "Do not change any files", or only a question ("why did this build fail?"): the request runs
         # with every file-changing tool refused. The operator asks for the change in the next request.
         read_only = read_only_request
+        on_loop_event = self._loop_events(corr_id, read_only=read_only)
         if resume_note:
             expanded_obj = f"{resume_note}\n\n{expanded_obj}"
         if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
-            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked,
+            return self._run_chat_task(raw_objective, expanded_obj, corr_id, on_loop_event, attached, blocked,
                                        original_files=original, binding=binding)
         if self._interaction == "plan" and not broad_workspace:
             expanded_obj += _PLAN_ONLY
@@ -1435,7 +1421,7 @@ class HorusRuntimeController:
                 auto_compact_threshold=self.auto_compact_threshold,
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
-                on_event=_handle_loop_event,
+                on_event=on_loop_event,
                 read_only=read_only,
                 question_runs_tests=not read_only or asks_about_tests(raw_objective),
                 cancel_event=self._cancel_event,
@@ -1516,6 +1502,98 @@ class HorusRuntimeController:
             "blocked_references": blocked,
         }
 
+    def _loop_events(self, corr_id: str, *, read_only: bool = False) -> Callable[[dict[str, Any]], None]:
+        """A handler that turns what an engine reports while it works into protocol events."""
+        before: dict[str, dict[str, str]] = {}  # call -> the files it is about to change
+
+        def clean(text: Any, limit: int = 4000) -> str:
+            return sanitize_terminal_output(str(text or "")[:limit], allow_sgr=False, redact=True)
+
+        def ref(ev: dict[str, Any]) -> dict[str, Any]:
+            name = str(ev.get("name") or "tool")
+            return {"call_id": f"{corr_id}_{ev.get('turn')}_{ev.get('call_id') or name}", "tool_name": name,
+                    "target": clean(ev.get("target")) or self.repo.name}
+
+        def emit(event_type: str, producer: str, payload: dict[str, Any], *, durable: bool | None = None) -> None:
+            self.journal.emit(event_type, producer=producer, correlation_id=corr_id, durable=durable,
+                              payload=payload, execution_node=self.node_id)
+
+        def handle(ev: dict[str, Any]) -> None:
+            kind = str(ev.get("event") or "")
+            if kind == "reasoning":
+                if not self._cancel_event.is_set():
+                    emit("reasoning.delta", "horus.inference", {"delta": clean(ev.get("text"))})
+            elif kind == "tool_start":
+                if ev.get("name") in _MUTATING_FILE_TOOLS:
+                    before[str(ev.get("call_id"))] = self._read_targets(str(ev.get("target") or ""))
+                emit("tool.executing", "horus.engine",
+                     {**ref(ev), "authorization_state": "READ_ONLY_POLICY" if read_only else "AUTHORIZED"})
+            elif kind == "tool_result":
+                exit_code = ev.get("exit_code")
+                cmd_failed = exit_code is not None and int(exit_code) != 0
+                old = before.pop(str(ev.get("call_id")), None)
+                diff = _unified_diff(old, self._read_targets(str(ev.get("target") or ""))) if old is not None else ""
+                emit("tool.completed", "horus.engine", {
+                    **ref(ev),
+                    "ok": bool(ev.get("ok")) and not cmd_failed,
+                    "denied": bool(ev.get("denied", False)),
+                    "exit_code": exit_code,
+                    "duration_ms": int(float(ev.get("duration_s", 0.0)) * 1000),
+                    "summary": str(ev.get("summary") or "")[:180],
+                    "output": clean(ev.get("output") or ev.get("summary")),
+                    **({"diff": clean(diff, 8000)} if diff else {}),
+                })
+            elif kind == "llm_turn" and ev.get("latency_ms") is not None:
+                tokens, ns = ev.get("completion_tokens"), ev.get("eval_duration_ns")
+                emit("telemetry.snapshot", "horus.inference", {
+                    "latency_ms": int(ev["latency_ms"]),
+                    "prompt_tokens": ev.get("prompt_tokens"),
+                    "completion_tokens": tokens,
+                    # Ollama's own count and time. Without them the speed is unknown, not zero.
+                    "gen_tok_s": round(int(tokens) * 1e9 / int(ns), 1) if tokens and ns else None,
+                })
+            else:
+                detail = _progress_detail(kind, ev)
+                if detail:
+                    emit("worker.progress", "horus.engine",
+                         {"engine_id": str(ev.get("engine_id") or self.engine_id), "detail": clean(detail, 200)})
+
+        return handle
+
+    def _work_events(self, on_loop_event: Callable[[dict[str, Any]], None], task_id: str) -> Callable[[Any], None]:
+        """The same for dispatched work: team events pass through, an engine's events are translated."""
+
+        def handle(ev: Any) -> None:
+            if isinstance(ev, dict) and str(ev.get("event_type") or "").startswith("team."):
+                self.journal.emit(
+                    ev["event_type"],
+                    producer=str(ev.get("producer") or "horus.team"),
+                    task_id=task_id,
+                    payload=dict(ev.get("payload") or {}),
+                    execution_node=self.node_id,
+                )
+            elif hasattr(ev, "payload"):
+                on_loop_event({"event": ev.event_type, "engine_id": ev.engine_id, **ev.payload})
+            elif isinstance(ev, dict):
+                on_loop_event(ev)
+
+        return handle
+
+    def _read_targets(self, target: str) -> dict[str, str]:
+        """Text of the files an edit names, as they are now. Leaves out what a diff must not show."""
+        found: dict[str, str] = {}
+        for rel in target.split(", ")[:8]:
+            path = (self.repo / rel).resolve()
+            if not rel or is_forbidden_secret_name(rel) or not path.is_relative_to(self.repo):
+                continue
+            try:
+                found[rel] = path.read_text(encoding="utf-8") if path.stat().st_size <= 512_000 else ""
+            except FileNotFoundError:
+                found[rel] = ""
+            except (OSError, UnicodeDecodeError):
+                continue
+        return found
+
     def _run_chat_task(
         self,
         raw_objective: str,
@@ -1539,21 +1617,7 @@ class HorusRuntimeController:
             policy=eff_policy,
             timeout_s=self.task_timeout_s,
             cancel_event=self._cancel_event,
-            on_event=lambda ev: (
-                self.journal.emit(
-                    ev["event_type"],
-                    producer=str(ev.get("producer") or "horus.team"),
-                    task_id=binding.assignment_id,
-                    payload=dict(ev.get("payload") or {}),
-                    execution_node=self.node_id,
-                )
-                if isinstance(ev, dict) and str(ev.get("event_type") or "").startswith("team.")
-                else (
-                    on_loop_event(dict(ev.payload))
-                    if hasattr(ev, "payload")
-                    else (on_loop_event(dict(ev)) if isinstance(ev, dict) else None)
-                )
-            ),
+            on_event=self._work_events(on_loop_event, binding.assignment_id),
         )
         outcome = str(res.get("outcome") or "")
         changed = [str(p) for p in res.get("changed_files") or []]
@@ -1677,7 +1741,8 @@ class HorusRuntimeController:
             "task.updated",
             producer="horus.eqd",
             task_id=tid,
-            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING", "policy": eff_policy},
+            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING", "policy": eff_policy,
+                     "engine_id": eff_engine, "model": self.model},
             execution_node=self.node_id,
         )
         self.journal.emit(
@@ -1697,13 +1762,7 @@ class HorusRuntimeController:
             original_files=original_files,
             resumes_task_id=resumes_task_id,
             cancel_event=self._cancel_event,
-            on_event=lambda ev: self.journal.emit(
-                ev["event_type"],
-                producer=str(ev.get("producer") or "horus.team"),
-                task_id=tid,
-                payload=dict(ev.get("payload") or {}),
-                execution_node=self.node_id,
-            ) if isinstance(ev, dict) and ev.get("event_type") else None,
+            on_event=self._work_events(self._loop_events(f"work_{tid}"), tid),
         )
         evidence = _verification_evidence(res)
         rcpt_id = str(res.get("acceptance_receipt_id") or "")

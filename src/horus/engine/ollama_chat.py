@@ -684,6 +684,7 @@ class OllamaChat:
             "prompt_eval_count": resp.get("prompt_eval_count"),
             "eval_count": resp.get("eval_count"),
             "total_duration_ns": resp.get("total_duration"),
+            "eval_duration_ns": resp.get("eval_duration"),
             "model": resp.get("model", resolved_model),
             "model_digest": attestation.get("model_digest"),
             "runtime_attestation": attestation,
