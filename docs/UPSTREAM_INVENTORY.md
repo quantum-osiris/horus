@@ -4,7 +4,7 @@
 **Machine-Readable Lock:** [`upstream/UPSTREAM_LOCK.json`](../upstream/UPSTREAM_LOCK.json)  
 **Gap & Decision Matrix:** [`docs/UPSTREAM_INHERITANCE_GAP_MATRIX.md`](./UPSTREAM_INHERITANCE_GAP_MATRIX.md)  
 **Sync Script:** `scripts/sync_upstream.sh`  
-**HORUS Runtime Invariant:** `src/horus/` and `tests/` are 100% self-contained Python `>=3.12` stdlib (`dependencies = []` in `pyproject.toml`) and MUST NOT depend on `upstream/*/` or `/home/osiris/src/upstream-agents/*` existing on disk at runtime or in CI.
+**HORUS Runtime Invariant:** `src/horus/` and `tests/` are self-contained Python `>=3.12` (stdlib, plus `textual` for the full-screen workspace) and MUST NOT depend on `upstream/*/` or `/home/osiris/src/upstream-agents/*` existing on disk at runtime or in CI.
 
 ---
 

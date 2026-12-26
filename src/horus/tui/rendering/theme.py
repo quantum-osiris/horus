@@ -11,8 +11,6 @@ import sys
 from dataclasses import dataclass
 from functools import lru_cache
 
-from horus.tui.rendering.ansi import clip_to_width
-
 HORUS_PALETTE: dict[str, dict[str, str]] = {
     "obsidian_bg": {"hex": "#0D1117", "ansi": "\x1b[48;2;13;17;23m", "ansi16": ""},
     "gold_accent": {"hex": "#C9A24D", "ansi": "\x1b[38;2;201;162;77m", "ansi16": "\x1b[33m"},
@@ -220,34 +218,27 @@ def render_startup_banner(
     model: str,
     engine_id: str,
     mode: str,
+    context_window: int | None = None,
+    policy: str | None = None,
+    session_id: str | None = None,
 ) -> str:
-    """Render compact HORUS startup identity scaling down cleanly to 40-column mobile screens."""
-    cols = profile.columns
-    eye = "◈" if profile.unicode_ok else "*"
-    sep = "·" if profile.unicode_ok else "|"
-    rule_ch = "─" if profile.unicode_ok else "-"
+    """Launch header: a framed card on a terminal, compact lines down to 40 columns, plain text in logs.
 
-    if cols <= 56 or mode == "compact":
-        l1 = clip_to_width(f"{eye} HORUS {sep} {substrate_label}", cols)
-        l2 = clip_to_width(f"{repo_name}:{branch} {sep} {model}", cols)
-        l3 = clip_to_width(f"eng:{engine_id} {sep} /help @file !sh", cols)
-        return "\n".join(
-            [
-                profile.style("gold_accent", l1),
-                profile.style("slate_blue", l2),
-                profile.style("fg_muted", l3),
-            ]
-        )
+    `context_window`, `policy` and `session_id` are shown when given; nothing else is added.
+    """
+    from horus.tui.rendering.chrome import HeaderFacts, render_header
 
-    title = f"{eye} H O R U S  {sep}  Independent Agentic Workforce  {sep}  Agile Defense Systems LLC"
-    sub = f"Educated by THOTH {sep} Qualified by Evidence {sep} Governed by Design"
-    meta = f"{substrate_label} {sep} repo={repo_name} ({branch}) {sep} model={model} {sep} engine={engine_id} {sep} mode={mode}"
-    rule = rule_ch * min(cols, 96)
-    return "\n".join(
-        [
-            profile.style("gold_accent", clip_to_width(title, cols)),
-            profile.style("fg_muted", clip_to_width(sub, cols)),
-            profile.style("slate_blue", clip_to_width(meta, cols)),
-            profile.style("fg_muted", rule),
-        ]
+    return render_header(
+        profile,
+        HeaderFacts(
+            substrate=substrate_label,
+            repo_name=repo_name,
+            branch=branch,
+            model=model,
+            engine_id=engine_id,
+            mode=mode,
+            context_window=context_window,
+            policy=policy,
+            session_id=session_id,
+        ),
     )

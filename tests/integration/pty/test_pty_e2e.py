@@ -87,7 +87,7 @@ def test_pty_inline_commands_completion_approval_resize_and_clean_exit(tmp_path:
         "HORUS_OLLAMA_HOST": "http://127.0.0.1:9",  # Offline mode verification!
     }
     proc = subprocess.Popen(
-        [sys.executable, "-m", "horus", "--repo", str(repo), "--no-os-sandbox"],
+        [sys.executable, "-m", "horus", "--inline", "--repo", str(repo), "--no-os-sandbox"],
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,
@@ -231,7 +231,7 @@ def test_pty_live_local_ollama_streaming_when_resident(tmp_path: Path) -> None:
         "TERM": "xterm-256color",
     }
     proc = subprocess.Popen(
-        [sys.executable, "-m", "horus", "--repo", str(repo), "--model", "qwen25c-7b-16k:latest", "--no-os-sandbox"],
+        [sys.executable, "-m", "horus", "--inline", "--repo", str(repo), "--model", "qwen25c-7b-16k:latest", "--no-os-sandbox"],
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,

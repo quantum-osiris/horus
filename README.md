@@ -4,7 +4,7 @@
 **Lead Architect:** Devin Phillip Davis  
 **License:** Apache-2.0
 
-HORUS is the evolutionary, independently reconstructed successor to OSIRIS: a local-first intelligence development, computational education (THOTH), persistent institutional memory, and autonomous engineering workforce platform delivered as a zero-dependency-core Python package (`horus`).
+HORUS is the evolutionary, independently reconstructed successor to OSIRIS: a local-first intelligence development, computational education (THOTH), persistent institutional memory, and autonomous engineering workforce platform delivered as a Python package (`horus`) whose core needs only the standard library. The full-screen workspace adds Textual.
 
 ## Current checkout and agent instructions
 
@@ -22,7 +22,8 @@ HORUS is the evolutionary, independently reconstructed successor to OSIRIS: a lo
 | Path | Purpose |
 | :--- | :--- |
 | `src/horus/cli.py` | Entry point (`horus`, subcommands `run`, `serve`, `engines`, `doctor`, `demo`, …). |
-| `src/horus/tui/` | Console runtime, sessions, `/commands` (`checkpoint`, `resume`, …), headless view. |
+| `src/horus/tui/` | Console runtime, sessions, `/commands` (`checkpoint`, `resume`, …), inline and headless views. |
+| `src/horus/tui/workspace/` | The full-screen workspace, the default on an interactive terminal. The only package that imports Textual. |
 | `src/horus/quality/` | Engineering orchestrator (`orchestrator.py`), S10 procedure engine (`pqe.py`, `procedures.py`), independent verification/acceptance. |
 | `src/horus/engines/` | Engine adapters: `native_horus`, `aider`, `opencode`, `vibe`, `pi`, `codex`, `antigravity`, `goose`. |
 | `src/horus/engine/` | Agent loop, JSONL session persistence, profile/routing helpers. |
@@ -34,7 +35,7 @@ HORUS is the evolutionary, independently reconstructed successor to OSIRIS: a lo
 
 ## Core Design Principles
 
-1. **Zero-Dependency Core:** Core persistence (`SQLite 3` + `FTS5`), security guards (`SafePathGuard`, `ASTFirewall`), unified inference routing (`urllib.request`), and the local loopback HTTP API (`ThreadingHTTPServer` on `127.0.0.1`) run purely on Python `>=3.12` standard library modules.
+1. **Zero-Dependency Core:** Core persistence (`SQLite 3` + `FTS5`), security guards (`SafePathGuard`, `ASTFirewall`), unified inference routing (`urllib.request`), and the local loopback HTTP API (`ThreadingHTTPServer` on `127.0.0.1`) run purely on Python `>=3.12` standard library modules. The package's one dependency, `textual`, draws the full-screen workspace; everything else, including the inline console and headless runs, works without it.
 2. **Explicit Capability Provenance:** Every inference call, grading result, competency award, and dataset row carries a `capability_class`:
    - `live_inference`: Actual local model inference (Ollama or LiteRT-LM).
    - `deterministic_verification`: Direct executable verification against held-out functional tests (labels the *grading*, never the *authorship* of the graded code).
@@ -61,6 +62,27 @@ python3 -m venv --system-site-packages .venv
 ```bash
 python3 -m pip install -e ".[dev]"
 ```
+
+The offline install above uses `--no-deps`, so the full-screen workspace also needs Textual there (`.venv/bin/python -m pip install 'textual>=8.2,<9'`). Without it `horus` says so and opens the inline console.
+
+### The workspace
+
+`horus` on an interactive terminal opens a full-screen workspace on the alternate buffer: a two-line header, the conversation, the composer and a key bar. Pipes, `TERM=dumb` and `horus run --json` stay plain text.
+
+| Key | What it does |
+| :--- | :--- |
+| `Enter` / `Shift+Enter`, `Alt+Enter`, `Ctrl+J` | Send / new line |
+| `/`, `@`, `!` | Commands, files and symbols, shell command |
+| `Shift+Tab` | Next mode: chat (reads only), plan (reads only), agent, swarm (the `team` policy) |
+| `Ctrl+P` | Command palette: models, engines, projects, verification, diff, compaction |
+| `Ctrl+B` | Inspector: changed files, agents, Node Alpha, verification receipts |
+| `Ctrl+O` | Open or close all thoughts and tools |
+| `Esc` | Stop the work that is running |
+| `?` | All keys |
+
+A command that changes something waits for `y`. Changes a turn made are already in the files; the bar under them keeps them (`y`), undoes them (`n`), shows the diff (`d`) or takes new instructions (`g`). `/repo <path>` attaches another project without leaving. The header shows `Tier-1 Verified` only for an accepted independent check with a receipt, and `—` for anything that was not measured.
+
+`horus --mode=inline` (or `--inline`) opens the console that stays in the terminal's scrollback. `NO_COLOR=1` and `HORUS_ASCII_ONLY=1` apply to both.
 
 ### Local Studio capture
 

@@ -282,7 +282,7 @@ def _cmd_physics_verify(args: argparse.Namespace) -> int:
 def _cmd_tui(args: argparse.Namespace) -> int:
     from horus.tui import launch_horus_tui
 
-    mode: str | None = None
+    mode: str | None = getattr(args, "mode", None)
     if getattr(args, "dashboard", False):
         mode = "dashboard"
     elif getattr(args, "compact", False):
@@ -439,6 +439,8 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
 
 
 def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--mode", default=None, choices=("workspace", "inline", "compact", "dashboard"),
+                   help="Console to open (default: the full-screen workspace on a terminal, inline in a pipe)")
     p.add_argument("--dashboard", action="store_true", help="Launch full-screen engineering command center")
     p.add_argument("--compact", action="store_true", help="Launch compact mobile/Termux console (>=40 cols)")
     p.add_argument("--inline", action="store_true", help="Launch inline scrollback-preserving console")
@@ -564,6 +566,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 _TUI_ROOT_FLAGS: frozenset[str] = frozenset(
     {
+        "--mode",
         "--dashboard",
         "--compact",
         "--inline",
@@ -646,7 +649,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import sys
 
     raw_argv = list(argv) if argv is not None else list(sys.argv[1:])
-    if raw_argv and (raw_argv[0] in _TUI_ROOT_FLAGS or (raw_argv[0] == "tui" and "--help" not in raw_argv and "-h" not in raw_argv)):
+    if raw_argv and (raw_argv[0].split("=", 1)[0] in _TUI_ROOT_FLAGS or (raw_argv[0] == "tui" and "--help" not in raw_argv and "-h" not in raw_argv)):
         tui_argv = raw_argv[1:] if raw_argv[0] == "tui" else raw_argv
         fast_p = argparse.ArgumentParser(prog="horus")
         _add_tui_launch_flags(fast_p)

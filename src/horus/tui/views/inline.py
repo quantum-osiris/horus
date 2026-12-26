@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import re
 import select
 import shutil
 import signal
@@ -26,9 +25,26 @@ from horus.tui.commands.registry import execute_slash_command, palette_text
 from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
 from horus.tui.input.completion import complete_at_cursor
-from horus.tui.input.composer import ComposerEvent, ComposerState, TerminalInput, parse_input_chunk, parse_next_event
-from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width, sanitize_terminal_output
+from horus.tui.input.composer import (
+    ComposerEvent,
+    ComposerState,
+    TerminalInput,
+    control_input_refusal,
+    parse_input_chunk,
+    parse_next_event,
+)
+from horus.tui.rendering.ansi import TerminalStateGuard, sanitize_terminal_output
+from horus.tui.rendering.callout import render_callout
+from horus.tui.rendering.chrome import (
+    ContextUsage,
+    context_warning,
+    render_key_hints,
+    render_notice,
+    render_status_bar,
+    render_turn_note,
+)
 from horus.tui.rendering.prompt import LiveActivity, PromptPainter
+from horus.tui.rendering.stream import StreamFormatter
 from horus.tui.rendering.theme import RenderProfile, detect_render_profile, render_startup_banner
 from horus.tui.runtime import PROJECT_REQUIRED, HorusRuntimeController
 
@@ -72,7 +88,11 @@ def _restore_paste_provenance(composer: ComposerState) -> None:
 
 
 def render_status_line(controller: HorusRuntimeController, profile: RenderProfile) -> str:
-    cols = profile.columns
+    """The bar above the prompt: repo, model, engine, context in use and acceptance state.
+
+    The context figure is the runtime's estimate of what the next message sends, against the
+    window this session runs with; segments give way by importance as the terminal narrows.
+    """
     st = controller.state
     badge = profile.state_badge(st.acceptance_state.value)
     if controller.chat_only and st.acceptance_state.value in {"BLOCKED", "PROPOSED"}:
@@ -82,14 +102,16 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
         (f" [{pid}:{info.get('engine')}]" for pid, info in st.team_parts.items() if info.get("status") == "RUNNING"),
         "",
     )
-    if cols <= 60 or st.mode == "compact":
-        txt = f"[{Path(st.repo_path).name}:{st.repo_branch}] {st.model.split(':')[0]}{pol_tag} · {st.procedure_state}"
-        return f"{profile.style('fg_muted', clip_to_width(txt, max(20, cols - 18)))} {badge}"
-    meta = (
-        f"{Path(st.repo_path).name} ({st.repo_branch}) · {st.model} · {st.engine_id}{pol_tag}{running_part}"
-        f"{'' if st.procedure_state == 'IDLE' else ' · ' + st.procedure_state} · ctx:{100 * controller.context_tokens() // max(1, controller.num_ctx)}%"
+    return render_status_bar(
+        profile,
+        repo_name=Path(st.repo_path).name,
+        branch=st.repo_branch,
+        model=st.model,
+        engine=f"{st.engine_id}{pol_tag}{running_part}",
+        usage=ContextUsage(controller.context_tokens(), controller.num_ctx, estimated=True),
+        badge=badge,
+        procedure=st.procedure_state,
     )
-    return f"{profile.style('fg_muted', clip_to_width(meta, max(28, cols - 22)))}  {badge}"
 
 
 def render_remote_activity(controller: HorusRuntimeController, profile: RenderProfile) -> str:
@@ -121,7 +143,7 @@ def render_session_recap(controller: HorusRuntimeController, profile: RenderProf
     recent = [i for i in controller.state.scrollback if i.get("role") in ("operator", "assistant", "error")][-items:]
     if not recent:
         return ""
-    lines = [profile.style("slate_blue", f"[Session {controller.state.session_id} resumed · last {len(recent)} messages]")]
+    lines = [render_notice(profile, f"Session {controller.state.session_id} resumed · last {len(recent)} messages")]
     for item in recent:
         text = str(item.get("text") or "").strip()
         if len(text) > 600:
@@ -133,7 +155,7 @@ def render_session_recap(controller: HorusRuntimeController, profile: RenderProf
         lines.append(text)
     if controller.state.reconcile_required and not controller.chat_only:
         lines.append(
-            profile.style("state_amber", "[Files changed since this session stopped. Run `/checkpoint` to accept them as they are.]")
+            render_notice(profile, "Files changed since this session stopped. Run `/checkpoint` to accept them as they are.", kind="warn")
         )
     return "\n".join(lines)
 
@@ -148,6 +170,7 @@ def _read_interactive_events(
     news_fn: Callable[[], str] = lambda: "",
     keys: TerminalInput | None = None,
     resized: Callable[[], bool] = lambda: False,
+    hint_fn: Callable[[int], str] | None = None,
 ) -> list[ComposerEvent]:
     """Read keys until they produce an event.
 
@@ -165,7 +188,7 @@ def _read_interactive_events(
     keys = keys or TerminalInput()
     fd = sys.stdin.fileno()
     after_attrs = normal_attrs = normal_mode or termios.tcgetattr(fd)
-    painter = PromptPainter(prompt_str)
+    painter = PromptPainter(prompt_str, hint_fn=hint_fn)
 
     def paint(above: str = "") -> None:
         painter.paint(composer.buffer, composer.row, composer.col, above=above)
@@ -301,10 +324,13 @@ def run_interactive_session(
                         model=controller.model,
                         engine_id=controller.engine_id,
                         mode=mode,
+                        context_window=controller.num_ctx,
+                        policy=controller.policy,
+                        session_id=controller.state.session_id,
                     )
                 )
                 if controller.chat_only:
-                    emit(profile.style("slate_blue", f"[Text chat. No project tools or @files. {PROJECT_REQUIRED}]"))
+                    emit(render_callout("info", f"Text chat: no project tools or @files. {PROJECT_REQUIRED}", profile))
                 recap = render_session_recap(controller, profile)
                 if recap:
                     emit(recap)
@@ -321,10 +347,11 @@ def run_interactive_session(
 
                     if devices():  # a paired phone can join whenever HORUS is open
                         note = controller.start_link()
-                        emit(profile.style("slate_blue", f"[{note or 'Phone link on · /pair off stops it'}]"))
+                        emit(render_notice(profile, note or "Phone link on · /pair off stops it"))
 
             script_iter = iter(scripted_inputs) if scripted_inputs is not None else None
             turns_executed = 0
+            context_warned = False  # said once per climb above the high-water mark
 
             while True:
                 live = None
@@ -342,6 +369,11 @@ def run_interactive_session(
                         prompt_s = profile.style("gold_accent", glyph)
                         try:
                             if frame_hook is None:
+                                usage = ContextUsage(controller.context_tokens(), controller.num_ctx)
+                                warning = context_warning(usage)
+                                if warning and not context_warned:
+                                    emit(render_notice(profile, warning, kind="warn"))
+                                context_warned = warning is not None
                                 emit(render_status_line(controller, profile))
                             evs = _read_interactive_events(
                                 composer,
@@ -352,6 +384,7 @@ def run_interactive_session(
                                 keys=keys,
                                 resized=_redraw_if_resized,
                                 news_fn=lambda: render_remote_activity(controller, profile) if frame_hook is None else "",
+                                hint_fn=(lambda cols: render_key_hints(profile, cols)) if frame_hook is None else None,
                             )
                         except EOFError:
                             break
@@ -364,7 +397,7 @@ def run_interactive_session(
                         if ev.kind == "interrupt":
                             # Nothing is running while HORUS reads keys, so there is only text to drop.
                             composer.clear()
-                            say(profile.style("state_amber", "[Interrupted · input cleared · /exit or Ctrl+D leaves HORUS]"))
+                            say(render_notice(profile, "Interrupted · input cleared · /exit or Ctrl+D leaves HORUS", kind="warn"))
                             continue
                         if ev.kind == "scroll":
                             if frame_hook is not None:
@@ -381,9 +414,9 @@ def run_interactive_session(
                             for c in controller.state.tool_cards:
                                 c.expanded = controller.state.details_expanded
                             say(
-                                profile.style(
-                                    "slate_blue",
-                                    f"[Execution details {'EXPANDED' if controller.state.details_expanded else 'COLLAPSED'}]",
+                                render_notice(
+                                    profile,
+                                    f"Execution details {'EXPANDED' if controller.state.details_expanded else 'COLLAPSED'}",
                                 )
                             )
                             if controller.state.tool_cards and not full_screen:
@@ -403,7 +436,7 @@ def run_interactive_session(
                             controller.state.active_tab = tab_map.get(ev.panel, "Console")
                             controller.state.scroll_offset = 0
                             if not full_screen:
-                                emit(profile.style("slate_blue", f"[Switched panel -> {controller.state.active_tab}]"))
+                                emit(render_notice(profile, f"Switched panel -> {controller.state.active_tab}"))
                             if frame_hook is not None:
                                 frame_hook(controller, profile)
                             continue
@@ -476,21 +509,9 @@ def run_interactive_session(
                                 frame_hook(controller, profile)
                             continue
 
-                        first_line = text.splitlines()[0].strip() if text else ""
-                        first_token = first_line.split()[0] if first_line else ""
-                        looks_like_slash = bool(re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_token))
-                        is_control_input = (
-                            ev.mode in ("slash", "shell")
-                            or first_line.startswith(("/approve", "/deny"))
-                            or ("\n" not in text and (looks_like_slash or text.startswith("!")))
-                        )
-                        if is_control_input:
-                            reason = (
-                                "pasted control commands are not auto-executed"
-                                if ev.transport_provenance != "typed"
-                                else "control commands must start at column 1 without leading whitespace"
-                            )
-                            say(profile.style("state_red", f"Refused control input ({reason}); not sent to model chat."))
+                        refusal = control_input_refusal(text, ev.mode, ev.transport_provenance)
+                        if refusal:
+                            say(render_notice(profile, refusal, kind="error"))
                             if frame_hook is not None:
                                 frame_hook(controller, profile)
                             continue
@@ -530,23 +551,30 @@ def run_interactive_session(
                         # Conversational engineering objective
                         streamed = False
                         last_frame = time.monotonic()
+                        code_colour = StreamFormatter(profile)  # colours fenced code; text is unchanged
 
                         def _stream_out(delta: str) -> None:
                             nonlocal streamed, last_frame
                             streamed = True
                             if frame_hook is None:
-                                activity.stream(delta)
+                                activity.stream(code_colour.feed(delta))
                             elif time.monotonic() - last_frame >= 0.08:
                                 last_frame = time.monotonic()
                                 frame_hook(controller, profile)
 
                         controller.state.scroll_offset = 0
                         cards_before = len(controller.state.tool_cards)
+                        turn_started = time.monotonic()
                         with working(f"{controller.model} is working") as activity:
-                            turn_res = controller.run_conversational_objective(
-                                text,
-                                on_delta=_stream_out if (profile.is_tty and output_fn is None) else None,
-                            )
+                            try:
+                                turn_res = controller.run_conversational_objective(
+                                    text,
+                                    on_delta=_stream_out if (profile.is_tty and output_fn is None) else None,
+                                )
+                            finally:
+                                if frame_hook is None:
+                                    activity.stream(code_colour.flush())
+                        turn_elapsed = time.monotonic() - turn_started
                         if frame_hook is not None:
                             frame_hook(controller, profile)
                             continue
@@ -556,17 +584,18 @@ def run_interactive_session(
                             for nc in controller.state.tool_cards[cards_before:]:
                                 emit(render_tool_card(nc, profile))
                         if not turn_res.get("ok"):
-                            emit(profile.style("state_red", f"[{turn_res.get('code', 'ERROR')}] {turn_res.get('error', '')}"))
+                            emit(render_notice(profile, f"[{turn_res.get('code', 'ERROR')}] {turn_res.get('error', '')}", kind="error"))
+                            continue
+                        if controller.chat_only:  # nothing here can be a proposal: there is no project
                             continue
                         if turn_res.get("read_only"):
                             continue
                         edits = int((turn_res.get("stats") or {}).get("edits_applied") or 0)
                         if edits:
-                            emit(profile.style("slate_blue", f"[{edits} edit(s) applied · `/diff` shows them · `/undo` takes them back]"))
+                            emit(render_notice(profile, f"{edits} edit(s) applied · `/diff` shows them · `/undo` takes them back"))
                         emit(
-                            profile.style(
-                                "fg_muted",
-                                f"[proposal recorded · acceptance={controller.state.acceptance_state.value} · run `/verify` for independent QCA acceptance]",
+                            render_turn_note(
+                                profile, acceptance=controller.state.acceptance_state.value, elapsed_s=turn_elapsed
                             )
                         )
 
@@ -575,7 +604,7 @@ def run_interactive_session(
                 except KeyboardInterrupt:
                     ack_ms = controller.cancel_active()
                     composer.clear()
-                    say(profile.style("state_amber", f"[Interrupted active operation in {ack_ms}ms]"))
+                    say(render_notice(profile, f"Interrupted active operation in {ack_ms}ms", kind="warn"))
     finally:
         controller.listener = None
         if old_winch is not None and hasattr(signal, "SIGWINCH"):

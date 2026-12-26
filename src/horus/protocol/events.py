@@ -52,6 +52,8 @@ class AcceptanceState(StrEnum):
 TRANSIENT_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "stream.delta",
+        "reasoning.delta",
+        "worker.progress",
         "telemetry.snapshot",
         "ui.redraw",
     }
@@ -70,6 +72,7 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "proposal.approval",  # an Approve-once gesture was granted or refused, with the executed count
         "message.submitted",
         "stream.delta",
+        "reasoning.delta",  # the model's thinking, shown live and never written to the journal
         "stream.completed",
         "tool.proposed",
         "tool.executing",
@@ -78,6 +81,7 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "auth.decided",
         "procedure.transition",
         "worker.assigned",
+        "worker.progress",  # what a running engine is doing now, shown live and never written to the journal
         "team.planned",
         "team.part.updated",
         "team.review.completed",

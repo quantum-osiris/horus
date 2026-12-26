@@ -317,7 +317,7 @@ class VibeProfileAdapter:
             UnsupportedSetting(
                 key="enable_mouse_capture",
                 value_type="bool",
-                reason="the HORUS TUI never captures mouse input; current behavior preserved",
+                reason="the HORUS workspace always takes the mouse and the inline console never does; there is no setting for it",
             )
         )
         unsupported.append(

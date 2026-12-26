@@ -9,7 +9,7 @@ import shutil
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from horus.tui.rendering.ansi import clip_to_width, display_width, grapheme_width, graphemes, strip_ansi
 from horus.tui.rendering.theme import RenderProfile
@@ -50,13 +50,20 @@ def lay_out(
 
 
 class PromptPainter:
-    """Keeps the editor on screen: redraws it in place, however many rows it takes."""
+    """Keeps the editor on screen: redraws it in place, however many rows it takes.
 
-    def __init__(self, prompt: str) -> None:
+    `hint_fn(columns)` gives one line drawn under the prompt while nothing is typed (the key
+    hints). It goes away with the first key and is cleared on submit, so it never reaches the
+    scrollback.
+    """
+
+    def __init__(self, prompt: str, *, hint_fn: Callable[[int], str] | None = None) -> None:
         self.prompt = prompt
+        self.hint_fn = hint_fn
         self._widths: list[int] = []
         self._cursor = (0, 0)
         self._cols = 0
+        self._hint_shown = False
 
     def _to_start(self) -> str:
         """Back to the first row, allowing for rows that a narrower window has folded."""
@@ -73,20 +80,26 @@ class PromptPainter:
         if len(rows) >= height:  # show the part around the cursor
             first = min(max(0, y - (height - 2) // 2), len(rows) - (height - 1))
             rows, y = rows[first : first + height - 1], y - first
+        empty = len(lines) == 1 and not lines[0]
+        hint = self.hint_fn(cols) if self.hint_fn is not None and empty and len(rows) + 1 < height else ""
         out = self._to_start() + (above.rstrip("\n").replace("\n", "\r\n") + "\r\n" if above else "")
         out += "\r\n".join(text for text, _ in rows)
-        up = len(rows) - 1 - y
+        if hint:
+            out += "\r\n" + hint
+        up = len(rows) - 1 - y + (1 if hint else 0)
         out += (f"\x1b[{up}A" if up else "") + "\r" + (f"\x1b[{x}C" if x else "")
         sys.stdout.write(out)
         sys.stdout.flush()
         self._widths, self._cursor, self._cols = [w for _, w in rows], (y, x), cols
+        self._hint_shown = bool(hint)
 
     def leave(self) -> None:
         """Go to the line below, and leave what was typed in the scrollback."""
         down = len(self._widths) - 1 - self._cursor[0]
-        sys.stdout.write((f"\x1b[{down}B" if down > 0 else "") + "\r\n")
+        clear_hint = "\x1b[J" if self._hint_shown else ""  # the line below is the hint: wipe it
+        sys.stdout.write((f"\x1b[{down}B" if down > 0 else "") + "\r\n" + clear_hint)
         sys.stdout.flush()
-        self._widths, self._cursor = [], (0, 0)
+        self._widths, self._cursor, self._hint_shown = [], (0, 0), False
 
 
 class LiveActivity:

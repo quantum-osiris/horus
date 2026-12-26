@@ -50,6 +50,12 @@ def _fuzzy_score(query: str, candidate: str) -> int | None:
     return None
 
 
+def rank(token: str, options: Sequence[str], *, limit: int = 12) -> list[str]:
+    """The options that match what was typed, best first."""
+    scored = [(score, option) for option in options if (score := _fuzzy_score(token, option)) is not None]
+    return [option for _, option in sorted(scored, key=lambda x: (-x[0], x[1]))][:limit]
+
+
 def _safe_completion_token(rel_path: str) -> str:
     if rel_path.startswith("!"):
         return f"./{rel_path}"
@@ -147,8 +153,7 @@ def complete_at_cursor(composer: ComposerState, controller: HorusRuntimeControll
     if composer.active_mode() == "slash" and composer.row == 0:
         if token == before:
             return token, complete_slash_command(token, list_command_names())
-        scored = [(_fuzzy_score(token, arg), arg) for arg in command_arguments(before.split()[0], controller)]
-        return token, [arg for sc, arg in sorted(((s, a) for s, a in scored if s is not None), key=lambda x: (-x[0], x[1]))][:12]
+        return token, rank(token, command_arguments(before.split()[0], controller))
     if composer.is_empty():
         return "", complete_slash_command("/", list_command_names(), limit=8)
     return token, []

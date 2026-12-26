@@ -10,6 +10,7 @@ from horus.tui.rendering.theme import detect_render_profile
 from horus.tui.views.inline import render_status_line, run_inline_console
 from horus.workspace_scan import INCOMPLETE_TREE, MAX_FILE_BYTES, WorkspaceScan
 
+
 DRAFT = ("Give me the exact Claude Code prompt to get Docker working on Node Beta WSL2 "
          "and verify it before running the Enigma qualification. No pushes or submissions.")
 

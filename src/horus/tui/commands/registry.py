@@ -24,7 +24,7 @@ from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairin
 from horus.tui.components.approval import AuthorizationError, render_approval_dialog
 from horus.tui.rendering.diff_view import render_diff_lines
 from horus.tui.rendering.theme import RenderProfile, render_theme_preview
-from horus.tui.runtime import PROJECT_REQUIRED, HorusRuntimeController
+from horus.tui.runtime import INTERACTION_MODES, PROJECT_REQUIRED, HorusRuntimeController
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,11 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/proposal", "Governance", "[show | history | reject | reload | selftest]", "Review the open paste proposal (F6 approves the shown revision once)", "proposals.workflow"),
     CommandSpec("/audit", "Governance", "", "Inspect authorization audit trail & provenance triggers", "governance.audit_trail"),
     CommandSpec("/evidence", "Governance", "", "Inspect independent verification receipts in SQLite & session", "db.verification_receipts"),
-    # Runtime (10)
+    # Runtime (14)
+    CommandSpec("/repo", "Runtime", "[path]", "Show the attached project, or attach another folder without leaving", "tui.runtime.attach_repo"),
+    CommandSpec("/mode", "Runtime", "[chat|plan|agent|swarm]", "Choose how messages are treated: read-only, plan, automatic, or team", "tui.runtime.set_interaction"),
+    CommandSpec("/clear", "Runtime", "", "Start an empty session here; the current one stays in /sessions", "tui.runtime.new_session"),
+    CommandSpec("/mcp", "Runtime", "", "Say whether MCP servers are available to HORUS", "tui.commands.mcp"),
     CommandSpec("/status", "Runtime", "", "Inspect runtime, procedure state, acceptance state & budgets", "tui.runtime.status"),
     CommandSpec("/nodes", "Runtime", "", "Discover Node Beta (WSL2/GPU) & Node Alpha (Termux/ARM64) state", "resources.dual_substrate"),
     CommandSpec("/route", "Runtime", "[local|node_beta|node_alpha]", "Configure governed workload routing across substrates", "resources.workload_routing"),
@@ -117,6 +121,10 @@ def command_arguments(command: str, controller: HorusRuntimeController) -> list[
         return [r.authorization_id for r in controller.auth_broker.pending_requests()]
     if command == "/help":
         return [s.name for s in COMMAND_SPECS]
+    if command == "/repo":
+        return known_projects(controller)
+    if command == "/mode":
+        return list(INTERACTION_MODES)
     if command in ("/circuit", "/simulate"):
         from horus.research.commands import circuit_choices
 
@@ -140,6 +148,61 @@ def command_arguments(command: str, controller: HorusRuntimeController) -> list[
         "/route": ["local", "node_alpha", "node_beta"],
         "/settings": ["details=off", "details=on", "tab=Console", "tab=Evidence", "tab=System", "tab=Workforce", "temperature="],
     }.get(command, [])
+
+
+def known_projects(controller: HorusRuntimeController, *, limit: int = 20) -> list[str]:
+    """Folders that already have HORUS sessions and still exist, most recent first."""
+    rows = controller.conn.execute(
+        "SELECT workspace_path, MAX(updated_at) AS seen FROM tui_engineering_sessions "
+        "GROUP BY workspace_path ORDER BY seen DESC LIMIT 60"
+    )
+    found = [str(r["workspace_path"]) for r in rows]
+    return [p for p in found if Path(p).is_dir() and not not_a_project(Path(p))][:limit]
+
+
+def _repo_command(arg: str, controller: HorusRuntimeController, provenance: str) -> CommandResult:
+    cmd = "/repo"
+    if not arg:
+        here = "no project attached (text chat only)" if controller.chat_only else (
+            f"{controller.repo} ({controller.state.repo_branch or 'no branch'})")
+        others = [p for p in known_projects(controller) if p != str(controller.repo)]
+        lines = [f"Project: {here}"]
+        if others:
+            lines += ["Recent projects:", *(f"  {p}" for p in others[:10])]
+        lines.append("Attach another with /repo <path>.")
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"repo": str(controller.repo), "recent": others})
+    if provenance != "typed":  # it changes which files later requests may edit
+        return CommandResult(command=cmd, ok=False, code="DENIED", text="`/repo <path>` only works when typed, never from pasted text.")
+    res = controller.attach_repo(arg.strip().strip("\"'"))
+    if not res["ok"]:
+        return CommandResult(command=cmd, ok=False, code=str(res["code"]), text=str(res["message"]))
+    if not res["switched"]:
+        return CommandResult(command=cmd, ok=True, text=f"Already in {res['repo']}.", data=res)
+    text = f"Attached {res['repo']} (session {controller.state.session_id})."
+    if res["chat_only"]:
+        text += " This is not a project folder, so only text chat works here."
+    elif controller.state.reconcile_required:
+        text += " Its files could not be scanned completely; /status says why."
+    return CommandResult(command=cmd, ok=True, text=text, data={**res, "switched_session": True})
+
+
+def _mode_command(arg: str, controller: HorusRuntimeController) -> CommandResult:
+    cmd = "/mode"
+    if arg:
+        res = controller.set_interaction(arg)
+        if not res["ok"]:
+            return CommandResult(command=cmd, ok=False, code=str(res["code"]), text=str(res["message"]))
+    about = {
+        "chat": "answers and reads files, never edits",
+        "plan": "replies with a plan, never edits",
+        "agent": "questions read; change requests edit, check and repair",
+        "swarm": "like agent, with change requests split across a team",
+    }
+    now = controller.interaction
+    lines = [f"Mode: {now} ({about[now]})"]
+    if not arg:
+        lines += [f"  {'*' if m == now else ' '} {m:<6} {about[m]}" for m in INTERACTION_MODES]
+    return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"mode": now, "policy": controller.policy})
 
 
 def _untracked_diff(repo: Path, only: str) -> str:
@@ -345,6 +408,45 @@ def _parse_dispatch_flags(raw_arg: str) -> tuple[str, str | None, str | None]:
     return " ".join(tokens[idx:]).strip(), engine_ov, policy_ov
 
 
+def decide_authorization(
+    controller: HorusRuntimeController, aid: str, decision: str, *, by_key: bool = False
+) -> CommandResult:
+    """Record the operator's answer to a pending request, and run what they approved.
+
+    `by_key`: a single key answered a prompt on the screen. Such a key does not count in the first
+    moment after the prompt appears, when it may have been meant for something else.
+    """
+    cmd = "/deny" if decision == "deny" else "/approve"
+    try:
+        req = controller.auth_broker.decide(
+            aid, decision=decision, actor_source="operator_interactive" if by_key else "operator_command",
+            enforce_grace_period=by_key,
+        )
+    except AuthorizationError as exc:
+        if decision == "deny":
+            return CommandResult(command=cmd, ok=False, code="ERROR", text=f"Deny failed: {exc}")
+        return CommandResult(command=cmd, ok=False, code="DENIED", text=f"Authorization failed: {exc}")
+    controller.journal.emit(
+        "auth.decided",
+        producer="horus.governance",
+        authorization_id=aid,
+        payload={"authorization_id": aid, "decision": decision, "status": req.status},
+        execution_node=controller.node_id,
+    )
+    if decision == "deny":
+        return CommandResult(command=cmd, ok=True, text=f"Denied authorization `{aid}`.", data=req.to_dict())
+    # If the approved action was a `!shell` command, execute it immediately with revalidation!
+    if req.requested_action.startswith("!"):
+        sh_res = controller.execute_governed_shell(req.requested_action[1:], authorization_id=aid)
+        return CommandResult(
+            command=cmd,
+            ok=bool(sh_res.get("ok")),
+            text=f"Approved `{aid}` ({req.status}) & executed `{req.requested_action}`:\n{sh_res.get('output', '')}",
+            data=sh_res,
+        )
+    return CommandResult(command=cmd, ok=True, text=f"Authorized `{aid}` ({req.status}).", data=req.to_dict())
+
+
 def execute_slash_command(
     raw_line: str,
     controller: HorusRuntimeController,
@@ -385,6 +487,23 @@ def execute_slash_command(
 
     if cmd == "/pair":
         return _pair_command(arg, controller, transport_provenance)
+
+    if cmd == "/repo":
+        return _repo_command(arg, controller, transport_provenance)
+
+    if cmd == "/mode":
+        return _mode_command(arg, controller)
+
+    if cmd == "/clear":
+        old = controller.state.session_id
+        new = controller.new_session()
+        return CommandResult(command=cmd, ok=True, text=f"New session {new}. The previous one is still there: /resume {old}",
+                             data={"previous": old, "session_id": new, "switched_session": True})
+
+    if cmd == "/mcp":
+        return CommandResult(command=cmd, ok=False, code="UNAVAILABLE", text=(
+            "HORUS has no MCP client yet, so no MCP servers are connected. "
+            "/skills lists the tools the engine does have."))
 
     if cmd == "/exit":
         return CommandResult(command=cmd, ok=True, should_exit=True, text="Session persisted. Exiting HORUS console.")
@@ -510,7 +629,8 @@ def execute_slash_command(
         proc = subprocess.run(cmd_argv, capture_output=True, text=True, timeout=10, check=False)
         diff = (proc.stdout or "") + _untracked_diff(controller.repo, arg)
         rendered = render_diff_lines(diff, profile) if diff else []
-        return CommandResult(command=cmd, ok=True, text="\n".join(rendered) or "No changes.", data={"lines": len(rendered)})
+        return CommandResult(command=cmd, ok=True, text="\n".join(rendered) or "No changes.",
+                             data={"lines": len(rendered), "diff": diff})
 
     if cmd == "/test":
         target = arg or ("tests" if (controller.repo / "tests").exists() else ".")
@@ -732,30 +852,8 @@ def execute_slash_command(
         toks = arg.split()
         if not toks:
             return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/approve <authorization_id> [once|scoped]`")
-        aid = toks[0]
-        mode_tok = toks[1].lower() if len(toks) > 1 else "once"
-        dec = "approve_scoped" if mode_tok == "scoped" else "approve_once"
-        try:
-            req = controller.auth_broker.decide(aid, decision=dec, actor_source="operator_command")
-        except AuthorizationError as exc:
-            return CommandResult(command=cmd, ok=False, code="DENIED", text=f"Authorization failed: {exc}")
-        controller.journal.emit(
-            "auth.decided",
-            producer="horus.governance",
-            authorization_id=aid,
-            payload={"authorization_id": aid, "decision": dec, "status": req.status},
-            execution_node=controller.node_id,
-        )
-        # If the approved action was a `!shell` command, execute it immediately with revalidation!
-        if req.requested_action.startswith("!"):
-            sh_res = controller.execute_governed_shell(req.requested_action[1:], authorization_id=aid)
-            return CommandResult(
-                command=cmd,
-                ok=bool(sh_res.get("ok")),
-                text=f"Approved `{aid}` ({req.status}) & executed `{req.requested_action}`:\n{sh_res.get('output', '')}",
-                data=sh_res,
-            )
-        return CommandResult(command=cmd, ok=True, text=f"Authorized `{aid}` ({req.status}).", data=req.to_dict())
+        scoped = len(toks) > 1 and toks[1].lower() == "scoped"
+        return decide_authorization(controller, toks[0], "approve_scoped" if scoped else "approve_once")
 
     if cmd == "/proposal":
         wf = controller.proposals
@@ -787,19 +885,7 @@ def execute_slash_command(
     if cmd == "/deny":
         if not arg:
             return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: `/deny <authorization_id>`")
-        aid = arg.split()[0]
-        try:
-            req = controller.auth_broker.decide(aid, decision="deny", actor_source="operator_command")
-        except AuthorizationError as exc:
-            return CommandResult(command=cmd, ok=False, code="ERROR", text=f"Deny failed: {exc}")
-        controller.journal.emit(
-            "auth.decided",
-            producer="horus.governance",
-            authorization_id=aid,
-            payload={"authorization_id": aid, "decision": "deny", "status": req.status},
-            execution_node=controller.node_id,
-        )
-        return CommandResult(command=cmd, ok=True, text=f"Denied authorization `{aid}`.", data=req.to_dict())
+        return decide_authorization(controller, arg.split()[0], "deny")
 
     if cmd == "/audit":
         trail = controller.auth_broker.audit_trail
