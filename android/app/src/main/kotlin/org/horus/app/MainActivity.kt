@@ -96,7 +96,7 @@ data class EditorJumpTarget(
 
 class MainActivity : ComponentActivity() {
     private val incomingTab = mutableStateOf<HorusModeTab?>(null)
-    private val incomingText = mutableStateOf("")
+    private val incomingText = mutableStateOf<TabDraft?>(null)
     private val incomingCaptureBar = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,10 +112,10 @@ class MainActivity : ComponentActivity() {
                         HorusWorkstationShell(
                             requestedTab = incomingTab.value,
                             onConsumedTab = { incomingTab.value = null },
-                            incomingDraft = incomingText.value,
+                            handoff = incomingText.value,
                             showCaptureBanner = incomingCaptureBar.value,
                             onDismissCaptureBanner = { incomingCaptureBar.value = false },
-                            onConsumeDraft = { incomingText.value = "" },
+                            onConsumeDraft = { incomingText.value = null },
                         )
                     }
                 }
@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
             incomingCaptureBar.value = isExternalShareOrSelect || tabRaw.isNullOrBlank()
         }
         if (!text.isNullOrBlank()) {
-            incomingText.value = text.toString()
+            incomingTab.value?.let { incomingText.value = TabDraft(it, text.toString()) }
         }
     }
 }
@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
 private fun HorusWorkstationShell(
     requestedTab: HorusModeTab?,
     onConsumedTab: () -> Unit,
-    incomingDraft: String,
+    handoff: TabDraft?,
     showCaptureBanner: Boolean,
     onDismissCaptureBanner: () -> Unit,
     onConsumeDraft: () -> Unit,
@@ -184,7 +184,7 @@ private fun HorusWorkstationShell(
     val lastTabPerDestination = remember { mutableStateMapOf<HorusDestination, HorusModeTab>() }
     var approvalRevision by remember { mutableIntStateOf(0) }
     var activeSessionId by rememberSaveable { mutableStateOf<String?>(null) }
-    var internalDraft by rememberSaveable { mutableStateOf("") }
+    var internalDraft by rememberSaveable { mutableStateOf<TabDraft?>(null) }
     var lastCapturedText by rememberSaveable { mutableStateOf("") }
     var connectivity by remember { mutableStateOf<NodeConnectivitySnapshot?>(null) }
     var probeTick by remember { mutableIntStateOf(0) }
@@ -202,10 +202,16 @@ private fun HorusWorkstationShell(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val effectiveDraft = incomingDraft.ifBlank { internalDraft }
+    val incomingDraft = handoff?.text.orEmpty()
+    val pendingDraft = handoff ?: internalDraft
     val consumeEffectiveDraft: () -> Unit = {
         onConsumeDraft()
-        internalDraft = ""
+        internalDraft = null
+    }
+    val routeDraftToTab: (HorusModeTab, String) -> Unit = { target, text ->
+        onConsumeDraft()
+        internalDraft = TabDraft(target, text)
+        activeTab = target
     }
 
     val routeJumpToEditor: (String, Int, Int) -> Unit = { filePath, line1Based, col1Based ->
@@ -437,15 +443,13 @@ private fun HorusWorkstationShell(
                                 color = HorusPalette.TextSecondary,
                             )
                             FilledTonalButton(onClick = {
-                                internalDraft = "__COMPILE_DNA__:$lastCapturedText"
-                                activeTab = HorusModeTab.IDE
+                                routeDraftToTab(HorusModeTab.IDE, "__COMPILE_DNA__:$lastCapturedText")
                                 onDismissCaptureBanner()
                             }) {
                                 Text("Open in IDE", fontSize = 11.5.sp)
                             }
                             TextButton(onClick = {
-                                internalDraft = "__COMPILE_DNA__:$lastCapturedText"
-                                activeTab = HorusModeTab.RESEARCH
+                                routeDraftToTab(HorusModeTab.RESEARCH, "__COMPILE_DNA__:$lastCapturedText")
                                 onDismissCaptureBanner()
                             }) {
                                 Text("Compile DNA", fontSize = 11.5.sp)
@@ -460,8 +464,7 @@ private fun HorusWorkstationShell(
                                 Text("+ Mission", fontSize = 11.5.sp)
                             }
                             TextButton(onClick = {
-                                internalDraft = lastCapturedText
-                                activeTab = HorusModeTab.INTELLIGENCE
+                                routeDraftToTab(HorusModeTab.INTELLIGENCE, lastCapturedText)
                                 onDismissCaptureBanner()
                             }) {
                                 Text("Dual Intel", fontSize = 11.5.sp)
@@ -482,6 +485,7 @@ private fun HorusWorkstationShell(
                         },
                         label = "horus_active_mode_transition",
                     ) { targetTab ->
+                        val effectiveDraft = pendingDraft?.textFor(targetTab).orEmpty()
                         when (targetTab) {
                             HorusModeTab.WORKSTATION -> FoldableWorkstationScreen(
                                 coordinator = coordinator,
@@ -552,10 +556,9 @@ private fun HorusWorkstationShell(
                             HorusModeTab.ISIS -> IsisScreen(
                                 coordinator = coordinator,
                                 isis = isis,
-                                onRouteDraftToTab = { target, draft ->
-                                    internalDraft = draft
-                                    activeTab = target
-                                },
+                                incomingDraft = effectiveDraft,
+                                onConsumeIncomingDraft = consumeEffectiveDraft,
+                                onRouteDraftToTab = routeDraftToTab,
                                 onPromoteSeed = { promoteSeed = it },
                             )
                             HorusModeTab.SETTINGS -> SettingsScreen(
@@ -652,7 +655,7 @@ private fun HorusWorkstationShell(
                         approvalRevision++
                         scope.launch { snackbarHostState.showSnackbar("Checkpoint rev #${continuityLedger.checkpointRevision} handed off to $target") }
                     }
-                    "action_new_mission" -> promoteSeed = MissionDraftSeed(title = "", objective = effectiveDraft)
+                    "action_new_mission" -> promoteSeed = MissionDraftSeed(title = "", objective = pendingDraft?.text.orEmpty())
                     "tab_scorecard" -> {
                         workforceSection = "scorecard"
                         activeTab = HorusModeTab.WORKFORCE

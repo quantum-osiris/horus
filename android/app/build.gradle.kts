@@ -34,6 +34,7 @@ android {
         targetSdk = 37
         versionCode = 2
         versionName = "0.3.0-horus-keyboard"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "HORUS_GEMINI_KEY", "\"${horusLocalKey("GEMINI_API_KEY")}\"")
         buildConfigField("String", "HORUS_MISTRAL_KEY", "\"${horusLocalKey("MISTRAL_API_KEY")}\"")
     }
@@ -74,4 +75,6 @@ dependencies {
     implementation(libs.bouncycastle.bcprov)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

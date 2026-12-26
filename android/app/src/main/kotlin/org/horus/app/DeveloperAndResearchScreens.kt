@@ -23,10 +23,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -70,8 +76,6 @@ import org.osiris.android.sdk.obj
 import org.osiris.android.sdk.str
 import org.osiris.android.sdk.strList
 
-private enum class DevPane { CONSOLE, MISSIONS, FILES }
-
 private fun sessionBadgeColor(state: String, running: Boolean): Color = when {
     running -> HorusPalette.AccentCyan
     state == "VERIFIED_SUCCESS" -> HorusPalette.VerifiedGreen
@@ -94,7 +98,10 @@ fun DeveloperScreen(
     onPromoteSeed: (MissionDraftSeed) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var pane by rememberSaveable { mutableStateOf(DevPane.CONSOLE) }
+    var pane by rememberSaveable { mutableStateOf(MissionsPane.CHAT) }
+    LaunchedEffect(incomingDraft) {
+        if (incomingDraft.isNotBlank()) pane = MissionsPane.CHAT
+    }
     var sessionsPayload by remember { mutableStateOf<JsonObject?>(null) }
     var missionsPayload by remember { mutableStateOf<JsonObject?>(null) }
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -149,26 +156,11 @@ fun DeveloperScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
-                selected = pane == DevPane.CONSOLE,
-                onClick = { pane = DevPane.CONSOLE },
-                label = { Text("Sessions (${visibleSessions.size})") },
-            )
-            FilterChip(
-                selected = pane == DevPane.MISSIONS,
-                onClick = { pane = DevPane.MISSIONS },
-                label = { Text("Missions (${missions.size})") },
-            )
-            FilterChip(
-                selected = pane == DevPane.FILES,
-                onClick = { pane = DevPane.FILES },
-                label = { Text("Repo Files") },
-            )
-            if (pane == DevPane.CONSOLE && allSessions.size > visibleSessions.size || !hideEmptySessions) {
+            for (p in MissionsPane.entries) {
                 FilterChip(
-                    selected = hideEmptySessions,
-                    onClick = { hideEmptySessions = !hideEmptySessions },
-                    label = { Text(if (hideEmptySessions) "Non-empty" else "All (${allSessions.size})", fontSize = 11.sp) },
+                    selected = pane == p,
+                    onClick = { pane = p },
+                    label = { Text(MissionsChatModel.paneLabel(p, missions.size)) },
                 )
             }
             TextButton(onClick = { reloadTick++ }) { Text("Refresh", fontSize = 12.sp) }
@@ -176,7 +168,7 @@ fun DeveloperScreen(
         problem?.let { Text(it, color = HorusPalette.WarningAmber, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) }
 
         when (pane) {
-            DevPane.CONSOLE -> {
+            MissionsPane.CHAT -> {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val wide = maxWidth >= 600.dp
                     Row(Modifier.fillMaxSize()) {
@@ -189,7 +181,15 @@ fun DeveloperScreen(
                                     Row(
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        if (allSessions.size > visibleSessions.size || !hideEmptySessions) {
+                                            FilterChip(
+                                                selected = hideEmptySessions,
+                                                onClick = { hideEmptySessions = !hideEmptySessions },
+                                                label = { Text(if (hideEmptySessions) "Non-empty" else "All (${allSessions.size})", fontSize = 11.sp) },
+                                            )
+                                        }
                                         for (repo in repos) {
                                             Button(
                                                 onClick = {
@@ -278,7 +278,7 @@ fun DeveloperScreen(
                 }
             }
 
-            DevPane.MISSIONS -> {
+            MissionsPane.MISSIONS -> {
                 MissionsListPane(
                     coordinator = coordinator,
                     missions = missions,
@@ -292,7 +292,7 @@ fun DeveloperScreen(
                     onOpenSession = { sid ->
                         selectedSessionId = sid
                         onActiveSessionChanged(sid)
-                        pane = DevPane.CONSOLE
+                        pane = MissionsPane.CHAT
                     },
                     onCreateMission = {
                         onPromoteSeed(MissionDraftSeed(title = "", objective = "", repo = selectedRepo))
@@ -301,7 +301,7 @@ fun DeveloperScreen(
                 )
             }
 
-            DevPane.FILES -> {
+            MissionsPane.FILES -> {
                 RepoInspectorPane(
                     coordinator = coordinator,
                     repos = repos,
@@ -333,8 +333,54 @@ private fun SessionConsolePane(
     var engineeringTaskMode by rememberSaveable { mutableStateOf(false) }
     var diffModalText by remember { mutableStateOf<String?>(null) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    fun runCheckpoint() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    coordinator.requireSdk().checkpoint(sessionId)
+                    statusBanner = "Checkpoint accepted — repository state synced."
+                    onRefreshSessions()
+                }.onFailure { statusBanner = it.message }
+            }
+        }
+    }
+
+    fun showDiff() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val d = coordinator.requireSdk().diff(sessionId)
+                    val untracked = d.strList("untracked")
+                    diffModalText = buildString {
+                        append(d.str("diff"))
+                        untracked.forEach { append("\nNew file: $it") }
+                        if (d.bool("truncated")) append("\n… diff truncated")
+                    }.ifBlank { "Working tree clean (no changes)." }
+                }.onFailure { statusBanner = it.message }
+            }
+        }
+    }
+
+    fun saveAsMission() {
+        val validCandidate = draft.ifBlank {
+            lines.lastOrNull {
+                it.who in setOf(TranscriptLine.Who.HORUS, TranscriptLine.Who.YOU) &&
+                    !it.text.startsWith("[Stopped without a final answer")
+            }?.text.orEmpty()
+        }
+        onPromoteSeed(
+            MissionDraftSeed(
+                title = validCandidate.lineSequence().firstOrNull()?.take(64).orEmpty(),
+                objective = validCandidate,
+                originSessionId = sessionId,
+                repo = sessionMeta?.str("workspace_path").orEmpty(),
+            )
+        )
+    }
 
     LaunchedEffect(incomingDraft) {
         if (incomingDraft.isNotBlank()) {
@@ -399,17 +445,6 @@ private fun SessionConsolePane(
                         color = HorusPalette.TextMuted,
                     )
                 }
-                OutlinedButton(onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                coordinator.requireSdk().checkpoint(sessionId)
-                                statusBanner = "Checkpoint accepted — repository state synced."
-                                onRefreshSessions()
-                            }.onFailure { statusBanner = it.message }
-                        }
-                    }
-                }) { Text("Checkpoint", fontSize = 11.5.sp) }
                 if (isInterrupted) {
                     Button(onClick = {
                         scope.launch {
@@ -422,6 +457,26 @@ private fun SessionConsolePane(
                             }
                         }
                     }) { Text("Resume", fontSize = 11.5.sp) }
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More chat actions")
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        for (action in ChatMenuAction.entries) {
+                            DropdownMenuItem(
+                                text = { Text(action.label) },
+                                onClick = {
+                                    menuOpen = false
+                                    when (action) {
+                                        ChatMenuAction.CHECKPOINT -> runCheckpoint()
+                                        ChatMenuAction.DIFF -> showDiff()
+                                        ChatMenuAction.SAVE_AS_MISSION -> saveAsMission()
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -590,40 +645,9 @@ private fun SessionConsolePane(
             FilterChip(
                 selected = engineeringTaskMode,
                 onClick = { engineeringTaskMode = !engineeringTaskMode },
-                label = { Text(if (engineeringTaskMode) "Engineering Edit Task" else "Chat / Inspect") },
+                label = { Text(MissionsChatModel.modeLabel(engineeringTaskMode)) },
             )
-            TextButton(onClick = {
-                val validCandidate = draft.ifBlank {
-                    lines.lastOrNull {
-                        it.who in setOf(TranscriptLine.Who.HORUS, TranscriptLine.Who.YOU) &&
-                            !it.text.startsWith("[Stopped without a final answer")
-                    }?.text.orEmpty()
-                }
-                onPromoteSeed(
-                    MissionDraftSeed(
-                        title = validCandidate.lineSequence().firstOrNull()?.take(64).orEmpty(),
-                        objective = validCandidate,
-                        originSessionId = sessionId,
-                        repo = sessionMeta?.str("workspace_path").orEmpty(),
-                    )
-                )
-            }) { Text("→Mission") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            val d = coordinator.requireSdk().diff(sessionId)
-                            val untracked = d.strList("untracked")
-                            diffModalText = buildString {
-                                append(d.str("diff"))
-                                untracked.forEach { append("\nNew file: $it") }
-                                if (d.bool("truncated")) append("\n… diff truncated")
-                            }.ifBlank { "Working tree clean (no changes)." }
-                        }.onFailure { statusBanner = it.message }
-                    }
-                }
-            }) { Text("Diff") }
             if (running) {
                 OutlinedButton(onClick = {
                     scope.launch {

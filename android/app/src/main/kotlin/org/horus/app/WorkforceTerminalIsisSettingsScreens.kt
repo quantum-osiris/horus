@@ -439,6 +439,8 @@ fun TerminalScreen(
 fun IsisScreen(
     coordinator: HorusWorkstationCoordinator,
     isis: IsisVoiceController,
+    incomingDraft: String,
+    onConsumeIncomingDraft: () -> Unit,
     onRouteDraftToTab: (HorusModeTab, String) -> Unit,
     onPromoteSeed: (MissionDraftSeed) -> Unit,
 ) {
@@ -446,6 +448,12 @@ fun IsisScreen(
     val voiceState by isis.state.collectAsState()
     val scope = rememberCoroutineScope()
     var transcriptDraft by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(incomingDraft) {
+        if (incomingDraft.isNotBlank()) {
+            transcriptDraft = (transcriptDraft + "\n" + incomingDraft).trim()
+            onConsumeIncomingDraft()
+        }
+    }
     var spokenAnswer by rememberSaveable { mutableStateOf("") }
     var answerModel by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }

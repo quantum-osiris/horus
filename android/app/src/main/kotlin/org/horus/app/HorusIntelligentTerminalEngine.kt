@@ -62,8 +62,14 @@ data class TerminalCommandBlock(
     val lines: List<TerminalOutputLine> = emptyList(),
     val diagnostics: List<TerminalDiagnosticItem> = emptyList(),
     val backendLabel: String = "POSIX sh",
+    /** How many runs this card stands for; see [TerminalScrollback]. */
+    val runCount: Int = 1,
 ) {
     val isRunning: Boolean get() = exitCode == null
+
+    /** Same command, same exit code and exactly the same output lines as [other]. */
+    fun printedSameAs(other: TerminalCommandBlock): Boolean =
+        command == other.command && exitCode == other.exitCode && lines == other.lines
 
     fun plainOutputText(): String =
         lines.joinToString("\n") { HorusAnsiParser.stripAnsi(it.rawText) }

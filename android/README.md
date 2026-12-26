@@ -10,14 +10,20 @@ HORUS to run commands in Termux in the app's permissions.
 
 ## Keyboard
 
-`./gradlew :keyboard:assembleDebug` builds `org.horus.keyboard`, the NEXUS keyboard carried over from
-`osiris-android`. It has no internet permission. To hand text to HORUS, select it and choose HORUS in the
-text menu. Its AI actions that relied on the OSIRIS app's broker are not connected yet.
+The main app (`org.horus.app`) hosts the HORUS Keyboard and its settings. Enable it in Android's
+system keyboard settings. The older `:keyboard` module still builds a separate package with no
+Internet permission and no registered input method. Installing the main app is sufficient.
+
+Run `./gradlew test :app:lintDebug :keyboard:lintDebug` for local checks. With a test device attached,
+run `./gradlew :app:connectedDebugAndroidTest :keyboard:connectedDebugAndroidTest` to check registration,
+settings, haptic permission, editor behavior and the absence of a second HORUS input method.
 
 ### Split-gap deck
 
 When the HORUS Keyboard is split on the unfolded Fold, the gap between the two halves holds a deck
-(Settings > Tools in the split gap turns it off). How much it shows depends on the gap width:
+(Settings > Tools in the split gap turns it off). At 120 dp or wider, the gap starts with a short
+strip of actions. Tap **Decks** for the tabs or **Less** to collapse them. Results appear above the
+keys while the strip is collapsed. The expanded controls depend on the gap width.
 
 - 200 dp and wider: tabs for AI, Edit and HORUS, labelled tiles, and the result for review in the gap.
 - 120 to 199 dp: the same tabs with short labels; the result opens above the keys.
@@ -35,21 +41,22 @@ Where the text goes: with an on-device model loaded, nowhere; otherwise to the P
 cloud providers and adds no API keys. Edit tiles ask the app's own field to select, copy, cut, paste or
 undo; in sensitive fields the deck shows nothing but a note, and in terminals it offers cursor keys only.
 
-Not here yet: a terminal inside the app, job cards, and fingerprint approval.
-
 ## Fold workstation
 
-- **Navigation:** five places in the rail (unfolded) or the bottom bar (folded): Work (Editor, Terminal),
-  AI (Agent, Compare, Voice), Quantum (Circuits, Lab), EQD and Brief. A place with more than one screen
-  shows a switch under the header. Setup is the gear in the header; search opens the command palette.
-- **Workstation:** one toolbar row (layout menu with posture and density, node handoff, NEXUS keys). The
-  console has Terminal, AI and Log. Scorecard, Rule Lab and Copilot 2.0 are in EQD only.
+- **Missions** opens on Chat on first use. The chat menu offers Checkpoint, Show diff and Save as
+  mission. The keyboard's Task action sends a draft to Chat for review. Compare and Voice are also
+  available under Missions.
+- **Code** contains Editor and Terminal. Repeating a command with the same output and exit code
+  moves its card to the bottom and increments the run count. Changed output gets a separate card.
+- **Quantum** offers Circuits and Lab. The Quantum IDE top bar holds the pane, circuit, execution
+  tier and target pickers. Other panes keep only the pane picker.
+- **EQD** holds Scorecard, Rule Lab and Copilot 2.0. **Brief** shows the daily brief.
+  The gear opens Setup and search opens the command palette.
 - **AI tools:** Explain, Find bugs, Write tests, Refactor, Add docs, Fix error, To OpenQASM and Ask. Each
   uses the selection, or the whole file when nothing is selected, and goes through the app's local routing:
   HORUS on the paired PC or in Termux, or Ollama in Termux. There is no cloud route. A HORUS placeholder
   answer (no model loaded) is shown as an error. Answers are shown for review; the file changes only on
   Replace, Insert below or New file, and Undo puts the previous text back. Nothing is run or tested.
-- **NEXUS keys:** while a system keyboard is open, the in-app dock shrinks to one row of pairs and tokens.
 
 ## Pairing with your PC
 
