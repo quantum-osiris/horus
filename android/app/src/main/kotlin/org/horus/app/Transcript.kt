@@ -10,6 +10,10 @@ data class TranscriptLine(
     val text: String,
     val code: String = "",
     val needsCheckpoint: Boolean = false,
+    /** Colour for a VERIFY line, from [verificationTone]. Other kinds keep their own colour. */
+    val tone: NoticeTone = NoticeTone.INFO,
+    /** How many identical consecutive events this line stands for (see [appendTranscriptLines]). */
+    val repeats: Int = 1,
 ) {
     enum class Who { YOU, HORUS, TOOL, VERIFY, NOTE, ERROR }
 }
@@ -24,10 +28,15 @@ fun transcriptLineFor(event: JsonObject): TranscriptLine? {
             who = TranscriptLine.Who.TOOL,
             text = (if (p.bool("ok")) "✓ " else "✗ ") + p.str("tool_name") + "  " + p.str("summary"),
         )
-        "verification.completed" -> TranscriptLine(
-            who = TranscriptLine.Who.VERIFY,
-            text = "Verification: " + p.str("qca_verdict") + " — " + p.str("verification_note"),
-        )
+        "verification.completed" -> {
+            val verdict = p.str("qca_verdict").ifBlank { p.str("outcome").ifBlank { "unknown" } }
+            val note = p.str("verification_note")
+            TranscriptLine(
+                who = TranscriptLine.Who.VERIFY,
+                text = "Verification: $verdict" + if (note.isBlank()) "" else " — $note",
+                tone = verificationTone(p, event.str("evidence_id")),
+            )
+        }
         "session.checkpointed" -> TranscriptLine(
             who = TranscriptLine.Who.NOTE,
             text = "Checkpoint recorded (${p.str("head_commit").take(10).ifBlank { "workspace synced" }}).",

@@ -49,9 +49,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -78,6 +81,29 @@ private fun sessionBadgeColor(state: String, running: Boolean): Color = when {
     state in setOf("FAILED", "ERROR") -> HorusPalette.ErrorRose
     state in setOf("INTERRUPTED", "BLOCKED") -> HorusPalette.WarningAmber
     else -> HorusPalette.TextMuted
+}
+
+private fun noticeColor(tone: NoticeTone): Color = when (tone) {
+    NoticeTone.INFO -> HorusPalette.AccentCyan
+    NoticeTone.SUCCESS -> HorusPalette.VerifiedGreen
+    NoticeTone.WARNING -> HorusPalette.WarningAmber
+    NoticeTone.ERROR -> HorusPalette.ErrorRose
+}
+
+/** One status line: the plain cause in the notice's tone, then the raw detail in muted monospace. */
+@Composable
+private fun NoticeLine(notice: SessionNotice) {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = noticeColor(notice.tone))) { append(notice.display) }
+            if (notice.detail.isNotBlank()) {
+                withStyle(SpanStyle(color = HorusPalette.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)) {
+                    append("  " + notice.detail)
+                }
+            }
+        },
+        fontSize = 11.5.sp,
+    )
 }
 
 /**
@@ -332,7 +358,8 @@ private fun SessionConsolePane(
     var draft by rememberSaveable(sessionId) { mutableStateOf("") }
     var engineeringTaskMode by rememberSaveable { mutableStateOf(false) }
     var diffModalText by remember { mutableStateOf<String?>(null) }
-    var statusBanner by remember { mutableStateOf<String?>(null) }
+    var statusBanner by remember { mutableStateOf<SessionNotice?>(null) }
+    var linkNotice by remember { mutableStateOf<SessionNotice?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -351,14 +378,15 @@ private fun SessionConsolePane(
                     coordinator.requireSdk().events(sessionId, after, liveText.length, waitSeconds = 15)
                 }
                 val newLines = reply.arr("events").mapNotNull(::transcriptLineFor)
-                lines.addAll(newLines)
+                appendTranscriptLines(lines, newLines)
                 after = reply.int("after", after)
                 liveText = reply.str("live_text")
                 running = reply["running"] != null && reply.str("running") != "null" && reply.obj("running").isNotEmpty()
+                linkNotice = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                statusBanner = e.message
+                linkNotice = eventsPollNotice(e, linkNotice)
                 delay(3_000)
             }
         }
@@ -404,9 +432,9 @@ private fun SessionConsolePane(
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 coordinator.requireSdk().checkpoint(sessionId)
-                                statusBanner = "Checkpoint accepted — repository state synced."
+                                statusBanner = SessionNotice(NoticeTone.INFO, "Checkpoint accepted — repository state synced.")
                                 onRefreshSessions()
-                            }.onFailure { statusBanner = it.message }
+                            }.onFailure { statusBanner = actionFailedNotice(it) }
                         }
                     }
                 }) { Text("Checkpoint", fontSize = 11.5.sp) }
@@ -416,9 +444,9 @@ private fun SessionConsolePane(
                             withContext(Dispatchers.IO) {
                                 runCatching {
                                     coordinator.requireSdk().resume(sessionId, acceptCurrentFiles = true)
-                                    statusBanner = "Resumed interrupted work."
+                                    statusBanner = SessionNotice(NoticeTone.INFO, "Resumed interrupted work.")
                                     onRefreshSessions()
-                                }.onFailure { statusBanner = it.message }
+                                }.onFailure { statusBanner = actionFailedNotice(it) }
                             }
                         }
                     }) { Text("Resume", fontSize = 11.5.sp) }
@@ -439,9 +467,9 @@ private fun SessionConsolePane(
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 coordinator.requireSdk().checkpoint(sessionId, label = "accept_outside_edits")
-                                statusBanner = "Checkpoint recorded — session unblocked."
+                                statusBanner = SessionNotice(NoticeTone.INFO, "Checkpoint recorded — session unblocked.")
                                 onRefreshSessions()
-                            }.onFailure { statusBanner = it.message }
+                            }.onFailure { statusBanner = actionFailedNotice(it) }
                         }
                     }
                 }) { Text("Accept Current Files (/checkpoint)") }
@@ -542,11 +570,11 @@ private fun SessionConsolePane(
                     TranscriptLine.Who.VERIFY -> {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = HorusPalette.VerifiedGreen.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, HorusPalette.VerifiedGreen.copy(alpha = 0.45f)),
+                            color = noticeColor(line.tone).copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, noticeColor(line.tone).copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(line.text, color = HorusPalette.VerifiedGreen, fontSize = 12.5.sp, modifier = Modifier.padding(10.dp))
+                            Text(line.text, color = noticeColor(line.tone), fontSize = 12.5.sp, modifier = Modifier.padding(10.dp))
                         }
                     }
 
@@ -557,12 +585,26 @@ private fun SessionConsolePane(
                             border = BorderStroke(1.dp, HorusPalette.ErrorRose.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(line.text, color = HorusPalette.ErrorRose, fontSize = 12.5.sp, modifier = Modifier.padding(10.dp))
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(line.text, color = HorusPalette.ErrorRose, fontSize = 12.5.sp)
+                                val meta = listOfNotNull(
+                                    line.code.ifBlank { null },
+                                    if (line.repeats > 1) "×${line.repeats}" else null,
+                                ).joinToString(" · ")
+                                if (meta.isNotEmpty()) {
+                                    Text(meta, color = HorusPalette.TextMuted, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
+                                }
+                            }
                         }
                     }
 
                     TranscriptLine.Who.NOTE -> {
-                        Text(line.text, color = HorusPalette.TextMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                        Text(
+                            text = if (line.repeats > 1) "${line.text} ×${line.repeats}" else line.text,
+                            color = HorusPalette.TextMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
                     }
                 }
             }
@@ -584,7 +626,8 @@ private fun SessionConsolePane(
         }
 
         if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
-        statusBanner?.let { Text(it, color = HorusPalette.AccentCyan, fontSize = 11.5.sp) }
+        linkNotice?.let { NoticeLine(it) }
+        statusBanner?.let { NoticeLine(it) }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
@@ -620,7 +663,7 @@ private fun SessionConsolePane(
                                 untracked.forEach { append("\nNew file: $it") }
                                 if (d.bool("truncated")) append("\n… diff truncated")
                             }.ifBlank { "Working tree clean (no changes)." }
-                        }.onFailure { statusBanner = it.message }
+                        }.onFailure { statusBanner = actionFailedNotice(it) }
                     }
                 }
             }) { Text("Diff") }
@@ -654,7 +697,7 @@ private fun SessionConsolePane(
                                 onRefreshSessions()
                             }.onFailure { err ->
                                 draft = sent
-                                statusBanner = err.message
+                                statusBanner = actionFailedNotice(err)
                             }
                         }
                     }
