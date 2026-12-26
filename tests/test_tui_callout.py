@@ -101,7 +101,14 @@ def _controller(*, num_ctx: int = 10_000, used: int = 4_200, state: str = "PROPO
     return SimpleNamespace(state=st, num_ctx=num_ctx, context_tokens=lambda: used, chat_only=False)
 
 
-@pytest.mark.parametrize("columns", [40, 60, 61, 79, 80, 120])
+# The status line itself is the inline console's ruled status bar (horus.tui.rendering.chrome),
+# which draws this gauge. Merged with that bar on Dec 26, 2026: these checks keep what this file
+# asked of the line (fits, no escapes under NO_COLOR, the gauge by width, a dash for an unknown
+# window, a long model name or badge cannot push the gauge off, native_horus is not clipped at 80)
+# against the bar's layout, where whole items give way instead of being cut.
+
+
+@pytest.mark.parametrize("columns", [40, 60, 61, 79, 80, 100, 120])
 @pytest.mark.parametrize(
     "kw", [{}, {"color_mode": "none"}, {"unicode_ok": False}], ids=["truecolor", "no-color", "ascii"]
 )
@@ -109,23 +116,25 @@ def test_status_line_fits_and_shows_the_gauge_by_width(columns: int, kw: dict) -
     profile = _profile(columns=columns, **kw)
     line = render_status_line(_controller(), profile)
     shown = strip_ansi(line)
-    assert display_width(shown) <= columns, shown
+    assert display_width(shown) <= columns - 1, shown
     if kw.get("color_mode") == "none":
         assert "\x1b" not in line
-    if columns <= 60:  # compact form: unchanged, no context figure
-        assert "ctx" not in shown and shown.startswith("[horus:main]")
-    elif columns < 80:
-        assert "· ctx 42%  " in shown and "■" not in shown and "#" not in shown
+    bar = "####......" if kw.get("unicode_ok") is False else "■■■■□□□□□□"
+    assert shown.startswith(("─ horus", "- horus"))
+    if columns < 100:  # the number only: the bar needs the room
+        assert "ctx 42%" in shown and bar not in shown
     else:
-        bar = "####......" if kw.get("unicode_ok") is False else "■■■■□□□□□□"
-        assert f"· ctx 42% {bar}  " in shown
+        assert f"ctx 42% {bar} ~4.2k/10k" in shown
+    if columns >= 79:
+        assert "native_horus" in shown  # whole, never clipped
+    assert "…" not in shown
     badge = "[..] PROPOSED" if kw.get("unicode_ok") is False else "◆ PROPOSED"
     assert shown.endswith(badge)
 
 
 def test_status_line_unknown_window_shows_dash() -> None:
     shown = strip_ansi(render_status_line(_controller(num_ctx=0), _profile(columns=100)))
-    assert "· ctx —  ◆ PROPOSED" in shown
+    assert shown.endswith("ctx — · ◆ PROPOSED")
     assert "%" not in shown
 
 
@@ -133,17 +142,20 @@ def test_status_line_long_model_keeps_the_gauge() -> None:
     controller = _controller()
     controller.state.model = "a-very-long-local-model-name-that-would-push-everything-off:latest-q4_K_M"
     shown = strip_ansi(render_status_line(controller, _profile(columns=80)))
-    assert display_width(shown) <= 80
-    assert "ctx 42% ■■■■□□□□□□  ◆ PROPOSED" in shown
+    assert display_width(shown) <= 79
+    assert shown.endswith("ctx 42% ■■■■□□□□□□ ~4.2k/10k · ◆ PROPOSED")  # the model gives way, the gauge stays
+    assert "native_horus" in shown and "…" not in shown
 
 
-def test_status_line_at_80_keeps_engine_and_drops_bar_only_for_a_long_badge() -> None:
+def test_status_line_at_80_keeps_engine_and_a_long_badge() -> None:
     shown = strip_ansi(render_status_line(_controller(), _profile(columns=80)))
-    assert shown == "horus (main) · qwen2.5-coder:7b · native_horus · ctx 42% ■■■■□□□□□□  ◆ PROPOSED"
+    assert shown.startswith("─ horus (main) · qwen2.5-coder:7b · native_horus ─")
+    assert shown.endswith(" ctx 42% · ◆ PROPOSED")
 
     long_badge = strip_ansi(render_status_line(_controller(state="INDEPENDENT_VERIFICATION_PENDING"), _profile(columns=80)))
-    assert display_width(long_badge) <= 80
-    assert long_badge.endswith("· ctx 42%  ◆ INDEPENDENT_VERIFICATION_PENDING")
+    assert display_width(long_badge) <= 79
+    assert long_badge.endswith(" ctx 42% · ◆ INDEPENDENT_VERIFICATION_PENDING")
+    assert "native_horus" in long_badge
 
 
 @pytest.mark.parametrize("columns", [40, 60, 61, 70, 76, 80])

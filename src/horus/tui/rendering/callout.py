@@ -24,6 +24,14 @@ CALLOUT_KINDS: tuple[str, ...] = tuple(_CALLOUT_KINDS)
 GAUGE_CELLS = 10
 
 
+def callout_glyph(kind: str, profile: RenderProfile) -> tuple[str, str]:
+    """(glyph, theme token) for `kind`, so a caller can wrap long text under the glyph."""
+    if kind not in _CALLOUT_KINDS:
+        raise ValueError(f"unknown callout kind {kind!r}; expected one of {', '.join(CALLOUT_KINDS)}")
+    glyph_u, glyph_a, token = _CALLOUT_KINDS[kind]
+    return (glyph_u if profile.unicode_ok else glyph_a), token
+
+
 def render_callout(kind: str, text: str, profile: RenderProfile) -> str:
     """`<glyph> <text>` styled for `kind` (info, note, warning, danger); ASCII glyphs when Unicode is off."""
     if kind not in _CALLOUT_KINDS:
