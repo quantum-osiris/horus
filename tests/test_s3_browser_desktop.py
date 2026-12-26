@@ -200,6 +200,7 @@ def test_s31_live_browser_cdp_local_webapp(tmp_path: Path) -> None:
 _DESK_DIR = Path("/mnt/c/Users/Public/horus_s3_desk")
 
 _LIST_NOTEPAD_PS = r"""
+$OutputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $root=[System.Windows.Automation.AutomationElement]::RootElement
 $tabC=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem)
@@ -227,7 +228,9 @@ def _notepad_snapshot(tmp_path: Path) -> dict[str, Any]:
 
     out = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", wsl_to_windows_path(ps)],
-        capture_output=True, text=True, timeout=40,
+        # Another window's tab title can hold bytes this console never encoded as UTF-8;
+        # a foreign title must not fail a test that only looks for our own scratch file.
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=40,
     ).stdout.strip()
     data = json.loads(out.splitlines()[-1])
     tabs = data.get("tabs") or []
