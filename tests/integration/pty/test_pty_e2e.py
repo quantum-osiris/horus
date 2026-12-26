@@ -243,9 +243,10 @@ def test_pty_live_local_ollama_streaming_when_resident(tmp_path: Path) -> None:
     try:
         _read_pty_until(master_fd, "❯", timeout_s=8.0)
         os.write(master_fd, b"In one short sentence, what does @src/math_util.py do?\r")
-        ans = _read_pty_until(master_fd, "proposal recorded", timeout_s=90.0)
+        ans = _read_pty_until(master_fd, "\n❯", timeout_s=90.0)
         assert "double" in ans.lower() or "2" in ans
-        assert "acceptance=PROPOSED" in ans  # Untrusted model response NEVER auto-marks VERIFIED_SUCCESS!
+        # A question is answered, not labelled a proposal, and never auto-marked VERIFIED_SUCCESS.
+        assert "proposal recorded" not in ans and "VERIFIED_SUCCESS" not in ans
         os.write(master_fd, b"/exit\r")
         assert proc.wait(timeout=8.0) == 0
     finally:

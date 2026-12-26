@@ -56,6 +56,12 @@ _OLLAMA_SNIPPET = (
 def _engine_bin(name: str) -> Optional[str]:
     if name == "ollama":
         return sys.executable if legacy.probe_local_ollama(timeout=1.5).get("online") else None
+    if name == "opencode":
+        # The npm wrapper needs its postinstall step; the platform binary next to it does not.
+        native = (Path.home() / ".local" / "share" / "horus-engines" / "opencode" / "node_modules"
+                  / "opencode-linux-x64" / "bin" / "opencode")
+        if native.exists():
+            return str(native)
     found = shutil.which(name)
     if found:
         return found
@@ -90,7 +96,7 @@ def agent_argv(agent: str, prompt: str, model: Optional[str] = None) -> List[str
     if agent == "vibe":
         return [exe, "--prompt", prompt, "--approval-policy", "accept-edits", "--trust"]
     if agent == "codex":
-        return [exe, "exec", "--full-auto", prompt]
+        return [exe, "exec", "--sandbox", "workspace-write", prompt]
     if agent == "opencode":
         return [exe, "run", prompt]
     if agent == "ollama":
@@ -219,6 +225,8 @@ class Dispatcher:
             raise DispatchError("EMPTY_PROMPT")
         if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
             raise DispatchError("PROMPT_TOO_LARGE")
+        if not legacy.rfc8785_available():  # every task ends in a receipt; refuse before any work
+            raise DispatchError("RFC8785_UNAVAILABLE")
         repo_path = resolve_repo(repo)
         argv = agent_argv(agent, prompt, model)  # fails early when the agent is missing
         task_id = f"t-{uuid.uuid4().hex[:12]}"

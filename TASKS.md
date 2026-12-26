@@ -1,5 +1,6 @@
 # HORUS task list (one line each: owner · files · status · next step)
 
+- IN_PROGRESS · reviewer unassigned · src/horus/{db.py,quality/service.py}, tests/test_agile_requirements.py · [HA-01] task_78cc30a2afea48 opened read-only for Sprint 1; R1–R3 frozen and pending, no execution grant. Beta c327961 passed 109 Python regressions and all five witnesses; live Ollama session hsess_9b19aeb5bd51. Alpha already contains the patch; local Ollama text-only session hsess_efb188a2f778 passed, but repository-backed chat did not answer. Next: qualified independent review of the frozen requirements; HA-02/HA-03 remain waiting.
 - DONE · claude · desktop/bridge.py, tests/test_s3_browser_desktop.py · Notepad cleanup closes only the test-owned tab; verified success + forced failure, user tabs unchanged.
 - DONE · claude · quality/orchestrator.py · restored `cancel_event`/`on_event` dropped by merge 995733a (plain `horus run` crashed).
 - DONE · claude · cli.py, tui/runtime.py, tui/state/store.py, tui/commands/registry.py · `/checkpoint` works headless and persists; objective recorded at submission; bare `/resume` re-runs it.

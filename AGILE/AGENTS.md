@@ -20,3 +20,6 @@ Inspect the journal and actual file state first. Resume the original assignment.
 Run `horus agile sprint 1` to see the first review goal. Use `horus agile onboard HA-01 --role reviewer` with the relevant ID and role. The other roles are coordinator, implementer and coach. Use the same trusted offline snapshot as the board, if available. A printed brief is a proposal. Check accepted work, current ownership and actual evidence before acting.
 
 For a new agent, `horus agile practice` exercises the DNA-Lang policy offline. A passing exercise has no effect on qualification, memory or permissions.
+
+## Git Mainline Policy
+- Commit, merge verified work directly into `main`, push `origin/main`, and delete merged feature/claude/codex branches automatically once tests pass. Only ask approval for destructive history rewrites (`reset --hard`, force-push) or paid hardware/production spend.

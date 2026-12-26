@@ -66,6 +66,8 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "session.configuration_changed",
     "request.effects",  # settings differ from the session's start; says what it keeps
         "session.closed",
+        "proposal.revision",  # a paste proposal revision was stored (id, revision, digest, status, model)
+        "proposal.approval",  # an Approve-once gesture was granted or refused, with the executed count
         "message.submitted",
         "stream.delta",
         "stream.completed",

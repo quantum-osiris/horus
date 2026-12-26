@@ -167,11 +167,20 @@ def scrub_ungrounded_claims(text: str) -> Tuple[str, List[str]]:
     return " ".join(kept).rstrip("\r\n"), dropped
 
 
+class CanonicalizationUnavailable(RuntimeError):
+    """RFC 8785 canonicalization is unavailable; receipts cannot be produced."""
+
+
+def rfc8785_available() -> bool:
+    return _rfc8785 is not None
+
+
 def jcs_canonical_bytes(payload: Dict[str, Any]) -> bytes:
     if _rfc8785 is not None:
         return bytes(_rfc8785.dumps(payload))
-    # Fallback: RFC 8785 for the payloads used here (str/int/bool/None/list/dict, no floats).
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    # No fallback: sorted json.dumps orders keys by code point, RFC 8785 by UTF-16 units,
+    # so a substitute could emit different bytes and break receipt verification.
+    raise CanonicalizationUnavailable("rfc8785 is not installed; refusing to canonicalize")
 
 
 def compute_jcs_receipt_sha256(receipt_body: Dict[str, Any]) -> str:

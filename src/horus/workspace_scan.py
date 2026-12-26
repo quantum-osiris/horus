@@ -52,14 +52,16 @@ def _directory(path: Path) -> Iterator[int]:
     # can have been exchanged for a symlink between enumeration and the actual read.
     if not hasattr(os, "O_NOFOLLOW") or not _FD_SCANDIR:
         raise ScanError("descriptor-relative workspace scanning unavailable")
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    read_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    traverse_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
     path = path.absolute()
     if ".." in path.parts:
         raise ScanError("invalid workspace directory")
-    fd, start = _open_top(path, flags)
+    parts = path.parts
+    fd, start = _open_top(path, read_flags)
     try:
-        for name in path.parts[start:]:
-            child = os.open(name, flags, dir_fd=fd)
+        for idx, name in enumerate(parts[start:], start):
+            child = os.open(name, read_flags if idx == len(parts) - 1 else traverse_flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd

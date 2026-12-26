@@ -25,6 +25,8 @@ from typing import Any, Dict, List, Optional
 from horus.worker import backlog, dispatch, legacy
 
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
+PRIVILEGED_COMMANDS = ("/agent", "/agents", "/task", "/tasks", "/approve", "/discard", "/backlog")
+_request_ctx = threading.local()
 WORKER_VERSION = "horus-worker/1.0"
 
 
@@ -209,10 +211,18 @@ def build_handler(*, token: str, dispatcher: dispatch.Dispatcher, default_repo: 
                 return
             if not self._gate(needs_token=False):
                 return
-            super().do_POST()
+            _request_ctx.bearer_ok = self._bearer_ok()
+            try:
+                super().do_POST()
+            finally:
+                _request_ctx.bearer_ok = False
 
     # Route keyboard /agent, /task, /approve, /backlog commands (signed /v1/cli/execute) to the dispatcher.
     def execute_with_dispatch(command: str, **kw: Any) -> Dict[str, Any]:
+        first = (command.strip().split() or [""])[0].lower()
+        if first in PRIVILEGED_COMMANDS and not getattr(_request_ctx, "bearer_ok", False):
+            return {"ok": False, "error": "BEARER_TOKEN_REQUIRED", "dropped_claims": [], "model_used": "horus-dispatch",
+                    "output_text": "Refused: agent commands need the HORUS worker token."}
         handled = chat_command(command, dispatcher, default_repo)
         return handled if handled is not None else real_execute(command, **kw)
 

@@ -37,6 +37,7 @@ class ComposerEvent:
     transport_provenance: str = "typed"  # "typed" | "bracketed_paste"
     panel: str = ""
     display: str = ""  # a submitted text as it looked in the editor, with long pastes folded
+    pasted: tuple[str, ...] = ()  # every bracketed-paste block in the submission (untrusted evidence)
 
 
 class TerminalInput:
@@ -75,6 +76,8 @@ class ComposerState:
     in_bracketed_paste: bool = False
     paste_accum: str = ""
     literal_pasted: bool = False
+    paste_segments: list[str] = field(default_factory=list)
+    history_pastes: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def current_text(self) -> str:
         return "\n".join(self.buffer)
@@ -95,6 +98,14 @@ class ComposerState:
         self.history_idx = -1
         self.pasted_blocks.clear()
         self.literal_pasted = False
+        self.paste_segments = []
+
+    def submitted_pastes(self, full: str) -> tuple[str, ...]:
+        """Pasted blocks in this submission, including ones brought back from history."""
+        segs = [s for s in self.paste_segments if s.strip()]
+        for old in self.history_pastes.values():
+            segs += [s for s in old if s.strip() and s in full and s not in segs]
+        return tuple(segs)
 
     def active_mode(self) -> str:
         if self.literal_pasted:
@@ -113,6 +124,7 @@ class ComposerState:
         if from_paste:
             if self.is_empty():
                 self.literal_pasted = True
+            self.paste_segments.append(norm)
             lines = norm.splitlines()
             if len(lines) > 10 or len(norm) > 800:
                 self.paste_counter += 1
@@ -338,6 +350,13 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
             i += 2
             continue
 
+        # F6: the one dedicated Approve-once key (Termux extra-keys F6 on the Fold sends the same code).
+        # It is only recognised outside a bracketed paste, so pasted bytes can never produce it.
+        if cleaned.startswith("\x1b[17~", i):
+            events.append(ComposerEvent(kind="approve_once", text="terminal_key_f6"))
+            i += 5
+            continue
+
         # Function keys F2..F5 (SS3 \x1bOQ..T and CSI \x1b[12~..15~)
         f_map = (
             ("\x1bOQ", "Workspace"),
@@ -441,11 +460,20 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
             full = state.expanded_text()
             shown = state.current_text()
             mode = state.active_mode()
-            prov = "bracketed_paste" if state.literal_pasted else "typed"
+            pastes = state.submitted_pastes(full)
+            if state.literal_pasted or any(full.lstrip().startswith(x.strip()) for x in pastes):
+                prov = "bracketed_paste"  # the first token came from a paste
+            elif pastes and not state.paste_segments:
+                prov = "recalled_paste"  # brought back from history: provenance kept inert
+            else:
+                prov = "mixed" if pastes else "typed"
             if full.strip() and state.history[-1:] != [full]:
                 state.history.append(full)
+            if pastes:
+                state.history_pastes[full] = pastes
             state.clear()
-            events.append(ComposerEvent(kind="submit", text=full, mode=mode, transport_provenance=prov, display=shown))
+            events.append(ComposerEvent(kind="submit", text=full, mode=mode, transport_provenance=prov, display=shown,
+                                        pasted=pastes))
         elif ord(ch) >= 0x20:
             state.insert_text(ch, from_paste=False)
 

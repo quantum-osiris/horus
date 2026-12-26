@@ -248,6 +248,17 @@ class _Handler(BaseHTTPRequestHandler):
         reply = self.server.replies.pop(0) if self.server.replies else ["ok"]
         if isinstance(reply, int):
             return self._json(reply, {"error": "scripted failure"})
+        if body.get("stream") is False:  # like Ollama: one aggregated message
+            text, calls = "", []
+            for part in reply:
+                if isinstance(part, (int, float)):
+                    time.sleep(part)
+                elif isinstance(part, str):
+                    text += part
+                else:
+                    calls.append({"function": part})
+            msg = {"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})}
+            return self._json(200, {"model": "m", "message": msg, "done": True, "prompt_eval_count": 5, "eval_count": 2})
         self.send_response(200)
         self.end_headers()
         try:
