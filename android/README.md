@@ -5,13 +5,25 @@ tasks, stop, changes, "HORUS" on selected text, and a button that starts the ser
 
 ## Build and install on the phone
 
-On Android 13 or newer, paste this line in Termux. Use the same command for updates.
+On Android 13 or newer, run this from any directory in Termux for both the first build and updates.
 
 ```bash
-script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/android/build-horus-termux.sh) && bash -c "$script"
+horus android update
 ```
 
-The [script](build-horus-termux.sh) installs missing Termux packages, fetches the latest
+If the command is missing, update your HORUS CLI once. For a Git-based editable install,
+run `git pull --ff-only` in your HORUS checkout on `main`. For a standard Termux Python
+install, run these commands once.
+
+```bash
+pkg install -y python python-pip
+python -m pip install --force-reinstall --no-deps https://github.com/quantum-osiris/horus/archive/refs/heads/main.zip
+horus android update
+```
+
+This minimal install needs Python 3.12 or newer. The updater works without the optional
+console and service dependencies. It downloads the [Termux installer](build-horus-termux.sh)
+from the official repository each time. The script installs missing Termux packages, fetches the latest
 `main`, prints its commit ID, and builds the debug app with JDK 17 and Termux's native
 `aapt2`. Allow several GB of free space. Review the Android SDK license when prompted.
 After verifying the APK signature, the script opens Android's installer. Allow installs
@@ -21,6 +33,12 @@ The checkout and SDK stay under `~/.local/share/horus-build/`. No shared storage
 is required. The build skips `~/.env.local`. Keep your Termux debug keystore for updates.
 If an existing installation uses another signing key, rebuild with its original key to
 preserve app data.
+
+To run the installer without installing the Python CLI, use the standalone command.
+
+```bash
+script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/android/build-horus-termux.sh) && bash -c "$script"
+```
 
 ## Workstation build
 

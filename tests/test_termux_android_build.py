@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -109,3 +110,52 @@ def test_never_opens_an_old_or_unverified_apk(phone: Path) -> None:
     phone.rename(phone.parent / "offline")
     assert run_build().returncode != 0
     assert len((phone.parent / "opened").read_text().splitlines()) == 1
+
+
+def run_cli(phone: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "horus", "android", *args],
+        cwd=phone.parent, capture_output=True, text=True, timeout=30,
+    )
+
+
+def test_android_update_from_outside_a_checkout(phone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TEST_INSTALLER", str(SCRIPT))
+    tool(phone.parent / "usr/bin/curl", """
+[[ "${!#}" == https://raw.githubusercontent.com/quantum-osiris/horus/main/android/build-horus-termux.sh ]]
+cat "$TEST_INSTALLER"
+""")
+    result = run_cli(phone, "update")
+    assert result.returncode == 0, result.stderr
+    first = git(phone, "rev-parse", "HEAD")
+    git(phone, "commit", "--allow-empty", "-qm", "new main")
+    result = run_cli(phone, "update")
+    assert result.returncode == 0, result.stderr
+    opened = phone.parent / "opened"
+    assert opened.read_text().splitlines() == [first, git(phone, "rev-parse", "HEAD")]
+    monkeypatch.setenv("BAD_APK", "1")
+    assert run_cli(phone, "update").returncode != 0
+    assert len(opened.read_text().splitlines()) == 2
+
+
+def test_android_update_refuses_partial_download_and_non_termux(phone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool(phone.parent / "usr/bin/curl", """
+touch "$HOME/fetched"
+echo 'touch "$HOME/executed"'
+exit 22
+""")
+    assert run_cli(phone, "update", "--help").returncode == 0
+    assert run_cli(phone).returncode == 2
+    assert run_cli(phone, "update", "--unexpected").returncode == 2
+    monkeypatch.delenv("PREFIX")
+    refused = run_cli(phone, "update")
+    assert refused.returncode != 0 and "Termux" in refused.stderr
+    assert not (phone.parent / "fetched").exists()
+    monkeypatch.setenv("PREFIX", str(phone.parent / "usr"))
+    assert run_cli(phone, "update").returncode == 22
+    assert (phone.parent / "fetched").exists()
+    assert not (phone.parent / "executed").exists()
+
+    tool(phone.parent / "usr/bin/curl", """echo 'touch "$HOME/executed"'""")
+    assert run_cli(phone, "update").returncode == 1
+    assert not (phone.parent / "executed").exists()

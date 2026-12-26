@@ -38,6 +38,7 @@ _SUBPARSER_BUILDERS: dict[str, SubparserBuilder] = {}
 
 _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.agile.cli",
+    "horus.android",
     "horus.capture",
     "horus.research.backends",
     "horus.link.cli",

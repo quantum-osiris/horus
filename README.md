@@ -65,6 +65,12 @@ python3 -m pip install -e ".[dev]"
 
 The offline install above uses `--no-deps`, so the full-screen workspace also needs Textual there (`.venv/bin/python -m pip install 'textual>=8.2,<9'`). Without it `horus` says so and opens the inline console.
 
+### Update the Android app from Termux
+
+Run `horus android update` from any directory to fetch the latest `main`, build and
+verify the debug APK, and open Android's installer. See the [phone setup instructions](android/README.md#build-and-install-on-the-phone)
+for first-time installation and signing keys.
+
 ### The workspace
 
 `horus` on an interactive terminal opens a full-screen workspace on the alternate buffer: a two-line header, the conversation, the composer and a key bar. On Termux and on terminals under 65 columns it opens the inline console instead; `horus --mode=workspace` opens the workspace there too. Pipes, `TERM=dumb` and `horus run --json` stay plain text.
