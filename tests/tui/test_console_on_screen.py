@@ -166,7 +166,7 @@ def test_waiting_streaming_tools_errors_and_ctrl_c(repo: Path, tmp_path: Path) -
         con.keys("again\r")
         con.wait("Starting")
         con.keys("\x03")
-        con.wait("[Interrupted active operation")
+        con.wait("Interrupted active operation")
         con.keys("once more\r")
         con.wait("Second answer.")
         con.wait(lambda: con.screen.line() == "❯")
