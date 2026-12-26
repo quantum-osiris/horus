@@ -337,6 +337,17 @@ def _kill_process_group(proc: subprocess.Popen[bytes]) -> bool:
         return False
 
 
+_ACTIVE: set[subprocess.Popen[bytes]] = set()
+_ACTIVE_LOCK = threading.Lock()
+
+
+def stop_active_processes() -> int:
+    """Kill every bounded command this process is waiting on (the operator pressed stop)."""
+    with _ACTIVE_LOCK:
+        running = [p for p in _ACTIVE if p.poll() is None]
+    return sum(_kill_process_group(p) for p in running)
+
+
 def run_process_bounded(
     argv_or_cmd: list[str] | str,
     workspace: Path,
@@ -360,6 +371,18 @@ def run_process_bounded(
         stderr=subprocess.PIPE,
         start_new_session=(os.name == "posix"),
     )
+    with _ACTIVE_LOCK:
+        _ACTIVE.add(proc)
+    try:
+        return _supervise(proc, timeout_s=timeout_s, max_output_bytes=max_output_bytes)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE.discard(proc)
+
+
+def _supervise(
+    proc: subprocess.Popen[bytes], *, timeout_s: float, max_output_bytes: int
+) -> tuple[int, str, str, dict[str, Any]]:
     stdout_data = bytearray()
     stderr_data = bytearray()
     lock = threading.Lock()

@@ -14,10 +14,13 @@ import http.client
 import json
 import os
 import re
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 from typing import Any, Callable
 
 from horus.assimilated.aider_reasoning import (
@@ -268,6 +271,45 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise OllamaChatError(f"Refused HTTP {code} redirect to {newurl!r}")
 
 
+_LIVE_CHATS: weakref.WeakSet[socket.socket] = weakref.WeakSet()
+_LIVE_CHATS_LOCK = threading.Lock()
+_aborts = 0  # so a call that was closed on purpose is not taken for a slow model and retried
+
+
+class _ChatConnection(http.client.HTTPConnection):
+    """Remembers its socket, so `abort_active_chats` can end a call another thread is waiting on."""
+
+    def connect(self) -> None:
+        super().connect()
+        with _LIVE_CHATS_LOCK:
+            _LIVE_CHATS.add(self.sock)
+
+
+class _ChatHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> Any:
+        chat = req.selector.split("?", 1)[0].endswith("/api/chat")
+        return self.do_open(_ChatConnection if chat else http.client.HTTPConnection, req)
+
+
+def abort_active_chats() -> int:
+    """Close every chat request this process is waiting on. Ollama stops generating when its client
+    leaves. Returns how many were closed; the waiting call then fails or ends early, so the caller
+    checks its own cancel flag."""
+    global _aborts
+    with _LIVE_CHATS_LOCK:
+        _aborts += 1
+        live = list(_LIVE_CHATS)
+        _LIVE_CHATS.clear()
+    closed = 0
+    for sock in live:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+            closed += 1
+        except OSError:
+            pass  # already finished
+    return closed
+
+
 class OllamaChat:
     def __init__(
         self,
@@ -291,7 +333,7 @@ class OllamaChat:
         self.cold_load_retries = max(0, int(cold_load_retries))
         self.cold_load_retry_delay_s = max(0.0, float(cold_load_retry_delay_s))
         self._opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), _NoRedirectHandler()
+            urllib.request.ProxyHandler({}), _NoRedirectHandler(), _ChatHandler()
         )
         self._tags_cache: tuple[dict[str, dict[str, Any]], dict[str, str]] | None = None
         self._version_cache: tuple[str | None, dict[str, str]] | None = None
@@ -466,6 +508,7 @@ class OllamaChat:
         self,
         payload: dict[str, Any],
         on_token: Callable[[str], None],
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> tuple[dict[str, Any], dict[str, str]]:
         url = f"{self.base_url}/api/chat"
         data = json.dumps(payload).encode("utf-8")
@@ -480,6 +523,12 @@ class OllamaChat:
         tool_calls: list[dict[str, Any]] = []
         last_chunk: dict[str, Any] = {}
         stream_filter = ReasoningStreamFilter()
+
+        def think(text: str) -> None:
+            thinking_parts.append(text)
+            if on_reasoning is not None:
+                on_reasoning(text)
+
         try:
             with self._opener.open(req, timeout=self.timeout_s) as resp:
                 resp_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
@@ -499,10 +548,10 @@ class OllamaChat:
                             content_parts.append(filtered.answer)
                             on_token(filtered.answer)
                         if filtered.reasoning:
-                            thinking_parts.append(filtered.reasoning)
+                            think(filtered.reasoning)
                     t_delta = str(msg.get("thinking") or "")
                     if t_delta:
-                        thinking_parts.append(t_delta)
+                        think(t_delta)
                     if msg.get("tool_calls"):
                         tool_calls.extend(msg["tool_calls"])
         except urllib.error.HTTPError as exc:
@@ -515,7 +564,7 @@ class OllamaChat:
             content_parts.append(tail.answer)
             on_token(tail.answer)
         if tail.reasoning:
-            thinking_parts.append(tail.reasoning)
+            think(tail.reasoning)
 
         assembled = dict(last_chunk)
         assembled["message"] = {
@@ -537,8 +586,11 @@ class OllamaChat:
         num_predict: int = 4096,
         think: bool = False,
         on_token: Callable[[str], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """One chat turn (non-streaming by default, or streaming when `on_token` is supplied)."""
+        """One chat turn (non-streaming by default, or streaming when `on_token` is supplied).
+
+        `on_reasoning` gets the model's thinking while it streams, without its tags."""
         if is_remote_ollama_model(model):
             raise OllamaChatError(f"Ollama model {model!r} is remote, local inference required")
         if self.guard_dispatch:
@@ -573,6 +625,7 @@ class OllamaChat:
         start = time.monotonic()
         # Goose-style transient 500/503 cold-load retry backoff for Ollama model loading
         attempt = 0
+        aborts = _aborts
         while True:
             if self.guard_dispatch:
                 if attempt:
@@ -581,13 +634,13 @@ class OllamaChat:
                 self.check_dispatch(resolved_model, tags_map, num_ctx)
             try:
                 if on_token is not None:
-                    resp, chat_hdrs = self._stream_chat_with_headers(payload, on_token)
+                    resp, chat_hdrs = self._stream_chat_with_headers(payload, on_token, on_reasoning)
                 else:
                     resp, chat_hdrs = self._request_with_headers("POST", "/api/chat", payload=payload)
                 break
             except OllamaChatError as exc:
                 classification = classify_tool_failure("ollama_chat", exc)
-                if not classification.transient or attempt >= self.cold_load_retries:
+                if not classification.transient or attempt >= self.cold_load_retries or _aborts != aborts:
                     raise
                 delay = backoff_delay(
                     attempt,

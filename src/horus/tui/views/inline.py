@@ -31,7 +31,7 @@ from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width, display_
 from horus.tui.rendering.callout import render_callout, render_context_gauge
 from horus.tui.rendering.prompt import LiveActivity, PromptPainter
 from horus.tui.rendering.theme import RenderProfile, detect_render_profile, render_startup_banner
-from horus.tui.runtime import HorusRuntimeController
+from horus.tui.runtime import PROJECT_REQUIRED, HorusRuntimeController
 
 try:
     import termios
@@ -45,6 +45,8 @@ def render_status_line(controller: HorusRuntimeController, profile: RenderProfil
     cols = profile.columns
     st = controller.state
     badge = profile.state_badge(st.acceptance_state.value)
+    if controller.chat_only and st.acceptance_state.value in {"BLOCKED", "PROPOSED"}:
+        badge = profile.style("slate_blue", "CHAT · no project")
     pol_tag = f"/{st.policy}" if st.policy != "single" else ""
     running_part = next(
         (f" [{pid}:{info.get('engine')}]" for pid, info in st.team_parts.items() if info.get("status") == "RUNNING"),
@@ -106,7 +108,7 @@ def render_session_recap(controller: HorusRuntimeController, profile: RenderProf
         elif item["role"] == "error":
             text = profile.style("state_red", text)
         lines.append(text)
-    if controller.state.reconcile_required:
+    if controller.state.reconcile_required and not controller.chat_only:
         lines.append(
             render_callout("warning", "Files changed since this session stopped. Run `/checkpoint` to accept them as they are.", profile)
         )
@@ -277,6 +279,8 @@ def run_interactive_session(
                         mode=mode,
                     )
                 )
+                if controller.chat_only:
+                    emit(render_callout("info", f"Text chat: no project tools or @files. {PROJECT_REQUIRED}", profile))
                 recap = render_session_recap(controller, profile)
                 if recap:
                     emit(recap)
@@ -476,6 +480,8 @@ def run_interactive_session(
                                 emit(render_tool_card(nc, profile))
                         if not turn_res.get("ok"):
                             emit(render_callout("danger", f"[{turn_res.get('code', 'ERROR')}] {turn_res.get('error', '')}", profile))
+                            continue
+                        if controller.chat_only:  # nothing here can be a proposal: there is no project
                             continue
                         edits = int((turn_res.get("stats") or {}).get("edits_applied") or 0)
                         if edits:

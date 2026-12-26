@@ -52,6 +52,7 @@ class AcceptanceState(StrEnum):
 TRANSIENT_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "stream.delta",
+        "reasoning.delta",
         "telemetry.snapshot",
         "ui.redraw",
     }
@@ -68,6 +69,7 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "session.closed",
         "message.submitted",
         "stream.delta",
+        "reasoning.delta",  # the model's thinking, shown live and never written to the journal
         "stream.completed",
         "tool.proposed",
         "tool.executing",

@@ -97,7 +97,7 @@ def _controller(*, num_ctx: int = 10_000, used: int = 4_200, state: str = "PROPO
         engine_id="native_horus",
         procedure_state="IDLE",
     )
-    return SimpleNamespace(state=st, num_ctx=num_ctx, context_tokens=lambda: used)
+    return SimpleNamespace(state=st, num_ctx=num_ctx, context_tokens=lambda: used, chat_only=False)
 
 
 @pytest.mark.parametrize("columns", [40, 60, 61, 79, 80, 120])
