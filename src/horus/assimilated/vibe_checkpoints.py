@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, unified_diff
 from enum import StrEnum, auto
 import os
 from pathlib import Path
@@ -683,6 +683,10 @@ class Checkpointer:
         return History(self._events)
 
 
+class _OnlyLooking(Exception):
+    """Ends `diff_since_last` inside `atomic()`, which then puts the history back."""
+
+
 class VibeWorkspaceCheckpointer:
     """High-level git-independent workspace checkpoint/undo manager using Vibe's Checkpointer + History."""
 
@@ -773,6 +777,50 @@ class VibeWorkspaceCheckpointer:
             self._checkpoints.append((turn_id, clean_label))
             return {"turn_id": turn_id, "label": clean_label, "tracked_files": tracked_count}
 
+    def _plan_undo(self, turn_id: int, cur_paths: dict[str, FileState]) -> dict[str, FileState]:
+        """What every file held at `turn_id`. Records the current files in the history first."""
+        self._reconcile_workspace(cur_paths)
+        history = self.checkpointer.view()
+        plan = history.restore_plan_to_turn(turn_id)
+        for abs_p in cur_paths:
+            if abs_p not in plan and abs_p not in history.tracked_paths:
+                plan[abs_p] = FileState.absent()
+        for abs_p in self._tracked_paths:
+            if abs_p not in plan and abs_p in cur_paths:
+                plan[abs_p] = history.project(abs_p, only_kept=False)
+        return plan
+
+    def diff_since_last(self) -> tuple[list[str], str]:
+        """(files, unified diff) of what `undo_last` would take back. Changes nothing."""
+        if not self._checkpoints:
+            return [], ""
+        now = self._scan_files()
+        turn_id = self._checkpoints[-1][0]
+        plan: dict[str, FileState] = {}
+        try:
+            with self.atomic():
+                plan = self._plan_undo(turn_id, now)
+                raise _OnlyLooking
+        except _OnlyLooking:
+            pass
+        files: list[str] = []
+        lines: list[str] = []
+        for abs_p in sorted(plan):
+            old, new = plan[abs_p], now.get(abs_p, FileState.absent())
+            if old == new:
+                continue
+            rel = Path(abs_p).relative_to(self.root).as_posix()
+            files.append(rel)
+            if old.is_binary or new.is_binary:
+                lines.append(f"Binary file {rel} changed")
+                continue
+            before, after = [(s.data or b"").decode("utf-8", "replace").splitlines() for s in (old, new)]
+            lines += unified_diff(
+                before, after, f"a/{rel}" if old.exists else "/dev/null", f"b/{rel}" if new.exists else "/dev/null",
+                lineterm="",
+            )
+        return files, "\n".join(lines)
+
     def undo_last(self) -> dict[str, Any]:
         """Restore the workspace back to the most recent checkpoint via History.restore_plan_to_turn."""
         if not self._checkpoints:
@@ -780,17 +828,7 @@ class VibeWorkspaceCheckpointer:
         cur_paths = self._scan_files()
         with self.atomic():
             turn_id, label = self._checkpoints.pop()
-            self._reconcile_workspace(cur_paths)
-
-            history = self.checkpointer.view()
-            plan = history.restore_plan_to_turn(turn_id)
-            for abs_p in cur_paths:
-                if abs_p not in plan and abs_p not in history.tracked_paths:
-                    plan[abs_p] = FileState.absent()
-            for abs_p in self._tracked_paths:
-                if abs_p not in plan and abs_p in cur_paths:
-                    plan[abs_p] = history.project(abs_p, only_kept=False)
-
+            plan = self._plan_undo(turn_id, cur_paths)
             errors, restored_abs = self.store.apply(plan)
             self.checkpointer.drop_turns_from(turn_id)
 

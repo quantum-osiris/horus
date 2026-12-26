@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import math
 import os
@@ -26,12 +27,13 @@ from horus.assimilated.vibe_checkpoints import FileStateError, VibeWorkspaceChec
 from horus.assimilated.vibe_compaction import approx_token_count
 from horus.config import default_db_path, ensure_horus_home, get_horus_home
 from horus.db import connect, init_db, record_verification_receipt, utc_now_iso
-from horus.engine.loop import _compact_messages, run_loop
-from horus.engine.ollama_chat import OllamaChat, OllamaChatError
+from horus.engine.loop import _MUTATING_FILE_TOOLS, _compact_messages, run_loop
+from horus.engine.ollama_chat import OllamaChat, OllamaChatError, abort_active_chats
 from horus.engine.profiles import PROFILES, get_profile
 from horus.engine.session import Session
 from horus.engine.structured_tools import recover_incomplete_transactions, register_structured_tools
 from horus.engine.tools import ToolError_, Toolbox, command_reads_only
+from horus.engines.base import stop_active_engines
 from horus.engines.registry import discover_all_engines
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
@@ -46,7 +48,8 @@ from horus.quality.test_engineer import register_test_engineering_tools
 from horus.quality.verifier import run_deterministic_quality_checks
 from horus.repository import TraversalLimits, walk_repository
 from horus.resources.discovery import discover_resources
-from horus.sandbox_os import SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox
+from horus.sandbox_os import SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox, stop_active_processes
+from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
 from horus.tui.intent import asks_about_tests, forbids_changes, is_coding_request, is_planning_request, only_asks
@@ -54,6 +57,16 @@ from horus.tui.components.approval import AuthorizationBroker, AuthorizationErro
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
 from horus.tui.state.store import TuiState, reduce_event
+
+PROJECT_REQUIRED = (
+    "For project work, attach one with /repo /path/to/project (or start with horus --repo /path/to/project)."
+)
+# How the next message is treated. "agent" decides from the message itself: a question reads, a change
+# request runs the engineering procedure. "chat" and "plan" never change a file. "swarm" is "agent"
+# under the team policy.
+INTERACTION_MODES = ("chat", "plan", "agent", "swarm")
+_PLAN_ONLY = ("\n\nReply with a plan only: numbered steps, the files each step touches, how to check each step, "
+              "and what could go wrong. Do not change any file.")
 
 TUI_SESSIONS_SQL = """
 CREATE TABLE IF NOT EXISTS tui_engineering_sessions (
@@ -85,6 +98,10 @@ def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 20_000) -> str:
     """Bind session continuity to bounded project contents, including already-dirty files."""
     import hashlib
 
+    # A non-project can never provide a valid edit baseline. Avoid a home-directory walk
+    # on startup and every time the session row is saved, including shutdown.
+    if not_a_project(repo):
+        return INCOMPLETE_TREE
     scan = WorkspaceScan(repo)
     h = hashlib.sha256()
     try:
@@ -168,6 +185,33 @@ def _verification_evidence(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _unified_diff(old: dict[str, str], new: dict[str, str]) -> str:
+    """What changed between two readings of the same files."""
+    out: list[str] = []
+    for rel in sorted({*old, *new}):
+        out += difflib.unified_diff(
+            old.get(rel, "").splitlines(), new.get(rel, "").splitlines(), f"a/{rel}", f"b/{rel}", lineterm="", n=2)
+    return "\n".join(out)
+
+
+def _progress_detail(kind: str, ev: dict[str, Any]) -> str:
+    """One line on what a dispatched engine reported, or "" for events that say nothing to the operator."""
+    if kind == "start":
+        return f"started on {ev.get('model')}"
+    if kind == "state_change":
+        return str(ev.get("state") or "").replace("_", " ").lower()
+    if kind == "llm_turn":
+        return f"model reply for {str(ev.get('stage') or 'round ' + str(ev.get('round') or 1)).replace('_', ' ').lower()}"
+    if kind == "static_analysis":
+        found = ev.get("diagnostics") or []
+        return "static analysis passed" if ev.get("ok") else f"static analysis: {len(found)} finding(s)"
+    if kind == "verify_round":
+        return "tests passed" if ev.get("pytest_ok") else "tests failed, repairing"
+    if kind in ("stdout", "stderr"):
+        return str(ev.get("line") or "").strip()
+    return ""
+
+
 class HorusRuntimeController:
     """Shared backend execution, governance, session persistence, and verification controller."""
 
@@ -196,6 +240,7 @@ class HorusRuntimeController:
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
+        self.chat_only = bool(not_a_project(self.repo))
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
@@ -238,6 +283,8 @@ class HorusRuntimeController:
         self._link: Any = None
         self.task_timeout_s = int(task_timeout_s)
         self._floor_owner = object()
+        self._interaction = "agent"
+        self._policy_before_swarm = "single"
         try:
             self._open_session(session_id, resume_last=resume_last)
         except BaseException:
@@ -295,7 +342,7 @@ class HorusRuntimeController:
         substrate_label, self.node_id = _detect_substrate_label()
         recovery_incomplete = False
         with repo_work_lock(self.repo) as free:
-            if free:  # otherwise the unfinished edits belong to a job that is still running
+            if free and not self.chat_only:  # never restore transactions from a non-project
                 try:
                     recover_incomplete_transactions(self.repo)
                 except ScanError:
@@ -613,6 +660,80 @@ class HorusRuntimeController:
         self.state.num_ctx = self.num_ctx
         self.state.details_expanded, self.state.active_tab = details, tab
 
+    def new_session(self) -> str:
+        """Leave this session in `/sessions` and start an empty one in the same place."""
+        details, tab = self.state.details_expanded, self.state.active_tab
+        self._task_note, self._last_shell = "", None
+        self._open_session(None, resume_last=False, switching=True)
+        self.state.details_expanded, self.state.active_tab = details, tab
+        return self.state.session_id
+
+    def attach_repo(self, path: str | Path) -> dict[str, Any]:
+        """Leave the current session and start one in another folder, without leaving the console.
+
+        Approvals and checkpoints belong to the folder they were made in: pending approvals are
+        denied and the checkpoint list starts empty. A folder that cannot be opened changes nothing.
+        """
+        target = Path(path).expanduser()
+        if not target.is_absolute():
+            target = self.repo / target
+        target = target.resolve()
+        if not target.is_dir():
+            return {"ok": False, "code": "INVALID_ARGS", "message": f"Not a folder: {target}"}
+        if target == self.repo:
+            return {"ok": True, "repo": str(target), "chat_only": self.chat_only, "switched": False}
+        self._sync_session_row()
+        kept = {name: getattr(self, name) for name in (
+            "repo", "chat_only", "checkpointer", "state", "journal", "loop_session", "toolbox",
+            "node_id", "model", "engine_id", "policy", "provider",
+        )}
+        linked = self._link is not None
+        self.repo = target
+        self.chat_only = bool(not_a_project(target))
+        self.checkpointer = VibeWorkspaceCheckpointer(target)
+        try:
+            self._open_session(None, resume_last=False)
+        except Exception as exc:  # noqa: BLE001 - whatever stopped it, the operator keeps the session they had
+            for name, value in kept.items():
+                setattr(self, name, value)
+            return {"ok": False, "code": "UNAVAILABLE", "message": f"Could not open {target}: {exc}"}
+        for req in self.auth_broker.pending_requests():
+            self.auth_broker.decide(req.authorization_id, decision="deny", actor_source="operator_command")
+        kept["journal"].emit("session.closed", producer="horus.runtime", execution_node=self.node_id)
+        self._task_note, self._last_shell, self._nodes_cache = "", None, None
+        self.state.details_expanded = kept["state"].details_expanded
+        self.state.active_tab = kept["state"].active_tab
+        if linked:  # paired phones follow the console to the new folder
+            self.stop_link()
+            self.start_link()
+        return {"ok": True, "repo": str(target), "chat_only": self.chat_only, "switched": True}
+
+    @property
+    def interaction(self) -> str:
+        """The mode the next message is sent in (see `INTERACTION_MODES`)."""
+        if self.chat_only:
+            return "chat"
+        if self._interaction == "agent" and self.policy == "team":
+            return "swarm"
+        return self._interaction
+
+    def set_interaction(self, mode: str) -> dict[str, Any]:
+        """Choose how the next messages are treated. "swarm" switches the policy to `team` and
+        leaving it restores the policy that was there before."""
+        clean = str(mode or "").strip().lower()
+        if clean not in INTERACTION_MODES:
+            return {"ok": False, "code": "INVALID_ARGS",
+                    "message": f"Unknown mode {mode!r}. Valid values: {', '.join(INTERACTION_MODES)}."}
+        if self.chat_only and clean != "chat":
+            return {"ok": False, "code": "PROJECT_REQUIRED", "message": PROJECT_REQUIRED}
+        if clean == "swarm" and self.policy != "team":
+            self._policy_before_swarm = self.policy
+            self.switch_policy("team")
+        elif clean != "swarm" and self.policy == "team":
+            self.switch_policy(self._policy_before_swarm)
+        self._interaction = "agent" if clean == "swarm" else clean
+        return {"ok": True, "mode": self.interaction, "policy": self.policy}
+
     def prompt_history(self) -> list[str]:
         """What the operator sent earlier in this session, oldest first."""
         return [str(i["text"]) for i in self.state.scrollback if i.get("role") == "operator"]
@@ -672,9 +793,9 @@ class HorusRuntimeController:
             set_session_floor(None, owner=self._floor_owner)
             self.conn.close()
 
-    def cancel_active(self, request_id: str | None = None) -> float:
-        """Signal immediate cancellation and terminate any active subprocess group; returns ack latency ms."""
-        t0 = time.monotonic()
+    def stop_running_work(self) -> None:
+        """End the model call and commands that are running now. Safe to call from any thread, and
+        again while the work is still winding down."""
         self._cancel_event.set()
         with self._active_proc_lock:
             proc = self._active_proc
@@ -686,6 +807,14 @@ class HorusRuntimeController:
                     proc.terminate()
                 except OSError:
                     pass
+        abort_active_chats()
+        stop_active_processes()
+        stop_active_engines()
+
+    def cancel_active(self, request_id: str | None = None) -> float:
+        """Signal immediate cancellation and terminate any active subprocess group; returns ack latency ms."""
+        t0 = time.monotonic()
+        self.stop_running_work()
         self.journal.emit(
             "execution.cancelled",
             producer="horus.runtime",
@@ -1018,6 +1147,9 @@ class HorusRuntimeController:
         self, text: str, kind: str, request_id: str, resumes: str | None, accept_current_files: bool,
         tests: Sequence[str] = (),
     ) -> Assignment | dict[str, Any]:
+        if self.chat_only and (kind != "chat" or resumes or accept_current_files):
+            return {"ok": False, "accepted": False, "code": "PROJECT_REQUIRED",
+                    "outcome": "PROJECT_REQUIRED", "error": PROJECT_REQUIRED}
         try:
             binding, duplicate = start_request(
                 self.conn, sid=self.state.session_id, rid=request_id,
@@ -1135,9 +1267,20 @@ class HorusRuntimeController:
             raw_objective.lstrip().startswith("?")
             or forbids_changes(raw_objective)
             or only_asks(raw_objective)
+            or self._interaction in ("chat", "plan")  # the operator chose a mode that never edits
+            # Drafting a prompt is a request for text, even if the prompt describes changes.
+            or bool(re.match(r"(?i)^\s*(?:please\s+)?(?:give me|draft|write|generate)\s+"
+                             r"(?:(?:the|an?|exact|one|single|claude|code|codex)\s+)*prompt\b",
+                             raw_objective))
             or is_planning_request(raw_objective)
         )
-        broad_workspace = bool(not_a_project(self.repo))
+        broad_workspace = self.chat_only
+        if broad_workspace and not read_only_request:
+            if is_coding_request(raw_objective):
+                return {"ok": False, "code": "PROJECT_REQUIRED", "error": PROJECT_REQUIRED}
+            # Ordinary conversation at home is text only. No tool access, even for
+            # ambiguous input. Keep the incomplete baseline and every project gate.
+            read_only_request = True
         asked_before = read_only_request and self._asked_before(raw_objective)  # before it is recorded
         # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
         # are now. Anything that may write still waits, because the change may be the operator's own edit.
@@ -1191,7 +1334,10 @@ class HorusRuntimeController:
                 execution_node=self.node_id,
             )
 
-        expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
+        if broad_workspace:
+            expanded_obj, attached, blocked = raw_objective, [], []
+        else:
+            expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
         if raw_objective.lstrip().startswith("?"):
             expanded_obj = expanded_obj.lstrip().removeprefix("?").lstrip()
         corr_id = f"turn_{uuid.uuid4().hex[:10]}"
@@ -1211,48 +1357,35 @@ class HorusRuntimeController:
             if on_delta is not None:
                 on_delta(clean_tok)
 
-        def _handle_loop_event(ev: dict[str, Any]) -> None:
-            if ev.get("event") == "tool_result":
-                exit_code = ev.get("exit_code")
-                cmd_failed = exit_code is not None and int(exit_code) != 0
-                denied = bool(ev.get("denied", False))
-                self.journal.emit(
-                    "tool.completed",
-                    producer="horus.engine",
-                    correlation_id=corr_id,
-                    payload={
-                        "call_id": f"{corr_id}_{ev.get('turn')}_{ev.get('name')}",
-                        "tool_name": str(ev.get("name") or "tool"),
-                        "target": str(self.repo.name),
-                        "ok": bool(ev.get("ok")) and not cmd_failed,
-                        "denied": denied,
-                        "exit_code": exit_code,
-                        "duration_ms": int(float(ev.get("duration_s", 0.0)) * 1000),
-                        "summary": str(ev.get("summary") or "")[:180],
-                        "output": str(ev.get("summary") or "")[:1000],
-                    },
-                    execution_node=self.node_id,
-                )
-
         # "Do not change any files", or only a question ("why did this build fail?"): the request runs
         # with every file-changing tool refused. The operator asks for the change in the next request.
         read_only = read_only_request
+        on_loop_event = self._loop_events(corr_id, read_only=read_only)
         if resume_note:
             expanded_obj = f"{resume_note}\n\n{expanded_obj}"
         if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
-            return self._run_chat_task(raw_objective, expanded_obj, corr_id, _handle_loop_event, attached, blocked,
+            return self._run_chat_task(raw_objective, expanded_obj, corr_id, on_loop_event, attached, blocked,
                                        original_files=original, binding=binding)
+        if self._interaction == "plan" and not broad_workspace:
+            expanded_obj += _PLAN_ONLY
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
             self._task_note = ""
-        facts = prompt_block(self)  # empty when the session already has these facts
+        if not broad_workspace and re.fullmatch(
+            r"(?i)(?:develop|gain|get|build)\s+(?:a\s+)?deep understanding[.!]?", expanded_obj.strip()
+        ):
+            expanded_obj += (
+                "\nInspect this workspace now. Report its purpose, entry points, data flow and tests. "
+                "Cite actual files for each finding. If it is empty or lacks evidence, say exactly what is missing."
+            )
+        facts = "" if broad_workspace else prompt_block(self)
         if facts:
             expanded_obj = f"{facts}\n\n{expanded_obj}"
-        if self.state.reconcile_required:  # only a read-only request gets here (see above)
+        if self.state.reconcile_required and not broad_workspace:  # only a read-only request gets here
             expanded_obj = ("Files in this repository changed since this session last saw them. Read them again; "
                             "do not rely on earlier messages for their contents.\n\n" + expanded_obj)
 
-        exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
+        exp_hits = [] if broad_workspace else retrieve_verified_experience(self.conn, raw_objective, limit=3)
         mem_ctx = "\n".join(
             f"- {h.get('title') or h.get('task_class')}: {h.get('content') or h.get('repair_strategy')}"
             for h in exp_hits
@@ -1288,10 +1421,13 @@ class HorusRuntimeController:
                 auto_compact_threshold=self.auto_compact_threshold,
                 chat_fn=self.chat_fn,
                 on_token=_handle_token if on_delta is not None else None,
-                on_event=_handle_loop_event,
+                on_event=on_loop_event,
                 read_only=read_only,
                 question_runs_tests=not read_only or asks_about_tests(raw_objective),
+                cancel_event=self._cancel_event,
             )
+            if self._cancel_event.is_set():  # stopped from another thread: the same ending as Ctrl+C
+                raise KeyboardInterrupt
             if stats.llm_errors >= 3:  # the loop gave up on the model
                 failures = [e for e in stats.errors if e.startswith("llm_error: ")]
                 raise OllamaChatError(failures[-1].removeprefix("llm_error: "))
@@ -1303,6 +1439,10 @@ class HorusRuntimeController:
             if fresh is not None:
                 fresh.path.unlink(missing_ok=True)
             err_s = sanitize_terminal_output(str(exc))
+            if "Ollama HTTP 404 on /api/chat" in err_s:
+                err_s += (f" Selected model: {sanitize_terminal_output(self.model)}. "
+                          "Use /model to list installed tags, then /model <tag>. "
+                          "If the tag exists, check the configured Ollama host.")
             self.journal.emit(
                 "error.structured",
                 producer="horus.inference",
@@ -1316,11 +1456,19 @@ class HorusRuntimeController:
             answer = str(msgs[-1].get("content") or "")
         else:  # the last message is a tool result or an instruction, not something the model said
             answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
+        final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
+        if read_only and (not msgs or msgs[-1].get("role") != "assistant" or msgs[-1].get("tool_calls")
+                          or not final_txt.strip() or stats.failure_class == "no_answer"):
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
+            why = "Stopped without a final answer. The model returned no usable response. Try a specific file or /model."
+            self.journal.emit("error.structured", producer="horus.inference", correlation_id=corr_id,
+                              payload={"code": "NO_ANSWER", "message": why})
+            return {"ok": False, "code": "NO_ANSWER", "error": why, "content": "", "stats": stats.__dict__}
         if fresh is not None:  # the fresh run's question and answer, so a follow-up question has them
             self.loop_session.event("user_message", content=expanded_obj)
             self.loop_session.event("llm_turn", content=answer, tool_calls=[])
             fresh.path.unlink(missing_ok=True)
-        final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
         # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
         self.journal.emit(
             "stream.completed",
@@ -1347,11 +1495,104 @@ class HorusRuntimeController:
         return {
             "ok": True,
             "content": final_txt,
+            "read_only": read_only,
             "stats": stats.__dict__,
             "acceptance_state": self.state.acceptance_state.value,
             "attached_files": attached,
             "blocked_references": blocked,
         }
+
+    def _loop_events(self, corr_id: str, *, read_only: bool = False) -> Callable[[dict[str, Any]], None]:
+        """A handler that turns what an engine reports while it works into protocol events."""
+        before: dict[str, dict[str, str]] = {}  # call -> the files it is about to change
+
+        def clean(text: Any, limit: int = 4000) -> str:
+            return sanitize_terminal_output(str(text or "")[:limit], allow_sgr=False, redact=True)
+
+        def ref(ev: dict[str, Any]) -> dict[str, Any]:
+            name = str(ev.get("name") or "tool")
+            return {"call_id": f"{corr_id}_{ev.get('turn')}_{ev.get('call_id') or name}", "tool_name": name,
+                    "target": clean(ev.get("target")) or self.repo.name}
+
+        def emit(event_type: str, producer: str, payload: dict[str, Any], *, durable: bool | None = None) -> None:
+            self.journal.emit(event_type, producer=producer, correlation_id=corr_id, durable=durable,
+                              payload=payload, execution_node=self.node_id)
+
+        def handle(ev: dict[str, Any]) -> None:
+            kind = str(ev.get("event") or "")
+            if kind == "reasoning":
+                if not self._cancel_event.is_set():
+                    emit("reasoning.delta", "horus.inference", {"delta": clean(ev.get("text"))})
+            elif kind == "tool_start":
+                if ev.get("name") in _MUTATING_FILE_TOOLS:
+                    before[str(ev.get("call_id"))] = self._read_targets(str(ev.get("target") or ""))
+                emit("tool.executing", "horus.engine",
+                     {**ref(ev), "authorization_state": "READ_ONLY_POLICY" if read_only else "AUTHORIZED"})
+            elif kind == "tool_result":
+                exit_code = ev.get("exit_code")
+                cmd_failed = exit_code is not None and int(exit_code) != 0
+                old = before.pop(str(ev.get("call_id")), None)
+                diff = _unified_diff(old, self._read_targets(str(ev.get("target") or ""))) if old is not None else ""
+                emit("tool.completed", "horus.engine", {
+                    **ref(ev),
+                    "ok": bool(ev.get("ok")) and not cmd_failed,
+                    "denied": bool(ev.get("denied", False)),
+                    "exit_code": exit_code,
+                    "duration_ms": int(float(ev.get("duration_s", 0.0)) * 1000),
+                    "summary": str(ev.get("summary") or "")[:180],
+                    "output": clean(ev.get("output") or ev.get("summary")),
+                    **({"diff": clean(diff, 8000)} if diff else {}),
+                })
+            elif kind == "llm_turn" and ev.get("latency_ms") is not None:
+                tokens, ns = ev.get("completion_tokens"), ev.get("eval_duration_ns")
+                emit("telemetry.snapshot", "horus.inference", {
+                    "latency_ms": int(ev["latency_ms"]),
+                    "prompt_tokens": ev.get("prompt_tokens"),
+                    "completion_tokens": tokens,
+                    # Ollama's own count and time. Without them the speed is unknown, not zero.
+                    "gen_tok_s": round(int(tokens) * 1e9 / int(ns), 1) if tokens and ns else None,
+                })
+            else:
+                detail = _progress_detail(kind, ev)
+                if detail:
+                    emit("worker.progress", "horus.engine",
+                         {"engine_id": str(ev.get("engine_id") or self.engine_id), "detail": clean(detail, 200)})
+
+        return handle
+
+    def _work_events(self, on_loop_event: Callable[[dict[str, Any]], None], task_id: str) -> Callable[[Any], None]:
+        """The same for dispatched work: team events pass through, an engine's events are translated."""
+
+        def handle(ev: Any) -> None:
+            if isinstance(ev, dict) and str(ev.get("event_type") or "").startswith("team."):
+                self.journal.emit(
+                    ev["event_type"],
+                    producer=str(ev.get("producer") or "horus.team"),
+                    task_id=task_id,
+                    payload=dict(ev.get("payload") or {}),
+                    execution_node=self.node_id,
+                )
+            elif hasattr(ev, "payload"):
+                on_loop_event({"event": ev.event_type, "engine_id": ev.engine_id, **ev.payload})
+            elif isinstance(ev, dict):
+                on_loop_event(ev)
+
+        return handle
+
+    def _read_targets(self, target: str) -> dict[str, str]:
+        """Text of the files an edit names, as they are now. Leaves out what a diff must not show."""
+        found: dict[str, str] = {}
+        for rel in target.split(", ")[:8]:
+            path = (self.repo / rel).resolve()
+            if not rel or is_forbidden_secret_name(rel) or not path.is_relative_to(self.repo):
+                continue
+            try:
+                found[rel] = path.read_text(encoding="utf-8") if path.stat().st_size <= 512_000 else ""
+            except FileNotFoundError:
+                found[rel] = ""
+            except (OSError, UnicodeDecodeError):
+                continue
+        return found
 
     def _run_chat_task(
         self,
@@ -1376,21 +1617,7 @@ class HorusRuntimeController:
             policy=eff_policy,
             timeout_s=self.task_timeout_s,
             cancel_event=self._cancel_event,
-            on_event=lambda ev: (
-                self.journal.emit(
-                    ev["event_type"],
-                    producer=str(ev.get("producer") or "horus.team"),
-                    task_id=binding.assignment_id,
-                    payload=dict(ev.get("payload") or {}),
-                    execution_node=self.node_id,
-                )
-                if isinstance(ev, dict) and str(ev.get("event_type") or "").startswith("team.")
-                else (
-                    on_loop_event(dict(ev.payload))
-                    if hasattr(ev, "payload")
-                    else (on_loop_event(dict(ev)) if isinstance(ev, dict) else None)
-                )
-            ),
+            on_event=self._work_events(on_loop_event, binding.assignment_id),
         )
         outcome = str(res.get("outcome") or "")
         changed = [str(p) for p in res.get("changed_files") or []]
@@ -1507,13 +1734,15 @@ class HorusRuntimeController:
         resumes_task_id: str | None = None,
     ) -> dict[str, Any]:
         """Dispatch an autonomous S10 procedure-governed engineering task via EQD + PQE + Independent QCA."""
+        self._cancel_event.clear()  # a stop belongs to the work it stopped
         tid = binding.assignment_id
         eff_engine, eff_policy = self._effective_dispatch_target(engine_override=engine, policy_override=policy)
         self.journal.emit(
             "task.updated",
             producer="horus.eqd",
             task_id=tid,
-            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING", "policy": eff_policy},
+            payload={"task_id": tid, "objective": objective[:140], "status": "EXECUTING", "policy": eff_policy,
+                     "engine_id": eff_engine, "model": self.model},
             execution_node=self.node_id,
         )
         self.journal.emit(
@@ -1533,13 +1762,7 @@ class HorusRuntimeController:
             original_files=original_files,
             resumes_task_id=resumes_task_id,
             cancel_event=self._cancel_event,
-            on_event=lambda ev: self.journal.emit(
-                ev["event_type"],
-                producer=str(ev.get("producer") or "horus.team"),
-                task_id=tid,
-                payload=dict(ev.get("payload") or {}),
-                execution_node=self.node_id,
-            ) if isinstance(ev, dict) and ev.get("event_type") else None,
+            on_event=self._work_events(self._loop_events(f"work_{tid}"), tid),
         )
         evidence = _verification_evidence(res)
         rcpt_id = str(res.get("acceptance_receipt_id") or "")
@@ -1576,6 +1799,7 @@ class HorusRuntimeController:
 
     def run_independent_verify(self) -> dict[str, Any]:
         """Execute Independent QCA + deterministic sandbox verification and record receipt in SQLite."""
+        self._cancel_event.clear()
         self.journal.emit(
             "procedure.transition",
             producer="horus.qca",
@@ -1587,6 +1811,8 @@ class HorusRuntimeController:
             task_id=f"verify_{self.state.session_id}",
             use_os_sandbox=self.use_os_sandbox,
         )
+        if self._cancel_event.is_set():  # its test run was killed: that is no verdict on the repository
+            raise KeyboardInterrupt
         rcpt_obj = det.get("receipt_obj")
         rcpt_id = str((det.get("receipt") or {}).get("receipt_id") or "")
         if rcpt_obj is not None:

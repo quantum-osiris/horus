@@ -50,13 +50,14 @@ def repo(tmp_path: Path) -> Path:
     return r
 
 
+@pytest.mark.parametrize("console", ["workspace", "inline"])
 @pytest.mark.parametrize("ending", ["ctrl_c", "sigterm"])
-def test_the_terminal_is_restored_however_the_console_ends(repo: Path, ending: str) -> None:
+def test_the_terminal_is_restored_however_the_console_ends(repo: Path, ending: str, console: str) -> None:
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
     assert before[3] & MODES == MODES, "the pty did not start in normal mode"
     env = {**os.environ, "COLUMNS": "80", "LINES": "24", "TERM": "xterm-256color"}
-    proc = subprocess.Popen([sys.executable, "-m", "horus", "--repo", str(repo)], stdin=slave, stdout=slave,
+    proc = subprocess.Popen([sys.executable, "-m", "horus", "--mode", console, "--repo", str(repo)], stdin=slave, stdout=slave,
                             stderr=slave, env=env, start_new_session=True, close_fds=True)
     try:
         _drain(master)

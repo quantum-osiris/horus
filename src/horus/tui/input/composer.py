@@ -450,3 +450,27 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
             state.insert_text(ch, from_paste=False)
 
     return (events[0] if events else None), cleaned[i:]
+
+
+def control_input_refusal(text: str, mode: str, provenance: str) -> str:
+    """Why this text must not run as a command and must not go to the model either, or "".
+
+    Pasted text never runs as `/command` or `!shell`, and a command must start at column 1.
+    """
+    if mode in ("slash", "shell") and provenance == "typed":
+        return ""
+    first_line = text.splitlines()[0].strip() if text else ""
+    first_token = first_line.split()[0] if first_line else ""
+    looks_like_slash = bool(re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_token))
+    if not (
+        mode in ("slash", "shell")
+        or first_line.startswith(("/approve", "/deny"))
+        or ("\n" not in text and (looks_like_slash or text.startswith("!")))
+    ):
+        return ""
+    reason = (
+        "pasted control commands are not auto-executed"
+        if provenance != "typed"
+        else "control commands must start at column 1 without leading whitespace"
+    )
+    return f"Refused control input ({reason}); not sent to model chat."

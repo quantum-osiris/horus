@@ -170,6 +170,7 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
                 card.duration_ms = int(p.get("duration_ms") or 0)
                 card.summary = summary[:200]
                 card.sanitized_output = out_full[:4000]
+                card.diff_preview = sanitize_terminal_output(str(p.get("diff") or ""))
                 card.receipt_id = ev.evidence_id
                 matched = True
                 break
@@ -184,10 +185,14 @@ def reduce_event(state: TuiState, ev: ProtocolEvent) -> TuiState:
                     duration_ms=int(p.get("duration_ms") or 0),
                     summary=summary[:200],
                     sanitized_output=out_full[:4000],
+                    diff_preview=sanitize_terminal_output(str(p.get("diff") or "")),
                     receipt_id=ev.evidence_id,
                     expanded=state.details_expanded,
                 )
             )
+        if ev.producer == "horus.shell" and state.acceptance_state == AcceptanceState.EXECUTING:
+            # The operator's own `!command` has ended, and no turn follows that would end the state.
+            state.acceptance_state = AcceptanceState.PROPOSED
     elif et == "auth.requested":
         aid = str(ev.authorization_id or p.get("authorization_id") or "")
         if aid:

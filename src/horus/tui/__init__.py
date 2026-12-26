@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -16,20 +15,21 @@ from horus.tui.views.compact import run_compact_console
 from horus.tui.views.dashboard import run_dashboard_console
 from horus.tui.views.headless import run_headless_json
 from horus.tui.views.inline import run_inline_console
+from horus.tui.workspace import run_workspace_console, workspace_problem
 
 
 def select_auto_tui_mode(*, explicit_mode: str | None = None) -> tuple[str, bool]:
-    """Select `(mode, force_plain)` based on terminal capabilities, width, and substrate."""
+    """Select `(mode, force_plain)`.
+
+    An interactive terminal gets the full-screen workspace, at any width. Pipes, scripts and `TERM=dumb`
+    get the plain inline console, also when the workspace was asked for: it needs a real terminal.
+    """
+    plain = not sys.stdout.isatty() or os.environ.get("TERM") == "dumb"
     if explicit_mode in {"inline", "dashboard", "compact", "headless"}:
-        plain = not sys.stdout.isatty() or os.environ.get("TERM") == "dumb"
         return explicit_mode, plain
-    if not sys.stdout.isatty() or os.environ.get("TERM") == "dumb":
-        return "inline", True
-    is_termux = bool(os.environ.get("TERMUX_VERSION")) or "/com.termux/" in os.environ.get("PREFIX", "")
-    cols = shutil.get_terminal_size(fallback=(72 if is_termux else 100, 24)).columns
-    if is_termux or cols < 65:
-        return "compact", False
-    return "inline", False
+    if plain or not sys.stdin.isatty():
+        return "inline", plain
+    return "workspace", False
 
 
 def launch_horus_tui(
@@ -54,34 +54,48 @@ def launch_horus_tui(
     task_timeout_s: int | None = None,
     tool_details: bool = False,
 ) -> dict[str, Any]:
-    """Launch HORUS interactive console in `inline`, `dashboard`, or `compact` mode.
+    """Launch the HORUS console: the full-screen `workspace`, or `inline`, `dashboard` or `compact`.
 
     `temperature`, `num_ctx`, `num_predict` and `task_timeout_s` come from the operator's settings
     (`horus config`); None keeps the runtime default (for `num_ctx`: the model's measured profile).
     """
     eff_mode, force_plain = select_auto_tui_mode(explicit_mode=mode)
-    ctrl = HorusRuntimeController(
-        repo=repo,
-        model=model,
-        provider=provider,
-        engine_id=engine_id,
-        policy=policy,
-        mode=eff_mode,
-        db_path=db_path,
-        session_id=session_id,
-        resume_last=resume_last,
-        host=host,
-        use_os_sandbox=use_os_sandbox,
-        chat_fn=chat_fn,
-        num_ctx=num_ctx,
-        **{
-            k: v
-            for k, v in (("temperature", temperature), ("num_predict", num_predict), ("task_timeout_s", task_timeout_s))
-            if v is not None
-        },
-    )
-    if tool_details:
-        ctrl.state.details_expanded = True
+    if eff_mode == "workspace":
+        problem = workspace_problem()
+        if scripted_inputs is not None or output_fn is not None:
+            eff_mode = "inline"
+        elif problem:
+            print(problem, file=sys.stderr)
+            eff_mode = "inline"
+
+    def open_controller() -> HorusRuntimeController:
+        ctrl = HorusRuntimeController(
+            repo=repo,
+            model=model,
+            provider=provider,
+            engine_id=engine_id,
+            policy=policy,
+            mode=eff_mode,
+            db_path=db_path,
+            session_id=session_id,
+            resume_last=resume_last,
+            host=host,
+            use_os_sandbox=use_os_sandbox,
+            chat_fn=chat_fn,
+            num_ctx=num_ctx,
+            **{
+                k: v
+                for k, v in (("temperature", temperature), ("num_predict", num_predict), ("task_timeout_s", task_timeout_s))
+                if v is not None
+            },
+        )
+        if tool_details:
+            ctrl.state.details_expanded = True
+        return ctrl
+
+    if eff_mode == "workspace":
+        return run_workspace_console(open_controller)
+    ctrl = open_controller()
     try:
         if eff_mode == "dashboard":
             return run_dashboard_console(
@@ -114,5 +128,6 @@ __all__ = [
     "run_dashboard_console",
     "run_headless_json",
     "run_inline_console",
+    "run_workspace_console",
     "select_auto_tui_mode",
 ]

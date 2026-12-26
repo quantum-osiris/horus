@@ -203,6 +203,15 @@ class EngineProvider(ABC):
         return True
 
 
+def stop_active_engines() -> int:
+    """End every delegated engine this process is running (the operator pressed stop)."""
+    with _ACTIVE_LOCK:
+        running = [p for p in _ACTIVE_PROCS.values() if p.poll() is None]
+    for proc in running:
+        _terminate_process_group(proc)
+    return len(running)
+
+
 def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
     try:
         os.killpg(proc.pid, signal.SIGTERM)
