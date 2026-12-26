@@ -60,7 +60,10 @@ fun CenterDeck(
     inputConnectionProvider: () -> InputConnection?,
     onTool: (DeckTool) -> Unit,
     onOpenAiPanel: () -> Unit,
-    onHaptic: () -> Unit
+    onHaptic: () -> Unit,
+    /** False: the short strip; true: the tabbed deck. See [CenterDeckModel.showsStrip]. */
+    decksOpen: Boolean = false,
+    onToggleDecks: () -> Unit = {}
 ) {
     if (mode == CenterDeckMode.HIDDEN) return
     val state by controller.state.collectAsState()
@@ -109,6 +112,47 @@ fun CenterDeck(
                         }
                     )
                 }
+            }
+
+            CenterDeckModel.showsStrip(mode, decksOpen) -> Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                DeckTile(
+                    label = CenterDeckModel.STRIP_AI_PANEL_LABEL,
+                    palette = palette,
+                    dense = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        onHaptic()
+                        onOpenAiPanel()
+                    }
+                )
+                CenterDeckModel.stripActions(contextKind).forEach { action ->
+                    DeckTile(
+                        label = CenterDeckModel.label(action, CenterDeckMode.COMPACT),
+                        palette = palette,
+                        highlighted = state.pendingOffHandsetConfirm == "ai:${action.name}",
+                        dense = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            onHaptic()
+                            controller.submitAiAction(inputConnectionProvider(), privacyDecision, action)
+                        }
+                    )
+                }
+                DeckTile(
+                    label = CenterDeckModel.DECKS_OPEN_LABEL,
+                    palette = palette,
+                    dense = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        onHaptic()
+                        onToggleDecks()
+                    }
+                )
             }
 
             showReview && proposal != null -> Column(
@@ -242,6 +286,17 @@ fun CenterDeck(
                         )
                     }
                 }
+
+                DeckTile(
+                    label = CenterDeckModel.DECKS_CLOSE_LABEL,
+                    palette = palette,
+                    dense = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        onHaptic()
+                        onToggleDecks()
+                    }
+                )
             }
         }
     }

@@ -1,5 +1,10 @@
 package org.horus.app
 
+/** AnimatedContent can compose two screens at once. Only the intended screen may take the draft. */
+internal class TabDraft(val target: HorusModeTab, val text: String) : java.io.Serializable {
+    fun textFor(screen: HorusModeTab): String = if (screen == target) text else ""
+}
+
 /**
  * Every screen the app can show. Intents, the command palette and other screens name these, so the
  * ids stay stable. Pure Kotlin, JVM unit-testable.
@@ -20,14 +25,22 @@ enum class HorusModeTab(
     WORKFORCE("workforce", "Workforce & EQD", "EQD", "EQD", "Roster, THOTH, release scorecard and Rule Lab"),
     BRIEF("brief", "Daily Brief", "Brief", "Brief", "Missions, backlog and node health"),
     INTELLIGENCE("intelligence", "Dual Intelligence", "Intel", "Compare", "Ask two local models and compare their answers"),
-    DEVELOPER("developer", "Missions", "Missions", "Missions", "HORUS sessions and missions on your PC: chat, diffs and checkpoints"),
+    DEVELOPER("developer", "HORUS Chat", "Chat", "Chat", "Chat with the HORUS session on your PC; missions, diffs and checkpoints"),
     RESEARCH("research", "Research Lab", "Lab", "Lab", "Sandboxed experiments and QEC benchmarks"),
     ISIS("isis", "ISIS Voice", "ISIS", "Voice", "Speak a request and route it"),
     SETTINGS("settings", "Workstation Setup", "Setup", "Setup", "Pairing, local models and the HORUS Keyboard");
 
     companion object {
-        fun fromId(raw: String?): HorusModeTab =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: WORKSTATION
+        /**
+         * A screen id, or a place id such as "missions" (the HORUS Keyboard's "→ Task" sends that one),
+         * which opens the place's first screen. Anything else opens the editor.
+         */
+        fun fromId(raw: String?): HorusModeTab {
+            val key = raw?.trim()
+            return entries.firstOrNull { it.id.equals(key, ignoreCase = true) }
+                ?: HorusDestination.entries.firstOrNull { it.id.equals(key, ignoreCase = true) }?.tabs?.first()
+                ?: WORKSTATION
+        }
     }
 }
 

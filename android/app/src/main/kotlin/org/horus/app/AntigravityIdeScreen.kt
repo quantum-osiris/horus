@@ -66,13 +66,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import java.util.Locale
 
-enum class IdeWorkspacePane(val label: String) {
-    WORKBENCH("Quantum IDE"),
-    CAPTURE("Capture & Voice"),
-    POWER_VAULT("Power & Vault"),
-    EVIDENCE("Evidence & EQD"),
-}
-
 @Composable
 fun AntigravityIdeScreen(
     coordinator: HorusWorkstationCoordinator,
@@ -90,6 +83,10 @@ fun AntigravityIdeScreen(
     var highlightedFaultLine by rememberSaveable { mutableIntStateOf(0) }
     var shotsInput by rememberSaveable { mutableStateOf("1024") }
     var seedInput by rememberSaveable { mutableStateOf("42") }
+    var tierIdx by rememberSaveable { mutableIntStateOf(0) }
+    var targetIdx by rememberSaveable { mutableIntStateOf(0) }
+    val activeTier = QuantumBarModel.pick(QuantumExecutionTier.entries, tierIdx)
+    val activeTarget = QuantumBarModel.pick(QuantumBackendTarget.entries, targetIdx)
     var simResult by remember {
         mutableStateOf(
             HorusQuantumEngine.simulate(
@@ -110,6 +107,18 @@ fun AntigravityIdeScreen(
     }
     val decisionMatrix = remember(simResult, heronP2) {
         HorusQuantumOptimizer.computeDecisionMatrix(simResult, heronP2 = heronP2.toDouble())
+    }
+    val selectTemplate: (HorusQuantumEngine.StarterCircuitTemplate) -> Unit = { tmpl ->
+        selectedTemplateId = tmpl.id
+        editorSource = tmpl.source
+        cursorOffset = 0
+        highlightedFaultLine = 0
+        simResult = HorusQuantumEngine.simulate(
+            tmpl.source,
+            shotsInput.toIntOrNull() ?: 1024,
+            seedInput.toIntOrNull() ?: 42,
+            tmpl.id,
+        )
     }
     val forkOptimizedToEditor: (String) -> Unit = { optimizedQasm ->
         editorSource = optimizedQasm
@@ -162,14 +171,43 @@ fun AntigravityIdeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StatusBadge("NEON QUANTUM LAB", HorusPalette.AccentCyan, showDot = true)
-                    for (pane in IdeWorkspacePane.entries) {
-                        FilterChip(
-                            selected = activePane == pane,
-                            onClick = { activePane = pane },
-                            label = { Text(pane.label, fontSize = 12.sp) },
-                            modifier = Modifier.testTag("ide_pane_${pane.name.lowercase(Locale.US)}"),
-                        )
+                    // One bar for every choice the screen used to stack as chip rows: the pane, and in
+                    // the IDE the starter circuit, the execution tier and the backend target.
+                    for (picker in QuantumBarModel.pickersFor(activePane)) {
+                        when (picker) {
+                            QuantumBarPicker.PANE -> HorusPickerChip(
+                                label = activePane.label,
+                                options = IdeWorkspacePane.entries.map { it.label },
+                                selectedIndex = activePane.ordinal,
+                                onSelect = { activePane = IdeWorkspacePane.entries[it] },
+                                testTag = "ide_pane_picker",
+                            )
+                            QuantumBarPicker.CIRCUIT -> {
+                                val templates = HorusQuantumEngine.STARTER_CIRCUITS
+                                val current = templates.indexOfFirst { it.id == selectedTemplateId }
+                                HorusPickerChip(
+                                    label = templates.getOrNull(current)?.let { "${it.id} (${it.qubits}Q)" } ?: "Circuit",
+                                    options = templates.map { "${it.category}: ${it.id} (${it.qubits}Q)" },
+                                    selectedIndex = current,
+                                    onSelect = { selectTemplate(templates[it]) },
+                                    testTag = "ide_circuit_picker",
+                                )
+                            }
+                            QuantumBarPicker.TIER -> HorusPickerChip(
+                                label = activeTier.badge,
+                                options = QuantumExecutionTier.entries.map { it.badge },
+                                selectedIndex = activeTier.ordinal,
+                                onSelect = { tierIdx = it },
+                                testTag = "ide_tier_picker",
+                            )
+                            QuantumBarPicker.TARGET -> HorusPickerChip(
+                                label = activeTarget.shortTitle,
+                                options = QuantumBackendTarget.entries.map { it.title },
+                                selectedIndex = activeTarget.ordinal,
+                                onSelect = { targetIdx = it },
+                                testTag = "ide_target_picker",
+                            )
+                        }
                     }
                 }
             }
@@ -198,7 +236,7 @@ fun AntigravityIdeScreen(
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ExecutionTierAndCapsuleBar(simResult, optReport, decisionMatrix)
+                        ExecutionTierAndCapsuleBar(simResult, optReport, decisionMatrix, activeTier, activeTarget)
                         WorkbenchEditorSection(
                             selectedTemplateId = selectedTemplateId,
                             editorSource = editorSource,
@@ -207,18 +245,6 @@ fun AntigravityIdeScreen(
                             simResult = simResult,
                             shotsInput = shotsInput,
                             seedInput = seedInput,
-                            onSelectTemplate = { tmpl ->
-                                selectedTemplateId = tmpl.id
-                                editorSource = tmpl.source
-                                cursorOffset = 0
-                                highlightedFaultLine = 0
-                                simResult = HorusQuantumEngine.simulate(
-                                    tmpl.source,
-                                    shotsInput.toIntOrNull() ?: 1024,
-                                    seedInput.toIntOrNull() ?: 42,
-                                    tmpl.id,
-                                )
-                            },
                             onSourceAndCursorChange = { src, cur ->
                                 editorSource = src
                                 cursorOffset = cur
@@ -281,7 +307,7 @@ fun AntigravityIdeScreen(
                     ) {
                         when (activePane) {
                             IdeWorkspacePane.WORKBENCH -> {
-                                ExecutionTierAndCapsuleBar(simResult, optReport, decisionMatrix)
+                                ExecutionTierAndCapsuleBar(simResult, optReport, decisionMatrix, activeTier, activeTarget)
                                 WorkbenchEditorSection(
                                     selectedTemplateId = selectedTemplateId,
                                     editorSource = editorSource,
@@ -290,18 +316,6 @@ fun AntigravityIdeScreen(
                                     simResult = simResult,
                                     shotsInput = shotsInput,
                                     seedInput = seedInput,
-                                    onSelectTemplate = { tmpl ->
-                                        selectedTemplateId = tmpl.id
-                                        editorSource = tmpl.source
-                                        cursorOffset = 0
-                                        highlightedFaultLine = 0
-                                        simResult = HorusQuantumEngine.simulate(
-                                            tmpl.source,
-                                            shotsInput.toIntOrNull() ?: 1024,
-                                            seedInput.toIntOrNull() ?: 42,
-                                            tmpl.id,
-                                        )
-                                    },
                                     onSourceAndCursorChange = { src, cur ->
                                         editorSource = src
                                         cursorOffset = cur
@@ -359,7 +373,6 @@ private fun WorkbenchEditorSection(
     simResult: HorusQuantumEngine.QuantumSimulationResult,
     shotsInput: String,
     seedInput: String,
-    onSelectTemplate: (HorusQuantumEngine.StarterCircuitTemplate) -> Unit,
     onSourceAndCursorChange: (String, Int) -> Unit,
     onShotsChange: (String) -> Unit,
     onSeedChange: (String) -> Unit,
@@ -380,20 +393,7 @@ private fun WorkbenchEditorSection(
         badge = if (faultLine != null) "DIAG Ln $faultLine" else "OFFLINE READY",
         badgeColor = if (faultLine != null) HorusPalette.ErrorRose else HorusPalette.VerifiedGreen,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            for (tmpl in HorusQuantumEngine.STARTER_CIRCUITS) {
-                FilterChip(
-                    selected = tmpl.id == selectedTemplateId,
-                    onClick = { onSelectTemplate(tmpl) },
-                    label = { Text("${tmpl.category}: ${tmpl.id} (${tmpl.qubits}Q)", fontSize = 11.5.sp) },
-                    modifier = Modifier.testTag("starter_chip_${tmpl.id}"),
-                )
-            }
-        }
-
+        // The starter circuit is picked in the screen's top bar.
         HorusQuantumEngine.STARTER_CIRCUITS.firstOrNull { it.id == selectedTemplateId }?.let { tmpl ->
             Text(tmpl.summary, fontSize = 12.sp, color = HorusPalette.TextSecondary)
         }

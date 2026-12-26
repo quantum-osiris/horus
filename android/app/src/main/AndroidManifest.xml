@@ -7,6 +7,8 @@
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <!-- Explicit user-triggered ISIS voice dictation (never listens in background). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Keyboard haptics and the vibration preview in keyboard settings. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Optional ongoing live mission status pill (One UI Now Bar / lock screen). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 

@@ -441,6 +441,8 @@ fun NexusKeyboardSurface(
             activeMode == ImeLayoutMode.FLOATING,
         clipboardOpen = showClipboardDrawer
     )
+    // The gap starts as a short strip; Decks opens the tabbed deck (CenterDeckModel.showsStrip).
+    var decksOpen by remember { mutableStateOf(false) }
 
     // ✨ in the toolbar and on the deck's rail: the HUD in terminals, the panel elsewhere.
     val triggerAiActions: () -> Unit = {
@@ -625,7 +627,7 @@ fun NexusKeyboardSurface(
         }
 
         // A deck too narrow to show a result shows it here, above the keys.
-        if ((deckMode == CenterDeckMode.COMPACT || deckMode == CenterDeckMode.RAIL) &&
+        if (CenterDeckModel.reviewAboveKeys(deckMode, decksOpen) &&
             !showAiPanel && !manualHudToggle && !privacyDecision.bypass
         ) {
             DeckReviewStrip(
@@ -719,7 +721,9 @@ fun NexusKeyboardSurface(
                                 inputConnectionProvider = inputConnectionProvider,
                                 onTool = { tool -> listener.onDeckTool(tool) },
                                 onOpenAiPanel = triggerAiActions,
-                                onHaptic = { listener.onHapticTick() }
+                                onHaptic = { listener.onHapticTick() },
+                                decksOpen = decksOpen,
+                                onToggleDecks = { decksOpen = !decksOpen }
                             )
                         }
                     )

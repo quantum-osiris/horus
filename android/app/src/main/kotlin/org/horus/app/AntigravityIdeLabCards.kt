@@ -43,30 +43,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 
-enum class QuantumExecutionTier(val badge: String, val subtitle: String) {
-    TIER_1_SIM("1 · Sim (Free)", "Deterministic in-app statevector & projective branch engine (hardware=false)"),
-    TIER_2_DRY_RUN("2 · Dry Run", "Target ISA transpilation & coupling layout check (0 QPU credits)"),
-    TIER_3_CAPSULE("3 · QPU Capsule", "Unsigned RFC 8785 Execution Capsule staged for local Ed25519 countersigning"),
-}
-
-enum class QuantumBackendTarget(val title: String, val isaSummary: String) {
-    IBM_FEZ("ibm_fez (156Q Heron r2 · Heavy-Hex)", "{cz, id, rx, rz, rzz, sx, x} · Heavy-Hex degree-2/3"),
-    IONQ_ARIA("ionq_aria (QCCD · All-to-All)", "{gpi, gpi2, ms, zz} · All-to-All trapped-ion ring"),
-    BLUEQUBIT_CPU("BlueQubit CPU / MPS (34Q+)", "OpenQASM 2.0/3.0 · Matrix Product State tensor contraction"),
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExecutionTierAndCapsuleBar(
     result: HorusQuantumEngine.QuantumSimulationResult,
     optimization: HorusQuantumOptimizer.OptimizationReport,
     matrix: HorusQuantumOptimizer.BackendMatrixComparison,
+    /** Picked in the Quantum screen's top bar. */
+    activeTier: QuantumExecutionTier,
+    activeTarget: QuantumBackendTarget,
 ) {
     val context = LocalContext.current
-    var tierIdx by rememberSaveable { mutableIntStateOf(0) }
-    var targetIdx by rememberSaveable { mutableIntStateOf(0) }
-    val activeTier = QuantumExecutionTier.entries[tierIdx.coerceIn(0, QuantumExecutionTier.entries.lastIndex)]
-    val activeTarget = QuantumBackendTarget.entries[targetIdx.coerceIn(0, QuantumBackendTarget.entries.lastIndex)]
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -106,34 +93,7 @@ fun ExecutionTierAndCapsuleBar(
                     StatusBadge("SHA-256: ${result.receipt.qasmSha256.take(8)}…", HorusPalette.WarningAmber)
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    QuantumExecutionTier.entries.forEachIndexed { idx, tier ->
-                        FilterChip(
-                            selected = idx == tierIdx,
-                            onClick = { tierIdx = idx },
-                            label = { Text(tier.badge, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) },
-                            modifier = Modifier.testTag("exec_tier_${idx + 1}"),
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    QuantumBackendTarget.entries.forEachIndexed { idx, tgt ->
-                        FilterChip(
-                            selected = idx == targetIdx,
-                            onClick = { targetIdx = idx },
-                            label = { Text(tgt.title, fontSize = 11.sp) },
-                            modifier = Modifier.testTag("backend_target_$idx"),
-                        )
-                    }
-                }
-
+                Text("${activeTier.badge} • ${activeTarget.shortTitle}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = HorusPalette.TextPrimary)
                 Text(activeTier.subtitle, fontSize = 11.5.sp, color = HorusPalette.TextSecondary)
 
                 if (activeTier == QuantumExecutionTier.TIER_2_DRY_RUN) {

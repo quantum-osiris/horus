@@ -41,7 +41,7 @@ def main(args: list[str]) -> int:
         with binary.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
             if digest not in NODE_SHA256:
-                raise SystemExit("Refusing unpinned Node executable")
+                raise SystemExit(f"Refusing unpinned Node executable (sha256 {digest})")
         binary.chmod(0o500)
         home, runtime, tmp, probe = [Path(private) / s for s in ("home", "xdg", "tmp", "probe")]
         for directory in (home, runtime, tmp, probe):

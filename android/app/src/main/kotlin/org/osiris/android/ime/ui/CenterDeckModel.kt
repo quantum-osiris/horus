@@ -8,6 +8,9 @@ import org.osiris.android.ime.context.KeyboardContextKind
  * Pure Kotlin, JVM unit-testable: which deck fits the gap, what it offers in this field,
  * and the words it shows. The Compose side is [CenterDeck].
  *
+ * Where the COMPACT or FULL deck fits, the gap first shows a short strip (✨, the field's top two
+ * AI actions and a Decks toggle); the tabbed deck opens only when Decks is tapped. See [showsStrip].
+ *
  * - [CenterDeckMode.FULL]: tabs, labelled tiles and the review card inside the gap.
  * - [CenterDeckMode.COMPACT]: tabs and short labels; the review card opens above the keys.
  * - [CenterDeckMode.RAIL]: a column of a few short buttons; ✨ opens the panel above the keys.
@@ -75,6 +78,26 @@ object CenterDeckModel {
 
     /** The FULL deck shows the result for review in the gap; narrower decks show it above the keys. */
     fun reviewInsideDeck(mode: CenterDeckMode): Boolean = mode == CenterDeckMode.FULL
+
+    /** AI actions the short strip shows between ✨ and the Decks toggle. */
+    const val STRIP_ACTION_COUNT = 2
+    const val STRIP_AI_PANEL_LABEL = "✨ All AI"
+    const val DECKS_OPEN_LABEL = "Decks ▾"
+    const val DECKS_CLOSE_LABEL = "Less ▴"
+
+    /**
+     * True while the gap shows the short strip instead of the tabbed deck: the COMPACT or FULL deck
+     * fits, and Decks has not been tapped. The RAIL is already short, so it never folds further.
+     */
+    fun showsStrip(mode: CenterDeckMode, decksOpen: Boolean): Boolean =
+        !decksOpen && (mode == CenterDeckMode.COMPACT || mode == CenterDeckMode.FULL)
+
+    /** The field's top actions, in the order [actionsFor] ranks them. */
+    fun stripActions(context: KeyboardContextKind): List<AiAction> = actionsFor(context).take(STRIP_ACTION_COUNT)
+
+    /** Results are reviewed above the keys unless the open FULL deck can show them in the gap. */
+    fun reviewAboveKeys(mode: CenterDeckMode, decksOpen: Boolean): Boolean =
+        mode == CenterDeckMode.COMPACT || mode == CenterDeckMode.RAIL || showsStrip(mode, decksOpen)
 
     fun columnsFor(mode: CenterDeckMode, gutterDp: Int): Int =
         if (mode == CenterDeckMode.FULL && gutterDp >= TWO_COLUMN_MIN_DP) 2 else 1

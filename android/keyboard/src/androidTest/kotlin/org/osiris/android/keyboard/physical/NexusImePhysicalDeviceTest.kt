@@ -14,10 +14,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.osiris.android.keyboard.R
 import org.osiris.android.keyboard.context.AndroidEditorBufferPort
 import org.osiris.android.keyboard.context.ContextScope
 import org.osiris.android.keyboard.context.EditorContextResolver
@@ -33,22 +33,35 @@ import org.osiris.android.keyboard.privacy.PrivacyInputFilter
 import org.osiris.android.keyboard.window.CompositePostureSignal
 import org.osiris.android.keyboard.window.ImeWindowMode
 import org.osiris.android.keyboard.window.ImeWindowModeController
+import org.xmlpull.v1.XmlPullParser
 
 @RunWith(AndroidJUnit4::class)
 class NexusImePhysicalDeviceTest {
 
     @Test
-    fun registeredInputMethodServiceExposesMultilingualAsciiCapableSubtypesOnDevice() {
+    fun legacyKeyboardKeepsItsSubtypeMetadataWithoutRegisteringADuplicateIme() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        // Verify package's own InputMethodInfo in enabled or installed IME list
-        val installedImes = imm.inputMethodList
-        val osirisIme = installedImes.firstOrNull {
-            it.packageName == context.packageName &&
-                it.serviceName.endsWith("OsirisSmartKeyboardService")
+        // The live service and its settings are checked in :app by HorusKeyboardRegistrationTest.
+        assertFalse(imm.inputMethodList.any { it.packageName == context.packageName })
+        val android = "http://schemas.android.com/apk/res/android"
+        val locales = mutableSetOf<String>()
+        context.resources.getXml(R.xml.method).use { xml ->
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType != XmlPullParser.START_TAG) continue
+                when (xml.name) {
+                    "input-method" -> assertEquals(
+                        "org.osiris.android.keyboard.ime.KeyboardSettingsBridgeActivity",
+                        xml.getAttributeValue(android, "settingsActivity"),
+                    )
+                    "subtype" -> {
+                        assertTrue(xml.getAttributeBooleanValue(android, "isAsciiCapable", false))
+                        locales.add(requireNotNull(xml.getAttributeValue(android, "imeSubtypeLocale")))
+                    }
+                }
+            }
         }
-        assertNotNull("OsirisSmartKeyboardService must be registered with Android InputMethodManager", osirisIme)
-        assertTrue("Expected >= 4 multilingual subtypes in method.xml", osirisIme!!.subtypeCount >= 4)
+        assertTrue(locales.containsAll(listOf("en_US", "es_ES", "fr_FR", "de_DE")))
     }
 
     @Test
@@ -122,17 +135,6 @@ class NexusImePhysicalDeviceTest {
     @Test
     fun v3Fold8SettingsWindowingBottomNavClearanceAndSmartContextRunOnDevice() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        val osirisIme = imm.inputMethodList.firstOrNull {
-            it.packageName == context.packageName &&
-                it.serviceName.endsWith("OsirisSmartKeyboardService")
-        }
-        assertNotNull(osirisIme)
-        assertEquals(
-            "org.osiris.android.keyboard.ime.KeyboardSettingsBridgeActivity",
-            osirisIme!!.settingsActivity
-        )
-
         // Verify One UI 9 52dp bottom system-bar spacer floor & unfolded / bubble posture modes on Fold 8 metrics
         val dm = context.resources.displayMetrics
         val minExpectedPx = (52f * dm.density).roundToInt()
