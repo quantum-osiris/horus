@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the Termux installer with a local Git remote and fake Android tools."""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -33,7 +34,12 @@ def phone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     tool(remote / "android/gradlew", """
 [[ "$*" == *"-Phorus.envFile=/dev/null"* && "$*" == *":app:assembleDebug"* ]]
 [[ "$*" == *"-Pandroid.aapt2FromMavenOverride=$PREFIX/bin/aapt2"* ]]
+echo 'private diagnostics'
+echo '> Task :app:preBuild UP-TO-DATE'
+echo '> Task :app:compileDebugKotlin'
+for n in {3..10}; do echo "> Task :app:task$n"; done
 [[ -z ${FAIL_BUILD:-} ]]
+echo '> Task :app:packageDebug'
 mkdir -p app/build/outputs/apk/debug
 git rev-parse HEAD > app/build/outputs/apk/debug/app-debug.apk
 """)
@@ -56,6 +62,7 @@ git rev-parse HEAD > app/build/outputs/apk/debug/app-debug.apk
 cat "$4" >> "$HOME/opened"
 """)
     monkeypatch.delenv("HORUS_SOURCE", raising=False)
+    monkeypatch.delenv("HORUS_ANDROID_UPDATE_ID", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("HORUS_ANDROID_HOME", str(sdk))
     monkeypatch.setenv("PREFIX", str(prefix))
@@ -117,6 +124,48 @@ def run_cli(phone: Path, *args: str) -> subprocess.CompletedProcess:
         [sys.executable, "-m", "horus", "android", *args],
         cwd=phone.parent, capture_output=True, text=True, timeout=30,
     )
+
+
+def test_app_update_reports_only_progress_for_this_build(phone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_id = "ab" * 16
+    monkeypatch.setenv("HORUS_ANDROID_UPDATE_ID", run_id)
+    monkeypatch.setenv("TERMUX__USER_ID", "0")
+    monkeypatch.setenv("TEST_INSTALLER", str(SCRIPT))
+    tool(phone.parent / "usr/bin/curl", 'cat "$TEST_INSTALLER"')
+    tool(phone.parent / "usr/bin/am", 'echo "$*" >> "$HOME/events"')
+    result = run_cli(phone, "update")
+    assert result.returncode == 0, result.stderr
+    assert "private diagnostics" in result.stdout
+    revision = git(phone, "rev-parse", "HEAD")
+    digest = hashlib.sha256(f"{revision}\n".encode()).hexdigest()
+    prefix = f"broadcast --user 0 -p org.horus.app -a org.horus.app.BUILD.{run_id} --es event "
+    events = [
+        "packages", "fetch", f"source:{revision}", "gradle", "task:1:app:preBuild",
+        "task:2:app:compileDebugKotlin", "task:10:app:task10", "task:11:app:packageDebug",
+        "verify", f"install:{digest}",
+    ]
+    assert (phone.parent / "events").read_text().splitlines() == [prefix + event for event in events]
+    assert (phone.parent / "opened").read_text().strip() == revision
+
+
+def test_app_update_preserves_build_and_signature_failures(phone: Path) -> None:
+    tool(phone.parent / "usr/bin/am", 'echo "$*" >> "$HOME/events"')
+    assert run_build().returncode == 0
+    assert run_build(HORUS_ANDROID_UPDATE_ID="invalid id").returncode == 0
+    assert not (phone.parent / "events").exists()
+    assert run_build(HORUS_ANDROID_UPDATE_ID="a" * 32, FAIL_BUILD="1").returncode != 0
+    assert "event verify" not in (phone.parent / "events").read_text()
+    assert run_build(HORUS_ANDROID_UPDATE_ID="b" * 32, BAD_APK="1").returncode != 0
+    events = (phone.parent / "events").read_text()
+    assert "event verify" in events and "event install" not in events
+    assert len((phone.parent / "opened").read_text().splitlines()) == 2
+
+
+def test_missing_progress_receiver_does_not_break_installer(phone: Path) -> None:
+    tool(phone.parent / "usr/bin/am", "exit 1")
+    result = run_build(HORUS_ANDROID_UPDATE_ID="a" * 32)
+    assert result.returncode == 0, result.stderr
+    assert (phone.parent / "opened").read_text().strip() == git(phone, "rev-parse", "HEAD")
 
 
 def test_android_update_from_outside_a_checkout(phone: Path, monkeypatch: pytest.MonkeyPatch) -> None:

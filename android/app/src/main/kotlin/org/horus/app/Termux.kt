@@ -1,5 +1,7 @@
 package org.horus.app
 
+import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -29,8 +31,14 @@ fun openTermuxInteractive(context: Context, workdirRepo: String = "horus", initi
         val launch = context.packageManager.getLaunchIntentForPackage("com.termux")
             ?: return "Termux is not installed on this device."
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launch)
-        return null
+        return try {
+            context.startActivity(launch)
+            null
+        } catch (_: ActivityNotFoundException) {
+            "Termux is not installed on this device."
+        } catch (_: SecurityException) {
+            "Open Termux manually and try again."
+        }
     }
     val safeCmd = initialCommand.replace("\r", " ").trim()
     return launchTermuxScript(
@@ -40,12 +48,49 @@ fun openTermuxInteractive(context: Context, workdirRepo: String = "horus", initi
     )
 }
 
-private fun launchTermuxScript(context: Context, script: String, background: Boolean): String? {
+internal fun launchTermuxUpdate(context: Context, id: String, result: PendingIntent): String? {
+    require(id.matches(Regex("[a-f0-9]{32}")))
+    val script = """
+        export PATH="$TERMUX_HOME/.local/bin:${'$'}PATH"
+        if [ -x "$TERMUX_HOME/.venvs/horus-alpha/bin/horus" ]; then
+            source "$TERMUX_HOME/.venvs/horus-alpha/bin/activate"
+        fi
+        export HORUS_ANDROID_UPDATE_ID=$id
+        exec horus android update
+    """.trimIndent()
+    return launchTermuxScript(context, script, background = false, result = result)
+}
+
+/** Android may suppress Termux's first attempt to open an activity from the background. */
+internal fun reopenInstaller(context: Context, digest: String): String? {
+    require(digest.matches(Regex("[a-f0-9]{64}")))
+    openTermuxInteractive(context)?.let { return it }
+    val apk = "$TERMUX_HOME/.local/share/horus-build/main/android/app/build/outputs/apk/debug/app-debug.apk"
+    return launchTermuxScript(
+        context,
+        "echo '$digest  $apk' | sha256sum -c - && termux-open --view --content-type application/vnd.android.package-archive '$apk'",
+        background = false,
+    )
+}
+
+private fun launchTermuxScript(
+    context: Context,
+    script: String,
+    background: Boolean,
+    result: PendingIntent? = null,
+): String? {
     val intent = Intent("com.termux.RUN_COMMAND")
         .setComponent(ComponentName("com.termux", "com.termux.app.RunCommandService"))
         .putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BASH)
         .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", script))
         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+    if (result != null) {
+        // Interactive terminal for SDK prompts, without initially switching away from HORUS.
+        intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "2")
+            .putExtra("com.termux.RUN_COMMAND_WORKDIR", TERMUX_HOME)
+            .putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Update HORUS")
+            .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", result)
+    }
     return try {
         if (context.startService(intent) == null) "Termux is not installed." else null
     } catch (_: SecurityException) {

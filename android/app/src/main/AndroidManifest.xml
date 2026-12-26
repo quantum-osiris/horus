@@ -34,6 +34,9 @@
         android:networkSecurityConfig="@xml/network"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
+        <!-- Only the one-shot PendingIntent given to Termux can report completion. -->
+        <receiver android:name=".AndroidUpdateResultReceiver" android:exported="false" />
+
         <!-- Signature-gated bridge so org.horus.keyboard stays 100% network-free. -->
         <provider
             android:name=".AskProvider"

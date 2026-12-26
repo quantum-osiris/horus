@@ -40,6 +40,30 @@ To run the installer without installing the Python CLI, use the standalone comma
 script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/android/build-horus-termux.sh) && bash -c "$script"
 ```
 
+## Update from HORUS
+
+1. Run `horus android update` once in Termux to install a build with the button.
+   Use the same Termux installation and signing key for subsequent updates.
+2. Set `allow-external-apps=true` in `~/.termux/termux.properties` and run
+   `termux-reload-settings`. Only grant the Termux command permission to apps you trust.
+   Apps with this permission can run commands as your Termux user.
+3. In HORUS tap the gear (**Workstation Setup**) → **App updates** → **Update HORUS**.
+   Grant **Run commands in Termux environment** when prompted. If already denied,
+   use **Open app settings** to grant it under **Permissions**, then retry.
+4. Follow the build stages, short Git commit and sampled Gradle task names on the card.
+   **Open Termux** shows the interactive session for SDK licenses and build logs.
+   You can leave Setup and return to the current build.
+5. After verification, confirm **Update** in Android. If Android blocks the installer
+   while Termux is in the background, tap **Reopen installer**. This checks the APK
+   against the SHA-256 from this build before opening it again. If the APK has changed,
+   start a new build. Build completion alone does not confirm installation.
+
+HORUS runs `horus android update` in a Termux Bash login shell. If
+`~/.venvs/horus-alpha/bin/horus` exists, update the CLI in that environment.
+Otherwise install it on the Termux PATH or in `~/.local/bin`. Live progress requires
+the Termux `am` command. HORUS stores only progress fields and status locally.
+If no completion arrives, check the Termux session before retrying.
+
 ## Workstation build
 
 Run `./gradlew :app:assembleDebug` from `android/` (JDK 17+, Android SDK 37).

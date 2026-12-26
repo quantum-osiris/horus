@@ -686,6 +686,7 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "app-updates") { AndroidUpdateCard() }
         item {
             SectionCard(
                 title = "Dual-Substrate Routing & Live AI Self-Test",

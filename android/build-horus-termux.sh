@@ -9,6 +9,17 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 if [[ -z "${PREFIX:-}" ]] || ! command -v termux-open >/dev/null; then
     die "Run this script in Termux."
 fi
+
+# Only an app-initiated build has a per-run action. Never forward raw terminal output.
+update_id=${HORUS_ANDROID_UPDATE_ID:-}
+[[ "$update_id" =~ ^[0-9a-f]{32}$ ]] || update_id=
+report_update() {
+    [[ -n "$update_id" ]] || return 0
+    timeout 5 am broadcast --user "${TERMUX__USER_ID:-0}" -p org.horus.app \
+        -a "org.horus.app.BUILD.$update_id" --es event "$1" </dev/null >/dev/null 2>&1 || true
+}
+
+report_update packages
 export JAVA_HOME="$PREFIX/lib/jvm/java-17-openjdk"
 export PATH="$JAVA_HOME/bin:$PATH"
 missing=()
@@ -31,6 +42,7 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 mkdir -p "$root" "$ANDROID_HOME"
 
 # Only the script's dedicated cache is allowed to change revisions.
+report_update fetch
 if [[ -z "${HORUS_SOURCE:-}" && ! -e "$src" ]]; then
     mkdir "$src"
     git -C "$src" init -q
@@ -50,6 +62,7 @@ fi
 head=$(git -C "$src" rev-parse --verify HEAD)
 [[ "$head" == "$revision" ]] || die "Expected main at $revision. Update $src or unset HORUS_SOURCE."
 printf 'Building quantum-osiris/horus main at %s\n' "$revision"
+report_update "source:$revision"
 
 # Google's command-line tools 20 use a Java SDK manager that runs on OpenJDK 17.
 sdk_ready() {
@@ -59,6 +72,7 @@ sdk_ready() {
        -s "$ANDROID_HOME/platform-tools/source.properties" ]]
 }
 if ! sdk_ready; then
+    report_update sdk
     tools="$ANDROID_HOME/cmdline-tools/20.0"
     if [[ ! -s "$tools/bin/sdkmanager" ]]; then
         mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -79,15 +93,39 @@ fi
 
 cd "$src/android"
 export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.native=false -Dorg.gradle.vfs.watch=false"
-bash ./gradlew --no-daemon --max-workers=2 --console=plain \
-    -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8 -Dorg.gradle.native=false" \
-    -Porg.gradle.java.installations.paths="$JAVA_HOME" \
-    -Porg.gradle.java.installations.auto-download=false \
-    -Pkotlin.compiler.execution.strategy=in-process \
-    -Pandroid.aapt2FromMavenOverride="$aapt" \
-    -Phorus.envFile=/dev/null :app:assembleDebug
+assemble_app() {
+    bash ./gradlew --no-daemon --max-workers=2 --console=plain \
+        -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8 -Dorg.gradle.native=false" \
+        -Porg.gradle.java.installations.paths="$JAVA_HOME" \
+        -Porg.gradle.java.installations.auto-download=false \
+        -Pkotlin.compiler.execution.strategy=in-process \
+        -Pandroid.aapt2FromMavenOverride="$aapt" \
+        -Phorus.envFile=/dev/null :app:assembleDebug
+}
+if [[ -n "$update_id" ]]; then
+    report_update gradle
+    # Keep the full log in the Termux session. pipefail preserves Gradle's exit status.
+    assemble_app 2>&1 | {
+        tasks=0
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            printf '%s\n' "$line"
+            if [[ "$line" =~ ^\>\ Task\ (:[a-zA-Z0-9_:-]+) ]]; then
+                task=${BASH_REMATCH[1]}
+                ((tasks += 1))
+                if (( tasks == 1 || tasks % 10 == 0 )) || [[ "$task" == :app:compileDebugKotlin || "$task" == :app:packageDebug ]]; then
+                    report_update "task:$tasks$task"
+                fi
+            fi
+        done
+    }
+else
+    assemble_app
+fi
 apk="$PWD/app/build/outputs/apk/debug/app-debug.apk"
+report_update verify
 "$JAVA_HOME/bin/java" -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" verify "$apk"
-sha256sum "$apk"
+digest=$(sha256sum "$apk")
+printf '%s\n' "$digest"
+report_update "install:${digest%% *}"
 echo "Opening Android's installer. Confirm Install or Update on your phone."
 termux-open --view --content-type application/vnd.android.package-archive "$apk"

@@ -67,9 +67,9 @@ The offline install above uses `--no-deps`, so the full-screen workspace also ne
 
 ### Update the Android app from Termux
 
-Run `horus android update` from any directory to fetch the latest `main`, build and
-verify the debug APK, and open Android's installer. See the [phone setup instructions](android/README.md#build-and-install-on-the-phone)
-for first-time installation and signing keys.
+In Termux, run `horus android update` once to install the latest `main`. After
+[one-time setup](android/README.md#update-from-horus), tap the gear in HORUS and select
+**App updates → Update HORUS** to run the same command and follow the build on your phone.
 
 ### The workspace
 
