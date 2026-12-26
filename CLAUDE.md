@@ -250,3 +250,6 @@ The December 16 clarification about Claude Code, GitHub Copilot, Vibe, OpenCode 
 - Pasted text(20261216-015930).txt — Reported revision 1.1, native authorization, bridge contracts and PRs 13 and 15. See lines 73–116.
 - claudework.md.txt — Benchmark conditions and interruption handling. See lines 2405–2458.
 - Pasted text(20261216-022722).txt — Editor, installed checkout and pending live qualification. See lines 205–246.
+
+## Git Mainline Policy
+- Commit, merge verified work directly into `main`, push `origin/main`, and delete merged feature/claude/codex branches automatically once tests pass. Only ask approval for destructive history rewrites (`reset --hard`, force-push) or paid hardware/production spend.

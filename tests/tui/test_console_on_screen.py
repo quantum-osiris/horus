@@ -156,9 +156,12 @@ def test_waiting_streaming_tools_errors_and_ctrl_c(repo: Path, tmp_path: Path) -
         con.wait("❯")
         con.keys("what is X?\r")
         con.wait("is working · 1s · Ctrl+C stops")
-        con.wait("proposal recorded")
+        con.wait("X is one.")
+        con.wait(lambda: con.screen.line() == "❯")
+        assert "proposal recorded" not in con.screen.everything()  # a question is not a proposal
         shown = con.screen.everything()
-        assert shown.index("Looking.") < shown.index("read_file") < shown.index("X is one.")
+        # read-only answers are shown whole (no streamed retries), after the tool card
+        assert shown.index("read_file") < shown.index("X is one.")
         assert "Ctrl+C stops" not in shown  # the waiting line is gone again
         assert shown.count("read_file") == 1
 

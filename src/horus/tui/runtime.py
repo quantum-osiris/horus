@@ -55,6 +55,8 @@ from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
 from horus.tui.state.store import TuiState, reduce_event
 
+PROJECT_REQUIRED = "For project work, exit with /exit and run horus --repo /path/to/project."
+
 TUI_SESSIONS_SQL = """
 CREATE TABLE IF NOT EXISTS tui_engineering_sessions (
     session_id TEXT PRIMARY KEY,
@@ -85,6 +87,10 @@ def _fast_workspace_fingerprint(repo: Path, *, max_files: int = 20_000) -> str:
     """Bind session continuity to bounded project contents, including already-dirty files."""
     import hashlib
 
+    # A non-project can never provide a valid edit baseline. Avoid a home-directory walk
+    # on startup and every time the session row is saved, including shutdown.
+    if not_a_project(repo):
+        return INCOMPLETE_TREE
     scan = WorkspaceScan(repo)
     h = hashlib.sha256()
     try:
@@ -196,6 +202,7 @@ class HorusRuntimeController:
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
+        self.chat_only = bool(not_a_project(self.repo))
         self.db_target = init_db(db_path or default_db_path())
         self.conn = connect(self.db_target)
         self.conn.executescript(TUI_SESSIONS_SQL)
@@ -295,7 +302,7 @@ class HorusRuntimeController:
         substrate_label, self.node_id = _detect_substrate_label()
         recovery_incomplete = False
         with repo_work_lock(self.repo) as free:
-            if free:  # otherwise the unfinished edits belong to a job that is still running
+            if free and not self.chat_only:  # never restore transactions from a non-project
                 try:
                     recover_incomplete_transactions(self.repo)
                 except ScanError:
@@ -616,6 +623,70 @@ class HorusRuntimeController:
     def prompt_history(self) -> list[str]:
         """What the operator sent earlier in this session, oldest first."""
         return [str(i["text"]) for i in self.state.scrollback if i.get("role") == "operator"]
+
+    # -- paste -> proposal workflow -------------------------------------------------------------
+    @property
+    def proposals(self) -> Any:
+        wf = getattr(self, "_proposals", None)
+        if wf is None:
+            from horus.proposals.planner import PLANNER_NUM_CTX_CAP
+            from horus.proposals.workflow import ProposalWorkflow
+
+            def _chat(messages: list[dict[str, Any]], out_tokens: int, num_ctx: int = PLANNER_NUM_CTX_CAP) -> str:
+                eff_ctx = max(2048, min(int(self.num_ctx), int(num_ctx), PLANNER_NUM_CTX_CAP))
+                resp = self.client.chat(self.model, messages, temperature=0.1, num_ctx=eff_ctx,
+                                        num_predict=int(out_tokens))
+                return str(resp.get("content") or "")
+
+            ws = "" if self.chat_only else str(self.repo)
+            wf = ProposalWorkflow(_chat, model=self.model, num_ctx=min(self.num_ctx, PLANNER_NUM_CTX_CAP), workspace=ws,
+                                  chunk_chars_cap=int(os.environ.get("HORUS_PROPOSAL_CHUNK_CHARS", "9000") or 9000))
+            self._proposals = wf
+        from horus.proposals.planner import PLANNER_NUM_CTX_CAP
+        wf.model, wf.num_ctx = self.model, min(self.num_ctx, PLANNER_NUM_CTX_CAP)  # follow /model switches
+        return wf
+
+    def proposal_route(self, text: str, pasted: tuple[str, ...], provenance: str) -> str:
+        """'create', 'revise' or '' (ordinary conversation)."""
+        from horus.proposals.intake import split_submission, wants_proposal
+
+        typed, pasted_text, _prov = split_submission(text, pasted)
+        if pasted_text:
+            want = wants_proposal(typed, pasted_text)
+            return "create" if want == "yes" else ""
+        if provenance == "typed" and wants_proposal(text, "") == "yes" and len(text) > 400:
+            return "create"
+        if provenance == "typed" and self.proposals.is_revision_turn(text):
+            return "revise"
+        return ""
+
+    def run_proposal(self, route: str, text: str, pasted: tuple[str, ...],
+                     on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+        from horus.proposals.intake import split_submission
+
+        wf = self.proposals
+        typed, pasted_text, prov = split_submission(text, pasted)
+        if route == "revise":
+            res = wf.revise(text, on_progress=on_progress)
+        else:
+            res = wf.create(typed, pasted_text or text, prov, on_progress=on_progress)
+        if res.get("ok"):
+            p = res["proposal"]
+            self.journal.emit("proposal.revision", producer="horus.proposals",
+                              payload={"id": p["id"], "revision": p["revision"], "digest": p["digest"],
+                                       "status": p["status"], "model": self.model})
+        return res
+
+    def present_proposal(self, p: dict[str, Any]) -> bool:
+        """Arm Approve-once for exactly this rendered revision."""
+        return self.proposals.gate.present(p) is not None
+
+    def approve_proposal_gesture(self, gesture: str) -> dict[str, Any]:
+        res = self.proposals.gate.approve(gesture=gesture)
+        self.journal.emit("proposal.approval", producer="horus.proposals",
+                          payload={"ok": bool(res.get("ok")), "reason": res.get("reason", ""),
+                                   "executed": res.get("executed", 0)})
+        return res
 
     def context_tokens(self) -> int:
         """Estimated size of the conversation that the next message sends along."""
@@ -1018,6 +1089,9 @@ class HorusRuntimeController:
         self, text: str, kind: str, request_id: str, resumes: str | None, accept_current_files: bool,
         tests: Sequence[str] = (),
     ) -> Assignment | dict[str, Any]:
+        if self.chat_only and (kind != "chat" or resumes or accept_current_files):
+            return {"ok": False, "accepted": False, "code": "PROJECT_REQUIRED",
+                    "outcome": "PROJECT_REQUIRED", "error": PROJECT_REQUIRED}
         try:
             binding, duplicate = start_request(
                 self.conn, sid=self.state.session_id, rid=request_id,
@@ -1131,13 +1205,26 @@ class HorusRuntimeController:
         resumes: str | None = None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
+        drafts_text = bool(re.match(r"(?i)^\s*(?:please\s+)?(?:give me|draft|write|generate|make)\s+"
+                                    r"(?:(?:the|an?|exact|one|single|claude|code|codex)\s+)*prompt\b", raw_objective))
         read_only_request = (
             raw_objective.lstrip().startswith("?")
             or forbids_changes(raw_objective)
             or only_asks(raw_objective)
+            # Drafting a prompt is a request for text, even if the prompt describes changes.
+            or drafts_text
+            or bool(re.match(r"(?i)^\s*(?:please\s+)?(?:give me|draft|write|generate)\s+"
+                             r"(?:(?:the|an?|exact|one|single|claude|code|codex)\s+)*prompt\b",
+                             raw_objective))
             or is_planning_request(raw_objective)
         )
-        broad_workspace = bool(not_a_project(self.repo))
+        broad_workspace = self.chat_only
+        if broad_workspace and not read_only_request:
+            if is_coding_request(raw_objective):
+                return {"ok": False, "code": "PROJECT_REQUIRED", "error": PROJECT_REQUIRED}
+            # Ordinary conversation at home is text only. No tool access, even for
+            # ambiguous input. Keep the incomplete baseline and every project gate.
+            read_only_request = True
         asked_before = read_only_request and self._asked_before(raw_objective)  # before it is recorded
         # A question changes nothing, so it need not wait for `/checkpoint`: it reads the files as they
         # are now. Anything that may write still waits, because the change may be the operator's own edit.
@@ -1191,7 +1278,10 @@ class HorusRuntimeController:
                 execution_node=self.node_id,
             )
 
-        expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
+        if broad_workspace:
+            expanded_obj, attached, blocked = raw_objective, [], []
+        else:
+            expanded_obj, attached, blocked = expand_safe_file_references(raw_objective, self.repo)
         if raw_objective.lstrip().startswith("?"):
             expanded_obj = expanded_obj.lstrip().removeprefix("?").lstrip()
         corr_id = f"turn_{uuid.uuid4().hex[:10]}"
@@ -1245,14 +1335,21 @@ class HorusRuntimeController:
         if self._task_note:  # what the procedure did, so a follow-up question has the facts
             expanded_obj = f"{self._task_note}\n\n{expanded_obj}"
             self._task_note = ""
-        facts = prompt_block(self)  # empty when the session already has these facts
+        if not broad_workspace and re.fullmatch(
+            r"(?i)(?:develop|gain|get|build)\s+(?:a\s+)?deep understanding[.!]?", expanded_obj.strip()
+        ):
+            expanded_obj += (
+                "\nInspect this workspace now. Report its purpose, entry points, data flow and tests. "
+                "Cite actual files for each finding. If it is empty or lacks evidence, say exactly what is missing."
+            )
+        facts = "" if broad_workspace else prompt_block(self)
         if facts:
             expanded_obj = f"{facts}\n\n{expanded_obj}"
-        if self.state.reconcile_required:  # only a read-only request gets here (see above)
+        if self.state.reconcile_required and not broad_workspace:  # only a read-only request gets here
             expanded_obj = ("Files in this repository changed since this session last saw them. Read them again; "
                             "do not rely on earlier messages for their contents.\n\n" + expanded_obj)
 
-        exp_hits = retrieve_verified_experience(self.conn, raw_objective, limit=3)
+        exp_hits = [] if broad_workspace else retrieve_verified_experience(self.conn, raw_objective, limit=3)
         mem_ctx = "\n".join(
             f"- {h.get('title') or h.get('task_class')}: {h.get('content') or h.get('repair_strategy')}"
             for h in exp_hits
@@ -1287,9 +1384,11 @@ class HorusRuntimeController:
                 max_context_length=min(self.num_ctx, self.context_limit) if self.context_limit else None,
                 auto_compact_threshold=self.auto_compact_threshold,
                 chat_fn=self.chat_fn,
-                on_token=_handle_token if on_delta is not None else None,
+                # A read-only answer may need retries. Only its final text should reach the user.
+                on_token=_handle_token if on_delta is not None and not read_only else None,
                 on_event=_handle_loop_event,
                 read_only=read_only,
+                text_only=drafts_text,
                 question_runs_tests=not read_only or asks_about_tests(raw_objective),
             )
             if stats.llm_errors >= 3:  # the loop gave up on the model
@@ -1303,6 +1402,10 @@ class HorusRuntimeController:
             if fresh is not None:
                 fresh.path.unlink(missing_ok=True)
             err_s = sanitize_terminal_output(str(exc))
+            if "Ollama HTTP 404 on /api/chat" in err_s:
+                err_s += (f" Selected model: {sanitize_terminal_output(self.model)}. "
+                          "Use /model to list installed tags, then /model <tag>. "
+                          "If the tag exists, check the configured Ollama host.")
             self.journal.emit(
                 "error.structured",
                 producer="horus.inference",
@@ -1316,11 +1419,21 @@ class HorusRuntimeController:
             answer = str(msgs[-1].get("content") or "")
         else:  # the last message is a tool result or an instruction, not something the model said
             answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
+        final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
+        if read_only and (not msgs or msgs[-1].get("role") != "assistant" or msgs[-1].get("tool_calls")
+                          or not final_txt.strip() or stats.failure_class == "no_answer"):
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
+            why = "Stopped without a final answer. The model returned no usable response. Try a specific file or /model."
+            self.journal.emit("error.structured", producer="horus.inference", correlation_id=corr_id,
+                              payload={"code": "NO_ANSWER", "message": why})
+            return {"ok": False, "code": "NO_ANSWER", "error": why, "content": "", "stats": stats.__dict__}
         if fresh is not None:  # the fresh run's question and answer, so a follow-up question has them
             self.loop_session.event("user_message", content=expanded_obj)
             self.loop_session.event("llm_turn", content=answer, tool_calls=[])
             fresh.path.unlink(missing_ok=True)
-        final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
+        if read_only and on_delta is not None:
+            _handle_token(final_txt)
         # Note: stream.completed marks acceptance_state = PROPOSED (never VERIFIED_SUCCESS!)
         self.journal.emit(
             "stream.completed",
@@ -1347,6 +1460,7 @@ class HorusRuntimeController:
         return {
             "ok": True,
             "content": final_txt,
+            "read_only": read_only,
             "stats": stats.__dict__,
             "acceptance_state": self.state.acceptance_state.value,
             "attached_files": attached,

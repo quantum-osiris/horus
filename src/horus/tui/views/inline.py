@@ -30,7 +30,7 @@ from horus.tui.input.composer import ComposerEvent, ComposerState, TerminalInput
 from horus.tui.rendering.ansi import TerminalStateGuard, clip_to_width, sanitize_terminal_output
 from horus.tui.rendering.prompt import LiveActivity, PromptPainter
 from horus.tui.rendering.theme import RenderProfile, detect_render_profile, render_startup_banner
-from horus.tui.runtime import HorusRuntimeController
+from horus.tui.runtime import PROJECT_REQUIRED, HorusRuntimeController
 
 try:
     import termios
@@ -40,10 +40,43 @@ except ImportError:  # pragma: no cover
     tty = None  # type: ignore[assignment]
 
 
+def _paste_hash_file() -> Any:
+    from horus.config import get_horus_home
+
+    d = get_horus_home() / "proposals"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "paste-hashes"
+
+
+def _remember_paste(text: str) -> None:
+    """Remember that this submission held pasted text, so recalling it after a restart keeps it inert."""
+    import hashlib
+
+    try:
+        with open(_paste_hash_file(), "a", encoding="utf-8") as fh:
+            fh.write(hashlib.sha256(text.strip().encode()).hexdigest() + "\n")
+    except OSError:
+        pass
+
+
+def _restore_paste_provenance(composer: ComposerState) -> None:
+    import hashlib
+
+    try:
+        known = set(_paste_hash_file().read_text(encoding="utf-8").split())
+    except OSError:
+        return
+    for h in composer.history:
+        if hashlib.sha256(h.strip().encode()).hexdigest() in known:
+            composer.history_pastes[h] = (h,)
+
+
 def render_status_line(controller: HorusRuntimeController, profile: RenderProfile) -> str:
     cols = profile.columns
     st = controller.state
     badge = profile.state_badge(st.acceptance_state.value)
+    if controller.chat_only and st.acceptance_state.value in {"BLOCKED", "PROPOSED"}:
+        badge = profile.style("slate_blue", "CHAT · no project")
     pol_tag = f"/{st.policy}" if st.policy != "single" else ""
     running_part = next(
         (f" [{pid}:{info.get('engine')}]" for pid, info in st.team_parts.items() if info.get("status") == "RUNNING"),
@@ -98,7 +131,7 @@ def render_session_recap(controller: HorusRuntimeController, profile: RenderProf
         elif item["role"] == "error":
             text = profile.style("state_red", text)
         lines.append(text)
-    if controller.state.reconcile_required:
+    if controller.state.reconcile_required and not controller.chat_only:
         lines.append(
             profile.style("state_amber", "[Files changed since this session stopped. Run `/checkpoint` to accept them as they are.]")
         )
@@ -185,6 +218,7 @@ def run_interactive_session(
     profile = detect_render_profile(force_plain=force_plain or (output_fn is not None and not sys.stdout.isatty()))
     composer = ComposerState()
     composer.history = controller.prompt_history()
+    _restore_paste_provenance(composer)
     keys = TerminalInput()
     prev_dims = [profile.columns, profile.rows]
     window_changed = False
@@ -269,9 +303,19 @@ def run_interactive_session(
                         mode=mode,
                     )
                 )
+                if controller.chat_only:
+                    emit(profile.style("slate_blue", f"[Text chat. No project tools or @files. {PROJECT_REQUIRED}]"))
                 recap = render_session_recap(controller, profile)
                 if recap:
                     emit(recap)
+                try:
+                    open_prop = controller.proposals.active
+                except Exception:  # noqa: BLE001 - a damaged proposal store must not stop the console
+                    open_prop = None
+                if open_prop:
+                    emit(profile.style("slate_blue", "[Open proposal restored from the last session]"))
+                    emit(controller.proposals.summary(open_prop))
+                    controller.present_proposal(open_prop)
                 if scripted_inputs is None and output_fn is None:
                     from horus.link import devices
 
@@ -371,6 +415,19 @@ def run_interactive_session(
                                     composer.replace_before_cursor(len(token), shared)
                             say(profile.style("slate_blue", "Completions: " + (", ".join(cands) if cands else "(no matches)")))
                             continue
+                        if ev.kind == "approve_once":
+                            res = controller.approve_proposal_gesture(ev.text)
+                            if res.get("ok"):
+                                done = [r for r in res["results"] if r["status"] == "executed"]
+                                handed = [r for r in res["results"] if r["status"] == "handed_off"]
+                                say(profile.style("state_green", f"[Approved once · rev {res['grant']['revision']} · digest "
+                                                  f"{res['grant']['digest'][:16]} · executed {len(done)} · handed to their own gate "
+                                                  f"{len(handed)} · receipt {res['receipt_sha256'][:16]}]"))
+                                for r in done:
+                                    say(f"  executed: {r.get('path', '')}")
+                            else:
+                                say(profile.style("state_amber", f"[Not approved: {res.get('reason')}. Nothing was executed.]"))
+                            continue
                         if ev.kind != "submit":
                             continue
 
@@ -380,7 +437,7 @@ def run_interactive_session(
                         turns_executed += 1
 
                         # Security invariant: pasted content is NEVER auto-executed as `/command` or `!shell`!
-                        if ev.mode == "slash" and ev.transport_provenance == "typed":
+                        if ev.mode == "slash" and ev.transport_provenance in ("typed", "mixed"):  # typed command, pasted argument
                             with working(f"{text.split()[0]} is running"):
                                 cmd_res = execute_slash_command(
                                     text,
@@ -394,6 +451,7 @@ def run_interactive_session(
                                 say(profile.style("state_red", cmd_res.text) if not cmd_res.ok else cmd_res.text)
                             if cmd_res.data.get("switched_session"):
                                 composer.history = controller.prompt_history()
+                                _restore_paste_provenance(composer)
                                 recap = render_session_recap(controller, profile)
                                 if recap and not full_screen:
                                     emit(recap)
@@ -437,6 +495,38 @@ def run_interactive_session(
                                 frame_hook(controller, profile)
                             continue
 
+                        if ev.pasted:
+                            _remember_paste(text)
+                        route = controller.proposal_route(text, ev.pasted, ev.transport_provenance)
+                        if route:
+
+                            def _progress(msg: str) -> None:
+                                if live is not None and live_output:
+                                    live.block(profile.style("fg_muted", f"  · {msg}"))
+                                elif frame_hook is None:
+                                    emit(profile.style("fg_muted", f"  · {msg}"))
+
+                            try:
+                                with working(f"{controller.model} is planning"):
+                                    pres = controller.run_proposal(route, text, ev.pasted, on_progress=_progress)
+                            except KeyboardInterrupt:
+                                controller.proposals.cancel.set()
+                                pres = {"ok": False, "error": "Cancelled. Finished regions are kept; send the same paste again to resume."}
+                            except Exception as exc:  # noqa: BLE001 - planning trouble must never end the console
+                                pres = {"ok": False, "error": f"planning failed ({type(exc).__name__}: {str(exc)[:160]}). "
+                                        "Finished regions are kept; send the same paste again to resume."}
+                            if not pres.get("ok"):
+                                say(profile.style("state_amber", f"[Proposal not produced: {pres.get('error')}]"))
+                                continue
+                            prop = pres["proposal"]
+                            say(controller.proposals.summary(prop))
+                            if pres.get("previous_digest"):
+                                say(profile.style("slate_blue", f"[Revised: digest {pres['previous_digest'][:16]} → {prop['digest'][:16]}]"))
+                            controller.present_proposal(prop)
+                            if frame_hook is not None:
+                                frame_hook(controller, profile)
+                            continue
+
                         # Conversational engineering objective
                         streamed = False
                         last_frame = time.monotonic()
@@ -467,6 +557,8 @@ def run_interactive_session(
                                 emit(render_tool_card(nc, profile))
                         if not turn_res.get("ok"):
                             emit(profile.style("state_red", f"[{turn_res.get('code', 'ERROR')}] {turn_res.get('error', '')}"))
+                            continue
+                        if turn_res.get("read_only"):
                             continue
                         edits = int((turn_res.get("stats") or {}).get("edits_applied") or 0)
                         if edits:

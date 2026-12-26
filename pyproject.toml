@@ -26,6 +26,8 @@ engines = []  # Runtime-discovered native/external engines (aider, opencode, vib
 # S11 native mission authorization: RFC 8785 canonicalization + Ed25519 signing.
 # If unavailable, missions fail closed to INSPECT; no unsigned grants.
 mission = ["rfc8785>=0.1.4", "cryptography>=41"]
+# HORUS :8790 worker: RFC 8785 receipts (no fallback) + Ed25519 signing.
+worker = ["rfc8785>=0.1.4", "cryptography>=41"]
 # Official Google Antigravity SDK is operator-approved and installed out-of-band
 # (no verified PyPI distribution); the adapter probes HORUS_ANTIGRAVITY_BIN / PATH at runtime.
 antigravity = []
