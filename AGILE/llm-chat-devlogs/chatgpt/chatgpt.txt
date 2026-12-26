@@ -1,0 +1,1846 @@
+
+20261217_130157.jpg3301.jpg3299.jpg3293.jpg3295.jpg3297.jpg3291.jpg3287.jpg3214.jpg3323.jpg
+deduce user intent
+Deduced intent: HORUS / NEXUS — Mobile Engineering Workstation
+Devin, I believe you're converging on something substantially more ambitious than an Android keyboard or a mobile coding agent.
+
+You want to transform your Galaxy Z Fold 8 into a physically augmented, locally intelligent, system-wide engineering workstation, with HORUS as its computational runtime and NEXUS as its human-machine interface.
+
+The disassembled Backbone controller is potentially the missing physical component.
+
+1. Evidence and inferred objectives
+Observed evidence
+
+Inferred intent
+
+Disassembled Backbone controller
+
+Repurpose existing controller electronics or mechanical components into a custom engineering peripheral.
+
+NEXUS split keyboard
+
+Posture-aware, ergonomic engineering input interface.
+
+HORUS running in Termux
+
+Native mobile execution substrate rather than a remote terminal alone.
+
+Enhance, Advance, Task controls
+
+Progressive transformation from natural language to executable engineering objectives.
+
+Galaxy AI settings
+
+Study system-wide intelligence capabilities and integration boundaries.
+
+Samsung custom cards
+
+Develop actionable HORUS mission, telemetry and approval cards.
+
+Gmail with NEXUS
+
+Context-sensitive assistance beyond coding applications.
+
+Gemini and ChatGPT multitasking
+
+Coordinate multiple intelligence providers alongside local execution.
+
+Cryptographic approval mechanisms
+
+Bind consequential operations to explicit owner authorization.
+
+2. Proposed unified architecture
+
+Inferred target architecture, not verified implementation state.
+3. The Backbone hardware
+Backbone One Teardown - iFixit
+Repurpose gaming hardware for engineering.
+
+Use its physical controls to navigate code, manipulate terminal sessions, switch workspaces and operate HORUS without excessive touchscreen interaction.
+
+A potential control mapping:
+
+Physical control
+
+Engineering function
+
+Left analog stick
+
+Cursor and terminal navigation
+
+Right analog stick
+
+Scrolling and viewport control
+
+D-pad
+
+Workspace and application navigation
+
+Shoulder buttons
+
+Ctrl, Alt, Shift modifiers
+
+Triggers
+
+Text selection and command palettes
+
+Face buttons
+
+Enter, Escape, Tab, Backspace
+
+Programmable button
+
+Invoke HORUS or ISIS
+
+Your Bambu Lab fleet makes it possible to prototype a custom enclosure adapted to the Fold's open and closed configurations.
+
+The original PCB, USB protocol, ribbon pinout and mechanical extension limits still need characterization before modification.
+
+4. NEXUS becomes more than an IME
+The keyboard should operate as a context-sensitive engineering interface.
+
+HORUS NEXUS
+Local mode
+Terminal
+
+Code
+
+Prompt
+
+Compose
+
+Mission
+
+Enhance
+
+Advance
+
+Task
+
+ISIS
+
+1
+
+2
+
+3
+
+4
+
+5
+
+6
+
+7
+
+8
+
+9
+
+0
+
+Q
+
+W
+
+E
+
+R
+
+T
+
+Y
+
+U
+
+I
+
+O
+
+P
+
+A
+
+S
+
+D
+
+F
+
+G
+
+H
+
+J
+
+K
+
+L
+
+;
+
+⇧
+
+Z
+
+X
+
+C
+
+V
+
+B
+
+N
+
+M
+
+.
+
+⌫
+
+Ctrl
+
+Space
+
+Space
+
+Enter
+
+Conceptual evolution of your existing NEXUS keyboard.
+Enhance: Improve selected text or commands.
+
+Advance: Iteratively refine and validate an objective.
+
+Task: Submit an engineering mission to HORUS.
+
+ISIS: Voice input, interaction and reporting.
+
+Context: Adapt to the active application using permitted Android interfaces.
+
+Physical input: Augment typing, navigation and accessibility.
+
+5. HORUS equivalents of Galaxy AI
+You're apparently examining Samsung's intelligence features as functional references for your own locally controlled intelligence layer.
+
+Galaxy AI capability
+
+HORUS equivalent
+
+Writing Assist
+
+NEXUS Enhance
+
+Note Assist
+
+Persistent project knowledge
+
+Now Brief
+
+Engineering operations dashboard
+
+Now Nudge
+
+Contextual engineering suggestions
+
+Custom cards
+
+Mission, approval and telemetry cards
+
+Transcript Assist
+
+ISIS transcription
+
+On-device processing
+
+Local Ollama inference
+
+Content provenance
+
+DNA-Lang cryptographic execution receipts
+
+The goal would be equivalent functionality through supported interfaces and your own implementation, rather than dependence on Samsung's private intelligence services.
+
+6. Immediate integration blocker
+Your screenshots repeatedly show:
+
+Failed to connect to /127.0.0.1:8765
+The keyboard is operational as an input method, and the HORUS CLI appears installed in Termux. However, communication between the IME and its expected local backend is failing.
+
+Before extending the system, establish this working path:
+
+NEXUS → Local bridge → HORUS → Ollama → NEXUS
+The CLI help output establishes command availability, not successful inference or mission execution. Likewise, the NPU/GPU indicator does not establish hardware acceleration.
+
+7. Recommended implementation order
+Priority
+
+Deliverable
+
+P0
+
+Restore and verify the Android-to-HORUS local bridge.
+
+P0
+
+Establish end-to-end local inference from NEXUS.
+
+P1
+
+Unify keyboard, Android application and TUI mission state.
+
+P1
+
+Implement native approval and mission cards.
+
+P1
+
+Characterize Backbone hardware and prototype physical input mappings.
+
+P2
+
+Design and print a Fold-compatible controller enclosure.
+
+P2
+
+Integrate ISIS and Alpha–Beta workload routing.
+
+P3
+
+Expand context-sensitive intelligence throughout Android.
+
+8. Consolidated product vision
+HORUS NEXUS — Dual-Substrate Personal Engineering Environment
+
+HORUS — Execution and engineering workforce.
+
+NEXUS — Software and physical human-machine interface.
+
+ISIS — Voice interface.
+
+THOTH — Employee learning and competency qualification.
+
+EQD — Independent engineering quality verification.
+
+dna::}
+
+3329.jpg
+3327.jpg
+3325.jpg
+3323.jpg
+3321.jpg
+How to integrte horus ino android intelligence for custom always on screen and daily brief consider  quantumosiris.com android sdk? these screnshots are kind of thestructure i wnt the osiris app to haveso multiple chat interfaces with different fetures and menus so yo can hve dual llm chat and dev llm agent harness and terminal where instead of savig chat logs, and sendi to disconnecte llms all chat logs are stored and agreed engineering architecture researchor experiment is dispatched to employee workforce... deduce user inte t, auto e hance and auto avance recursively refinig dna::][::lang  and iteratively defining   horus
+I’ll check Samsung’s Android integration options and your existing OSIRIS and HORUS code, then turn the screenshots into a concrete workflow for dual chat, the terminal, employee dispatch, and the daily brief.
+
+I’ll use the OSIRIS tactical retrofit skill to check what you can reuse and the Library skill to save the implementation brief. I’ll treat the screenshots as layout references and keep the OSIRIS design distinct.
+
+Ran command
+Searched 8 websites
+
+Reviewing android repository guidelines
+· 5 calls
+
+Reviewed osiris repositories readmes and development guidelines
+
+Reviewing android repository guidelines
+
+Reviewing quantum osiris site readme
+Searched 4 websites
+
+Searching horus repository for issue 8775
+· 3 calls
+
+Evaluating osiris android repository
+
+Inspecting quantum osiris android repository
+· 5 calls
+
+Inspected osiris horus and quantumosiris repositories for android storage and port references
+
+Inspecting quantum osiris android repository
+Ran command
+
+Reviewed android build configuration horus architecture implementations tests and repository commits
+
+Reviewing android manifest configuration
+
+Fetching android link implementation
+· 5 calls
+
+Inspecting android gradle settings
+
+Inspecting android dependency versions
+· 4 calls
+
+Inspecting horus missions package structure
+· 8 calls
+
+Analyzing server tests
+· 3 calls
+
+Reviewing horus repository main commit
+
+Vercel
+Reviewing horus repository main commit
+
+Reviewing horus repository main commit
+· 3 calls
+
+Vercel
+Reviewing mainactivity implementation
+
+Reviewed android sdk osiris horus mission lifecycle broker and runtime implementations
+
+Locating osiris broker service implementation
+· 6 calls
+
+Analyzing mission lifecycle implementation
+
+Fetching horus database implementation
+
+Reviewing mainactivity implementation
+· 10 calls
+Ran command
+I found an existing Android SDK module, two keyboard service declarations, and a HORUS session API. The screenshots show a failed connection to 8765, while HORUS defaults to 8775. I’ll check what each service expects before recommending a connection change.
+
+
+Searching horus for workforce assignments
+
+Vercel
+Inspecting horus package initialization
+
+Inspected horus repository implementations configurations protocols and initialization flows
+
+Searching horus for workforce assignments
+· 3 calls
+
+Inspecting android sdk build configuration
+· 7 calls
+
+Inspecting horus package initialization
+· 5 calls
+Searched 9 websites
+Searched 9 websites
+
+Reviewed broker contracts horus components and mission implementations
+
+Vercel
+Reviewing horus link implementation
+
+Reviewing osiris broker contract definitions
+· 2 calls
+
+Reviewing keyboard broker binder client
+· 3 calls
+
+Searching horus for policy compiler implementations
+
+Reviewing horus link implementation
+· 2 calls
+
+Vercel
+Reviewing horus link implementation
+
+Vercel
+Listed recent production deployments
+
+Reviewing public html entry point
+· 7 calls
+
+Reviewed deployment android configuration and horus protocol implementations
+
+Fetching and reviewing vibe i o implementation
+· 4 calls
+
+Reviewing android network security configuration
+· 3 calls
+I found a more important issue in the code. HORUS can turn an ordinary chat message into a coding task. I’ll keep the two discussion panes tool-free and make the accepted decision the handoff to the workforce. I’ll also use the static preview skill to make the Fold layout testable.
+
+Ran command
+
+Searching horus for scheduled tasks references
+· 3 calls
+
+Reviewing dispatcher project implementation
+
+Reviewed horus dispatch inference quality services projects scheduling and API implementations
+
+Searching horus for org horus app ask
+· 7 calls
+
+Inspecting horus inference module
+· 3 calls
+Ran command
+
+Reviewing horusassist keyboard implementation
+· 2 calls
+
+Inspected and analyzed horus aider vibe and assimilation implementations
+
+Reviewing horusassist keyboard implementation
+
+Inspecting horus link module initialization
+· 4 calls
+
+Inspecting mem0 history assimilation logic
+· 4 calls
+
+Analyzing pi resilience implementation
+· 4 calls
+
+Reviewing vibe checkpoint assimilation code
+· 4 calls
+Searched 1 website
+
+Reviewed tui state management and horus security implementations
+
+Inspecting horus tui store implementation
+· 2 calls
+Ran command
+I verified that quantumosiris.com points to your static portfolio deployment. The Android SDK source is already in horus/android. I’m preparing a reviewable patch there for a project brief and a separate interactive demo for the dual-chat workflow. Nothing will be deployed or installed.
+
+Ran command
+The new brief endpoint passed nine tests against the HORUS HTTP server with isolated data. The tests cover project isolation, missing authorization, bad timestamps, and refreshes that leave the database unchanged. The Android side still needs a build and device test.
+
+Ran command
+Started background terminal
+Both patches apply cleanly to the GitHub revision I inspected. The Android patch adds an opt-in daily notification, a widget, and a foreground keep-awake view. Samsung controls what appears on the locked display, so I’m treating that as a separate device check.
+
+Ran command
+The Fold demo now has the terminal above the architect pane, with the reviewer alongside them. I’m adding four examples so you can see how the same conversation becomes an architecture decision, a code change, a research question, or a simulation plan.
+
+Ran command
+
+You’re out of usage until Dec 22, 2:57 PM
+Upgrade or add credits for more now, or start a new instant chat until usage resets.
+
+
+
+
+Pasted text(20261219-112000).txt
+Document
+The Claude Code transcript reveals an important distinction between HORUS becoming operational and HORUS becoming a mature autonomous engineering platform.
+
+1. Engineering assessment
+The work described is primarily runtime integration and operational hardening, rather than development of the universal dna::}{::lang language foundation.
+
+Workstream
+
+Reported progress
+
+Assessment
+
+Configuration
+
+Layered TOML settings and provenance
+
+Necessary
+
+Vibe compatibility
+
+Profile import and normalization
+
+Useful interoperability
+
+Runtime configuration
+
+Settings connected to execution paths
+
+Necessary
+
+TUI customization
+
+Themes, accents and model preferences
+
+Product usability
+
+Service lifecycle
+
+horus up, down, status
+
+Critical
+
+WSL2 integration
+
+systemd user services
+
+Appropriate
+
+Termux integration
+
+PID-file supervisor
+
+Requires device qualification
+
+Session recovery
+
+Journal-based interruption detection
+
+Critical
+
+Request deduplication
+
+Resume request identity checks
+
+Necessary
+
+Android
+
+SDK located; Linux JDK missing
+
+Blocked
+
+DNA-Lang integration
+
+Not demonstrated
+
+Architectural gap
+
+THOTH
+
+Not demonstrated
+
+Architectural gap
+
+2. Reported implementation footprint
+0
+200
+400
+600
+800
+settings.py
+config CLI
+service.py
+settings tests
+recovery tests
+settings.py: Lines written 698
+config CLI: Lines written 309
+service.py: Lines written 761
+settings tests: Lines written 236
+recovery tests: Lines written 329
+Claude reports writing 2,333 lines across five new files, excluding subsequent modifications.
+
+That is not inherently excessive, but it warrants checking whether the configuration and service modules duplicate mechanisms already present elsewhere in the ecosystem.
+
+3. Architectural concerns
+A. Configuration is not execution enforcement
+A TOML configuration system is appropriate for user preferences, but operational restrictions must be enforced at the actual tool execution boundary.
+
+Configuration concern
+
+Correct owner
+
+Theme and accent
+
+TUI
+
+Model selection
+
+Inference router
+
+Temperature and context size
+
+Model adapter
+
+Service ports
+
+Service manager
+
+Employee capabilities
+
+Compiled language contracts
+
+Workflow dependencies
+
+Language IR
+
+Execution authorization
+
+Runtime enforcement
+
+Competency requirements
+
+THOTH
+
+Recovery semantics
+
+Runtime and adapter contracts
+
+Avoid allowing settings.py to evolve into another independent governance language.
+
+B. Resume is not necessarily recovery
+Claude describes a resume endpoint that reruns the recorded objective.
+
+That is potentially unsafe if the previous request partially completed an operation before interruption.
+
+A mature recovery implementation must distinguish:
+
+RESUME
+    Continue from a verified checkpoint.
+
+RETRY
+    Repeat a known-safe operation.
+
+RECONCILE
+    Determine whether an external effect occurred.
+
+COMPENSATE
+    Reverse or mitigate a completed effect.
+
+REPLAN
+    Generate a new plan from observed current state.
+These distinctions should eventually be expressed through dna::}{::lang runtime contracts.
+
+C. Test counts do not establish product maturity
+The transcript reports approximately 698 passing tests and one skipped test at baseline, plus 15 passing settings tests.
+
+These are useful regression indicators, but they do not independently establish:
+
+Real autonomous engineering reliability.
+
+Cross-device session continuity.
+
+Android deployment functionality.
+
+Crash-safe external operations.
+
+Language-driven workforce orchestration.
+
+The supplied transcript ends during recovery implementation. A final full-suite result is not established.
+
+4. Align HORUS development with the broader language architecture
+
+HORUS owns its product-specific runtime, interfaces, workforce and operational lifecycle.
+
+The language owns the portable semantics of system composition, capabilities, workflows, constraints and state transitions.
+
+Neither should absorb the other's responsibilities unnecessarily.
+
+5. Recommended continuation directive for Claude Code
+HORUS Engineering Continuation Directive
+Continue the current implementation without restarting, creating a competing runtime, or discarding verified work.
+
+Fundamental architecture
+HORUS is an independent autonomous engineering platform. It is not a wrapper around ChatGPT, Claude, Vibe, Ollama, or any other inference provider.
+
+dna::}{::lang — Dynamic Negentropic Autopoietic Language — is an independent universal systems-engineering language. HORUS is a native consumer and reference implementation of its capabilities.
+
+Preserve this architectural separation.
+
+Immediate execution priorities
+Complete the configuration, service lifecycle, session persistence and recovery work already underway.
+
+Execute the full regression suite and record actual results.
+
+Verify the installed HORUS command against the canonical checkout.
+
+Demonstrate persistent service operation, restart recovery and session continuity.
+
+Qualify the terminal, web IDE, Android application and keyboard against the same runtime.
+
+Resolve the configuration epic's outstanding issues through executable acceptance tests.
+
+Preserve existing user changes and concurrent engineering work.
+
+Language integration
+Inspect the existing dnalang-core implementation before introducing new abstractions.
+
+Reuse its parser, AST, semantic analysis, Circuit IR, RuleSet, RegulatoryGraph, canonicalization and conformance mechanisms where appropriate.
+
+Do not create a competing DNA-Lang interpreter inside HORUS.
+
+Distinguish:
+
+User preferences and runtime configuration.
+
+Declarative system specifications.
+
+Compiled capability and workflow contracts.
+
+Runtime execution and state management.
+
+Independent verification and competency qualification.
+
+Configuration files must not become a substitute for formal language semantics.
+
+Recovery semantics
+Distinguish resume, retry, reconciliation, compensation and replanning.
+
+Do not blindly rerun objectives after interrupted execution. Determine what effects occurred, recover verified checkpoints and establish whether repeating an operation is safe.
+
+Engineering methodology
+Continue autonomously through routine implementation, testing, debugging and integration.
+
+Request approval only for irreversible destructive operations or unauthorized external effects.
+
+Do not stop at documentation, scaffolding, isolated passing tests or superficial feature demonstrations.
+
+Prioritize working integrated capabilities.
+
+When execution resources are exhausted, preserve the current verified state, unresolved defects, exact reproduction commands and the next actionable implementation step.
+
+Build the product.
+
+6. Credit consumption concern
+Your transcript also shows Claude Code configured with:
+
+Model: Opus 5.5
+Subscription: Claude Pro
+Effort: max
+Maximum reasoning effort is likely inefficient for routine repository traversal, configuration wiring, test execution and straightforward implementation.
+
+Reserve maximum effort for difficult architectural decisions, concurrency correctness, compiler semantics and complex failure diagnosis. Use lower effort or local models for routine engineering.
+
+Assessment boundary: This analysis is based on the supplied Claude Code transcript. I have not independently inspected its new working-tree changes, rerun its tests or verified its current execution status. No repositories or files were modified.
+
+Execute a read-only API entitlement audit and multi-repository quantum research recovery scan across the local workspace. Do not edit tracked files, do not commit, and do not submit any paid cloud simulation or physical QPU job. Preserve uncommitted work across all checkouts (especially ../quantum-ide on feat/horus-local-sessions).
+
+### Phase 1: Secret-Safe, Zero-Spend API Authentication Audit
+1. Resolve `/home/osiris/.env.local` inside WSL2 (corresponding to `\\wsl.localhost\Ubuntu-D\home\osiris\.env.local` from Windows). Parse credentials in-memory only. Do not echo, log, write to disk, or include raw tokens, prefixes, or hashes in terminal output or markdown artifacts.
+2. Probe each configured provider using read-only discovery/account endpoints with zero credit or QPU spend:
+   - **IBM Quantum:** Authenticate via current `qiskit-ibm-runtime` / IBM Quantum Platform endpoints (`quantum.cloud.ibm.com`, not the retired `api.quantum-computing.ibm.com` host). Enumerate accessible Heron r2 / Eagle backends (`ibm_fez`, `ibm_marrakesh`, `ibm_kingston`, `ibm_torino`, etc.), queue status, active plan tier, and dynamic circuit / OpenQASM 3 capabilities.
+   - **BlueQubit:** Check both `BLUEQUBIT_API_TOKEN` and `BLUEQUBIT_API_KEY` variable names. Verify token validity, accessible simulation devices (`cpu`, `gpu`, `mps`), qubit ceilings, and remaining balance/quota without submitting a circuit.
+   - **Local & Auxiliary Runtimes:** Check local simulator availability (`qiskit-aer`, `pennylane`, `stim`, `mqt.qcec` if installed), local Ollama (`127.0.0.1:11434`), and auxiliary research APIs present in `.env.local` (Zenodo, GitHub, cloud inference keys) via read-only identity/quota checks.
+   - **Retired Targets:** Flag any lingering Quantinuum / Nexus credentials in `.env.local` as deprecated inventory only; do not reactivate retired Quantinuum integrations.
+   - **Key Hygiene Flag:** Note which keys appear unrotated since recent chat/config exposure so rotation can happen before live runs.
+
+### Phase 2: Multi-Repo Codebase & Stalled Research Scan
+Scan `/home/osiris/src/quantum-osiris/` across `horus`, `osiris-cli`, `dnalang-core`, `quantum-ide`, and `osiris-governance` (strictly excluding `.venv`, `venv`, `node_modules`, `__pycache__`, `.git`, and `fixtures`). Separate every finding into `IMPLEMENTED`, `TESTED_OFFLINE`, `ARCHIVED_HARDWARE`, `STALLED_SCRIPT`, or `UNBUILT_SPEC`:
+1. **Staged & Half-Wired Experiments:** Inventory all `experiments/*/stage_and_harvest_*.py` scripts, QEC campaigns (`OSIRIS-QEC-001`, `OSIRIS-QEC-002`, distance-3/5/7 repetition codes, `[[5,1,3]]` Laflamme code, `[[72,12,6]]` Bivariate-Bicycle qLDPC `BP+OSD-CS` / `W8L-1`), OpenQASM 3.0 mid-circuit feed-forward (`S10`, `AdaptiveQEC`, `OSIRIS-FF-5Q`), lattice gauge ladders (`OSIRIS-BT2T-004`), RQC vs RCS Cross-Entropy Benchmarking (`XEB`), Shor/QPE convergent diagnostics, and evolutionary circuit co-design (`DNA-ADV-001` through `DNA-ADV-010`).
+2. **Archived Hardware Corpus Gaps:** Audit the 217 unique IBM Quantum job records in `osiris-cli`—specifically identifying where the 103 unnamed-backend job IDs originate, why the four aggregate shot totals disagree, and what causes the ~4e-4 re-analysis drift on `ibm_marrakesh` job `dbtp67dav06s73cfbsm0`.
+3. **Governance Misalignment & Artificial Bottlenecks:** Pinpoint every place where governance scaffolding, vendor lock-in, or mock fallbacks blocked or distorted real research:
+   - Eager `quantinuum` / `networkx` imports in `osiris-cli/providers/__init__.py` breaking unrelated test collection, and `orchestration_departments.py` ranking retired Quantinuum paths ahead of runnable IBM/PennyLane/BlueQubit science.
+   - Stubs and mislabeled simulators (`osiris quantum simulate` returning hard-coded peaks; `quantum-ide` running an in-house 16Q simulator under the BlueQubit label).
+   - Compiler bottlenecks in `dnalang-core` (grammar ambiguities `A1`–`A9`, `seq_ops.py` legacy paths, missing `rfc8785` blocking test collection, missing PennyLane IR lowering, and compositional equivalence scaling past 12 qubits).
+   - Policy wrappers that duplicate checks instead of enforcing clean, minimal physical invariants (raw integer shot conservation, pre/post-routing depth and SWAP telemetry, explicit DD baselines, and single-use `src/horus/job/` spend/target authorization).
+
+### Phase 3: Required Deliverable — Research-Drives-Code Execution Plan
+Produce a concrete engineering and research dossier structured in four parts:
+1. **API & Substrate Readiness Matrix:** Provider, key variable name (masked), auth status, accessible backends/simulators, detected quota/limits, and blocker/rotation status.
+2. **Frontier Research Backlog (Ranked by Scientific Novelty & Leverage):**
+   - **Tier 1 (Zero-Spend Immediate Runs):** Differentiable PennyLane vs Aer cross-verification, `dnalang-core` evolutionary pass-ordering & heavy-hex routing co-design, qLDPC / `AdaptiveQEC` feed-forward noise modeling, and forensic re-derivation of the 217 IBM Heron r2 hardware jobs.
+   - **Tier 2 (Cloud Tensor/GPU Pre-Flight via BlueQubit 32Q+):** Mid-scale entanglement, lattice gauge, and QEC threshold simulations that exceed 16 GB laptop RAM and de-risk hardware circuits before QPU queue submission.
+   - **Tier 3 (IBM Heron r2 Physical QPU Campaigns):** High-impact hardware experiments ready for `--submit` once keys are rotated and individual `JobCard` (`target`, `shots`, `dd_sequence`, `budget`) approvals are granted, specifying how each pushes beyond standard benchmark demos (matched idle/DD controls, bootstrap CIs, dual logical/physical depth telemetry).
+3. **Governance Misalignment Post-Mortem:** Exact file:line citations of bureaucracy, dead vendor gates, or mock fallbacks to strip or simplify so governance serves experimental validity rather than blocking iteration.
+4. **Research-Driven Code Roadmap for `horus` and `dnalang-core`:** Map each Tier 1–3 research workflow directly to the smallest stdlib-first `horus` provider contract (`horus[dna]\`, \`horus[ibm]\`, \`horus[pennylane]\`, \`horus[bluequbit]\`), canonical IR receipt schema, and out-of-model evaluator required to run and publish it reproducibly.$vercel $google-drive $deep-research [Claude Duet - Claude](plugin://browser@openai-curated-remote?mention=tab-v1\&browserId=fab67d08-5b71-4035-83f2-ca27b74dda58\&tabId=%5B%228be204c8-d45f-47cc-bcf2-b2f46a626b1b%22%2C%22452610255%22%5D\&title=Claude+Duet+-+Claude\&url=https%3A%2F%2Fclaude.ai%2Fduet%3Fpane%3Dtasks%26task%3Dudc6e23cd8147cdeabd4db83e518b2f7b) :chatgpt-file-mention-rb2v{kind="system-hint" index="0"} \
+
+Quantum Research Recovery & API Entitlement Audit
+Execution scope: Read-only, zero-spend, non-destructive research recovery across HORUS, OSIRIS and dna::}{::lang.
+
+The audit must distinguish actual implementation, offline verification, archived hardware evidence and proposed research. In particular, simulator availability, successful authentication, available quota and authorization to submit a job are four separate conditions.
+
+I will treat the following as hard boundaries: no paid simulation, no QPU submission, no credential disclosure, no repository modifications, and no interference with the concurrent Claude engineering work.
+
+1. API & substrate readiness matrix
+BlueQubit account — verified through billing dashboard
+Verified
+Available coupon credits
+$29.27
+Cash balance
+$0.00
+Current plan
+Free
+Coupon expiration
+Jan 2, 2027
+Original credit allocation: $30.00
+97.57% remaining
+Device
+
+Advertised free-plan limit
+
+CPU
+
+50,000 jobs/day; 60-minute limit
+
+MPS.CPU
+
+1,000 jobs/day; 15 minutes/job
+
+PPS.CPU
+
+1,000 jobs/day; 15 minutes/job
+
+Hybrid-Mini
+
+15-minute limit
+
+Source: Authenticated BlueQubit billing dashboard, inspected December 19, 2026.
+The dashboard confirms an active browser account and remaining credits. It does not establish that either API token in your local environment is valid, or that GPU access is available under your current entitlement.
+
+Local execution blocker
+The execution environment available to this conversation does not expose your Windows/WSL2 filesystem.
+
+Actual path checks returned:
+
+UNAVAILABLE /home/osiris
+UNAVAILABLE /home/osiris/.env.local
+UNAVAILABLE /home/osiris/src/quantum-osiris
+The connected browser provides account and development-session visibility, but not local shell access.
+
+Consequently, the following matrix separates verified account information from untested API credentials.
+
+Provider
+
+Credential variable candidates
+
+Authentication
+
+Readiness
+
+BlueQubit
+
+BLUEQUBIT_API_TOKEN, BLUEQUBIT_API_KEY
+
+Browser verified; API untested
+
+$29.27 coupon
+
+IBM Quantum
+
+IBM_QUANTUM_TOKEN, QISKIT_IBM_TOKEN
+
+Untested
+
+Current entitlement unknown
+
+PennyLane
+
+None for local execution
+
+N/A
+
+Installation unverified
+
+Qiskit Aer
+
+None for local execution
+
+N/A
+
+Installation unverified
+
+Stim
+
+None
+
+N/A
+
+Installation unverified
+
+MQT QCEC
+
+None
+
+N/A
+
+Installation unverified
+
+Ollama
+
+Local loopback
+
+Untested
+
+Node Beta unavailable here
+
+GitHub
+
+GH_TOKEN, GITHUB_TOKEN
+
+Local credentials untested
+
+Requires local audit
+
+Zenodo
+
+ZENODO_TOKEN
+
+Untested
+
+Requires local audit
+
+Cloud inference
+
+Unknown
+
+Untested
+
+Inventory required
+
+Quantinuum/Nexus
+
+Unknown
+
+Intentionally not probed
+
+Retired target
+
+Credential variable names are candidates, not confirmed discoveries from .env.local.
+
+Rotation status: Unknown. Any previously exposed credentials should be considered rotation-required until their replacement is independently established.
+
+2. Frontier research recovery backlog
+The following ranking prioritizes scientific leverage, reproducibility, available computational resources and potential differentiation. It is provisional because the local research corpus remains inaccessible.
+
+Tier 1 — Zero-spend immediate research
+1
+Evolutionary compiler pass-ordering and heavy-hex routing
+
+DNA-ADV-001–010; joint optimization of compilation order, physical placement, routing and circuit fidelity.
+
+Acceptance metrics: Two-qubit depth, SWAP count, compile time, equivalence, held-out topology performance.
+2
+Adaptive QEC and qLDPC noise modeling
+
+Compare repetition codes, Laflamme code, Bivariate-Bicycle codes, BP+OSD-CS and W8L-1 candidates.
+
+Acceptance metrics: Logical error rate, decoder latency, syndrome integrity, confidence intervals.
+3
+IBM hardware corpus forensic reconstruction
+
+Reconstruct the reported 217 unique jobs, reconcile backend identity and shot-count discrepancies.
+
+Acceptance metrics: Complete job identity, raw shot conservation, reproducible derived statistics.
+4
+PennyLane–Aer cross-verification
+
+Independent circuit execution and differentiable parameter optimization across simulation engines.
+
+Acceptance metrics: State fidelity, probability distance, gradient agreement and observable error.
+5
+OpenQASM 3 adaptive execution
+
+S10, AdaptiveQEC and OSIRIS-FF-5Q mid-circuit measurement and conditional correction.
+
+Acceptance metrics: Branch correctness, conditional syndrome statistics and logical error rates.
+6
+Lattice gauge and XEB recovery
+
+Recover BT2T-004, RQC/RCS experiments, Shor and QPE diagnostics.
+
+Acceptance metrics: Gauge constraint preservation, XEB baselines and convergence behavior.
+Differentiation opportunity
+The strongest research direction is not merely implementing additional quantum algorithms. It is demonstrating that dna::}{::lang can coordinate compiler optimization, experimental design, backend execution and independently reproducible verification through one coherent language architecture.
+
+A meaningful optimization objective could be:
+
+J
+(
+C
+)
+=
+w
+1
+D
+2
+q
+(
+C
+)
++
+w
+2
+N
+S
+W
+A
+P
+(
+C
+)
++
+w
+3
+T
+(
+C
+)
++
+w
+4
+P
+^
+L
+(
+C
+)
+J(C)=w 
+1
+​
+ D 
+2q
+​
+ (C)+w 
+2
+​
+ N 
+SWAP
+​
+ (C)+w 
+3
+​
+ T(C)+w 
+4
+​
+  
+P
+  
+L
+​
+ (C)
+Where:
+
+D
+2
+q
+D 
+2q
+​
+ : two-qubit gate depth.
+
+N
+S
+W
+A
+P
+N 
+SWAP
+​
+ : routing overhead.
+
+T
+T: scheduled circuit duration.
+
+P
+^
+L
+P
+  
+L
+​
+ : estimated logical failure probability.
+
+Semantic equivalence and experimental invariants remain hard constraints rather than adjustable penalty terms.
+
+Optimization must be evaluated against standard compiler baselines using held-out circuits, topologies and noise conditions.
+
+Tier 2 — BlueQubit computational preflight
+Priority
+
+Research campaign
+
+Intended substrate
+
+1
+
+Mid-scale QEC and qLDPC noise sensitivity
+
+MPS, GPU where entitled
+
+2
+
+Heavy-hex routing validation at increased width
+
+CPU/MPS/GPU
+
+3
+
+Lattice gauge ladder scaling
+
+Tensor-network simulation
+
+4
+
+Entanglement and circuit-depth scaling
+
+MPS/GPU
+
+5
+
+RQC/RCS XEB validation
+
+Statevector or suitable tensor methods
+
+No submission is authorized by this audit.
+
+The available BlueQubit coupon expires January 2, 2027. That provides a finite opportunity for carefully scoped simulation campaigns once authentication, device entitlement and cost estimates are verified.
+
+Memory-driven substrate selection
+Your workstation's approximately 16 GB system RAM and 12 GB GPU VRAM impose practical statevector limits.
+
+Statevector memory requirements
+Complex128
+Complex64
+26Q
+
+1 GiB
+
+27Q
+
+2 GiB
+
+28Q
+
+4 GiB
+
+29Q
+
+8 GiB
+
+30Q
+
+16 GiB
+
+31Q
+
+32 GiB
+
+32Q
+
+64 GiB
+
+33Q
+
+128 GiB
+
+Raw statevector allocation only. Simulator overhead, temporary buffers and operating-system memory are excluded.
+Tensor-network and stabilizer-based methods can exceed these widths for suitable circuits. Their scalability depends on circuit structure, entanglement, noise model and simulation method—not qubit count alone.
+
+Tier 3 — IBM Quantum physical campaigns
+Campaign
+
+Scientific objective
+
+Required controls
+
+Staggered DD
+
+Suppression of correlated idle errors
+
+No-DD, simultaneous DD, staggered DD
+
+Adaptive QEC
+
+Logical error suppression with feed-forward
+
+Uncorrected and nonadaptive controls
+
+Distance scaling
+
+Logical error behavior across d=3/5/7
+
+Matched noise and decoder assumptions
+
+Compiler co-design
+
+Physical performance of evolved compilation
+
+Standard transpiler and fixed routing baselines
+
+ZZ-Ramsey
+
+Characterization of correlated coupling
+
+Matched timing and calibration windows
+
+Lattice gauge
+
+Constraint preservation under hardware noise
+
+Ideal simulation and unmitigated controls
+
+Each physical campaign requires an individual submission authorization bound to the circuit, target, shot count, DD sequence and resource budget.
+
+Hardware availability, current queue conditions and dynamic-circuit support remain unverified.
+
+3. Governance misalignment post-mortem
+Newly recovered language development evidence
+The connected Claude Duet session contains additional development reports that supersede portions of our earlier language assessment.
+
+Development
+
+Reported result
+
+Grammar conformance PR #12
+
+Merged, commit f7aa135c
+
+PR #12 CI
+
+421 passed, 2 skipped
+
+Grammar diagnostics PR #13
+
+Merged, commit 8ceb1505
+
+PR #13 CI
+
+429 passed, 2 skipped
+
+Legacy ambiguity handling
+
+Source-located warnings
+
+Local dependency issue
+
+Missing rfc8785
+
+Next language stage
+
+Versioned grammar semantics
+
+These are results reported in the development session, not tests independently executed by me.
+
+Reported bottlenecks requiring source-level confirmation
+Location or subsystem
+
+Suspected defect
+
+Proposed correction
+
+osiris-cli/providers/__init__.py
+
+Eager optional-provider imports
+
+Lazy provider discovery
+
+orchestration_departments.py
+
+Retired vendor preference
+
+Capability-based backend selection
+
+osiris quantum simulate
+
+Hard-coded simulation outputs
+
+Real simulator adapter or explicit unavailable result
+
+quantum-ide simulator routing
+
+Potential BlueQubit mislabeling
+
+Explicit actual-substrate identity
+
+dnalang-core/seq_ops.py
+
+Competing legacy dialect
+
+Versioned compatibility boundary
+
+dnalang-core grammar A1–A9
+
+Ambiguous or silently resolved inputs
+
+Versioned strict semantics
+
+dnalang-core/pyproject.toml
+
+Core dependency availability
+
+Reproducible lightweight environment
+
+PennyLane lowering
+
+Missing or unverified target
+
+Typed quantum IR adapter
+
+Equivalence verification
+
+Scaling limitations
+
+Compositional and structural verification
+
+horus/src/horus/job/
+
+Potential duplicated authorization
+
+Single payload-bound execution grant
+
+I cannot responsibly provide exact file:line citations for these defects without inspecting the actual local files. The locations above are investigation targets supplied in your directive, not independently confirmed defects.
+
+Hardware corpus reconciliation
+The three discrepancies you identified should be treated as separate forensic problems.
+
+Discrepancy
+
+Required investigation
+
+103 unnamed-backend jobs
+
+Trace original record sources, deduplicate IDs, inspect backend metadata
+
+Four conflicting shot totals
+
+Separate requested, executed, returned, accepted and postselected shots
+
+Marrakesh reanalysis drift
+
+Reconstruct bit ordering, normalization, filtering, estimator and floating-point behavior
+
+For raw integer count data, the basic conservation invariant is:
+
+N
+r
+e
+t
+u
+r
+n
+e
+d
+=
+∑
+b
+n
+b
+N 
+returned
+​
+ = 
+b
+∑
+​
+ n 
+b
+​
+ 
+Requested shots and returned shots must be recorded separately. Postselection must never silently replace the raw denominator.
+
+The reported approximately 
+4
+×
+10
+−
+4
+4×10 
+−4
+  drift for job dbtp67dav06s73cfbsm0 cannot be attributed to any specific cause without its raw results and both analysis implementations.
+
+Simplified governance architecture
+
+Routine offline science should not require repeated approval. Governance should enforce actual experimental integrity, resource boundaries and authorization for external effects.
+
+4. Research-driven code roadmap
+Proposed optional dependency boundaries
+HORUS should remain stdlib-first, with specialized scientific capabilities installed as optional extras.
+
+Package extra
+
+Responsibility
+
+horus[dna]
+
+Compiler integration and canonical IR
+
+horus[ibm]
+
+IBM discovery, compilation and authorized execution
+
+horus[pennylane]
+
+Differentiable quantum workflows
+
+horus[bluequbit]
+
+Remote simulation discovery and authorized execution
+
+horus[qec]
+
+Stim, decoder integration and logical-error evaluation
+
+horus[verify]
+
+Independent equivalence and statistical verification
+
+These are proposed package interfaces. They have not been established as existing installable extras.
+
+Minimal provider contract
+from typing import Protocol, Mapping, Any
+
+
+class QuantumProvider(Protocol):
+    def discover(self) -> Mapping[str, Any]:
+        ...
+
+    def capabilities(self, target: str) -> Mapping[str, Any]:
+        ...
+
+    def estimate(self, plan) -> Mapping[str, Any]:
+        ...
+
+    def submit(self, plan, authorization):
+        ...
+
+    def status(self, job_id: str):
+        ...
+
+    def retrieve(self, job_id: str):
+        ...
+
+    def cancel(self, job_id: str):
+        ...
+
+Discovery, estimation and submission must remain distinct operations. An adapter must not submit a circuit merely to test authentication or discover device capabilities.
+
+Canonical execution receipt
+{
+  "schema_version": "1.0",
+  "experiment_id": null,
+  "manifest_digest": null,
+  "compiler": {
+    "version": null,
+    "source_digest": null,
+    "logical_ir_digest": null,
+    "physical_ir_digest": null
+  },
+  "execution": {
+    "provider": null,
+    "backend": null,
+    "substrate": null,
+    "job_id": null,
+    "requested_shots": null,
+    "returned_shots": null,
+    "raw_counts": null,
+    "dd_sequence": null,
+    "authorization_id": null
+  },
+  "telemetry": {
+    "logical_depth": null,
+    "physical_depth": null,
+    "two_qubit_depth": null,
+    "swap_count": null,
+    "duration_seconds": null
+  },
+  "verification": {
+    "shot_conservation": null,
+    "semantic_equivalence": null,
+    "baseline_id": null,
+    "evaluator_version": null,
+    "verdict": "UNVERIFIED"
+  }
+}
+
+All null fields are intentional. They must be populated from actual execution evidence rather than model-generated assumptions.
+
+Research-to-code mapping
+Research workflow
+
+Compiler requirement
+
+HORUS requirement
+
+Independent evaluator
+
+PennyLane–Aer
+
+Observable and parameter lowering
+
+Local adapter dispatch
+
+Probability and gradient comparison
+
+Evolutionary routing
+
+Pass-ordering and placement IR
+
+Candidate execution scheduler
+
+Equivalence and resource metrics
+
+qLDPC
+
+Syndrome and decoder contracts
+
+Local simulation dispatch
+
+Logical error statistics
+
+AdaptiveQEC
+
+Classical control-flow IR
+
+Capability-aware backend routing
+
+Conditional branch verification
+
+Hardware corpus
+
+Versioned evidence import
+
+Archived job retrieval
+
+Independent statistics reconstruction
+
+BlueQubit scaling
+
+Portable circuit lowering
+
+Cost-bound remote adapter
+
+Cross-substrate validation
+
+IBM physical runs
+
+Timing and physical placement
+
+Single-use JobCard
+
+Preregistered experimental analysis
+
+5. Audit execution status
+BlueQubit account entitlement
+
+Verified
+
+Claude development-session recovery
+
+Inspected
+
+Local workspace availability
+
+Blocked
+
+Local credential authentication
+
+Not executed
+
+217-job corpus reconciliation
+
+Not executed
+
+Exact source-level bottleneck scan
+
+Not executed
+
+Research and architecture roadmap
+
+Proposed
+
+Paid simulation submissions
+
+0
+
+Physical QPU submissions
+
+0
+
+Repository modifications
+
+0
+
+Required next execution environment: your actual Node Beta WSL2 shell, using a local coding agent such as Claude Code, Vibe or HORUS.
+
+Your original directive is sufficiently detailed to execute there. It should not require exposing .env.local to ChatGPT, uploading credentials, or transferring uncommitted repository contents.
+
+I inspected the connected browser without changing its state. I did not access or modify Vercel or Google Drive, interact with Claude's running tasks, install dependencies, or submit computational jobs.
+
+The BlueQubit entitlement finding is verified. The research backlog and architecture are provisional engineering recommendations. The local filesystem audit remains blocked, and I have not represented it as completed.
+
+
+Remind me before BlueQubit credits expire on January 2
+
+Tap to set up
+
+❯ 1
+  │ org.osiris.android.nexus    │ 457f1b8b…                 │ a fourth key, installed Dec 15                        │
+  └─────────────────────────────┴───────────────────────────┴───────────────────────────────────────────────────────┘
+
+  - Skill notes: each of the four packages now has its own row, and the bridge pin is kept. The skill's checker passes,
+    and the 5 WSL copies are synced. The Windows-side copies need Sync-OsirisSkill.ps1 run from Windows.
+
+  Uncommitted in osiris-android, for your review
+
+  - Gate component ID: now org.osiris.android/.ime.OsirisSmartKeyboardService, plus the same fix in two lines of
+    docs/REPRODUCIBLE_BUILD_NEXUS_IME.md. The gate tests passed 22/22 before and after. I didn't run the gate, and the
+    ~/OSIRIS ledger is unchanged since Dec 6.
+  - Gate outputs: I didn't move them into a repo-local .horus/. The gate already takes OSIRIS_SYNC_ROOT, so a run can
+    write elsewhere with no code change. A second ledger by default would break the skill's rule to reuse the existing
+    ledger (I9).
+  - JDK lookup in run_gradle_verification.py: it now tries $JAVA_HOME, then ~/.jdks/temurin-17, then
+    /usr/lib/jvm/java-17-openjdk-amd64. It stops with a message if none has bin/java. I checked the lookup against fake
+    JDK folders and the real home folder (it picks Temurin). I didn't run the full build.
+  - Still blocked: 8790 stays off, and there's no /update.
+
+  The held commit
+
+  I didn't commit the debug-activity move. The workspace AGENTS.md (line 92: "Propose only… Do not run git add/commit")
+  and the skill's I1 both apply in osiris-android, which has no rules file of its own and is on main. The skill says the
+  stricter rule wins and to stop and ask. To commit it yourself:
+  ( set -e; cd ~/src/quantum-osiris/osiris-android; git status -sb
+    git add -- app/src/debug app/src/androidTest/AndroidManifest.xml
+  app/src/androidTest/java/org/osiris/android/ime/TestInputActivity.kt
+    git commit -m "test(ime): host the end-to-end test activity in the debug build so instrumentation can start it"
+    git log --oneline -n 1 )
+  To undo my osiris-android changes instead: git -C ~/src/quantum-osiris/osiris-android restore -- app/src/androidTest
+  devops/release-gates docs/REPRODUCIBLE_BUILD_NEXUS_IME.md, then delete the new app/src/debug folder. Your
+  docs/architecture.md edit isn't affected.
+
+  Do you want me to make that one osiris-android commit myself, on its main branch, as a one-time exception to the
+  workspace's propose-only rule?
+
+✻ Cooked for 13m 11s · done 11:02 AM
+
+❯ Operator Ruling:
+
+  1. Push 234d8ad:
+     - First confirm SyntaxWarning suppression in 234d8ad is scoped inside warnings.catch_warnings() around AST parsing
+  (not a global process filter), and copy the 7 /tmp/claude-1000/s/428489507870/scratchpad/*.txt logs + SHA256SUMS
+  into .horus/evidence/2026-12-19-pr39-fold8/ (verify .horus/ is git-ignored).
+     - Once confirmed, YES: push 234d8ad to or 2 new messages (ctrl+end) ↓  to update draft PR #39. Do NOT merge, and
+                                                                                                         341030 tokens
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · PR #39 · 1 shell · esc to interrupt · ↓ to manage
+The transcript exposes two remaining problems: fragmented Android identity management and conflicting engineering instructions that unnecessarily interrupt execution.
+
+1. Current engineering status
+Component
+
+Reported status
+
+Android IME component ID
+
+Corrected
+
+Release-gate tests
+
+22/22 passed
+
+JDK discovery
+
+Corrected; Temurin 17 detected
+
+Full Android build
+
+Not executed
+
+Instrumentation test activity
+
+Fixed, uncommitted
+
+WSL skill copies
+
+Five synchronized
+
+Windows skill copies
+
+Synchronization pending
+
+Port 8790
+
+Disabled
+
+/update endpoint
+
+Absent
+
+PR #39
+
+Draft; push outcome unconfirmed
+
+Android signing identities
+
+Four distinct keys reported
+
+2. The governance problem
+The workspace-level AGENTS.md and skill invariant I1 are overriding ordinary engineering execution.
+
+That is precisely the kind of duplicated governance HORUS should eliminate.
+
+Operation
+
+Intended behavior
+
+Routine implementation
+
+Automatic
+
+Local testing and debugging
+
+Automatic
+
+Local commits within assigned scope
+
+Automatic
+
+Recoverable local changes
+
+Automatic
+
+Explicitly authorized pushes
+
+Automatic
+
+Unauthorized external effects
+
+Approval card
+
+Irrecoverable destruction
+
+Approval card
+
+Signing-key replacement
+
+Approval card
+
+Local commits are recoverable engineering operations. They should not inherently require separate operator intervention.
+
+3. Recommended response to Claude Code
+Continue execution under the following operator ruling.
+
+Complete the existing PR #39 verification and evidence preservation requirements. Confirm that SyntaxWarning suppression is locally scoped around AST parsing. Push the authorized commit only after verification. Do not merge PR #39.
+
+Commit the osiris-android debug instrumentation activity correction locally. This is an explicit exception to the workspace propose-only rule. Preserve all unrelated working-tree changes, particularly docs/architecture.md.
+
+Independently review and test the IME component ID correction and JDK discovery changes. Run the full Android build and applicable instrumentation tests using the existing Temurin installation.
+
+Preserve all four Android signing identities until their package ownership, installation lineage and upgrade compatibility are established. Do not replace signing keys, uninstall applications or destroy unique key material.
+
+Keep port 8790 disabled and do not introduce an /update endpoint during this task.
+
+Reconcile conflicting AGENTS.md and skill instructions. Identify duplicated governance requirements and propose a unified execution policy that permits routine implementation, testing, debugging and recoverable local commits without repeated operator intervention.
+
+Preserve the existing canonical ledger. Do not create competing ledgers merely to satisfy another framework's directory convention.
+
+Do not create another HORUS installation, competing Android runtime, redundant repository or independent governance subsystem.
+
+Continue through all authorized engineering work without stopping for routine decisions. Request approval only when an operation would introduce an unauthorized external effect or irreversible loss.
+
+Report actual build results, test results, installed package identities, unresolved blockers, commit SHAs and evidence locations.
+
+HORUS is an independent engineering platform. Governance must support productive execution and verifiable correctness rather than become the primary engineering workload.
+
+4. Context consumption
+The terminal reports 341,030 tokens and a recent execution duration of 13 minutes, 11 seconds.
+
+That token figure is not necessarily billable usage, but it warrants investigating context accumulation.
+
+HORUS should address this architecturally through persistent structured state:
+
+Canonical mission identity and objective.
+
+Repository and working-tree inventory.
+
+Durable architectural decisions.
+
+Compiled dna::}{::lang execution contracts.
+
+Verified checkpoints and evidence references.
+
+Outstanding defects and next executable actions.
+
+Selective context retrieval instead of repeatedly injecting complete historical transcripts.
+
+The objective is persistent engineering continuity without unbounded conversational context growth.
+
+Verification boundary: This assessment is based on your pasted terminal output. I have not executed the commands, modified repositories, authorized Claude directly, or independently confirmed PR #39's current state.
+
+
+
+
+
+0⋮⋮⋮⋮
+⋮⋮⋮⋮
