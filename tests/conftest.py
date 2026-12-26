@@ -25,6 +25,10 @@ def isolated_horus_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("HORUS_OLLAMA_MODEL", raising=False)
     monkeypatch.delenv("HORUS_LITERT_MODEL_PATH", raising=False)
     monkeypatch.delenv("HORUS_ALLOW_GPU_CONTEND", raising=False)
+    # Never launch a real `ollama serve` from a test; tests that exercise the start point it at a fake.
+    from horus.inference import ollama_autostart
+
+    monkeypatch.setattr(ollama_autostart, "_which_ollama", lambda: None)
     register_pre_work_retriever(None)
     return horus_home
 
