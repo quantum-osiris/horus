@@ -3,7 +3,30 @@
 A client of `horus serve --repo <folder>`: sessions, live replies and tool results, engineering
 tasks, stop, changes, "HORUS" on selected text, and a button that starts the server in Termux.
 
-Build: `./gradlew :app:assembleDebug` (JDK 17+, Android SDK 37).
+## Build and install on the phone
+
+On Android 13 or newer, paste this line in Termux. Use the same command for updates.
+
+```bash
+script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/android/build-horus-termux.sh) && bash -c "$script"
+```
+
+The [script](build-horus-termux.sh) installs missing Termux packages, fetches the latest
+`main`, prints its commit ID, and builds the debug app with JDK 17 and Termux's native
+`aapt2`. Allow several GB of free space. Review the Android SDK license when prompted.
+After verifying the APK signature, the script opens Android's installer. Allow installs
+from Termux if prompted, then tap **Install** or **Update**.
+
+The checkout and SDK stay under `~/.local/share/horus-build/`. No shared storage or ADB
+is required. The build skips `~/.env.local`. Keep your Termux debug keystore for updates.
+If an existing installation uses another signing key, rebuild with its original key to
+preserve app data.
+
+## Workstation build
+
+Run `./gradlew :app:assembleDebug` from `android/` (JDK 17+, Android SDK 37).
+
+## Starting the server from the app
 
 On the phone, once: set `allow-external-apps=true` in `~/.termux/termux.properties`, and allow
 HORUS to run commands in Termux in the app's permissions.

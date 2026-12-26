@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise the Termux installer with a local Git remote and fake Android tools."""
+
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "android/build-horus-termux.sh"
+REPO = "https://github.com/quantum-osiris/horus.git"
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Termux runs Bash on Android")
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+def tool(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+    path.chmod(0o700)
+
+
+@pytest.fixture
+def phone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    git(remote, "init", "-q", "-b", "main")
+    git(remote, "config", "user.name", "Test")
+    git(remote, "config", "user.email", "test@example.invalid")
+    tool(remote / "android/gradlew", """
+[[ "$*" == *"-Phorus.envFile=/dev/null"* && "$*" == *":app:assembleDebug"* ]]
+[[ "$*" == *"-Pandroid.aapt2FromMavenOverride=$PREFIX/bin/aapt2"* ]]
+[[ -z ${FAIL_BUILD:-} ]]
+mkdir -p app/build/outputs/apk/debug
+git rev-parse HEAD > app/build/outputs/apk/debug/app-debug.apk
+""")
+    (remote / "android/.gitignore").write_text("app/build/\nlocal.properties\n")
+    git(remote, "add", ".")
+    git(remote, "commit", "-qm", "first")
+
+    prefix = tmp_path / "usr"
+    sdk = tmp_path / "sdk"
+    for name in ("platforms/android-37.0/android.jar", "platforms/android-37.0/package.xml",
+                 "build-tools/36.0.0/lib/apksigner.jar", "platform-tools/source.properties"):
+        path = sdk / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    tool(prefix / "bin/aapt2", '[[ "$1" == version ]]')
+    tool(prefix / "lib/jvm/java-17-openjdk/bin/javac", '[[ "$1" == -version ]]')
+    tool(prefix / "lib/jvm/java-17-openjdk/bin/java", '[[ "$3" == verify && -s "$4" && -z ${BAD_APK:-} ]]')
+    tool(prefix / "bin/termux-open", """
+[[ "$1 $2 $3" == "--view --content-type application/vnd.android.package-archive" ]]
+cat "$4" >> "$HOME/opened"
+""")
+    monkeypatch.delenv("HORUS_SOURCE", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HORUS_ANDROID_HOME", str(sdk))
+    monkeypatch.setenv("PREFIX", str(prefix))
+    monkeypatch.setenv("PATH", str(prefix / "bin") + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{remote.as_uri()}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", REPO)
+    return remote
+
+
+def run_build(**env: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", str(SCRIPT)], env={**os.environ, **env}, capture_output=True, text=True, timeout=30)
+
+
+def test_updates_to_latest_main_and_preserves_edits(phone: Path) -> None:
+    opened = phone.parent / "opened"
+    first = git(phone, "rev-parse", "HEAD")
+    result = run_build()
+    assert result.returncode == 0, result.stderr
+    git(phone, "commit", "--allow-empty", "-qm", "second")
+    second = git(phone, "rev-parse", "HEAD")
+    result = run_build()
+    assert result.returncode == 0, result.stderr
+    assert opened.read_text().splitlines() == [first, second]
+
+    local = phone.parent / ".local/share/horus-build/main/android/gradlew"
+    local.write_text("local edits")
+    assert run_build().returncode != 0
+    assert local.read_text() == "local edits"
+    assert opened.read_text().splitlines() == [first, second]
+
+
+def test_first_run_installs_missing_jdk_and_keeps_installer_interactive(phone: Path) -> None:
+    prefix = phone.parent / "usr"
+    jdk = prefix / "lib/jvm/java-17-openjdk"
+    jdk.rename(prefix / "jdk-package")
+    tool(prefix / "bin/pkg", """
+[[ "$*" == "install -y openjdk-17" ]]
+mv "$PREFIX/jdk-package" "$JAVA_HOME"
+""")
+    result = run_build()
+    assert result.returncode == 0, result.stderr
+    assert (phone.parent / "opened").read_text().strip() == git(phone, "rev-parse", "HEAD")
+
+
+def test_never_opens_an_old_or_unverified_apk(phone: Path) -> None:
+    result = run_build()
+    assert result.returncode == 0, result.stderr
+    assert run_build(FAIL_BUILD="1").returncode != 0
+    assert run_build(BAD_APK="1").returncode != 0
+    phone.rename(phone.parent / "offline")
+    assert run_build().returncode != 0
+    assert len((phone.parent / "opened").read_text().splitlines()) == 1
