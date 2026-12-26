@@ -253,7 +253,7 @@ def header_lines(snap: Snapshot, look: Look, width: int, *, memory: tuple[float,
 
 
 def footer_line(snap: Snapshot, look: Look, width: int, *, agents: int, busy: bool) -> Text:
-    """Keys on the left; session, agents and the last receipt on the right."""
+    """Keys on the left; session, agents and the receipt behind a verified state on the right."""
     def key(name: str, what: str, priority: int) -> Item:
         return priority, Text.assemble((name, f"bold {look.gold}"), (f" {what}", look.muted))
 
@@ -264,13 +264,12 @@ def footer_line(snap: Snapshot, look: Look, width: int, *, agents: int, busy: bo
                                              (" Interrupt", look.amber if busy else look.muted)))]
     if busy:
         left = [left[-1], *left[:-1]]
-    receipt = next((r for r in snap.receipts), None) if snap.acceptance == "VERIFIED_SUCCESS" else None
     right: list[Item] = [
         (6, Text(snap.session_id or look.glyph("unknown"), style=look.muted)),
         (1, Text(f"AGENTS: {agents} active" if agents else ("Working" if busy else "Idle"),
                  style=look.cyan if agents or busy else look.muted)),
-        (5, Text(f"QCA {look.glyph('ok')} {receipt['receipt_id']}" if receipt else "QCA: no receipt",
-                 style=look.green if receipt else look.muted)),
+        (5, Text(f"QCA {look.glyph('ok')} {snap.receipt}" if snap.receipt else "QCA: unverified",
+                 style=look.green if snap.receipt else look.muted)),
     ]
     return bar([(p, t) for p, t in left], right, width, Text(f" {look.glyph('bar')} ", style=look.rail))
 

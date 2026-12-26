@@ -156,6 +156,11 @@ class Transcript:
             else:
                 self.add(Notice(kind="danger", text=text))
 
+    def reconcile(self, incomplete: bool) -> None:
+        self.add(Notice(kind="warning", text=(
+            "This folder could not be scanned completely. Questions work; /checkpoint is needed before changes."
+            if incomplete else "Files changed since this session stopped. Run /checkpoint to accept them as they are.")))
+
     # Events
 
     def apply(self, ev: ProtocolEvent, now: float, *, remote: bool = False) -> None:
@@ -199,10 +204,7 @@ class Transcript:
         elif et == "verification.completed":
             self._verified(p, ev, now)
         elif et == "session.reconcile_required":
-            self.add(Notice(kind="warning", text=(
-                "This folder could not be scanned completely. Questions work; /checkpoint is needed before changes."
-                if str(p.get("observed_sha") or "") == "incomplete" else
-                "Files changed since this session stopped. Run /checkpoint to accept them as they are.")))
+            self.reconcile(str(p.get("observed_sha") or "") == "incomplete")
         elif et in ("session.configuration_changed", "request.effects"):
             self.add(Notice(kind="info", text=str(p.get("message") or "Settings changed since this session started.")))
         elif et == "execution.cancelled":

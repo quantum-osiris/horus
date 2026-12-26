@@ -9,6 +9,7 @@ import io
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from horus.tui.rendering.theme import RenderProfile
 from horus.tui.runtime import HorusRuntimeController
 from horus.tui.workspace import transcript as tr
 from horus.tui.workspace import workspace_problem
-from horus.tui.workspace.engine import Snapshot
+from horus.tui.workspace.engine import Snapshot, Stopped, WorkspaceEngine
 from horus.tui.workspace.look import Look, footer_line, gauge, header_lines
 
 LOOK = Look.of(RenderProfile(True, "truecolor", True, False, 120, 40))
@@ -126,6 +127,27 @@ def test_the_last_change_can_be_seen_before_it_is_undone(tmp_path: Path) -> None
     assert (tmp_path / "a.py").read_text() == "two\n" and checkpoints.count == 1  # only looked
     checkpoints.undo_last()
     assert (tmp_path / "a.py").read_text() == "one\n" and not (tmp_path / "new.py").exists()
+
+
+def test_a_stop_that_comes_too_late_still_shows_what_changed(tmp_path: Path) -> None:
+    engine = WorkspaceEngine(lambda: HorusRuntimeController(repo=tmp_path, use_os_sandbox=False))
+    engine.start().result(20)
+    begun, end = threading.Event(), threading.Event()
+
+    def work(_c: HorusRuntimeController) -> dict[str, Any]:
+        begun.set()
+        end.wait(10)
+        return {"ok": True, "changed_files": ["a.py"], "diff": "+a"}
+
+    try:
+        ticket = engine.submit("ask", work)
+        begun.wait(10)
+        engine.stop(ticket)
+        end.set()
+        assert ticket.result(10) == Stopped(("a.py",), "+a")
+        assert engine.submit("ask", lambda _c: {"ok": True}).result(10) == {"ok": True}  # the stop was for that one only
+    finally:
+        assert engine.close()["repo"] == str(tmp_path)
 
 
 def test_a_key_pressed_too_early_is_no_approval(tmp_path: Path) -> None:

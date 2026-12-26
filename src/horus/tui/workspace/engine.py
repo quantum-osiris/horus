@@ -51,7 +51,8 @@ class Snapshot:
     link_on: bool = False
     phones: int = 0
     telemetry: dict[str, Any] = field(default_factory=dict)
-    receipts: tuple[dict[str, Any], ...] = ()
+    receipt: str = ""  # of the independent check this session's state rests on
+    receipts: tuple[dict[str, Any], ...] = ()  # the latest on this machine, whatever the project
     details_expanded: bool = False
 
 
@@ -71,6 +72,8 @@ class Opened:
 
     scrollback: tuple[dict[str, Any], ...] = ()
     history: tuple[str, ...] = ()
+    reconcile_required: bool = False
+    scan_incomplete: bool = False
 
 
 @dataclass(frozen=True)
@@ -162,7 +165,8 @@ class WorkspaceEngine:
 
     @staticmethod
     def _opened(c: HorusRuntimeController) -> Opened:
-        return Opened(tuple(c.state.scrollback), tuple(c.prompt_history()))
+        return Opened(tuple(c.state.scrollback), tuple(c.prompt_history()),
+                      c.state.reconcile_required and not c.chat_only, c.state.scan_incomplete)
 
     def _run(self, ticket: Future[Any], job: str, work: Callable[[HorusRuntimeController], Any]) -> None:
         controller = self.controller
@@ -187,7 +191,10 @@ class WorkspaceEngine:
         if controller is not None:
             if stopped or isinstance(result, Stopped):
                 controller.cancel_active()
-                result = result if isinstance(result, Stopped) else Stopped()
+                if isinstance(result, dict):  # it ended by itself just then: what it changed is still there to decide on
+                    result = Stopped(tuple(result.get("changed_files") or ()), str(result.get("diff") or ""))
+                elif not isinstance(result, Stopped):
+                    result = Stopped()
             if controller.state.session_id != session:
                 self.news.put(News("ready", self._opened(controller)))
         self._send_snapshot(force=True)
@@ -257,13 +264,15 @@ class WorkspaceEngine:
             procedure=st.procedure_state,
             ctx_used=c.context_tokens(),
             ctx_window=int(c.num_ctx or 0),
-            reconcile_required=st.reconcile_required,
+            reconcile_required=st.reconcile_required and not c.chat_only,  # without a project nothing is scanned
             checkpoints=c.checkpointer.count,
             thoth=self._qualifications(c),
             can_verify=not c.chat_only and (not c.use_os_sandbox or bool(probe_bwrap_sandbox().get("available"))),
             link_on=c._link is not None,
             phones=len(devices()),
             telemetry=dict(st.telemetry),
+            receipt=str(st.evidence_receipts[-1]["receipt_id"]) if st.evidence_receipts and
+            st.acceptance_state.value == "VERIFIED_SUCCESS" else "",
             receipts=tuple(dict(r) for r in rows),
             details_expanded=st.details_expanded,
         )

@@ -290,6 +290,8 @@ class HorusWorkspaceApp(App[None]):
     def _opened(self, opened: Opened) -> None:
         self.transcript.clear()
         self.transcript.recap(list(opened.scrollback))
+        if opened.reconcile_required:
+            self.transcript.reconcile(opened.scan_incomplete)
         self.composer.sent = list(opened.history)
         self._arguments.clear()
         self._close_bar()

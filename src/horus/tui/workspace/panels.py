@@ -194,7 +194,7 @@ class Inspector(VerticalScroll, can_focus=False):
         self._put("files", "FILES", self._files(snap, git, look))
         self._put("crew", "AGENTS", self._crew(crew, look))
         self._put("node", "NODE ALPHA", self._node(snap, adb, look))
-        self._put("receipts", "RECEIPTS", self._receipts(snap, look))
+        self._put("receipts", "RECEIPTS (all projects)", self._receipts(snap, look))
 
     def _put(self, section: str, title: str, lines: list[Text]) -> None:
         head = Text(title, style=f"bold {look_of(self).gold}")
@@ -243,7 +243,7 @@ class Inspector(VerticalScroll, can_focus=False):
             return [Text("No verification receipts yet.", style=look.muted)]
         lines = []
         for r in snap.receipts:
-            good = r["outcome_class"] == "VERIFIED_SUCCESS"
+            good = r["outcome_class"] == "passed"
             lines.append(Text.assemble((f"{look.glyph('ok' if good else 'bad')} ", look.green if good else look.red),
                                        (str(r["receipt_id"]), look.fg)))
             lines.append(Text(f"  {r['outcome_class']}  {r['passed_tests']}/{r['collected_tests']} tests", style=look.muted))

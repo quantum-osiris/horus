@@ -281,7 +281,7 @@ def test_a_project_can_be_attached_without_leaving(drive: Any, tmp_path: Path, r
     monkeypatch.setenv("HOME", str(home))
 
     async def steps(d: Desk) -> None:
-        assert "[no project]" in d.lines()[0]
+        assert "[no project]" in d.lines()[0] and "files changed" not in d.lines()[0]
         assert "/repo <path>" in d.screen()
         await d.pilot.press("shift+tab")
         await d.pilot.pause(0.15)
@@ -597,6 +597,38 @@ def test_an_open_session_comes_back(drive: Any, repo: Path, tmp_path: Path) -> N
 
     drive(first, ["One value."], ["One value."])
     drive(second, resume_last=True)
+
+
+def test_files_changed_between_sessions_are_pointed_out(drive: Any, repo: Path) -> None:
+    async def first(d: Desk) -> None:
+        await d.send("What does app.py hold?")
+        await d.idle()
+
+    async def second(d: Desk) -> None:
+        assert ["/checkpoint" in n.text for n in d.blocks(tr.Notice)] == [True]
+        assert "files changed" in d.lines()[0]
+        await d.send("/checkpoint")
+        await d.idle()
+        assert "files changed" not in d.lines()[0]
+
+    drive(first, ["One value."])
+    (repo / "app.py").write_text("VALUE = 9\n")
+    drive(second, resume_last=True)
+
+
+def test_verifying_reports_only_what_was_shown(drive: Any, repo: Path) -> None:
+    async def steps(d: Desk) -> None:
+        await d.pilot.press("ctrl+b")
+        await d.send("/verify")
+        await d.idle()
+        assert "Own checks passed" in d.lines()[0]  # without an OS sandbox it is not an independent check
+        assert "QCA: unverified" in d.lines()[-1] and "✓ vrcpt_" in d.screen()
+        (repo / "tests" / "test_app.py").write_text("def test_value():\n    assert False\n")
+        await d.send("/verify")
+        await d.idle()
+        assert "Failed" in d.lines()[0] and "✖ vrcpt_" in d.screen() and "test_failed" in d.screen()
+
+    drive(steps)
 
 
 def test_a_controller_that_cannot_open_ends_the_app() -> None:
