@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -440,7 +442,7 @@ fun DailyBriefScreen(
                 subtitle = "Source: horus.experiment.v1 • CLASSICAL_SIMULATION",
                 badge = "${exps.size} receipts",
                 badgeColor = HorusPalette.ResearchViolet,
-                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.RESEARCH) }) { Text("Open Lab") } },
+                trailing = { TextButton(onClick = { onNavigate(HorusModeTab.IDE) }) { Text("Open Lab (IDE)") } },
             ) {
                 if (exps.isEmpty()) {
                     Text("No saved experiment receipts yet. Tap Open Lab to simulate a DNA-Lang circuit.", fontSize = 12.5.sp)
@@ -486,6 +488,7 @@ fun IntelligenceScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var dualMode by rememberSaveable { mutableStateOf(false) }
+    var copilotMode by rememberSaveable { mutableStateOf(false) } // Copilot 2.0, moved here from the Workspace strip
     var availableModels by remember { mutableStateOf(listOf<String>()) }
     var residentModels by remember { mutableStateOf(setOf<String>()) }
     var recommendedPair by remember { mutableStateOf(listOf<String>()) }
@@ -588,19 +591,35 @@ fun IntelligenceScreen(
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = !dualMode,
-                onClick = { dualMode = false },
+                selected = !dualMode && !copilotMode,
+                onClick = { dualMode = false; copilotMode = false },
                 label = { Text("Single Intelligence") },
             )
             FilterChip(
-                selected = dualMode,
-                onClick = { dualMode = true },
+                selected = dualMode && !copilotMode,
+                onClick = { dualMode = true; copilotMode = false },
                 label = { Text("Dual Intelligence (A vs B)") },
             )
+            FilterChip(
+                selected = copilotMode,
+                onClick = { copilotMode = true },
+                label = { Text("Copilot 2.0") },
+                modifier = Modifier.testTag("intel_copilot_mode"),
+            )
             Spacer(Modifier.weight(1f))
-            if (exchanges.isNotEmpty()) {
+            if (exchanges.isNotEmpty() && !copilotMode) {
                 TextButton(onClick = { exchanges.clear() }) { Text("Clear", fontSize = 12.sp) }
             }
+        }
+
+        if (copilotMode) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                HorusCopilotResearchWorkbenchPanel(
+                    coordinator = coordinator,
+                    onPromoteMission = onPromoteSeed,
+                )
+            }
+            return@Column
         }
 
         if (availableModels.isNotEmpty()) {

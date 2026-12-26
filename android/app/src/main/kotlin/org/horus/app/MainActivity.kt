@@ -644,6 +644,8 @@ private fun HorusWorkstationShell(
                     "nexus_powershell" -> { activeNexusProfile = WorkstationNexusProfile.POWERSHELL; activeTab = HorusModeTab.WORKSTATION }
                     "nexus_quantum" -> { activeNexusProfile = WorkstationNexusProfile.QUANTUM; activeTab = HorusModeTab.WORKSTATION }
                     "nexus_dnalang" -> { activeNexusProfile = WorkstationNexusProfile.DNALANG; activeTab = HorusModeTab.WORKSTATION }
+                    // DEVELOPER is the "HORUS Chat" screen and the first screen of Missions.
+                    "tab_chat" -> activeTab = HorusModeTab.DEVELOPER
                     "tab_workstation" -> activeTab = HorusModeTab.WORKSTATION
                     "tab_ide" -> activeTab = HorusModeTab.IDE
                     "tab_terminal" -> activeTab = HorusModeTab.TERMINAL

@@ -3,11 +3,8 @@ package org.osiris.android.ime.settings
 import android.content.pm.PackageManager
 import android.Manifest
 import android.content.Context
-import android.os.Build
 import android.os.Bundle
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
+import org.osiris.android.ime.playKeyboardHaptic
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -460,7 +457,7 @@ fun OsirisImeSettingsScreen(
                             scope.launch { repository.setHapticDurationMs(value.roundToInt()) }
                         },
                         onValueChangeFinished = {
-                            triggerPreviewHaptic(context, config.hapticDurationMs)
+                            playKeyboardHaptic(context, config.hapticDurationMs.coerceAtMost(40))
                         },
                         valueRange = ImeConfig.MIN_HAPTIC_MS.toFloat()..ImeConfig.MAX_HAPTIC_MS.toFloat()
                     )
@@ -1071,20 +1068,4 @@ private fun TermuxCertificatePinRow(
             }
         }
     }
-}
-
-private fun triggerPreviewHaptic(context: Context, durationMs: Int) {
-    val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-        vm?.defaultVibrator
-    } else {
-        @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-    }
-    vibrator?.vibrate(
-        VibrationEffect.createOneShot(
-            durationMs.coerceIn(1, 40).toLong(),
-            VibrationEffect.DEFAULT_AMPLITUDE
-        )
-    )
 }

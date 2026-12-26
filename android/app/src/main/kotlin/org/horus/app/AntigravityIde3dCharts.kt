@@ -1,5 +1,7 @@
 package org.horus.app
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.BorderStroke
@@ -215,7 +217,8 @@ fun Quantum3dHistogramSuiteCard(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(236.dp)
+                        .aspectRatio(1.6f)
+                        .heightIn(min = 160.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(HorusPalette.BgCode)
                         .semantics { contentDescription = "3D isometric multi-backend quantum measurement cityscape" },
@@ -348,7 +351,8 @@ fun Quantum3dHistogramSuiteCard(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp)
+                        .aspectRatio(1.7f)
+                        .heightIn(min = 150.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(HorusPalette.BgCode)
                         .semantics { contentDescription = "3D complex statevector amplitude and phase towers" },

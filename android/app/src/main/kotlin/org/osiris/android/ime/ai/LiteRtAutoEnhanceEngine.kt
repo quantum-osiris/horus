@@ -52,6 +52,24 @@ data class LocalModelStatus(
     val diagnostic: String = "Idle"
 )
 
+// Keep an absent model or missing JNI library out of the normal keyboard path.
+// A null return means initialization can proceed. Do not mask cancellation or other errors.
+internal fun checkModelRuntime(hasModel: Boolean, init: () -> Unit): LocalModelStatus? {
+    if (!hasModel) return LocalModelStatus(
+        accelerator = ActiveAccelerator.UNAVAILABLE,
+        diagnostic = "No local LiteRT model installed."
+    )
+    return try {
+        init()
+        null
+    } catch (_: LinkageError) {
+        LocalModelStatus(
+            accelerator = ActiveAccelerator.UNAVAILABLE,
+            diagnostic = "Local LiteRT runtime unavailable."
+        )
+    }
+}
+
 class LiteRtAutoEnhanceEngine(private val appContext: Context) {
 
     private val engineExecutor = Executors.newSingleThreadExecutor { r ->
@@ -82,11 +100,21 @@ class LiteRtAutoEnhanceEngine(private val appContext: Context) {
         if (isClosed.get()) return@withContext status
         if (activeEngine != null && status.ready) return@withContext status
 
-        Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
         val modelDir = File(appContext.filesDir, "models").apply { mkdirs() }
         val nativeLibDir = appContext.applicationInfo.nativeLibraryDir
 
         val npuModel = NPU_CANDIDATE_MODELS.map { File(modelDir, it) }.firstOrNull { it.isFile }
+        val generalModel = (GPU_CPU_CANDIDATE_MODELS.map { File(modelDir, it) } +
+            (modelDir.listFiles()?.filter { it.extension == "litertlm" }.orEmpty()))
+            .firstOrNull { it.isFile }
+
+        val unavailable = checkModelRuntime(npuModel != null || generalModel != null) {
+            Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
+        }
+        if (unavailable != null) {
+            status = unavailable
+            return@withContext unavailable
+        }
         if (npuModel != null) {
             try {
                 val cfg = EngineConfig(
@@ -109,17 +137,9 @@ class LiteRtAutoEnhanceEngine(private val appContext: Context) {
             }
         }
 
-        val generalModel = (GPU_CPU_CANDIDATE_MODELS.map { File(modelDir, it) } +
-            (modelDir.listFiles()?.filter { it.extension == "litertlm" }.orEmpty()))
-            .firstOrNull { it.isFile }
-
         if (generalModel == null) {
-            status = LocalModelStatus(
-                accelerator = ActiveAccelerator.UNAVAILABLE,
-                modelFilename = null,
-                ready = false,
-                diagnostic = "No .litertlm file in ${modelDir.absolutePath} (fallback to α:8765)"
-            )
+            status = LocalModelStatus(accelerator = ActiveAccelerator.UNAVAILABLE,
+                diagnostic = "NPU initialization failed and no fallback model is installed.")
             return@withContext status
         }
 

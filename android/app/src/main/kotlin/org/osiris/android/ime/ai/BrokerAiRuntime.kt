@@ -16,15 +16,17 @@ object BrokerAiRuntime {
     @Volatile
     private var engine: LiteRtAutoEnhanceEngine? = null
 
+    @Synchronized
     fun getOrCreate(context: Context): LiteRtAutoEnhanceEngine {
         engine?.let { return it }
-        synchronized(this) {
-            engine?.let { return it }
-            val appCtx = context.applicationContext ?: context
-            val created = LiteRtAutoEnhanceEngine(appCtx)
-            engine = created
-            return created
-        }
+        return LiteRtAutoEnhanceEngine(context.applicationContext ?: context).also { engine = it }
+    }
+
+    /** Never hand a recreated IME the dispatcher that its predecessor just closed. */
+    @Synchronized
+    fun release(owner: LiteRtAutoEnhanceEngine) {
+        if (engine === owner) engine = null
+        owner.shutdown()
     }
 
     /** Phase-4.1 model discovery: both internal and app-specific external models dirs. */

@@ -7,9 +7,6 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -330,7 +327,7 @@ class OsirisSmartKeyboardService :
         postureObserverJob?.cancel()
         clipboardRepository.purgeVolatileEphemeral(null)
         hudController.clearEphemeralBuffers()
-        liteRtEngine.shutdown()
+        BrokerAiRuntime.release(liteRtEngine)
         spellFixer.close()
         voiceInput.destroy()
         ed25519Vault.zeroMemoryCache()
@@ -691,19 +688,8 @@ class OsirisSmartKeyboardService :
     override fun onHapticTick(strong: Boolean) {
         val cfg = latestConfigFlow.value
         if (!cfg.hapticsEnabled) return
-        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
-        val duration = if (strong) (cfg.hapticDurationMs + 6) else cfg.hapticDurationMs
-        vibrator?.vibrate(
-            VibrationEffect.createOneShot(
-                duration.coerceIn(1, 45).toLong(),
-                VibrationEffect.DEFAULT_AMPLITUDE
-            )
-        )
+        val duration = if (strong) cfg.hapticDurationMs + 6 else cfg.hapticDurationMs
+        playKeyboardHaptic(this, duration)
     }
 
     override fun onSendSpecialKey(keyCode: Int, ctrl: Boolean) {
