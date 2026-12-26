@@ -179,13 +179,19 @@ class _Terminal(io.StringIO):
         return True
 
 
-@pytest.mark.parametrize("termux", [False, True])
-def test_a_terminal_gets_the_workspace(monkeypatch: pytest.MonkeyPatch, termux: bool) -> None:
+def _a_terminal(monkeypatch: pytest.MonkeyPatch, *, columns: int = 100, termux: bool = False) -> None:
     monkeypatch.setattr(sys, "stdin", _Terminal())
     monkeypatch.setattr(sys, "stdout", _Terminal())
     monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.delenv("TERMUX_VERSION", raising=False)
+    monkeypatch.delenv("PREFIX", raising=False)
     if termux:
         monkeypatch.setenv("TERMUX_VERSION", "0.118")
+
+
+def test_a_terminal_gets_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    _a_terminal(monkeypatch)
     assert select_auto_tui_mode() == ("workspace", False)
     assert select_auto_tui_mode(explicit_mode="workspace") == ("workspace", False)
     assert select_auto_tui_mode(explicit_mode="inline") == ("inline", False)
@@ -196,6 +202,27 @@ def test_a_terminal_gets_the_workspace(monkeypatch: pytest.MonkeyPatch, termux: 
     assert select_auto_tui_mode()[0] == "inline"
     monkeypatch.setattr(sys, "stdout", io.StringIO())
     assert select_auto_tui_mode(explicit_mode="workspace") == ("inline", True)
+
+
+@pytest.mark.parametrize(("columns", "termux"), [(64, False), (40, False), (100, True), (40, True)])
+def test_termux_and_narrow_terminals_get_the_inline_console(monkeypatch: pytest.MonkeyPatch, columns: int, termux: bool) -> None:
+    _a_terminal(monkeypatch, columns=columns, termux=termux)
+    assert select_auto_tui_mode() == ("inline", False)
+    # Asking for the workspace still opens it, and the other consoles open as asked.
+    assert select_auto_tui_mode(explicit_mode="workspace") == ("workspace", False)
+    assert select_auto_tui_mode(explicit_mode="compact") == ("compact", False)
+    assert select_auto_tui_mode(explicit_mode="dashboard") == ("dashboard", False)
+
+
+def test_65_columns_is_wide_enough_for_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    _a_terminal(monkeypatch, columns=65)
+    assert select_auto_tui_mode() == ("workspace", False)
+
+
+def test_termux_is_also_known_by_its_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    _a_terminal(monkeypatch)
+    monkeypatch.setenv("PREFIX", "/data/data/com.termux/files/usr")
+    assert select_auto_tui_mode() == ("inline", False)
 
 
 @pytest.mark.parametrize(

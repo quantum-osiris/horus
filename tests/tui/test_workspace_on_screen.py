@@ -136,6 +136,25 @@ def test_inline_stays_in_the_scrollback(repo: Path, tmp_path: Path, args: list[s
         assert "1049" not in _screen(c).modes and not _screen(c).alternate
 
 
+@pytest.mark.parametrize(("cols", "env"), [(60, {}), (100, {"TERMUX_VERSION": "0.118"})])
+def test_termux_and_narrow_terminals_open_inline(repo: Path, tmp_path: Path, cols: int, env: dict[str, str]) -> None:
+    with Console(repo, tmp_path, cols=cols, rows=24, full=True, extra_env=env) as c:
+        c.wait("❯")
+        c.keys("/exit\r")
+        c.wait(lambda: c.proc.poll() is not None)
+        assert "1049" not in _screen(c).modes and not _screen(c).alternate
+        assert READY not in c.screen.everything()
+
+
+@pytest.mark.parametrize(("cols", "env"), [(60, {}), (100, {"TERMUX_VERSION": "0.118"})])
+def test_the_workspace_opens_there_when_asked_for(repo: Path, tmp_path: Path, cols: int, env: dict[str, str]) -> None:
+    with Console(repo, tmp_path, "--mode=workspace", cols=cols, rows=24, full=True, extra_env=env) as c:
+        c.wait(READY)
+        assert _screen(c).alternate
+        c.keys("\x04")
+        _ended(c)
+
+
 def _pipe(repo: Path, tmp_path: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     base = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "HORUS_HOME": str(tmp_path / "horus"), "PYTHONPATH": str(SRC),
             "TERM": "xterm-256color", "LANG": "C.UTF-8", "HORUS_OLLAMA_HOST": "http://127.0.0.1:9"}

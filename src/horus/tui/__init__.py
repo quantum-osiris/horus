@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -18,17 +19,30 @@ from horus.tui.views.inline import run_inline_console
 from horus.tui.workspace import run_workspace_console, workspace_problem
 
 
+# Below this width, and on Termux, plain `horus` opens the inline console, which is laid out for narrow screens.
+INLINE_BELOW_COLUMNS = 65
+
+
+def _on_termux() -> bool:
+    return bool(os.environ.get("TERMUX_VERSION")) or "/com.termux/" in os.environ.get("PREFIX", "")
+
+
 def select_auto_tui_mode(*, explicit_mode: str | None = None) -> tuple[str, bool]:
     """Select `(mode, force_plain)`.
 
-    An interactive terminal gets the full-screen workspace, at any width. Pipes, scripts and `TERM=dumb`
-    get the plain inline console, also when the workspace was asked for: it needs a real terminal.
+    An interactive terminal gets the full-screen workspace. Termux and terminals under 65 columns get the
+    inline console; `--mode=workspace` still opens the workspace there. Pipes, scripts and `TERM=dumb` get
+    the plain inline console, also when the workspace was asked for: it needs a real terminal.
     """
     plain = not sys.stdout.isatty() or os.environ.get("TERM") == "dumb"
     if explicit_mode in {"inline", "dashboard", "compact", "headless"}:
         return explicit_mode, plain
     if plain or not sys.stdin.isatty():
         return "inline", plain
+    if explicit_mode != "workspace" and (
+        _on_termux() or shutil.get_terminal_size(fallback=(80, 24)).columns < INLINE_BELOW_COLUMNS
+    ):
+        return "inline", False
     return "workspace", False
 
 
