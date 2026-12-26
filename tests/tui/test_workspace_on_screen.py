@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +88,18 @@ def test_a_turn_from_start_to_exit(repo: Path, tmp_path: Path) -> None:
         c.wait("Tell me a story")
         c.keys("\x04")
         _ended(c)
+
+
+def test_an_idle_screen_is_quiet(repo: Path, tmp_path: Path) -> None:
+    with Console(repo, tmp_path, cols=100, rows=30, full=True) as c:
+        c.wait(READY)
+        c.read(1.5)
+        written = 0
+        end = time.monotonic() + 2.5
+        while time.monotonic() < end:
+            if select.select([c.fd], [], [], 0.05)[0]:
+                written += len(os.read(c.fd, 65536))
+        assert written < 4000  # at most the memory figure changes
 
 
 @pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])

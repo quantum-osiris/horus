@@ -134,6 +134,7 @@ class HorusComposer(TextArea):
 
     def __init__(self) -> None:
         super().__init__(soft_wrap=True, show_line_numbers=False, tab_behavior="focus", compact=True, placeholder=PLACEHOLDER)
+        self.cursor_blink = False
         self.menu_open = False
         self.sent: list[str] = []
         self._at: int | None = None  # where in the history
@@ -272,6 +273,8 @@ class HorusPromptBox(Vertical):
             yield Static(classes="glyph")
             yield HorusComposer()
 
+    _shown: tuple[Any, ...] = ()
+
     @property
     def composer(self) -> HorusComposer:
         return self.query_one(HorusComposer)
@@ -283,14 +286,18 @@ class HorusPromptBox(Vertical):
         dot = look.glyph("dot")
         pill = f"[{look.plain(MODE_LABELS.get(mode, mode.upper()))}]"
         shell = self.composer.mode == "shell"
-        self.query_one(".glyph", Static).update(
-            Text(f"{'!' if shell else look.glyph('prompt')} ", style=f"bold {look.amber if shell else look.gold}"))
+        glyph = Text(f"{'!' if shell else look.glyph('prompt')} ", style=f"bold {look.amber if shell else look.gold}")
         title = Text.assemble((pill, f"bold {look.gold}"))
         if doing:
             title.append(f" {look.spinner(now)} {doing} {dot} {spent} ", style=look.cyan)
             title.append("Stopping" + look.glyph("more") if stopping else "[Esc Stop]", style=f"bold {look.amber}")
         keys = "Enter send" if self.size.width < 70 else f"Enter send {dot} Shift+Enter new line {dot} / commands {dot} @ files"
         below = Text(look.plain(hint), style=look.amber) if hint else Text("" if doing else keys, style=look.muted)
+        shown = (glyph, title, below, self.size.width >= 70)
+        if shown == self._shown and [t.style for t in shown[:3]] == [t.style for t in self._shown[:3]]:
+            return  # a screen where nothing happens must not cost a phone its battery
+        self._shown = shown
+        self.query_one(".glyph", Static).update(glyph)
         self.composer.placeholder = PLACEHOLDER if self.size.width >= 70 else SHORT_PLACEHOLDER
         self.border_title = title  # type: ignore[assignment]
         self.border_subtitle = below  # type: ignore[assignment]

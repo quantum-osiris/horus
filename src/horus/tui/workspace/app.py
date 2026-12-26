@@ -197,7 +197,9 @@ class HorusWorkspaceApp(App[None]):
 
     def _measure(self) -> None:
         if self.is_running:
-            self._main(HorusHeaderWidget).memory = read_memory()
+            memory = read_memory()
+            # As exact as it is shown, so that the header is drawn again only when it reads differently.
+            self._main(HorusHeaderWidget).memory = (round(memory[0], 1), round(memory[1])) if memory else None
 
     def _welcome(self) -> None:
         look = self.look
