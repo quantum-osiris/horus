@@ -66,22 +66,55 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
 )
 
 
+# Optional subsystems skipped on this run because a third-party package they import is not
+# installed (module name -> missing package). Their commands are left out; nothing they guard runs.
+_UNAVAILABLE_SUBSYSTEMS: dict[str, str] = {}
+
+
 def register_subparser(name: str, builder: SubparserBuilder) -> None:
     """Register an optional subsystem CLI subparser builder."""
     _SUBPARSER_BUILDERS[name] = builder
 
 
+def _missing_third_party(exc: ImportError) -> str | None:
+    """Top-level name of the non-HORUS package an import failed on, or None for HORUS's own code."""
+    top = (exc.name or "").split(".", 1)[0]
+    if not top or top == "horus":
+        return None
+    return top
+
+
+def _unavailable_note() -> str:
+    """One line naming the commands left out and the package each one needs."""
+    if not _UNAVAILABLE_SUBSYSTEMS:
+        return ""
+    parts = [f"{mod.removeprefix('horus.')} (needs {pkg})" for mod, pkg in sorted(_UNAVAILABLE_SUBSYSTEMS.items())]
+    hint = ""
+    if any(pkg in ("cryptography", "rfc8785") for pkg in _UNAVAILABLE_SUBSYSTEMS.values()):
+        hint = " Install the mission extra (pip install 'horus[mission]'; on Termux, pkg install python-cryptography)."
+    return "Not available because an optional package is missing: " + ", ".join(parts) + "." + hint
+
+
 def _load_optional_subsystems(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
 ) -> None:
+    _UNAVAILABLE_SUBSYSTEMS.clear()
     for mod_name in _OPTIONAL_CLI_MODULES:
         try:
             mod = importlib.import_module(mod_name)
-        except ModuleNotFoundError as exc:
+        except ImportError as exc:
             # Gracefully skip unbuilt optional milestones (M3-M5), but re-raise internal errors.
             missing = exc.name or ""
             pkg_prefix = mod_name.rsplit(".", 1)[0]
-            if missing in (mod_name, pkg_prefix):
+            if isinstance(exc, ModuleNotFoundError) and missing in (mod_name, pkg_prefix):
+                continue
+            # A subsystem whose third-party dependency is not installed (e.g. `cryptography` on a
+            # plain Termux install) must not take the whole CLI down. Its commands are left out, so
+            # nothing it would sign or verify can run: it fails closed. HORUS's own import errors
+            # still raise.
+            third_party = _missing_third_party(exc)
+            if third_party is not None:
+                _UNAVAILABLE_SUBSYSTEMS[mod_name] = third_party
                 continue
             raise
         register_fn = getattr(mod, "register_cli", None) or getattr(mod, "register_subparsers", None)
@@ -229,7 +262,25 @@ def _cmd_infer(args: argparse.Namespace) -> int:
         conn.close()
 
 
+def _start_local_ollama(settings: Any, host: str | None, provider: str | None, *, wait_s: float = 20.0) -> None:
+    """Start `ollama serve` when the loopback Ollama address isn't answering (setting models.start_ollama)."""
+    if (provider or "ollama") not in ("ollama", "auto") or not settings.get("models.start_ollama"):
+        return
+    from horus.inference.ollama_autostart import ensure_local_ollama
+
+    result = ensure_local_ollama(host or settings.get("models.ollama_url"), wait_s=wait_s)
+    if result.message:
+        print(result.message, file=sys.stderr, flush=True)
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
+    from horus.configuration.settings import load_settings
+
+    settings = load_settings()
+    for problem in settings.problems:
+        print(f"settings: {problem}", file=sys.stderr)
+    # Requests arrive later, so don't hold the service back: start Ollama and only catch an early exit.
+    _start_local_ollama(settings, None, "ollama", wait_s=0)
     try:
         run_server(
             host=args.host,
@@ -302,6 +353,7 @@ def _cmd_tui(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    _start_local_ollama(settings, getattr(args, "host", None), getattr(args, "provider", "ollama"))
     session_id = getattr(args, "session", None)
     resume = bool(getattr(args, "resume", False)) or (
         session_id is None and bool(settings.get("general.resume_last_session"))
@@ -365,6 +417,7 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    _start_local_ollama(settings, getattr(args, "host", None), getattr(args, "provider", "ollama"))
     gen = _generation_settings(settings)
     gen.pop("tool_details")
     ctrl = HorusRuntimeController(
@@ -561,6 +614,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_phys_v.set_defaults(func=_cmd_physics_verify)
 
     _load_optional_subsystems(subparsers)
+    note = _unavailable_note()
+    if note:
+        parser.epilog = note
     return parser
 
 
@@ -658,7 +714,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not raw_argv and sys.stdin.isatty() and sys.stdout.isatty():
         return _cmd_tui(_console_defaults())  # bare `horus` opens the console
     parser = build_parser()
-    args = parser.parse_args(raw_argv)
+    try:
+        args = parser.parse_args(raw_argv)
+    except SystemExit as exc:
+        if exc.code not in (0, None) and _UNAVAILABLE_SUBSYSTEMS:
+            print(_unavailable_note(), file=sys.stderr)
+        raise
     func = getattr(args, "func", None)
     if not callable(func):
         parser.print_help()

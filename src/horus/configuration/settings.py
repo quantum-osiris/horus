@@ -144,6 +144,12 @@ _REGISTRY: tuple[Setting, ...] = (
         "horus.tui:launch_horus_tui", env="HORUS_OLLAMA_HOST",
     ),
     Setting(
+        "models.start_ollama", "bool", True, "Models",
+        "Start `ollama serve` when the Ollama address is loopback and nothing answers there "
+        "(never a second server, never a remote one).",
+        "horus.cli:_start_local_ollama",
+    ),
+    Setting(
         "engineering.engine", "enum", "native_horus", "Engineering",
         "Engine that carries out engineering tasks.",
         "horus.cli:_console_worker", choices=ENGINES, project=True,
