@@ -99,6 +99,9 @@ fun DeveloperScreen(
 ) {
     val scope = rememberCoroutineScope()
     var pane by rememberSaveable { mutableStateOf(MissionsPane.CHAT) }
+    LaunchedEffect(incomingDraft) {
+        if (incomingDraft.isNotBlank()) pane = MissionsPane.CHAT
+    }
     var sessionsPayload by remember { mutableStateOf<JsonObject?>(null) }
     var missionsPayload by remember { mutableStateOf<JsonObject?>(null) }
     var selectedSessionId by rememberSaveable { mutableStateOf<String?>(null) }

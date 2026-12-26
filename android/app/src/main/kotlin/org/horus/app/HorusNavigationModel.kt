@@ -1,5 +1,10 @@
 package org.horus.app
 
+/** AnimatedContent can compose two screens at once. Only the intended screen may take the draft. */
+internal class TabDraft(val target: HorusModeTab, val text: String) : java.io.Serializable {
+    fun textFor(screen: HorusModeTab): String = if (screen == target) text else ""
+}
+
 /**
  * Every screen the app can show. Intents, the command palette and other screens name these, so the
  * ids stay stable. Pure Kotlin, JVM unit-testable.

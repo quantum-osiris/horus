@@ -46,6 +46,21 @@ class ChatQuantumTerminalCleanupTest {
         assertEquals(HorusModeTab.WORKSTATION, HorusModeTab.fromId(null))
     }
 
+    @Test
+    fun `only the intended screen receives a keyboard draft during a tab transition`() {
+        for ((id, target) in listOf(
+            "missions" to HorusModeTab.DEVELOPER,
+            "research" to HorusModeTab.RESEARCH,
+            "isis" to HorusModeTab.ISIS,
+            "quantum" to HorusModeTab.IDE,
+        )) {
+            val draft = TabDraft(HorusModeTab.fromId(id), "selected text")
+            for (screen in HorusModeTab.entries) {
+                assertEquals(if (screen == target) "selected text" else "", draft.textFor(screen))
+            }
+        }
+    }
+
     // ---- Quantum: one top bar ----
 
     @Test
