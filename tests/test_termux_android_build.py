@@ -43,6 +43,16 @@ echo '> Task :app:packageDebug'
 mkdir -p app/build/outputs/apk/debug
 git rev-parse HEAD > app/build/outputs/apk/debug/app-debug.apk
 """)
+    (remote / "android/update-horus-cli.py").write_text("""
+import os
+from pathlib import Path
+import sys
+
+if os.getenv('FAIL_CLI'):
+    sys.exit(1)
+with (Path.home() / 'cli-updates').open('a') as log:
+    print(sys.argv[1], sys.executable, file=log)
+""")
     (remote / "android/.gitignore").write_text("app/build/\nlocal.properties\n")
     git(remote, "add", ".")
     git(remote, "commit", "-qm", "first")
@@ -59,10 +69,12 @@ git rev-parse HEAD > app/build/outputs/apk/debug/app-debug.apk
     tool(prefix / "lib/jvm/java-17-openjdk/bin/java", '[[ "$3" == verify && -s "$4" && -z ${BAD_APK:-} ]]')
     tool(prefix / "bin/termux-open", """
 [[ "$1 $2 $3" == "--view --content-type application/vnd.android.package-archive" ]]
+[[ -z ${FAIL_INSTALLER:-} ]]
 cat "$4" >> "$HOME/opened"
 """)
     monkeypatch.delenv("HORUS_SOURCE", raising=False)
     monkeypatch.delenv("HORUS_ANDROID_UPDATE_ID", raising=False)
+    monkeypatch.delenv("HORUS_ANDROID_PYTHON", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("HORUS_ANDROID_HOME", str(sdk))
     monkeypatch.setenv("PREFIX", str(prefix))
@@ -88,6 +100,7 @@ def test_updates_to_latest_main_and_preserves_edits(phone: Path) -> None:
     result = run_build()
     assert result.returncode == 0, result.stderr
     assert opened.read_text().splitlines() == [first, second]
+    assert not (phone.parent / "cli-updates").exists()
 
     local = phone.parent / ".local/share/horus-build/main/android/gradlew"
     local.write_text("local edits")
@@ -142,10 +155,11 @@ def test_app_update_reports_only_progress_for_this_build(phone: Path, monkeypatc
     events = [
         "packages", "fetch", f"source:{revision}", "gradle", "task:1:app:preBuild",
         "task:2:app:compileDebugKotlin", "task:10:app:task10", "task:11:app:packageDebug",
-        "verify", f"install:{digest}",
+        "verify", "cli", f"cli-ready:{revision}", f"install:{digest}",
     ]
     assert (phone.parent / "events").read_text().splitlines() == [prefix + event for event in events]
     assert (phone.parent / "opened").read_text().strip() == revision
+    assert (phone.parent / "cli-updates").read_text().strip() == f"{revision} {sys.executable}"
 
 
 def test_app_update_preserves_build_and_signature_failures(phone: Path) -> None:
@@ -158,6 +172,7 @@ def test_app_update_preserves_build_and_signature_failures(phone: Path) -> None:
     assert run_build(HORUS_ANDROID_UPDATE_ID="b" * 32, BAD_APK="1").returncode != 0
     events = (phone.parent / "events").read_text()
     assert "event verify" in events and "event install" not in events
+    assert not (phone.parent / "cli-updates").exists()
     assert len((phone.parent / "opened").read_text().splitlines()) == 2
 
 
@@ -166,6 +181,40 @@ def test_missing_progress_receiver_does_not_break_installer(phone: Path) -> None
     result = run_build(HORUS_ANDROID_UPDATE_ID="a" * 32)
     assert result.returncode == 0, result.stderr
     assert (phone.parent / "opened").read_text().strip() == git(phone, "rev-parse", "HEAD")
+
+
+def test_rejects_concurrent_update_before_touching_either_component(phone: Path) -> None:
+    import fcntl
+
+    root = phone.parent / ".local/share/horus-build"
+    root.mkdir(parents=True)
+    with (root / "update.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = run_build(HORUS_ANDROID_UPDATE_ID="a" * 32)
+        assert result.returncode != 0 and "Another HORUS update" in result.stderr
+        assert not (root / "main").exists()
+
+
+def test_cli_failure_prevents_install_and_installer_failure_is_separate(phone: Path) -> None:
+    tool(phone.parent / "usr/bin/am", 'echo "$*" >> "$HOME/events"')
+    env = {"HORUS_ANDROID_UPDATE_ID": "a" * 32}
+    assert run_build(**env, FAIL_CLI="1").returncode == 70
+    events = (phone.parent / "events").read_text()
+    assert "event cli" in events and "cli-ready" not in events and "event install" not in events
+    assert not (phone.parent / "opened").exists()
+    assert run_build(**env, FAIL_INSTALLER="1").returncode == 71
+    assert not (phone.parent / "opened").exists()
+    assert (phone.parent / "cli-updates").read_text().split()[0] == git(phone, "rev-parse", "HEAD")
+
+
+def test_previous_app_and_cli_follow_the_launchers_interpreter(phone: Path) -> None:
+    python = phone.parent / "old-cli/bin/python"
+    tool(python, f'touch "$HOME/selected"\nexec "{sys.executable}" "$@"')
+    (phone.parent / "usr/bin/horus").write_text(f"#!{python}\n")
+    (phone.parent / "usr/bin/horus").chmod(0o700)
+    result = run_build(HORUS_ANDROID_UPDATE_ID="c" * 32)
+    assert result.returncode == 0, result.stderr
+    assert (phone.parent / "selected").exists()
 
 
 def test_android_update_from_outside_a_checkout(phone: Path, monkeypatch: pytest.MonkeyPatch) -> None:

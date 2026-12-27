@@ -69,8 +69,10 @@ The offline install above uses `--no-deps`, so the full-screen workspace also ne
 
 In Termux, run `horus android update` once to install the latest `main`. After
 [one-time setup](android/README.md#update-from-horus), HORUS checks GitHub when opened.
-Tap **Update** by the installed and latest commits to start the build. The gear opens
-**App updates** for progress and manual checks. The APK update leaves the Python CLI unchanged.
+Tap **Update both** beside the commit IDs to build the APK and update the active Termux CLI
+from the same commit. The gear opens **App updates** for progress and manual checks.
+Confirm installation in Android and restart any open CLI sessions. Running
+`horus android update` manually still builds just the app.
 
 ### The workspace
 

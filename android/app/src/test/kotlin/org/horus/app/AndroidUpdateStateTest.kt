@@ -16,7 +16,8 @@ class AndroidUpdateStateTest {
         val sha = "5".repeat(40)
         val digest = "e".repeat(64)
         val progress = run.event("packages").event("fetch").event("source:$sha").event("sdk")
-            .event("gradle").event("task:11:app:compileDebugKotlin").event("verify").event("install:$digest")
+            .event("gradle").event("task:11:app:compileDebugKotlin").event("verify")
+            .event("cli").event("cli-ready:$sha").event("install:$digest")
         assertEquals(sha, progress.revision)
         assertEquals(11, progress.tasks)
         assertEquals(":app:compileDebugKotlin", progress.task)
@@ -27,9 +28,39 @@ class AndroidUpdateStateTest {
         assertEquals(progress, progress.result(run.progressAction, -1, 0))
         val done = progress.result(run.resultAction, -1, 0)
         assertEquals(UpdateStage.READY, done.stage)
+        assertEquals(sha, done.cliRevision)
         assertFalse(done.running)
         assertEquals(done, done.event("gradle"))
         assertEquals(done, done.result(run.resultAction, -1, 1))
+    }
+
+    @Test
+    fun `CLI stage must match this build and a CLI failure stops the update`() {
+        val sha = "b".repeat(40)
+        val updating = run.event("source:$sha").event("verify").event("cli")
+        assertEquals(UpdateStage.CLI, updating.stage)
+        assertEquals(6, updating.stage.step)
+        assertEquals(updating, updating.event("cli-ready:" + "c".repeat(40)))
+        assertEquals(updating, updating.event("gradle"))
+        val failed = updating.result(run.resultAction, -1, 70)
+        assertEquals(UpdateStage.FAILED, failed.stage)
+        assertTrue(failed.error.contains("CLI"))
+        assertTrue(failed.cliRevision.isEmpty())
+        assertEquals(failed, failed.event("install:" + "f".repeat(64)))
+    }
+
+    @Test
+    fun `installer failure preserves the CLI result and verified digest for retry`() {
+        val sha = "1".repeat(40)
+        val digest = "e".repeat(64)
+        val installing = run.event("source:$sha").event("cli").event("cli-ready:$sha").event("install:$digest")
+        assertEquals(7, installing.stage.step)
+        assertTrue(installing.running)
+        val failure = installing.result(run.resultAction, -1, 71)
+        assertEquals(UpdateStage.FAILED, failure.stage)
+        assertEquals(sha, failure.cliRevision)
+        assertEquals(digest, failure.digest)
+        assertTrue(failure.error.contains("installer"))
     }
 
     @Test

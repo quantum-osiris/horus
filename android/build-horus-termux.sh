@@ -40,8 +40,10 @@ src="${HORUS_SOURCE:-$root/main}"
 export ANDROID_HOME="${HORUS_ANDROID_HOME:-$root/sdk}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 mkdir -p "$root" "$ANDROID_HOME"
+exec 9>"$root/update.lock"
+flock -n 9 || die "Another HORUS update is running. Check Termux before retrying."
 
-# Only the script's dedicated cache is allowed to change revisions.
+# The APK build never switches a caller-supplied checkout.
 report_update fetch
 if [[ -z "${HORUS_SOURCE:-}" && ! -e "$src" ]]; then
     mkdir "$src"
@@ -126,6 +128,30 @@ report_update verify
 "$JAVA_HOME/bin/java" -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" verify "$apk"
 digest=$(sha256sum "$apk")
 printf '%s\n' "$digest"
+
+# Existing Android launchers already set a unique update ID. Keep standalone APK builds independent.
+if [[ -n "$update_id" ]]; then
+    report_update cli
+    echo "Updating the HORUS CLI from the verified Android build's commit..."
+    python_bin=${HORUS_ANDROID_PYTHON:-}
+    if [[ -z "$python_bin" ]]; then
+        # Older CLIs do not forward sys.executable. Follow a pip launcher, including symlinks.
+        python_bin=python
+        launcher=$(command -v horus || true)
+        if [[ -f "$launcher" ]] && IFS= read -r first < "$launcher" && [[ "$first" =~ ^#!(/.*/python[0-9.]*)$ ]]; then
+            python_bin=${BASH_REMATCH[1]}
+        fi
+    fi
+    if ! "$python_bin" -P "$src/android/update-horus-cli.py" "$revision"; then
+        echo "The CLI update failed. Android's installer was not opened." >&2
+        exit 70
+    fi
+    report_update "cli-ready:$revision"
+fi
 report_update "install:${digest%% *}"
 echo "Opening Android's installer. Confirm Install or Update on your phone."
-termux-open --view --content-type application/vnd.android.package-archive "$apk"
+termux-open --view --content-type application/vnd.android.package-archive "$apk" || {
+    status=$?
+    [[ -n "$update_id" ]] && exit 71
+    exit "$status"
+}
