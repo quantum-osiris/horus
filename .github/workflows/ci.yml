@@ -53,3 +53,42 @@ jobs:
           horus init --db "$HORUS_HOME/horus.db"
           horus doctor --db "$HORUS_HOME/horus.db" --json
           horus infer --provider fixture --db "$HORUS_HOME/horus.db" --prompt "CI smoke check" --json
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # The runner image already holds an Android SDK. The Android Gradle plugin adds the platform it needs.
+      - name: Test the DNA-Lang compiler and simulators, then test and build the app
+        working-directory: android
+        env:
+          HORUS_ANDROID_RECORDS: ${{ runner.temp }}/android-records
+        run: ./gradlew --no-daemon --stacktrace :dnalang-adapter:test :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check the records the Kotlin tests just wrote with HORUS's own checker
+        env:
+          HORUS_ANDROID_RECORDS: ${{ runner.temp }}/android-records
+        run: |
+          python -m pip install -e ".[full]"
+          python -m pytest -q tests/test_android_dnalang_records.py
+
+      - name: Keep the test reports when something fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-reports
+          path: android/*/build/reports/tests
