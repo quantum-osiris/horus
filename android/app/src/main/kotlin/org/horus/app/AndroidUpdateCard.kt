@@ -82,6 +82,7 @@ internal fun AndroidUpdateBanner(visible: Boolean, onDetails: () -> Unit, onUpda
                 val title = when {
                     running -> "Update in progress"
                     revision.error != null -> "Update check unavailable"
+                    revision.available -> "Update CLI and app"
                     else -> revision.status
                 }
                 Text(title, color = HorusPalette.AccentCyan, fontSize = 13.sp)
@@ -89,7 +90,7 @@ internal fun AndroidUpdateBanner(visible: Boolean, onDetails: () -> Unit, onUpda
                     color = HorusPalette.TextSecondary, fontSize = 12.sp)
             }
             if (revision.available && !running) {
-                Button(onClick = onUpdate) { Text("Update") }
+                Button(onClick = onUpdate) { Text("Update both") }
             } else {
                 TextButton(onClick = onDetails) { Text(if (running) "Progress" else "Details") }
             }
@@ -119,7 +120,7 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
         badge = if (state.revision.isEmpty()) "main" else "Build · ${state.revision.take(10)}",
         badgeColor = color,
     ) {
-        Text("Installed    ${revision.installedLabel}\nLatest main  ${revision.latestLabel}",
+        Text("Android app  ${revision.installedLabel}\nLatest main  ${revision.latestLabel}",
             fontFamily = FontFamily.Monospace, color = HorusPalette.TextPrimary, fontSize = 14.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(revision.status, modifier = Modifier.weight(1f), color = when {
@@ -136,6 +137,10 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
         val steps = UpdateStage.INSTALL.step
         val label = if (step > 0) "Step $step of $steps · ${state.stage.label}" else state.stage.label
         Text(state.error.ifEmpty { label }, color = if (failed) color else HorusPalette.TextPrimary)
+        if ((ready || failed) && state.cliRevision.isNotEmpty()) {
+            Text("Termux CLI updated to ${state.cliRevision.take(10)}. Restart open HORUS sessions to use it.",
+                color = HorusPalette.TextSecondary, fontSize = 13.sp)
+        }
         if (state.stage == UpdateStage.STARTING) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = color)
         } else if (state.running) {
@@ -156,7 +161,7 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
             }) { Text("Open app settings") }
         }
         (launcher.problem ?: message)?.let { Text(it, color = HorusPalette.WarningAmber) }
-        if (ready && state.digest.isNotEmpty()) {
+        if ((ready || failed) && state.digest.isNotEmpty()) {
             OutlinedButton(onClick = { message = reopenInstaller(context, state.digest) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Reopen installer")
             }
@@ -171,8 +176,8 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
             ) {
                 Text(when {
                     failed -> "Retry update"
-                    revision.current -> "Rebuild main"
-                    else -> "Update HORUS"
+                    revision.current -> "Reinstall CLI and app"
+                    else -> "Update CLI and app"
                 })
             }
         }

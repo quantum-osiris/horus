@@ -47,14 +47,18 @@ script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/
 2. Set `allow-external-apps=true` in `~/.termux/termux.properties` and run
    `termux-reload-settings`. Only grant the Termux command permission to apps you trust.
    Apps with this permission can run commands as your Termux user.
-3. When the launch banner says **Update available**, tap **Update**. You can also tap
-   the gear (**Workstation Setup**) → **App updates** → **Update HORUS**.
+3. Tap **Update both** in the launch banner or open the gear (**Workstation Setup**)
+   → **App updates** → **Update CLI and app**. On an earlier build, the existing
+   **Update** or **Update HORUS** button downloads this same updater.
    Grant **Run commands in Termux environment** when prompted. If already denied,
    use **Open app settings** to grant it under **Permissions**, then retry.
 4. Follow the build stages, short Git commit and sampled Gradle task names on the card.
    **Open Termux** shows the interactive session for SDK licenses and build logs.
    You can leave Setup and return to the current build.
-5. After verification, confirm **Update** in Android. If Android blocks the installer
+5. After the APK signature check, HORUS updates the Termux CLI from the same
+   commit and checks its installed files and launcher. Restart any open HORUS
+   console or server sessions when convenient to load the new code.
+6. Confirm **Update** in Android. If Android blocks the installer
    while Termux is in the background, tap **Reopen installer**. This checks the APK
    against the SHA-256 from this build before opening it again. If the APK has changed,
    start a new build. Build completion alone does not confirm installation.
@@ -65,18 +69,32 @@ installed commit. Quick returns within one minute reuse the result. **Check agai
 in Setup forces a refresh. An unavailable check never counts as up to date. You can
 still try to build through Termux.
 
-**Installed** comes from the Git checkout when Gradle built this APK. **Latest main**
+**Android app** comes from the Git checkout when Gradle built this APK. **Latest main**
 comes from GitHub. HORUS compares all 40 characters and displays the first ten.
 Locally modified and unknown builds are labeled separately. The running build may
 fetch a newer commit than the launch check. Its commit is shown under **Build**.
-Only installing the APK changes **Installed**. When the commits match, **Rebuild main**
-lets you build the same revision again.
+Only installing the APK changes the app's installed commit. **Reinstall CLI and app**
+updates both components even when the Android app already matches main.
 
-HORUS runs `horus android update` in a Termux Bash login shell. If
-`~/.venvs/horus-alpha/bin/horus` exists, update the CLI in that environment.
-Otherwise install it on the Termux PATH or in `~/.local/bin`. Live progress requires
-the Termux `am` command. HORUS stores only progress fields and status locally.
-If no completion arrives, check the Termux session before retrying.
+### Which CLI gets updated
+
+The button starts `horus android update` in a Termux Bash login shell with a unique
+update ID. It prefers `~/.venvs/horus-alpha/bin/horus` when present. Otherwise it uses
+`~/.local/bin` and the Termux PATH. Only the CLI in that Python environment is updated.
+Running the command manually or using the standalone script without an app update ID
+continues to build the APK alone.
+
+- A pip installation is replaced from a local Git archive of the selected commit.
+  The updater leaves other installed Python packages in place.
+- An editable installation stays editable. Its checkout must be clean, on `main`,
+  and able to fast-forward. Preserve any local edits before trying again.
+- A failed build or APK signature check leaves the CLI alone. If the CLI update
+  fails, HORUS stops before opening the Android installer. **Open Termux** shows
+  the error. If installation is cancelled after a successful CLI update, the CLI
+  stays updated and **Reopen installer** retries the Android step.
+
+Live progress requires the Termux `am` command. HORUS stores only progress fields
+and status locally. If no completion arrives, check Termux before retrying.
 
 ## Workstation build
 

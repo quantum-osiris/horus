@@ -31,8 +31,11 @@ def _update(_args: argparse.Namespace) -> int:
         if not script.startswith(b"#!/data/data/com.termux/files/usr/bin/bash\n") or b"\0" in script:
             print("Unexpected HORUS installer response. Update stopped.", file=sys.stderr)
             return 1
-        # Only run a completed download. Keep stdin attached for the SDK license.
-        return subprocess.run(["bash", "-c", script, "build-horus-termux.sh"]).returncode
+        # The app's joint updater must target this CLI's Python, including a virtual environment.
+        return subprocess.run(
+            ["bash", "-c", script, "build-horus-termux.sh"],
+            env={**os.environ, "HORUS_ANDROID_PYTHON": sys.executable},
+        ).returncode
     except OSError as exc:
         print(f"Could not run the Termux updater. {exc}", file=sys.stderr)
         return 1
