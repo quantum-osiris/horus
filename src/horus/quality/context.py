@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from horus.configuration.enforcement import prompt_diff
 from horus.engine.repomap import build_repo_map_report
 from horus.repository import TraversalLimits, TraversalResult, walk_repository
 from horus.gaps.analyzer import list_gaps
@@ -131,8 +132,7 @@ def build_project_context(
 
     candidate_diff = ""
     if git_state.get("is_git"):
-        rc_diff = git_read(repo, "diff", "HEAD")
-        candidate_diff = (rc_diff.stdout or "")[:3000]
+        candidate_diff = prompt_diff(repo)[:3000]
 
     open_gaps: list[dict[str, Any]] = []
     active_intents: list[dict[str, Any]] = []

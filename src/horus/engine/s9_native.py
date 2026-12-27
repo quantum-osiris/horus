@@ -23,6 +23,7 @@ from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.assimilated.aider_udiff import apply_unified_diff_to_content, find_diffs
 from horus.assimilated.gemini_guards import detect_omission_placeholders
 from horus.assimilated.vibe_io import read_safe
+from horus.configuration.enforcement import prompt_source, read_gate
 from horus.engine.edits import apply_edit_to_content, parse_search_replace_blocks
 from horus.engine.transaction import EditTransaction, TransactionError
 from horus.engine.ollama_chat import OllamaChat
@@ -41,6 +42,7 @@ from horus.quality.procedures import (
 from horus.quality.verifier import _normalize_rel_posix
 from horus.sandbox_os import host_test_env, run_in_os_sandbox
 from horus.security import SafePathError, SafePathGuard
+from horus.verifier import governed_verification
 
 _FILE_BLOCK_RE = re.compile(
     r"(?:^|\n)#{1,4}\s*FILE:\s*([^\n`]+?)\s*\n```[A-Za-z0-9_+-]*\n(.*?)```",
@@ -99,11 +101,12 @@ def _gather_context_files(repo: Path, idx: dict[str, Any], *, max_chars: int = 1
     )
     out: dict[str, str] = {}
     used = 0
+    withheld = read_gate(repo)
     for rel in ordered:
         if rel in {"pyproject.toml"}:
             continue
         fp = repo / rel
-        if not fp.is_file():
+        if not fp.is_file() or withheld(rel):
             continue
         try:
             text = read_safe(fp).text
@@ -249,7 +252,10 @@ def _run_pytest(repo: Path, *, use_os_sandbox: bool, timeout_s: int = 45) -> tup
     argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "tests", "-q"]
     if not (repo / "tests").is_dir():
         argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q"]
-    if use_os_sandbox:
+    guarded = governed_verification(argv, repo, use_os_sandbox=use_os_sandbox, timeout_s=timeout_s)
+    if guarded is not None:
+        rc, out, err, _meta = guarded
+    elif use_os_sandbox:
         rc, out, err, _meta = run_in_os_sandbox(argv, repo, shell=False, timeout_s=timeout_s)
     else:
         proc = subprocess.run(argv, cwd=str(repo), env=host_test_env(), capture_output=True, text=True, timeout=timeout_s, check=False)
@@ -349,7 +355,7 @@ def run_s9_native_engineering(
     eff_temp = float(prof.get("temperature", 0.0))
 
     if chat_fn is None:
-        client = client or OllamaChat(timeout_s=min(120.0, max(30.0, timeout_s)))
+        client = client or OllamaChat(timeout_s=min(120.0, max(30.0, timeout_s)), guard_dispatch=True)
         def _live_chat(target_model: str, msgs: list[dict[str, Any]], max_tok: int = num_predict, temp: float = eff_temp) -> dict[str, Any]:
             return client.chat(
                 target_model,
@@ -528,7 +534,7 @@ def run_s9_native_engineering(
         for rel in stats.changed_files:
             fp = repo / rel
             if fp.is_file():
-                diff_parts.append(f"### FILE: {rel}\n```python\n{read_safe(fp).text[:5000]}\n```")
+                diff_parts.append(f"### FILE: {rel}\n```python\n{prompt_source(repo, rel, 5000)}\n```")
         req_lines = "\n".join(f"- {r['id']}: {r['text']}" for r in requirements)
         audit_msgs = [
             {

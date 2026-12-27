@@ -92,7 +92,7 @@ def _cmd_poll(args: argparse.Namespace) -> int:
 def _cmd_tick(args: argparse.Namespace) -> int:
     conn = connect(init_db(args.db))
     try:
-        client = OllamaChat(host=args.host, timeout_s=args.timeout) if args.model else None
+        client = OllamaChat(base_url=args.host, timeout_s=args.timeout, guard_dispatch=True) if args.model else None
         res = tick_scheduler(
             conn,
             project_ref=args.project,

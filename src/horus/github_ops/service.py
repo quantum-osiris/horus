@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import shutil
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -350,6 +353,18 @@ def compare_local_vs_remote(
     }
 
 
+@contextmanager
+def _authorized(op: str, argv: list[str], detail: dict[str, Any], *, paths: tuple[str, ...] = ()) -> Iterator[None]:
+    """The restrictions profile and the active mission decide a local or remote git write first."""
+    from horus.configuration.enforcement import EffectRefused, governed_effect
+
+    try:
+        with governed_effect(op, detail, tool="bash", command=shlex.join(argv), paths=paths):
+            yield
+    except EffectRefused as exc:
+        raise GitHubAuthorizationError(str(exc)) from exc
+
+
 def create_engineering_branch(
     repo_root: str | Path,
     branch_name: str,
@@ -363,9 +378,11 @@ def create_engineering_branch(
     if clean_branch in PROTECTED_BRANCHES:
         raise GitHubAuthorizationError(f"Cannot create protected branch name: {clean_branch!r}")
     root = Path(repo_root).expanduser().resolve()
-    proc = _run_argv(["git", "-C", str(root), "checkout", "-b", clean_branch, base_ref])
-    if proc.returncode != 0:
-        raise GitHubOperationError(f"git checkout -b failed: {(proc.stderr or proc.stdout).strip()}")
+    argv = ["git", "-C", str(root), "checkout", "-b", clean_branch, base_ref]
+    with _authorized("commit", ["git", *argv[3:]], {"branch": clean_branch, "stage": "create_branch", "base": base_ref}):
+        proc = _run_argv(argv)
+        if proc.returncode != 0:
+            raise GitHubOperationError(f"git checkout -b failed: {(proc.stderr or proc.stdout).strip()}")
     head_proc = _run_argv(["git", "-C", str(root), "rev-parse", "HEAD"])
     return {
         "created": True,
@@ -390,12 +407,20 @@ def commit_verified_changes(
         add_argv.extend(paths)
     else:
         add_argv.append("-u")
-    add_proc = _run_argv(add_argv)
-    if add_proc.returncode != 0:
-        raise GitHubOperationError(f"git add failed: {(add_proc.stderr or add_proc.stdout).strip()}")
-    c_proc = _run_argv(["git", "-C", str(root), "commit", "-m", clean_msg])
-    if c_proc.returncode != 0:
-        raise GitHubOperationError(f"git commit failed: {(c_proc.stderr or c_proc.stdout).strip()}")
+    parent = _run_argv(["git", "-C", str(root), "rev-parse", "HEAD"])
+    branch = _run_argv(["git", "-C", str(root), "symbolic-ref", "--short", "-q", "HEAD"])
+    detail = {
+        "stage": "commit", "message": clean_msg, "paths": sorted(paths or ()),
+        "parent": parent.stdout.strip() if parent.returncode == 0 else "",
+        **({"branch": branch.stdout.strip()} if branch.returncode == 0 and branch.stdout.strip() else {}),
+    }
+    with _authorized("commit", ["git", "commit"], detail, paths=tuple(paths or ())):
+        add_proc = _run_argv(add_argv)
+        if add_proc.returncode != 0:
+            raise GitHubOperationError(f"git add failed: {(add_proc.stderr or add_proc.stdout).strip()}")
+        c_proc = _run_argv(["git", "-C", str(root), "commit", "-m", clean_msg])
+        if c_proc.returncode != 0:
+            raise GitHubOperationError(f"git commit failed: {(c_proc.stderr or c_proc.stdout).strip()}")
     h_proc = _run_argv(["git", "-C", str(root), "rev-parse", "HEAD"])
     return {
         "committed": True,
@@ -420,9 +445,12 @@ def push_branch(
     if clean_branch in PROTECTED_BRANCHES:
         raise GitHubAuthorizationError(f"Refusing direct push to protected branch {clean_branch!r}")
     root = Path(repo_root).expanduser().resolve()
-    proc = _run_argv(["git", "-C", str(root), "push", "-u", remote, clean_branch], timeout_s=60)
-    if proc.returncode != 0:
-        raise GitHubOperationError(f"git push failed: {(proc.stderr or proc.stdout).strip()}")
+    head = _run_argv(["git", "-C", str(root), "rev-parse", clean_branch])
+    detail = {"branch": clean_branch, "remote": remote, "head": head.stdout.strip() if head.returncode == 0 else ""}
+    with _authorized("push", ["git", "push", "-u", remote, clean_branch], detail):
+        proc = _run_argv(["git", "-C", str(root), "push", "-u", remote, clean_branch], timeout_s=60)
+        if proc.returncode != 0:
+            raise GitHubOperationError(f"git push failed: {(proc.stderr or proc.stdout).strip()}")
     return {"pushed": True, "remote": remote, "branch": clean_branch}
 
 
@@ -460,9 +488,11 @@ def create_pull_request(
     ]
     if draft:
         argv.append("--draft")
-    proc = _run_argv(argv, timeout_s=45)
-    if proc.returncode != 0:
-        raise GitHubOperationError(f"gh pr create failed: {(proc.stderr or proc.stdout).strip()}")
+    detail = {"repo": slug, "branch": clean_head, "base": base.strip(), "title": title.strip()}
+    with _authorized("pr_open", ["gh", "pr", "create"], detail):
+        proc = _run_argv(argv, timeout_s=45)
+        if proc.returncode != 0:
+            raise GitHubOperationError(f"gh pr create failed: {(proc.stderr or proc.stdout).strip()}")
     return {"created": True, "url": (proc.stdout or "").strip(), "draft": draft}
 
 

@@ -136,6 +136,7 @@ class TraversalResult:
         self._cache: dict[str, bytes | None] = {}
         self._signatures: dict[str, tuple[int, int, int, int]] = {}
         self._exhausted = False
+        self._gate: Callable[[str | Path], str | None] | None = None  # set by the first read_text
 
     @property
     def elapsed_s(self) -> float:
@@ -218,6 +219,14 @@ class TraversalResult:
         return raw
 
     def read_text(self, file: RepositoryFile) -> str | None:
+        """A file's text for a model or an index; None when it cannot, or may not, be read."""
+        if self._gate is None:
+            from horus.configuration.enforcement import read_gate
+
+            self._gate = read_gate(self.root)
+        if self._gate(file.relative_path) is not None:
+            self.coverage.mark("restricted")
+            return None
         raw = self.read_bytes(file)
         return None if raw is None else raw.decode("utf-8", errors="replace")
 

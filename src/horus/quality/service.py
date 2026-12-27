@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.workspace_scan import WorkspaceScan, git_read
+from horus.configuration.enforcement import prompt_diff
 from horus.db import admission_savepoint, record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.loop import run_loop
 from horus.engine.session import Session
@@ -48,9 +49,8 @@ def _workspace_tree_digest(workspace: Path) -> str:
 def _git_diff_snapshot(workspace: Path) -> tuple[str, str]:
     rc = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
     head = (rc.stdout or "").strip() if rc.returncode == 0 else "non-git"
-    diff = git_read(workspace, "diff", "HEAD")
     stat = git_read(workspace, "status", "--porcelain", "--untracked-files=all")
-    body = (diff.stdout or "")[:8000]
+    body = prompt_diff(workspace)[:8000]  # it goes to the reviewing model
     if stat.stdout:
         body += "\n# STATUS:\n" + (stat.stdout or "")[:2000]
     return head, body

@@ -157,6 +157,13 @@ class BoundedImprovementController:
             _restore_file(fpath, raw)
 
     def _run_cmd(self, argv: list[str]) -> tuple[int, str]:
+        from horus.verifier import governed_verification
+
+        # Under a profile or a mission the command is authorized and contained; a refusal is exit 126.
+        guarded = governed_verification(argv, self.repo_root, use_os_sandbox=True, timeout_s=self.command_timeout_s)
+        if guarded is not None:
+            rc, stdout, stderr, _meta = guarded
+            return rc, ((stdout or "") + ("\n" + stderr if stderr else "")).strip()
         proc = subprocess.run(
             argv,
             cwd=str(self.repo_root),
