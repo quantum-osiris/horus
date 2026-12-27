@@ -307,8 +307,20 @@ def test_a_simulator_timeout_says_so(phone, monkeypatch):
 
 # --- storage without hard links ---------------------------------------------------------------------
 
-@pytest.fixture(params=[errno.EACCES, errno.EPERM, errno.ENOTSUP, errno.ENOSYS])
+# os functions that Termux's Python lacks: its build.sh turns them off, or CPython's configure blocks them on Android.
+TERMUX_LACKS = (
+    "link", "getxattr", "setxattr", "listxattr", "removexattr", "getloadavg", "getlogin", "copy_file_range",
+    "chroot", "initgroups", "setegid", "seteuid", "setgid", "setregid", "setresgid", "setresuid", "setreuid", "setuid",
+)
+
+
+@pytest.fixture(params=["no os.link", errno.EACCES, errno.EPERM, errno.ENOTSUP, errno.ENOSYS])
 def no_links(request, monkeypatch):
+    if request.param == "no os.link":
+        for name in TERMUX_LACKS:
+            monkeypatch.delattr(os, name, raising=False)
+        return
+
     def refuse(*_a, **_k):
         raise OSError(request.param, os.strerror(request.param))
 
@@ -319,7 +331,8 @@ def test_records_save_where_hard_links_are_refused(phone, no_links, monkeypatch)
     tc, _ = phone
     circuit = tc.examples / "bell.dna"
     first = ex.simulate(circuit, shots=1000, seed=7, toolchain=tc)
-    assert ex.rerun(first["experiment_id"], toolchain=tc)["reproduced"] is True
+    again = ex.rerun(first["experiment_id"], toolchain=tc)
+    assert again["reproduced"] is True
     files = sorted(p.name for p in ex.experiments_dir().iterdir())
     assert len(files) == 2 and all(f.startswith("exp_") and f.endswith(".json") for f in files)
 
@@ -329,6 +342,10 @@ def test_records_save_where_hard_links_are_refused(phone, no_links, monkeypatch)
         ex.simulate(circuit, shots=1000, seed=8, toolchain=tc)
     assert Path(first["path"]).read_bytes() == before
     assert sorted(p.name for p in ex.experiments_dir().iterdir()) == files
+
+    for command in ("", first["experiment_id"], f"compare {first['experiment_id']} {again['experiment_id']}",
+                    f"export {first['experiment_id']}"):
+        assert rc.experiments(command)[0], command
 
 
 def test_two_writers_of_one_id_keep_exactly_one_record(phone, no_links):

@@ -82,14 +82,15 @@ def _save(manifest: dict[str, Any]) -> Path:
 
 def _publish(tmp: str, path: Path) -> None:
     """Make a complete file visible atomically, never replace an existing ID."""
-    try:
-        os.link(tmp, path)
-        return
-    except FileExistsError as exc:
-        raise ExperimentError("experiment ID collision, original preserved") from exc
-    except OSError as exc:
-        if exc.errno not in _NO_HARD_LINKS:
-            raise
+    if hasattr(os, "link"):  # Termux builds Python without it
+        try:
+            os.link(tmp, path)
+            return
+        except FileExistsError as exc:
+            raise ExperimentError("experiment ID collision, original preserved") from exc
+        except OSError as exc:
+            if exc.errno not in _NO_HARD_LINKS:
+                raise
     # rename() is atomic but would replace an existing record, so hold the ID exclusively while checking.
     claim = path.with_suffix(".claim")
     try:
