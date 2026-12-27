@@ -74,7 +74,7 @@ Tap **Update** by the installed and latest commits to start the build. The gear 
 
 ### The workspace
 
-`horus` on an interactive terminal opens a full-screen workspace on the alternate buffer: a two-line header, the conversation, the composer and a key bar. On Termux and on terminals under 65 columns it opens the inline console instead; `horus --mode=workspace` opens the workspace there too. Pipes, `TERM=dumb` and `horus run --json` stay plain text.
+`horus` on an interactive terminal opens a full-screen workspace on the alternate buffer: a two-line header, the conversation, the composer and a key bar. On a terminal under 65 columns, such as a folded phone in Termux, it opens the inline console instead; an unfolded Fold is wide enough for the workspace. `horus --mode=workspace` opens the workspace on a narrow terminal too. The choice is made when `horus` starts: folding or unfolding afterwards resizes the console that is open rather than switching to the other one. Pipes, `TERM=dumb` and `horus run --json` stay plain text.
 
 | Key | What it does |
 | :--- | :--- |

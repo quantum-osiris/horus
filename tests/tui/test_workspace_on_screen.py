@@ -136,9 +136,12 @@ def test_inline_stays_in_the_scrollback(repo: Path, tmp_path: Path, args: list[s
         assert "1049" not in _screen(c).modes and not _screen(c).alternate
 
 
-@pytest.mark.parametrize(("cols", "env"), [(60, {}), (100, {"TERMUX_VERSION": "0.118"})])
-def test_termux_and_narrow_terminals_open_inline(repo: Path, tmp_path: Path, cols: int, env: dict[str, str]) -> None:
-    with Console(repo, tmp_path, cols=cols, rows=24, full=True, extra_env=env) as c:
+TERMUX = {"TERMUX_VERSION": "0.118"}
+
+
+@pytest.mark.parametrize("env", [{}, TERMUX])
+def test_a_narrow_terminal_opens_inline(repo: Path, tmp_path: Path, env: dict[str, str]) -> None:
+    with Console(repo, tmp_path, cols=60, rows=24, full=True, extra_env=env) as c:
         c.wait("❯")
         c.keys("/exit\r")
         c.wait(lambda: c.proc.poll() is not None)
@@ -146,13 +149,43 @@ def test_termux_and_narrow_terminals_open_inline(repo: Path, tmp_path: Path, col
         assert READY not in c.screen.everything()
 
 
-@pytest.mark.parametrize(("cols", "env"), [(60, {}), (100, {"TERMUX_VERSION": "0.118"})])
-def test_the_workspace_opens_there_when_asked_for(repo: Path, tmp_path: Path, cols: int, env: dict[str, str]) -> None:
-    with Console(repo, tmp_path, "--mode=workspace", cols=cols, rows=24, full=True, extra_env=env) as c:
+@pytest.mark.parametrize(("args", "cols"), [([], 100), (["--mode=workspace"], 60)])
+def test_termux_opens_the_workspace_when_wide_or_asked(repo: Path, tmp_path: Path, args: list[str], cols: int) -> None:
+    with Console(repo, tmp_path, *args, cols=cols, rows=24, full=True, extra_env=TERMUX) as c:
         c.wait(READY)
         assert _screen(c).alternate
         c.keys("\x04")
         _ended(c)
+
+
+def test_folding_keeps_the_workspace_and_it_redraws_narrow(repo: Path, tmp_path: Path) -> None:
+    ollama = FakeOllama(["VALUE is 1."])
+    with Console(repo, tmp_path, ollama=ollama.url, cols=100, rows=30, full=True, extra_env=TERMUX) as c:
+        c.wait(READY)
+        c.resize(50, 30)  # the Fold folded with horus open
+        c.read(0.8)
+        assert _screen(c).alternate
+        c.keys("What is VALUE?\r")
+        c.wait("VALUE is 1.")
+        c.read(0.3)
+        lines = c.screen.text().splitlines()
+        assert any(ln.startswith("╭─ [") and ln.rstrip().endswith("╮") and len(ln.rstrip()) == 50 for ln in lines), lines
+        c.keys("\x04")
+        _ended(c)
+
+
+def test_unfolding_keeps_the_inline_console_and_it_widens(repo: Path, tmp_path: Path) -> None:
+    with Console(repo, tmp_path, cols=50, rows=24, full=True, extra_env=TERMUX) as c:
+        c.wait("❯")
+        c.resize(110, 24)  # the Fold unfolded with horus open
+        c.read(0.5)
+        c.keys("/status\r")
+        c.read(1.5)
+        assert not _screen(c).alternate
+        bars = [ln.rstrip() for ln in c.screen.everything().splitlines() if ln.startswith("─ demo (main)")]
+        assert bars and len(bars[-1]) > 60, bars  # the status rule is drawn at the new width
+        c.keys("/exit\r")
+        c.wait(lambda: c.proc.poll() is not None)
 
 
 def _pipe(repo: Path, tmp_path: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:

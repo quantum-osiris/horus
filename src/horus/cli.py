@@ -494,7 +494,7 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
 
 def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--mode", default=None, choices=("workspace", "inline", "compact", "dashboard"),
-                   help="Console to open (default: the full-screen workspace on a terminal; inline on Termux, under 65 columns and in a pipe)")
+                   help="Console to open (default: the full-screen workspace on a terminal 65 columns or wider, Termux included; inline when narrower and in a pipe)")
     p.add_argument("--dashboard", action="store_true", help="Launch full-screen engineering command center")
     p.add_argument("--compact", action="store_true", help="Launch compact mobile/Termux console (>=40 cols)")
     p.add_argument("--inline", action="store_true", help="Launch inline scrollback-preserving console")
