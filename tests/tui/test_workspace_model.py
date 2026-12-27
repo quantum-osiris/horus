@@ -204,8 +204,8 @@ def test_a_terminal_gets_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     assert select_auto_tui_mode(explicit_mode="workspace") == ("inline", True)
 
 
-@pytest.mark.parametrize(("columns", "termux"), [(64, False), (40, False), (100, True), (40, True)])
-def test_termux_and_narrow_terminals_get_the_inline_console(monkeypatch: pytest.MonkeyPatch, columns: int, termux: bool) -> None:
+@pytest.mark.parametrize(("columns", "termux"), [(64, False), (40, False), (64, True), (40, True)])
+def test_narrow_terminals_get_the_inline_console(monkeypatch: pytest.MonkeyPatch, columns: int, termux: bool) -> None:
     _a_terminal(monkeypatch, columns=columns, termux=termux)
     assert select_auto_tui_mode() == ("inline", False)
     # Asking for the workspace still opens it, and the other consoles open as asked.
@@ -214,15 +214,19 @@ def test_termux_and_narrow_terminals_get_the_inline_console(monkeypatch: pytest.
     assert select_auto_tui_mode(explicit_mode="dashboard") == ("dashboard", False)
 
 
-def test_65_columns_is_wide_enough_for_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
-    _a_terminal(monkeypatch, columns=65)
+@pytest.mark.parametrize("termux", [False, True])
+def test_65_columns_is_wide_enough_for_the_workspace(monkeypatch: pytest.MonkeyPatch, termux: bool) -> None:
+    _a_terminal(monkeypatch, columns=65, termux=termux)
     assert select_auto_tui_mode() == ("workspace", False)
 
 
-def test_termux_is_also_known_by_its_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    _a_terminal(monkeypatch)
+def test_an_unfolded_phone_in_termux_gets_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    _a_terminal(monkeypatch, columns=100, termux=True)
+    assert select_auto_tui_mode() == ("workspace", False)
+    monkeypatch.delenv("TERMUX_VERSION")
     monkeypatch.setenv("PREFIX", "/data/data/com.termux/files/usr")
-    assert select_auto_tui_mode() == ("inline", False)
+    assert select_auto_tui_mode() == ("workspace", False)
+    assert select_auto_tui_mode(explicit_mode="inline") == ("inline", False)
 
 
 @pytest.mark.parametrize(
