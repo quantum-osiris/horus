@@ -16,7 +16,7 @@
 - Regression tests: a task that asks for one must add a new test file that fails on the original code (a failing assertion, not an import error) and passes on the result, or it is not VERIFIED_SUCCESS.
 - Engines: `horus engines list`.
 - Phone & Android: `horus up --phone` runs `horus-link.service` (keeps USB `adb reverse` `8776->8777` + `link.usb_ports` open; `--no-phone` disables); `horus link --usb`; `/pair [list|remove <id>|off]`. Build Android (`android/`): `./gradlew :app:assembleDebug` and `./gradlew :keyboard:assembleDebug` (JDK 17+, SDK 37).
-- Research: `/quantum`, `/circuit`, `/simulate`, `/experiments` run DNA-Lang + Qiskit-Aer in `bwrap` with no network (`CLASSICAL_SIMULATION`).
+- Research: `/quantum`, `/circuit`, `/simulate`, `/experiments` run DNA-Lang + Qiskit-Aer in `bwrap` with no network (`CLASSICAL_SIMULATION`). Without Aer (Termux), `/simulate` uses the pure-Python `research/local_sim.py`, and the record names it.
 
 ## Test
 - `.venv/bin/python -m pytest -q -p no:cacheprovider` (add `--ignore=tests/test_s3_browser_desktop.py` off-Windows). The desktop test drives real Windows Notepad via PowerShell; it closes only its own tab and fails if any other tab changes.

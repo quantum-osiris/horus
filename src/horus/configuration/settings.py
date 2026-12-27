@@ -215,7 +215,8 @@ _REGISTRY: tuple[Setting, ...] = (
     Setting(
         "research.dnalang_env", "path", "", "Research",
         "Python environment (a venv folder) with DNA-Lang installed, for /circuit and /simulate "
-        "(empty: try ~/.venvs/osiris, then HORUS's own environment).",
+        "(empty: try ~/.venvs/osiris, then HORUS's own environment). Without qiskit-aer there, HORUS's "
+        "built-in simulator runs /simulate.",
         "horus.research.toolchain:discover",
     ),
 )
