@@ -307,18 +307,10 @@ def test_a_simulator_timeout_says_so(phone, monkeypatch):
 
 # --- storage without hard links ---------------------------------------------------------------------
 
-# os functions that Termux's Python lacks: its build.sh turns them off, or CPython's configure blocks them on Android.
-TERMUX_LACKS = (
-    "link", "getxattr", "setxattr", "listxattr", "removexattr", "getloadavg", "getlogin", "copy_file_range",
-    "chroot", "initgroups", "setegid", "seteuid", "setgid", "setregid", "setresgid", "setresuid", "setreuid", "setuid",
-)
-
-
 @pytest.fixture(params=["no os.link", errno.EACCES, errno.EPERM, errno.ENOTSUP, errno.ENOSYS])
 def no_links(request, monkeypatch):
-    if request.param == "no os.link":
-        for name in TERMUX_LACKS:
-            monkeypatch.delattr(os, name, raising=False)
+    if request.param == "no os.link":  # Termux builds Python without it
+        monkeypatch.delattr(os, "link")
         return
 
     def refuse(*_a, **_k):
