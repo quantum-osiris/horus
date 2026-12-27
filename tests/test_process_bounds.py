@@ -58,7 +58,7 @@ def test_process_runner_caps_flooded_output(tmp_path: Path) -> None:
 def _process_alive(pid: int) -> bool:
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # gone before open(), or between open() and read()
         return False
     state = stat.rsplit(")", 1)[1].split()[0]
     return state != "Z"
