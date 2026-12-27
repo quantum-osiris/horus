@@ -65,7 +65,7 @@ internal fun rememberAndroidUpdateLauncher(): AndroidUpdateLauncher {
 internal fun AndroidUpdateBanner(visible: Boolean, onDetails: () -> Unit, onUpdate: () -> Unit) {
     val revision = AndroidUpdates.main.state
     val running = AndroidUpdates.state.running
-    var dismissed by remember(revision.latest, running) { mutableStateOf(false) }
+    var dismissed by remember(revision.latest, revision.release, running) { mutableStateOf(false) }
     if (!visible || dismissed || revision.checking) return
     LaunchedEffect(revision, running) {
         if (!running && !revision.available) {
@@ -88,6 +88,9 @@ internal fun AndroidUpdateBanner(visible: Boolean, onDetails: () -> Unit, onUpda
                 Text(title, color = HorusPalette.AccentCyan, fontSize = 13.sp)
                 Text("Installed ${revision.installedLabel}  ·  main ${revision.latestLabel}",
                     color = HorusPalette.TextSecondary, fontSize = 12.sp)
+                revision.release?.let {
+                    Text("GitHub APK  ${it.revision.take(10)}", color = HorusPalette.TextSecondary, fontSize = 12.sp)
+                }
             }
             if (revision.available && !running) {
                 Button(onClick = onUpdate) { Text("Update both") }
@@ -117,11 +120,15 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
     }
     SectionCard(
         title = "App updates",
-        badge = if (state.revision.isEmpty()) "main" else "Build · ${state.revision.take(10)}",
+        badge = if (githubBuild) "GitHub" else if (state.revision.isEmpty()) "main" else "Build · ${state.revision.take(10)}",
         badgeColor = color,
     ) {
         Text("Android app  ${revision.installedLabel}\nLatest main  ${revision.latestLabel}",
             fontFamily = FontFamily.Monospace, color = HorusPalette.TextPrimary, fontSize = 14.sp)
+        if (githubBuild) {
+            Text("GitHub APK   " + (revision.release?.revision?.take(10) ?: "—"),
+                fontFamily = FontFamily.Monospace, color = HorusPalette.TextPrimary, fontSize = 14.sp)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(revision.status, modifier = Modifier.weight(1f), color = when {
                 revision.current -> HorusPalette.VerifiedGreen
@@ -135,7 +142,12 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
         }
         val step = state.stage.step
         val steps = UpdateStage.INSTALL.step
-        val label = if (step > 0) "Step $step of $steps · ${state.stage.label}" else state.stage.label
+        val label = when {
+            githubBuild && state.stage == UpdateStage.IDLE ->
+                "Set up the CLI in Termux or update both from the signed release. No phone build required."
+            step > 0 && !state.syncOnly -> "Step $step of $steps · ${state.label}"
+            else -> state.label
+        }
         Text(state.error.ifEmpty { label }, color = if (failed) color else HorusPalette.TextPrimary)
         if ((ready || failed) && state.cliRevision.isNotEmpty()) {
             Text("Termux CLI updated to ${state.cliRevision.take(10)}. Restart open HORUS sessions to use it.",
@@ -168,6 +180,7 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
         }
         if (!state.running) {
             Button(
+                enabled = !githubBuild || revision.release != null,
                 onClick = {
                     message = null
                     launcher.start()
@@ -175,13 +188,14 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(when {
+                    githubBuild && revision.current -> "Install or sync Termux CLI"
                     failed -> "Retry update"
                     revision.current -> "Reinstall CLI and app"
                     else -> "Update CLI and app"
                 })
             }
         }
-        if (state.running || failed || (ready && state.digest.isEmpty())) {
+        if (state.running || failed || (ready && state.digest.isEmpty() && !state.syncOnly)) {
             OutlinedButton(
                 onClick = { message = openTermuxInteractive(context) },
                 modifier = Modifier.fillMaxWidth(),

@@ -3,6 +3,57 @@
 A client of `horus serve --repo <folder>`: sessions, live replies and tool results, engineering
 tasks, stop, changes, "HORUS" on selected text, and a button that starts the server in Termux.
 
+## Install the GitHub APK
+
+1. On Android 13 or newer, [download HORUS.apk](https://github.com/quantum-osiris/horus/releases/latest/download/HORUS.apk).
+   Open it, allow installs from your browser or file manager if prompted, then tap **Install**.
+   The APK can run without Termux. Termux is needed to manage the local CLI.
+2. To use the joint updater, install [Termux from F-Droid](https://f-droid.org/packages/com.termux/)
+   if needed and open it once. If external commands are already enabled, skip this command.
+   Otherwise paste this once at the Termux shell prompt.
+
+   ```bash
+   mkdir -p ~/.termux && printf '\nallow-external-apps=true\n' >> ~/.termux/termux.properties && termux-reload-settings
+   ```
+
+3. In HORUS, tap the gear → **Workstation Setup** → **App updates** →
+   **Install or sync Termux CLI**. Allow **Run commands in Termux environment**.
+   Only grant this to trusted apps. It allows running commands as your Termux user.
+   HORUS installs missing Git, curl, Python and pip packages, then installs the CLI
+   with its console dependencies if absent. Python 3.12 or newer is required.
+4. When HORUS shows **Update both**, tap it. The card shows progress. Allow installs from
+   Termux if prompted and confirm **Update** in Android. If the installer is blocked or
+   cancelled, use **Reopen installer**. Restart open CLI sessions to use the new code.
+
+**Switching from a local build** — Android requires matching signing keys. If your
+installed HORUS uses the Termux debug key, keep using the local builder to preserve
+its private app data, or save important settings and data before uninstalling that
+copy once and installing the GitHub APK. Uninstalling HORUS deletes its app data.
+Keep Termux installed. Its files live separately.
+
+The GitHub build shows **Android app**, **Latest main** and **GitHub APK**. The
+last entry is the update target. A commit on main becomes available after publication.
+The installed app verifies a signed record binding the Android version, Git commit and
+APK SHA-256. It rejects older releases. The bundled Termux script checks out that exact
+commit and verifies the downloaded APK before changing the CLI. Android checks the
+signer at installation. If the APK is already current, sync only updates the CLI.
+The [CLI selection rules](#which-cli-gets-updated) also apply to GitHub releases.
+
+## Publish a signed release
+
+From a clean, full checkout of the latest main with JDK 17, Android SDK 37, build tools
+36.0.0, OpenSSL, and GitHub CLI with repository contents write access, run
+`android/publish-release.sh --publish`. Use `--build` for local verification only.
+The output is in `android/build/github/`. Each new commit gets a higher version code
+from its reachable commit count. Release tags are `android-<full commit>`.
+
+Keep the original `horus.p12` (alias `horus`) and `store.pass` in a private directory
+outside the repository, default `~/.local/share/horus-android-signing/` or set
+`HORUS_SIGNING_DIR`. Back up both securely. Losing this key breaks in-place updates.
+The publisher checks the certificate and public key, disables local key injection,
+verifies the APK, signs the update metadata, and publishes the APK and checksum.
+Publishing is a separate maintainer step after pushing main.
+
 ## Build and install on the phone
 
 On Android 13 or newer, run this from any directory in Termux for both the first build and updates.
@@ -42,6 +93,9 @@ script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/
 
 ## Update from HORUS
 
+These instructions apply to locally built APKs. For the GitHub release, use
+[Install the GitHub APK](#install-the-github-apk).
+
 1. Run `horus android update` once in Termux to install a build with the button.
    Use the same Termux installation and signing key for subsequent updates.
 2. Set `allow-external-apps=true` in `~/.termux/termux.properties` and run
@@ -78,8 +132,9 @@ updates both components even when the Android app already matches main.
 
 ### Which CLI gets updated
 
-The button starts `horus android update` in a Termux Bash login shell with a unique
-update ID. It prefers `~/.venvs/horus-alpha/bin/horus` when present. Otherwise it uses
+Local builds start `horus android update`. GitHub builds run the bundled download script.
+Both use a Termux Bash login shell with a unique update ID. HORUS prefers
+`~/.venvs/horus-alpha/bin/horus` when present. Otherwise it uses
 `~/.local/bin` and the Termux PATH. Only the CLI in that Python environment is updated.
 Running the command manually or using the standalone script without an app update ID
 continues to build the APK alone.

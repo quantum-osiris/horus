@@ -35,6 +35,13 @@ val horusRevision = if (rootProject.file("../.git").exists()) {
     }.getOrNull()?.takeIf { it.matches(Regex("[0-9a-f]{40}(-dirty)?")) }
 } else null
 
+// Only the publisher opts in. A locally signed debug APK must keep its own signing channel.
+val releaseCode = providers.gradleProperty("horus.releaseCode").orNull?.toInt()
+val releaseKey = if (releaseCode != null) {
+    require(releaseCode > 2 && horusRevision?.length == 40)
+    rootProject.file("horus-release.pub").readLines().filterNot { it.startsWith("-") }.joinToString("")
+} else ""
+
 android {
     namespace = "org.horus.app"
     compileSdk = 37
@@ -42,10 +49,11 @@ android {
         applicationId = "org.horus.app"
         minSdk = 33
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.3.0-horus-keyboard"
+        versionCode = releaseCode ?: 2
+        versionName = releaseCode?.let { "0.3.$it" } ?: "0.3.0-horus-keyboard"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "HORUS_REVISION", "\"${horusRevision.orEmpty()}\"")
+        buildConfigField("String", "HORUS_RELEASE_KEY", "\"$releaseKey\"")
         buildConfigField("String", "HORUS_GEMINI_KEY", "\"${horusLocalKey("GEMINI_API_KEY")}\"")
         buildConfigField("String", "HORUS_MISTRAL_KEY", "\"${horusLocalKey("MISTRAL_API_KEY")}\"")
         // Bearer token for the HORUS :8790 worker when reached over Tailscale (from ~/.env.local, never committed).

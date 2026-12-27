@@ -65,7 +65,15 @@ python3 -m pip install -e ".[dev]"
 
 The offline install above uses `--no-deps`, so the full-screen workspace also needs Textual there (`.venv/bin/python -m pip install 'textual>=8.2,<9'`). Without it `horus` says so and opens the inline console.
 
-### Update the Android app from Termux
+### Install HORUS on Android
+
+[Download the latest signed HORUS.apk](https://github.com/quantum-osiris/horus/releases/latest/download/HORUS.apk)
+on Android 13 or newer. Follow [one-time Termux setup](android/README.md#install-the-github-apk)
+to install the CLI. **Update both** uses the same signed release for the CLI and the app.
+No Android build tools are needed on the phone. Check the migration notes before switching
+from a local build.
+
+### Build the Android app from Termux
 
 In Termux, run `horus android update` once to install the latest `main`. After
 [one-time setup](android/README.md#update-from-horus), HORUS checks GitHub when opened.

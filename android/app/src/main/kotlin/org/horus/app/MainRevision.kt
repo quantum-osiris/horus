@@ -15,8 +15,10 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 private const val MAIN_REF = "https://api.github.com/repos/quantum-osiris/horus/git/ref/heads/main"
+private const val RELEASE = "https://api.github.com/repos/quantum-osiris/horus/releases/latest"
 private const val MAX_RESPONSE = 16_384
 private val sha = Regex("[a-f0-9]{40}")
+internal val updateJson = Json { ignoreUnknownKeys = true }
 
 @Serializable
 private data class GitRef(val ref: String, @SerialName("object") val target: GitTarget)
@@ -27,7 +29,7 @@ private data class GitTarget(val type: String, val sha: String)
 internal fun parseMainRef(body: String): String? {
     if (body.length > MAX_RESPONSE) return null
     val ref = try {
-        Json { ignoreUnknownKeys = true }.decodeFromString<GitRef>(body)
+        updateJson.decodeFromString<GitRef>(body)
     } catch (_: SerializationException) {
         return null
     }
@@ -41,15 +43,19 @@ internal data class MainRevision(
     val latest: String? = null,
     val checking: Boolean = false,
     val error: String? = null,
+    val release: GitHubRelease? = null,
 ) {
     val installedLabel get() = installed.take(10).ifBlank { "Unknown" } +
         if (installed.endsWith("-dirty")) " (modified)" else ""
     val latestLabel get() = latest?.take(10) ?: if (checking) "Checking…" else "Unavailable"
-    val current get() = latest != null && latest == installed
-    val available get() = latest != null && sha.matches(installed) && !current
+    private val target get() = release?.revision ?: latest
+    val current get() = error == null && target != null && target == installed
+    val available get() = error == null && target != null && sha.matches(installed) && !current
     val status get() = when {
         checking -> "Checking GitHub…"
         error != null -> error
+        current && release != null && latest != null && latest != installed -> "Latest APK installed · main differs"
+        current && release != null -> "Latest APK installed"
         current -> "Up to date"
         available -> "Update available"
         installed.isBlank() -> "Installed commit unknown"
@@ -57,10 +63,11 @@ internal data class MainRevision(
     }
 }
 
-private fun readMain(installed: String): MainRevision {
-    val unavailable = MainRevision(installed, error = "Couldn’t check GitHub. Check your connection and retry.")
+private class RateLimited : IOException()
+
+private fun githubJson(url: String, limit: Int): String? {
     return try {
-        val request = URL(MAIN_REF).openConnection() as HttpsURLConnection
+        val request = URL(url).openConnection() as HttpsURLConnection
         try {
             request.connectTimeout = 5_000
             request.readTimeout = 5_000
@@ -69,28 +76,40 @@ private fun readMain(installed: String): MainRevision {
             request.setRequestProperty("User-Agent", "HORUS-Android")
             request.setRequestProperty("Accept", "application/vnd.github+json")
             when (request.responseCode) {
-                200 -> {
-                    val body = request.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                        val buffer = CharArray(MAX_RESPONSE + 1)
-                        var count = 0
-                        while (count < buffer.size) {
-                            val n = reader.read(buffer, count, buffer.size - count)
-                            if (n < 0) break
-                            count += n
-                        }
-                        String(buffer, 0, count)
+                200 -> request.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    val buffer = CharArray(limit + 1)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val n = reader.read(buffer, count, buffer.size - count)
+                        if (n < 0) break
+                        count += n
                     }
-                    val latest = parseMainRef(body) ?: return unavailable
-                    MainRevision(installed, latest)
+                    if (count > limit) null else String(buffer, 0, count)
                 }
-                403, 429 -> unavailable.copy(error = "GitHub limited update checks. Try again later.")
-                else -> unavailable
+                403, 429 -> throw RateLimited()
+                else -> null
             }
         } finally {
             request.disconnect()
         }
+    } catch (e: RateLimited) {
+        throw e
     } catch (_: IOException) {
-        unavailable
+        null
+    }
+}
+
+private fun readMain(installed: String): MainRevision {
+    val unavailable = MainRevision(installed, error = "Couldn’t check GitHub. Check your connection and retry.")
+    return try {
+        val latest = githubJson(MAIN_REF, MAX_RESPONSE)?.let(::parseMainRef)
+        if (!githubBuild) return latest?.let { MainRevision(installed, it) } ?: unavailable
+        val body = githubJson(RELEASE, 65_536) ?: return unavailable.copy(latest = latest)
+        val release = parseRelease(body, installed, BuildConfig.VERSION_CODE, BuildConfig.HORUS_RELEASE_KEY)
+            ?: return MainRevision(installed, latest, error = "Couldn’t verify the GitHub APK. Check again later.")
+        MainRevision(installed, latest, release = release)
+    } catch (_: RateLimited) {
+        unavailable.copy(error = "GitHub limited update checks. Try again later.")
     }
 }
 

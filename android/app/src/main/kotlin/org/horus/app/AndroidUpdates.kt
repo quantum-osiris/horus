@@ -49,10 +49,18 @@ internal object AndroidUpdates {
         restore(context)
         if (state.running) return
         val app = context.applicationContext
+        val release = main.state.release
+        if (githubBuild && release == null) {
+            save(app, AndroidUpdateState().failure("Check GitHub again before updating."))
+            return
+        }
         val run = AndroidUpdateState(
             id = UUID.randomUUID().toString().replace("-", ""),
             startedAt = System.currentTimeMillis(),
             stage = UpdateStage.STARTING,
+            revision = release?.revision.orEmpty(),
+            releaseDigest = release?.digest.orEmpty(),
+            syncOnly = release?.revision == BuildConfig.HORUS_REVISION,
         )
         save(app, run)
         // The explicit, private receiver needs a mutable PendingIntent for Termux's result bundle.
@@ -60,7 +68,7 @@ internal object AndroidUpdates {
             app, 0, Intent(app, AndroidUpdateResultReceiver::class.java).setAction(run.resultAction),
             PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_MUTABLE,
         )
-        launchTermuxUpdate(context, run.id, callback)?.let { error ->
+        launchTermuxUpdate(context, run.id, callback, release, run.syncOnly)?.let { error ->
             callback.cancel()
             save(app, run.failure(error))
         }

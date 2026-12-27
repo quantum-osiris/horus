@@ -41,23 +41,33 @@ def update_editable(root: Path, revision: str) -> None:
         raise RuntimeError("Editable CLI checkout did not reach the requested commit.")
 
 
-def update_package(source: Path, revision: str, user_install: bool) -> None:
+def update_package(source: Path, revision: str, user_install: bool, *, fresh: bool = False) -> None:
     # Do not build from a moving branch or leave pip build files in the Android checkout.
     with tempfile.TemporaryDirectory(prefix="horus-cli-") as tmp:
         archive = Path(tmp) / f"horus-{revision}.zip"
         git(source, "archive", "--format=zip", "--prefix=horus/", "-o", str(archive), revision)
         subprocess.run([
-            sys.executable, "-m", "pip", "--isolated", "install", "--no-deps", "--force-reinstall",
+            sys.executable, "-m", "pip", "--isolated", "install",
+            *([] if fresh else ["--no-deps", "--force-reinstall"]),
             *(["--user"] if user_install else []), str(archive),
         ], check=True)
 
 
-def update(source: Path, revision: str) -> None:
+def update(source: Path, revision: str, *, bootstrap: bool = False) -> None:
     if not re.fullmatch("[0-9a-f]{40}", revision) or git(source, "rev-parse", "HEAD") != revision:
         raise RuntimeError("The Android source changed during the build.")
     if git(source, "status", "--porcelain"):
         raise RuntimeError("Local changes appeared in the build checkout. Preserve them before retrying.")
-    dist = distribution("horus")
+    fresh = False
+    try:
+        dist = distribution("horus")
+    except PackageNotFoundError:
+        # Never replace an unknown launcher or shadow a different checkout on first install.
+        if not bootstrap or shutil.which("horus") or find_spec("horus") is not None:
+            raise
+        update_package(source, revision, False, fresh=True)
+        fresh = True
+        dist = distribution("horus")
     packages = Path(dist.locate_file("")).resolve()
     # Android Python builds can disable the user site entirely.
     user_site = site.getusersitepackages()
@@ -80,7 +90,8 @@ def update(source: Path, revision: str) -> None:
             raise RuntimeError("Active HORUS code does not match the registered editable checkout.")
         update_editable(root, revision)
     elif package == packages / "horus":
-        update_package(source, revision, user_install)
+        if not fresh:
+            update_package(source, revision, user_install)
     else:
         raise RuntimeError("Another checkout shadows the installed HORUS package.")
 
@@ -95,6 +106,6 @@ def update(source: Path, revision: str) -> None:
 
 if __name__ == "__main__":
     try:
-        update(Path(__file__).resolve().parents[1], sys.argv[1])
+        update(Path(__file__).resolve().parents[1], sys.argv[1], bootstrap=sys.argv[2:] == ["--bootstrap"])
     except (OSError, ValueError, PackageNotFoundError, RuntimeError, subprocess.CalledProcessError) as exc:
         sys.exit(f"HORUS CLI update failed: {exc}")

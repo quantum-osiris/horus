@@ -48,8 +48,25 @@ fun openTermuxInteractive(context: Context, workdirRepo: String = "horus", initi
     )
 }
 
-internal fun launchTermuxUpdate(context: Context, id: String, result: PendingIntent): String? {
+internal fun launchTermuxUpdate(
+    context: Context,
+    id: String,
+    result: PendingIntent,
+    release: GitHubRelease?,
+    syncOnly: Boolean,
+): String? {
     require(id.matches(Regex("[a-f0-9]{32}")))
+    if (githubBuild) {
+        if (release == null) return "No verified GitHub release. Check again."
+        val mode = if (syncOnly) "sync" else "upgrade"
+        val script = try {
+            context.assets.open("update-release.sh").bufferedReader().use { it.readText() }
+        } catch (_: java.io.IOException) {
+            return "Missing release updater. Reinstall the GitHub APK."
+        }
+        val args = "set -- $id ${release.revision} ${release.digest} $mode\n"
+        return launchTermuxScript(context, args + script, background = false, result = result)
+    }
     val script = """
         export PATH="$TERMUX_HOME/.local/bin:${'$'}PATH"
         if [ -x "$TERMUX_HOME/.venvs/horus-alpha/bin/horus" ]; then
@@ -65,7 +82,8 @@ internal fun launchTermuxUpdate(context: Context, id: String, result: PendingInt
 internal fun reopenInstaller(context: Context, digest: String): String? {
     require(digest.matches(Regex("[a-f0-9]{64}")))
     openTermuxInteractive(context)?.let { return it }
-    val apk = "$TERMUX_HOME/.local/share/horus-build/main/android/app/build/outputs/apk/debug/app-debug.apk"
+    val root = "$TERMUX_HOME/.local/share/horus-build"
+    val apk = if (githubBuild) "$root/HORUS.apk" else "$root/main/android/app/build/outputs/apk/debug/app-debug.apk"
     return launchTermuxScript(
         context,
         "echo '$digest  $apk' | sha256sum -c - && termux-open --view --content-type application/vnd.android.package-archive '$apk'",
