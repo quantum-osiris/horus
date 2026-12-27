@@ -28,6 +28,11 @@ _VALID_MODULE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 DEFAULT_SANDBOX_TIMEOUT_S = 10
 
+
+class SandboxRefused(RuntimeError):
+    """The submission may not run here; it has not been graded."""
+
+
 _RUNNER_SCRIPT = """\
 import io
 import json
@@ -147,6 +152,16 @@ def run_in_sandbox(
             duration_ms=duration_ms,
             ast_violations=list(scan_res.violations),
             inspect_score=functional_unittest_scorer(0, 0, explanation=msg),
+        )
+
+    from horus.configuration.enforcement import governed
+
+    if governed():
+        # This runner is a separate process, not containment. A restricted or mission-bound session
+        # never runs submitted code on the host, and a refusal is not a failing grade.
+        raise SandboxRefused(
+            "refused [CONTAINMENT_REQUIRED]: THOTH runs submissions without the OS sandbox, which a "
+            "restrictions profile or a mission does not allow. Nothing was run or graded."
         )
 
     test_module = f"test_{safe_mod}"

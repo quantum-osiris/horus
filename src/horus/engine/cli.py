@@ -288,7 +288,7 @@ def _cmd_engine_dispatch(args: argparse.Namespace) -> int:
         reference = Path(args.context_file).read_text(encoding="utf-8")
         memory_context = "\n\n".join(part for part in (memory_context, reference) if part.strip())
 
-    client = OllamaChat(base_url=host)
+    client = OllamaChat(base_url=host, guard_dispatch=True)
     if getattr(args, "profile", False):
         from .profiles import get_profile
 

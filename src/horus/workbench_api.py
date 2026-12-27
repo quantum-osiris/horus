@@ -31,9 +31,9 @@ from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.config import get_horus_home
 from horus.db import record_verification_receipt, sha256_text, utc_now_iso
 from horus.engine.tools import ToolError_, Toolbox
-from horus.inference.base import InferenceRequest
+from horus.inference.base import InferenceRequest, ProviderUnavailableError
 from horus.inference.litert import LiteRTLMProvider
-from horus.inference.ollama import OllamaInferenceProvider, resolve_model_tag
+from horus.inference.ollama import OllamaInferenceProvider, normalize_model_name, resolve_model_tag
 from horus.inference.router import InferenceRouter
 from horus.projects.service import enqueue_operator_task, register_project
 from horus.protocol.events import SessionEventJournal
@@ -124,6 +124,25 @@ def sanitize_and_resolve_model(
         return resolved, False
     chosen = next((m for m in ranked if m != exclude), ranked[0])
     return chosen, True
+
+
+def refuse_gpu_contention(
+    resident: Sequence[str], wanted: Sequence[str | None], allow_gpu_contend: bool | None = None,
+) -> None:
+    """Refuse to load a model beside one that something else is using, unless the operator allowed it.
+
+    A model that is already loaded may be used again: that is what the chat client does too. ``None``
+    means the operator gave no answer here, so ``HORUS_ALLOW_GPU_CONTEND`` decides.
+    """
+    if allow_gpu_contend is None:
+        allow_gpu_contend = os.environ.get("HORUS_ALLOW_GPU_CONTEND", "").strip() == "1"
+    own = {normalize_model_name(name) for name in wanted if name}
+    others = [name for name in resident if normalize_model_name(name) not in own]
+    if others and not allow_gpu_contend:
+        raise ProviderUnavailableError(
+            f"Single-slot GPU contention guard: {others} loaded in /api/ps; pass --allow-gpu-contend or "
+            "HORUS_ALLOW_GPU_CONTEND=1 to override"
+        )
 
 
 def clean_model_reply(raw: str) -> str:
@@ -1175,6 +1194,7 @@ def summarize_daily_brief(
     model: str | None = None,
     ollama_provider: OllamaInferenceProvider | None = None,
     litert_provider: LiteRTLMProvider | None = None,
+    allow_gpu_contend: bool | None = None,
 ) -> dict[str, Any]:
     """Summarize deterministic Daily Brief facts using local inference only (never fabricates metrics)."""
     facts = {
@@ -1195,6 +1215,7 @@ def summarize_daily_brief(
     litert = litert_provider or LiteRTLMProvider()
     oh = ollama.health()
     resolved_model, healed = sanitize_and_resolve_model(model, oh.models or [], oh.resident_models or [])
+    refuse_gpu_contention(oh.resident_models or [], [resolved_model], allow_gpu_contend)
     router = InferenceRouter(conn, ollama_provider=ollama, litert_provider=litert, allow_gpu_contend=True)
     req = InferenceRequest(
         prompt="Summarize this deterministic HORUS engineering state in 4 concise operational bullets:\n" + json.dumps(facts, indent=2),
@@ -1237,6 +1258,7 @@ def dual_intelligence_compare(
     system_prompt: str | None = None,
     ollama_provider: OllamaInferenceProvider | None = None,
     litert_provider: LiteRTLMProvider | None = None,
+    allow_gpu_contend: bool | None = None,
 ) -> dict[str, Any]:
     """Run two local models sequentially, preserving disagreements rather than forcing fake consensus."""
     clean_prompt = (prompt or "").strip()
@@ -1251,6 +1273,8 @@ def dual_intelligence_compare(
 
     chosen_a, healed_a = sanitize_and_resolve_model(model_a, installed, resident)
     chosen_b, healed_b = sanitize_and_resolve_model(model_b, installed, resident, exclude=chosen_a)
+    # The two models were asked for together; a third one in use is not theirs to push out.
+    refuse_gpu_contention(resident, [chosen_a, chosen_b], allow_gpu_contend)
 
     router = InferenceRouter(conn, ollama_provider=ollama, litert_provider=litert, allow_gpu_contend=True)
     base_sys = system_prompt or (
@@ -2180,6 +2204,7 @@ def resolve_capture(
     body: dict[str, Any],
     ollama_provider: OllamaInferenceProvider | None = None,
     litert_provider: LiteRTLMProvider | None = None,
+    allow_gpu_contend: bool | None = None,
 ) -> dict[str, Any]:
     """Capture text from NEXUS keyboard, Android Share/Selection, or Web IDE and compile/promote it."""
     raw_text = str(body.get("text") or "").strip()
@@ -2251,6 +2276,7 @@ def resolve_capture(
                     "}"
                 )
                 try:
+                    refuse_gpu_contention(oh.resident_models or [], [chosen_model], allow_gpu_contend)
                     router = InferenceRouter(conn, ollama_provider=ollama, litert_provider=litert, allow_gpu_contend=True)
                     resp = router.infer(
                         InferenceRequest(

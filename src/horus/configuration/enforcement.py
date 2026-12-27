@@ -26,7 +26,10 @@ makes them a floor that later settings can add to but not remove until a new ses
 from __future__ import annotations
 
 import hashlib
+import stat
 import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -235,6 +238,199 @@ def active_restrictions(settings: Any = None) -> Restrictions:
         floors = tuple(f for f in _FLOORS.values()
                        if f.error or not current.active or f.snapshot != current.snapshot)
     return combine(current, *floors) if floors else current
+
+
+# -- what the profile hides, beyond the tool that opens a file by its own name
+
+WITHHELD = "[withheld: the restrictions profile protects this file]"
+
+
+def _other_names_refusal(root: Path, info: Any, restrictions: Restrictions, tool: str) -> str | None:
+    """Why a file is protected under another of its names (a hard link), or None."""
+    from horus.workspace_scan import ScanError, WorkspaceScan
+
+    scan = WorkspaceScan(root)
+    try:
+        for path in scan.files(skip_dirs={".git"}):
+            other = scan.info[path]
+            if (other.st_dev, other.st_ino) == (info.st_dev, info.st_ino):
+                refusal = restrictions.refusal(tool=tool, path=path.relative_to(root).as_posix())
+                if refusal:
+                    return refusal
+    except ScanError as exc:
+        return f"refused [CONFIG_RESTRICTED]: the other names of this linked file cannot be checked ({exc})"
+    return None
+
+
+def linked_file_refusal(root: str | Path, path: Path, restrictions: Restrictions, *, tool: str) -> str | None:
+    """A hard link is the same bytes under a second name: judge it by every name in the repository."""
+    if not restrictions.active:
+        return None
+    try:
+        info = path.stat()
+    except OSError:
+        return None  # nothing to read; the caller reports the missing file
+    if info.st_nlink < 2 or not stat.S_ISREG(info.st_mode):
+        return None
+    return _other_names_refusal(Path(root).expanduser().resolve(), info, restrictions, tool)
+
+
+def read_gate(root: str | Path, restrictions: Restrictions | None = None) -> Callable[[str | Path], str | None]:
+    """A check for text HORUS itself puts in a model's prompt: why a file may not be read, or None.
+
+    The settings are read once, so one gate serves a whole scan. Without a profile it allows all.
+    """
+    active = active_restrictions() if restrictions is None else restrictions
+    if not active.active:
+        return lambda rel: None
+    base = Path(root).expanduser().resolve()
+    known: dict[tuple[int, int], str | None] = {}
+
+    def check(rel: str | Path) -> str | None:
+        path = base / rel
+        try:
+            reached = path.resolve()
+            names = {path.relative_to(base).as_posix(), reached.relative_to(base).as_posix()}
+        except (OSError, RuntimeError, ValueError):
+            return "refused [CONFIG_RESTRICTED]: the path leaves the repository"
+        for name in sorted(names):
+            refusal = active.refusal(tool="read_file", path=name)
+            if refusal:
+                return refusal
+        try:
+            info = reached.stat()
+        except OSError:
+            return None
+        if info.st_nlink < 2 or not stat.S_ISREG(info.st_mode):
+            return None
+        key = (info.st_dev, info.st_ino)
+        if key not in known:
+            known[key] = _other_names_refusal(base, info, active, "read_file")
+        return known[key]
+
+    return check
+
+
+def prompt_source(root: str | Path, rel: str | Path, limit: int | None = None,
+                  *, gate: Callable[[str | Path], str | None] | None = None) -> str:
+    """A repository file's text for a model prompt, or a plain note when the profile protects it."""
+    from horus.assimilated.vibe_io import read_safe
+
+    if (gate or read_gate(root))(rel):
+        return WITHHELD
+    return read_safe(Path(root) / rel).text[:limit]
+
+
+def prompt_diff(root: str | Path, *, gate: Callable[[str | Path], str | None] | None = None) -> str:
+    """``git diff HEAD`` for a model prompt, without the files the profile protects."""
+    from horus.workspace_scan import git_read
+
+    ws = Path(root)
+    if gate is None:
+        restrictions = active_restrictions()
+        if not restrictions.active:
+            return git_read(ws, "diff", "HEAD").stdout or ""
+        gate = read_gate(ws, restrictions)
+    names = (git_read(ws, "diff", "HEAD", "--name-only", "--no-renames", "--relative", "-z").stdout or "").split("\0")
+    shown = [name for name in names if name and not gate(name)]
+    if not shown:
+        return ""
+    return git_read(ws, "--literal-pathspecs", "diff", "HEAD", "--no-renames", "--relative", "--", *shown).stdout or ""
+
+
+# -- HORUS's own files, and effects outside the Toolbox
+
+
+def governed(restrictions: Restrictions | None = None) -> bool:
+    """True while a restrictions profile is on or a mission is bound."""
+    from horus.missions.enforcement import mission_binding
+
+    return any(mission_binding()) or (restrictions or active_restrictions()).active
+
+
+def control_file_refusal(root: str | Path, path: Path, restrictions: Restrictions | None = None) -> str | None:
+    """Why a governed tool may not write ``path``: it is where the governing rules are kept.
+
+    A repository can hold them (HORUS started in the home folder, or a profile kept in a project).
+    Without this a model could edit the profile, the settings that name it or the mission record and
+    remove its own restrictions. Changing them stays the operator's own step (``horus config``).
+    """
+    from horus.config import get_horus_home
+    from horus.configuration.settings import profiles_dir, user_config_path
+    from horus.missions.enforcement import mission_binding
+
+    active = active_restrictions() if restrictions is None else restrictions
+    _, mission_db = mission_binding()
+    if not active.active and not any(mission_binding()):
+        return None
+    base, target, home = Path(root).expanduser().resolve(), path.resolve(), get_horus_home()
+    settings_file = user_config_path()
+    named = [settings_file, settings_file.with_name(settings_file.name + ".bak")]
+    named += [Path(p).expanduser() for p in (*active.sources, active.profile) if p]
+    if mission_db:
+        db = Path(mission_db).expanduser()
+        named += [db, *(db.with_name(db.name + end) for end in ("-wal", "-shm", "-journal"))]
+    # HORUS keeps candidate copies of a repository under its home; those stay editable.
+    private = target.is_relative_to(home) and home not in base.parents
+    if not private and not target.is_relative_to(profiles_dir().resolve()):
+        try:
+            info = target.stat()
+        except OSError:
+            info = None
+        for control in named:
+            try:
+                same = control.resolve() == target or (
+                    info is not None and info.st_nlink > 1 and control.exists() and control.samefile(target))
+            except (OSError, RuntimeError):
+                same = False
+            if same:
+                break
+        else:
+            return None
+    return ("refused [CONFIG_RESTRICTED]: this file holds HORUS's own settings, restrictions or mission "
+            "record, and a tool cannot change the rules it runs under; the operator changes them with "
+            "`horus config` or `horus mission`")
+
+
+class EffectRefused(RuntimeError):
+    """A restrictions profile or a mission does not allow this effect. Nothing was done."""
+
+
+@contextmanager
+def governed_effect(op: str, detail: dict[str, Any], *, tool: str | None = None, command: str | None = None,
+                    paths: tuple[str, ...] = ()) -> Iterator[None]:
+    """Gate one effect that does not go through the Toolbox (a push, a commit, an integration).
+
+    The profile is asked first, then the mission boundary; the mission records the effect only when
+    the body finishes. Without a profile and without a mission this does nothing.
+    """
+    from horus.missions.capabilities import ActionResult
+    from horus.missions.enforcement import MissionBoundary, MissionDenied
+
+    restrictions = active_restrictions()
+    if restrictions.active and tool is not None:
+        for path in paths or (None,):
+            refusal = restrictions.refusal(tool=tool, path=path, command=command)
+            if refusal:
+                raise EffectRefused(f"{refusal}. Nothing was done.")
+    try:
+        boundary = MissionBoundary.from_env()
+    except MissionDenied as exc:
+        raise EffectRefused(f"mission boundary denied {op!r}: {exc}. Nothing was done.") from exc
+    if boundary is None:
+        yield
+        return
+    try:
+        try:
+            request = boundary.enforce(op, detail)
+        except MissionDenied as exc:
+            raise EffectRefused(f"mission boundary denied {op!r}: {exc}. Nothing was done.") from exc
+        if isinstance(request, ActionResult):
+            raise EffectRefused(f"this exact {op!r} was already done under this mission. Nothing was repeated.")
+        yield
+        boundary.record_authorized(request)
+    finally:
+        boundary.close()
 
 
 def expansions(old: dict[str, Any] | None, new: dict[str, Any] | None) -> list[str]:

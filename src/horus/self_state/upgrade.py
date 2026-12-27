@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from horus.config import get_horus_home
+from horus.configuration.enforcement import EffectRefused, governed_effect
 from horus.db import utc_now_iso
 from horus.gaps.analyzer import list_gaps, scan_and_record_gaps
 from horus.projects.service import register_project
@@ -199,36 +200,48 @@ def prepare_recoverable_candidate_upgrade(
         final_accepted = final_v.outcome_class == "passed" and not final_v.protected_test_tampered
 
     synced_files: list[str] = []
+    refusal = ""
     if final_accepted:
         from horus.quality.verifier import _detect_workspace_changed_files
 
         changed = _detect_workspace_changed_files(eqd_cand_path)
-        synced_files = _sync_permitted_candidate_files(eqd_cand_path, wt_dir, perm_targets, changed)
+        # The one place an upgrade writes and commits outside the engine's own governed tools.
+        try:
+            with governed_effect(
+                "commit",
+                {"stage": "self_upgrade", "upgrade_id": upgrade_id, "branch": branch, "paths": sorted(changed)},
+                tool="edit",
+                paths=tuple(rel for rel in map(_normalize_rel_posix, changed) if _is_path_permitted(rel, perm_targets)),
+            ):
+                synced_files = _sync_permitted_candidate_files(eqd_cand_path, wt_dir, perm_targets, changed)
+                if synced_files:
+                    subprocess.run(
+                        ["git", "-C", str(wt_dir), "add", "--", *synced_files],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    subprocess.run(
+                        ["git", "-C", str(wt_dir), "config", "user.email", "horus-upgrade@horus.local"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    subprocess.run(
+                        ["git", "-C", str(wt_dir), "config", "user.name", "HORUS Self-Upgrade"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    subprocess.run(
+                        ["git", "-C", str(wt_dir), "commit", "-q", "-m", f"horus(self-upgrade): {upgrade_id}"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+        except EffectRefused as exc:
+            synced_files, final_accepted, refusal = [], False, str(exc)
         if synced_files:
-            subprocess.run(
-                ["git", "-C", str(wt_dir), "add", "--", *synced_files],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            subprocess.run(
-                ["git", "-C", str(wt_dir), "config", "user.email", "horus-upgrade@horus.local"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            subprocess.run(
-                ["git", "-C", str(wt_dir), "config", "user.name", "HORUS Self-Upgrade"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            subprocess.run(
-                ["git", "-C", str(wt_dir), "commit", "-q", "-m", f"horus(self-upgrade): {upgrade_id}"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
             if final_verification_targets:
                 from horus.db import record_verification_receipt
                 from horus.verifier import run_independent_verification
@@ -291,6 +304,7 @@ def prepare_recoverable_candidate_upgrade(
         "iterations": int(eqd_res.get("iterations") or 0),
         "activation_commands": activation_commands,
         "rollback_commands": rollback_commands,
+        **({"refusal": refusal} if refusal else {}),
     }
     manifest_path = base_upg_dir / "upgrade_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")

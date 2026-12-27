@@ -37,6 +37,7 @@ from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
 from horus.assimilated.aider_udiff import apply_unified_diff_to_content, find_diffs
 from horus.assimilated.gemini_guards import detect_omission_placeholders
 from horus.assimilated.vibe_io import atomic_replace, read_safe
+from horus.configuration.enforcement import prompt_source, read_gate
 from horus.engine.edits import apply_edit_to_content, parse_search_replace_blocks
 from horus.engine.transaction import EditTransaction, TransactionError
 from horus.engine.ollama_chat import OllamaChat
@@ -539,6 +540,7 @@ def _build_implementation_prompt(
     experience_block: str = "",
     diagnostic_feedback: str = "",
 ) -> str:
+    withheld = read_gate(repo)
     req_lines = "\n".join(f"- {r['id']}: {r['text']}" for r in requirements)
     parts = [
         f"# Engineering Objective\n{objective}\n",
@@ -555,14 +557,14 @@ def _build_implementation_prompt(
         fp = repo / rel
         if fp.is_file():
             tag = " (READ-ONLY BASELINE TEST)" if rel in protected_tests else ""
-            parts.append(f"### FILE: {rel}{tag}\n```python\n{read_safe(fp).text[:6000]}\n```\n")
+            parts.append(f"### FILE: {rel}{tag}\n```python\n{prompt_source(repo, rel, 6000, gate=withheld)}\n```\n")
     if diagnostic_feedback.strip() and required_new_tests:
         for rel_rt in required_new_tests:
             fp_rt = repo / rel_rt
             if fp_rt.is_file():
                 parts.append(
                     f"### FILE: {rel_rt} (CANDIDATE REGRESSION TEST — READ-ONLY IN THIS STAGE)\n"
-                    f"```python\n{read_safe(fp_rt).text[:4500]}\n```\n"
+                    f"```python\n{prompt_source(repo, rel_rt, 4500, gate=withheld)}\n```\n"
                 )
 
     if diagnostic_feedback.strip():
@@ -598,6 +600,7 @@ def _build_regression_test_prompt(
     required_new_tests: Sequence[str],
     diagnostic_feedback: str = "",
 ) -> str:
+    withheld = read_gate(repo)
     req_lines = "\n".join(f"- {r['id']}: {r['text']}" for r in requirements)
     idx_now = index_repository(repo)
     py_syms = idx_now.get("python_symbols") or {}
@@ -623,20 +626,20 @@ def _build_regression_test_prompt(
     for rel in target_files:
         fp = repo / rel
         if fp.is_file():
-            parts.append(f"### FILE: {rel}\n```python\n{read_safe(fp).text[:5000]}\n```\n")
+            parts.append(f"### FILE: {rel}\n```python\n{prompt_source(repo, rel, 5000, gate=withheld)}\n```\n")
     for rel_pt in protected_tests:
         fp_pt = repo / rel_pt
         if fp_pt.is_file():
             parts.append(
                 f"# Reference Baseline Test `{rel_pt}` (READ-ONLY — match its exact calling conventions & units)\n"
-                f"### FILE: {rel_pt}\n```python\n{read_safe(fp_pt).text[:3000]}\n```\n"
+                f"### FILE: {rel_pt}\n```python\n{prompt_source(repo, rel_pt, 3000, gate=withheld)}\n```\n"
             )
     for rel_t in required_new_tests:
         fp_t = repo / rel_t
         if fp_t.is_file():
             parts.append(
                 f"# Existing Candidate Test `{rel_t}` (preserve all valid assertions; fix only defects contradicting the Objective)\n"
-                f"### FILE: {rel_t}\n```python\n{read_safe(fp_t).text[:4500]}\n```\n"
+                f"### FILE: {rel_t}\n```python\n{prompt_source(repo, rel_t, 4500, gate=withheld)}\n```\n"
             )
     if diagnostic_feedback.strip():
         parts.append(f"# Test Verification Diagnostics\n{diagnostic_feedback.strip()}\n")
@@ -911,7 +914,7 @@ def run_s10_pqe_procedure(
                     f"# Baseline Pytest\nPassed (rc=0)\n"
                     "# Files\n"
                     + "".join(
-                        f"### FILE: {rel}\n```python\n{read_safe(repo / rel).text[:4000]}\n```\n"
+                        f"### FILE: {rel}\n```python\n{prompt_source(repo, rel, 4000)}\n```\n"
                         for rel in [*target_files, *protected_tests]
                         if (repo / rel).is_file()
                     )

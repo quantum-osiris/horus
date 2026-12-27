@@ -16,7 +16,7 @@ from horus.job.run import JobError, Violation, _git, propose_card, run_job
 def _run(args: argparse.Namespace) -> int:
     from horus.engine.ollama_chat import OllamaChat, OllamaChatError
 
-    client = OllamaChat()
+    client = OllamaChat(guard_dispatch=True)
 
     def chat(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
         return client.chat(args.model, messages, tools=tools)

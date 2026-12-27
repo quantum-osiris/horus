@@ -853,7 +853,7 @@ def tick_scheduler(
             if eff_client is None and chat_fn is None:
                 from horus.engine.ollama_chat import OllamaChat
 
-                eff_client = OllamaChat(timeout_s=180.0)
+                eff_client = OllamaChat(timeout_s=180.0, guard_dispatch=True)
             sess_path = cand_root / ".horus_session.jsonl"
             _, stats = run_loop(
                 repo=cand_root,

@@ -34,6 +34,7 @@ import dataclasses
 import fnmatch
 import re
 import shlex
+from collections.abc import Iterator
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -51,6 +52,51 @@ _RESULT_HAS_ACT07 = {"rule", "covered_by", "remediation"} <= {
 }
 
 _BASH_SENSITIVE_RE = re.compile(r"[;&|`<>$\r\n]")
+
+# Programs that start another program named in their own arguments. Their name says nothing about
+# what runs, so every later word is judged as a program too.
+_LAUNCHERS = frozenset({
+    "env", "command", "exec", "nohup", "nice", "ionice", "chrt", "taskset", "timeout", "time",
+    "stdbuf", "setsid", "xargs", "sudo", "doas", "su", "busybox", "toybox", "parallel", "watch",
+    "strace", "unshare", "proot", "sh", "bash", "dash", "zsh", "ash", "ksh",
+})
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*\+?=")
+
+
+def _started_commands(argv: list[str], depth: int = 0) -> Iterator[list[str]]:
+    """The command itself, then every command it may start through an assignment or a launcher.
+
+    This errs toward refusing: ``timeout 5 grep sudo f`` is judged as if ``sudo`` could run. It is
+    not a shell parser and not the containment; the OS sandbox is what limits a command that runs.
+    """
+    start = 0
+    while start < len(argv) and _ASSIGNMENT_RE.match(argv[start]):
+        start += 1
+    argv = argv[start:]
+    if not argv:
+        return
+    yield argv
+    name = PurePosixPath(argv[0]).name
+    if name == "find":
+        later = [i + 1 for i, word in enumerate(argv) if word in _FIND_EXEC]
+    elif name in _LAUNCHERS:
+        later = list(range(1, len(argv)))
+    else:
+        return
+    for i in later:
+        rest = argv[i:]
+        if not rest:
+            continue
+        if name == "find" and depth < 4:
+            yield from _started_commands(rest, depth + 1)
+            continue
+        yield rest
+        if depth < 4 and any(c.isspace() for c in rest[0]):  # sh -c "sudo ls", env -S "sudo ls"
+            try:
+                yield from _started_commands(shlex.split(rest[0]), depth + 1)
+            except ValueError:
+                pass
 
 
 def _deny_config(reason: str, code: str, rule: str, remediation: str) -> ActionResult:
@@ -93,8 +139,10 @@ def _path_matches_pattern(path: str, pattern: str) -> bool:
 
     ``**/.env`` must match ``.env`` at the root and ``a/b/.env`` alike, so
     the pattern is matched against the full path, the basename, and every
-    trailing suffix of the path segments.
+    trailing suffix of the path segments. Letter case is ignored: on a case-insensitive disk
+    ``VAULT/key`` is the file that ``vault/**`` protects.
     """
+    path, pattern = path.casefold(), pattern.casefold()
     p = PurePosixPath(path)
     candidates = {path, p.name}
     parts = p.parts
@@ -167,9 +215,10 @@ class ConfigurationPolicy:
         if not argv:
             return _deny_config("invalid command", CONFIG_RESTRICTED,
                                 "the command must parse", "supply one complete command")
-        first = PurePosixPath(argv[0]).name
+        started = [argv, *_started_commands(argv)]
         for pat in bash.sensitive_patterns:
-            if any(fnmatch.fnmatchcase(value, pat) for value in (first, argv[0], " ".join(argv))):
+            if any(fnmatch.fnmatchcase(value, pat) for cmd in started
+                   for value in (PurePosixPath(cmd[0]).name, cmd[0], " ".join(cmd))):
                 return _deny_config(
                     f"command {command!r} matches configured sensitive pattern {pat!r}",
                     CONFIG_RESTRICTED,

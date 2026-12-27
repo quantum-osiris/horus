@@ -391,7 +391,7 @@ def register_cli(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]
 
         conn = connect(init_db(args.db))
         try:
-            client = OllamaChat(host=args.host, timeout_s=args.timeout)
+            client = OllamaChat(base_url=args.host, timeout_s=args.timeout, guard_dispatch=True)
             res = run_remediation_pilot(
                 conn,
                 model=args.model,

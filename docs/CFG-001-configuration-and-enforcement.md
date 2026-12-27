@@ -46,7 +46,8 @@ Paths below are relative to `src/horus/`. Symbols identify the entry points acro
 | `configuration/settings.py` · `settings_from_vibe`, `configuration/cli.py` · `_cmd_import_vibe`, `_model_problem` | Preview the resolved model tag, endpoint, generation limits and supported preferences. An explicit apply checks the candidate endpoint before writing, rejects a conflicting environment override and leaves the existing restrictions setting alone. |
 | `cli.py` · `_cmd_tui`, `_cmd_headless_run`, `_generation_settings`, `sessions.py`, `service.py` · `ServicePlan.from_settings` | Supply configuration to console, headless runs and service sessions. |
 | `inference/router.py` · `InferenceRouter.select_provider`, `inference/ollama.py` · `OllamaInferenceProvider`, `resolve_model_tag` | Keep provider selection and native Ollama resolution on the existing inference path. A Vibe alias resolves to the declared tag. Native requests normalize the OpenAI-compatible `/v1` suffix. |
-| `engine/ollama_chat.py` · `OllamaChat.check_dispatch`, `engine/profiles.py` · `get_profile`, `tui/runtime.py`, `quality/{cli,service,orchestrator,pqe}.py` | Guard native chat before sending messages. Check local inventory, measured disqualifications, advertised context capacity and GPU contention. A warm copy of the same model can stay resident. Do not pull, evict or select a cloud fallback. |
+| `engine/ollama_chat.py` · `OllamaChat.check_dispatch`, `engine/profiles.py` · `get_profile`, `tui/runtime.py`, `quality/{cli,service,orchestrator,pqe}.py` | Guard native chat before sending messages. Check local inventory, measured disqualifications, advertised context capacity and GPU contention. A warm copy of the same model can stay resident. Do not pull, evict or select a cloud fallback. Every `OllamaChat` that `engine/`, `job/`, `projects/` and `thoth/cli.py` build themselves uses this guard. |
+| `workbench_api.py` · `refuse_gpu_contention` | Daily brief summary, two-model comparison and capture synthesis refuse to load a model beside one they did not ask for, unless `--allow-gpu-contend` or `HORUS_ALLOW_GPU_CONTEND=1` says so. Capture then uses its deterministic template. |
 | `tui/rendering/theme.py`, `tui/input/completion.py`, `tui/runtime.py` | Apply Gruvbox and file autocomplete. Filter protected paths from completions. Report unsupported mouse capture, sticky prompt, notifications and concurrent subagent limits when requested. |
 
 `horus config import-vibe /path/to/profile.toml` previews without applying or
@@ -76,8 +77,12 @@ a completed effect. Record completion only after the authorized action.
 | Action | Source and decision |
 |---|---|
 | File creation, replacement, edits and patches | `engine/tools.py` · `Toolbox._check_permitted`, `write_file`, `stage_edit` check paths, restrictions and binding. `engine/transaction.py` · `EditTransaction.commit` rechecks the batch before writing and enforces mission edit authorization. This includes `quality/pqe.py` · `apply_pqe_mutations`. |
+| HORUS's own settings, profiles and mission record | `configuration/enforcement.py` · `control_file_refusal`. Under a profile or a mission no tool or batch may write them, by name, link or hard link, even when the repository contains `HORUS_HOME`. |
+| Team integration into the shared workspace | `quality/team_orchestrator.py` · `_integrate_part_files` checks every path before writing any, then authorizes and records the batch as its own `edit`. |
+| Commit, branch, push and pull request | `configuration/enforcement.py` · `governed_effect`, used by `github_ops/service.py`, `worker/dispatch.py` · `approve` and `self_state/upgrade.py`. The branch being written is the one the mission scope is checked against. |
+| `:8790` agent dispatch | `worker/dispatch.py` · `refuse_if_governed`. External agents bring their own tools, so none starts under a profile or a mission. Checked when a task is submitted and again before it runs. |
 | Shell, structured checks and operator `!` | `tui/runtime.py` · `execute_governed_shell`, `engine/{loop,structured_tools}.py`, `engine/tools.py` · `run_command_result`, `run_check` retain approval checks and apply tool, command, mission and sandbox checks. |
-| Baselines, tests and verification | `verifier.py` · `governed_verification` and `quality/{procedures,pqe,test_engineer,verifier}.py` use the governed toolbox for restricted runs. Refusal cannot fall back to an unrestricted host command. Mandatory containment failure remains a failure. |
+| Baselines, tests and verification | `verifier.py` · `governed_verification` and `quality/{procedures,pqe,test_engineer,verifier}.py` use the governed toolbox for restricted runs. Refusal cannot fall back to an unrestricted host command. Mandatory containment failure remains a failure. A refused run proves nothing: it is never a killed mutant, a test that fails on the old code or a failing grade. `thoth/sandbox.py` has no OS containment, so a governed session cannot use it. |
 | Approved job cards | `job/run.py` · `_job_effect` checks the live grant for effects in the work copy. Card scope, tool permissions, mission checks and isolation all apply. |
 | External engines and checkpoint restore | `engines/base.py` blocks external engines under a mission or restrictions profile. `tui/commands/registry.py` blocks workspace `/undo` in these modes because it cannot authorize each restored path. Use governed edits for individual files. |
 | Recovery | `engine/transaction.py` and `quality/procedures.py` restore original bytes after failed changes. Session validation precedes recovery on a switch. Internal recovery is distinct from an operator-requested workspace restore. |
@@ -87,6 +92,28 @@ aliases in the isolated workspace. Profile-restricted shell commands see a
 read-only workspace with networking disabled and Git metadata hidden. Commands
 that need writable sources or `.git` may fail. Missing required isolation or
 incomplete mask discovery blocks the command.
+
+Text that HORUS puts in a prompt itself follows the same read rules.
+`repository.py` · `TraversalResult.read_text` covers the repository map, relevant
+files and both indexes. `configuration/enforcement.py` · `read_gate`,
+`prompt_source` and `prompt_diff` cover `@file`, the PQE, S9, planner and reviewer
+prompts and the diffs given to reviewers. A file is judged by every name it has in
+the repository, hard links included, and patterns ignore letter case.
+
+`configuration/policy.py` · `_started_commands` also judges the programs that
+`env`, `timeout`, `xargs`, `sh -c`, `find -exec` and similar launchers start. It
+errs toward refusing and is not a shell parser. The OS sandbox is what limits a
+command that runs.
+
+Under a mission a repeated command is a replay only while the project's files are
+unchanged. HORUS's own verification is authorized afresh each time. It has no
+network and a read-only workspace, so there is no effect to repeat, and an old
+receipt says nothing about the current files.
+
+These stay outside the boundary on purpose, because the operator runs them and no
+model can call them: the workbench file and diff views, the console `/diff`,
+`horus config`, `horus mission`, and the desktop and browser commands. Circuit
+files are written to `HORUS_HOME`, not to the repository.
 
 ## Session evidence and rollback for #37
 
@@ -117,6 +144,7 @@ CRLF preservation and refused writes through sibling symlinks.
 | Installation and checkout drift | `test_cfg_discovery.py` |
 | Strict preview, mapping and availability | `test_cfg_registry_regression.py`, `test_cfg_ollama_dispatch.py`, `test_config*.py`, `test_vibe_adapter.py`, `test_inference.py` |
 | Denials, revocation, replay, symlinks, hard links and isolation | `test_cfg_mission_regression.py`, `test_cfg_sandbox.py`, `test_mission*.py`, `test_restrictions_profile.py` |
+| Paths that once went around the profile, the mission or the GPU guard | `test_cfg_bypass_regression.py` |
 | Import, restart, rollback, operator shell and verifier denials | `test_cfg_workflow.py`, `test_settings.py` |
 | Terminal restoration, compact layout, preferences and session identity | `tui/`, `integration/pty/`, `test_cfg_resume_regression.py`, `test_session_configuration.py` |
 

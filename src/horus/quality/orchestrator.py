@@ -29,10 +29,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from horus.workspace_scan import git_read
 
 from horus.assimilated.aider_reasoning import strip_all_reasoning_blocks
-from horus.assimilated.vibe_io import read_safe
+from horus.configuration.enforcement import prompt_diff, prompt_source, read_gate
 from horus.engine.ollama_chat import OllamaChat
 from horus.engine.profiles import get_profile, select_qualified_models
 from horus.engines.base import (
@@ -1367,13 +1366,13 @@ def run_s10_independent_qca(
             (0, 0),
         )
 
-    diff_proc = git_read(ws, "diff", "HEAD")
-    diff_text = (diff_proc.stdout or "")[:5000]
+    withheld = read_gate(ws)
+    diff_text = prompt_diff(ws)[:5000]
     files_blob = []
     for rel in clean_changed:
         fp = ws / rel
         if fp.is_file():
-            files_blob.append(f"### {rel}\n```python\n{read_safe(fp).text[:4000]}\n```")
+            files_blob.append(f"### {rel}\n```python\n{prompt_source(ws, rel, 4000, gate=withheld)}\n```")
     req_ids_ordered = [str(r.get("id") or r.get("req_key") or f"R{i + 1}") for i, r in enumerate(eff_reqs)]
     req_lines = "\n".join(
         f"- {req_ids_ordered[i]}: {r.get('text') or r.get('behavior', '')}"
