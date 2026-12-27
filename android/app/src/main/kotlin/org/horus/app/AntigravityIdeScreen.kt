@@ -217,6 +217,7 @@ fun AntigravityIdeScreen(
         WorkbenchRecordsCard(
             records = state.records,
             busy = state.busy != null,
+            notice = state.notice,
             onCheck = session::check,
             onRerun = session::rerun,
             onOpen = session::openRecord,
@@ -226,9 +227,9 @@ fun AntigravityIdeScreen(
                         toWrite = session.recordText(id)
                         saveFile.launch("$id.json")
                     } catch (e: IllegalArgumentException) {
-                        session.say(WorkbenchSession.sentence(e.message), error = true)
+                        session.say(WorkbenchSession.sentence(e.message), error = true, record = id)
                     } catch (e: IOException) {
-                        session.say(WorkbenchSession.sentence(e.message), error = true)
+                        session.say(WorkbenchSession.sentence(e.message), error = true, record = id)
                     }
                 }
             },
@@ -236,6 +237,7 @@ fun AntigravityIdeScreen(
         CircuitAnalysisSection(
             source = state.current?.let { c -> c.compiled?.qasm ?: c.dynamic?.let { state.source } },
             dna = state.source,
+            name = state.current?.compiled?.name?.takeIf { it != "circuit" } ?: state.fileName,
             open = analysisOpen,
             onToggle = { analysisOpen = !analysisOpen },
             tier = activeTier,
@@ -383,6 +385,7 @@ private class CircuitAnalysis(val sim: HorusQuantumEngine.QuantumSimulationResul
 private fun CircuitAnalysisSection(
     source: String?,
     dna: String,
+    name: String,
     open: Boolean,
     onToggle: () -> Unit,
     tier: QuantumExecutionTier,
@@ -399,7 +402,7 @@ private fun CircuitAnalysisSection(
                 require(circuit.numQubits <= HorusQuantumEngine.MAX_LOCAL_QUBITS && circuit.ops.size <= 2_000) {
                     "The analysis covers up to ${HorusQuantumEngine.MAX_LOCAL_QUBITS} qubits and 2000 gates."
                 }
-                val sim = HorusQuantumEngine.simulate(source)
+                val sim = HorusQuantumEngine.simulate(source, circuitName = name)
                 CircuitAnalysis(sim, HorusQuantumOptimizer.runPassOrderingSearch(sim.circuit)) to null
             }
         } catch (e: IllegalArgumentException) {

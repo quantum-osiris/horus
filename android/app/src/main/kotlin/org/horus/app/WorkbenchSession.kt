@@ -71,7 +71,8 @@ data class WorkbenchRun(
     val replayStatus: String? = null,
 )
 
-data class WorkbenchNotice(val text: String, val error: Boolean)
+/** [record] is the record whose button was pressed, so the answer can appear beside it. */
+data class WorkbenchNotice(val text: String, val error: Boolean, val record: String? = null)
 
 data class WorkbenchState(
     val source: String,
@@ -121,7 +122,7 @@ class WorkbenchSession(
     }
 
     fun setForm(form: WorkbenchForm) = mutable.update { it.copy(form = form) }
-    fun say(text: String, error: Boolean = false) = mutable.update { it.copy(notice = WorkbenchNotice(text, error)) }
+    fun say(text: String, error: Boolean = false, record: String? = null) = mutable.update { it.copy(notice = WorkbenchNotice(text, error, record)) }
 
     private fun compile(pause: Long) {
         compiling?.cancel()
@@ -184,7 +185,7 @@ class WorkbenchSession(
         )
     }
 
-    fun check(id: String) = work("Checking") {
+    fun check(id: String) = work("Checking", id) {
         val m = store.load(id)
         val source = (m["artifacts"] as Map<*, *>)["source"] as? String
         val now = source?.let { Workbench.compile(it).compiled }
@@ -193,27 +194,27 @@ class WorkbenchSession(
             "The record is unchanged and agrees with itself" +
                 (if (m["reproduces"] != null) ", and so does the run it repeats. " else ". ") +
                 if (same) "Its program still compiles to the stored circuit." else "Its program no longer compiles to the stored circuit.",
-            error = !same,
+            error = !same, record = id,
         )
     }
 
-    fun rerun(id: String) = work("Running again") { cancelled ->
+    fun rerun(id: String) = work("Running again", id) { cancelled ->
         val parent = store.load(id)
         val m = Experiments.rerun(parent, host, cancelled = cancelled)
         if (cancelled()) throw CancellationException("stopped")
         store.save(m)
-        say(replayText(m["replay_status"] as String), error = m["replay_status"] == "COUNTS_DIFFER")
+        say(replayText(m["replay_status"] as String), error = m["replay_status"] == "COUNTS_DIFFER", record = id)
         loadRecords()
     }
 
-    fun openRecord(id: String) = work("Opening") {
+    fun openRecord(id: String) = work("Opening", id) {
         val m = store.load(id)
         val source = (m["artifacts"] as Map<*, *>)["source"] as? String ?: throw IllegalArgumentException("This record does not hold its program.")
         val name = (m["dataset_provenance"] as Map<*, *>)["circuit"] as String
         val settings = Experiments.settings(m)
         mutable.update {
             it.copy(source = source, fileName = name, loaded = it.loaded + 1, form = WorkbenchForm.of(settings, m["research_question"] as? String ?: ""),
-                notice = WorkbenchNotice("Opened the program and settings of $id.", false))
+                notice = WorkbenchNotice("Its program and settings are in the editor now.", false, id))
         }
         compile(0)
     }
@@ -228,7 +229,7 @@ class WorkbenchSession(
         mutable.update { it.copy(records = list) }
     }
 
-    private fun work(label: String, block: suspend (cancelled: () -> Boolean) -> Unit) {
+    private fun work(label: String, record: String? = null, block: suspend (cancelled: () -> Boolean) -> Unit) {
         if (state.value.busy != null) return
         mutable.update { it.copy(busy = label, notice = null) }
         working = scope.launch {
@@ -247,7 +248,7 @@ class WorkbenchSession(
             } catch (_: OutOfMemoryError) {
                 "This circuit needs more memory than the phone gives the app."
             }
-            mutable.update { it.copy(busy = null, notice = if (problem == null) it.notice else WorkbenchNotice(problem, true)) }
+            mutable.update { it.copy(busy = null, notice = if (problem == null) it.notice else WorkbenchNotice(problem, true, record)) }
         }
     }
 

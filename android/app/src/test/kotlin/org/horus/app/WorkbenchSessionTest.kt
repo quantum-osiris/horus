@@ -56,6 +56,7 @@ class WorkbenchSessionTest {
         session.rerun(id)
         val again = await { it.records.size == 2 && it.busy == null }
         assertTrue(again.notice!!.text, again.notice!!.text.startsWith("Reproduced"))
+        assertEquals("the answer belongs to the record that was pressed", id, again.notice!!.record)
         session.check(id)
         assertEquals(false, await { it.busy == null && "unchanged" in it.notice?.text.orEmpty() }.notice!!.error)
 

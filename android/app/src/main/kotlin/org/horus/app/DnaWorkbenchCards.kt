@@ -127,15 +127,6 @@ fun WorkbenchEditorCard(
         }
         if (diagnostics.size > 20) Text("${diagnostics.size - 20} more messages", fontSize = 11.5.sp, color = HorusPalette.TextMuted)
 
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = onOpenFile, modifier = Modifier.testTag("ide_open_file")) { Text("Open file", fontSize = 12.sp) }
-            TextButton(onClick = onSaveFile, modifier = Modifier.testTag("ide_save_file")) { Text("Save file", fontSize = 12.sp) }
-            TextButton(onClick = { kernelOpen = true }, modifier = Modifier.testTag("ide_new_kernel")) { Text("New ZZ kernel", fontSize = 12.sp) }
-            if (onPromote != null) TextButton(onClick = onPromote) { Text("Make a mission", fontSize = 12.sp) }
-        }
-        HorizontalDivider(color = HorusPalette.BorderSubtle)
-        RunControls(state, onForm)
-
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             if (state.busy == null) {
                 Button(
@@ -152,9 +143,17 @@ fun WorkbenchEditorCard(
                 Text("${state.busy}…", fontSize = 12.sp, color = HorusPalette.TextSecondary)
             }
         }
-        state.notice?.let {
+        state.notice?.takeIf { it.record == null }?.let {
             Text(it.text, fontSize = 12.5.sp, color = if (it.error) HorusPalette.ErrorRose else HorusPalette.TextPrimary, modifier = Modifier.testTag("ide_notice"))
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = onOpenFile, modifier = Modifier.testTag("ide_open_file")) { Text("Open file", fontSize = 12.sp) }
+            TextButton(onClick = onSaveFile, modifier = Modifier.testTag("ide_save_file")) { Text("Save file", fontSize = 12.sp) }
+            TextButton(onClick = { kernelOpen = true }, modifier = Modifier.testTag("ide_new_kernel")) { Text("New ZZ kernel", fontSize = 12.sp) }
+            if (onPromote != null) TextButton(onClick = onPromote) { Text("Make a mission", fontSize = 12.sp) }
+        }
+        HorizontalDivider(color = HorusPalette.BorderSubtle)
+        RunControls(state, onForm)
     }
 }
 
@@ -368,6 +367,7 @@ private const val MAX_SHOWN = 20_000
 fun WorkbenchRecordsCard(
     records: List<RecordSummary>,
     busy: Boolean,
+    notice: WorkbenchNotice?,
     onCheck: (String) -> Unit,
     onRerun: (String) -> Unit,
     onOpen: (String) -> Unit,
@@ -403,6 +403,9 @@ fun WorkbenchRecordsCard(
                             TextButton(onClick = { onOpen(r.id) }, enabled = !busy) { Text("Open", fontSize = 12.sp) }
                         }
                         TextButton(onClick = { onExport(r.id) }) { Text("Export", fontSize = 12.sp) }
+                    }
+                    notice?.takeIf { it.record == r.id }?.let {
+                        Text(it.text, fontSize = 12.sp, color = if (it.error) HorusPalette.ErrorRose else HorusPalette.VerifiedGreen, modifier = Modifier.testTag("ide_record_notice"))
                     }
                 }
             }
