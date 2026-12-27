@@ -263,7 +263,11 @@ def noisy_runs():
 
 
 def kernels():
-    """|<phi(y)|phi(x)>|^2 from the phase polynomial, without building a circuit."""
+    """|<phi(y)|phi(x)>|^2 from the phase polynomial, without building a circuit, checked against dnalang-core's own."""
+    from dnalang.qkernel.feature_maps import feature_map
+    from dnalang.qkernel.kernels import fidelity_kernel
+    from dnalang.qkernel.statevector import simulate
+
     def state(v, reps):
         n = len(v)
         had = np.ones((1, 1))
@@ -273,7 +277,7 @@ def kernels():
         for i in range(2**n):
             b = [(i >> q) & 1 for q in range(n)]
             t = sum(2 * v[q] * b[q] for q in range(n))
-            t += sum(2 * (math.pi - v[p]) * (math.pi - v[q]) * (b[p] ^ b[q]) for p in range(n) for q in range(p + 1, n))
+            t += sum(2 * (math.pi - v[p]) * (math.pi - v[q]) * (b[p] ^ b[q]) for p, q in zip(range(n), range(1, n)))
             phase.append(cmath.exp(1j * t))
         psi = np.zeros(2**n, complex)
         psi[0] = 1
@@ -286,7 +290,10 @@ def kernels():
         for reps in (1, 2):
             x = [round(r.uniform(-3, 3), 3) for _ in range(n)]
             y = [round(r.uniform(-3, 3), 3) for _ in range(n)]
-            rows.append({"x": x, "y": y, "reps": reps, "kernel": float(abs(np.vdot(state(y, reps), state(x, reps))) ** 2)})
+            k = float(abs(np.vdot(state(y, reps), state(x, reps))) ** 2)
+            t = feature_map("zz", n, reps)
+            assert abs(k - fidelity_kernel(simulate(t, np.array([y])), simulate(t, np.array([x])))[0, 0]) < 1e-12
+            rows.append({"x": x, "y": y, "reps": reps, "kernel": k})
     return rows
 
 

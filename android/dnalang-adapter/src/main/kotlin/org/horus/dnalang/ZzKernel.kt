@@ -7,9 +7,8 @@ import kotlin.math.PI
  * One entry of a ZZ-feature-map quantum kernel as a program for the workbench: K(x, y) = |<phi(y)|phi(x)>|^2 is the
  * probability of reading all zeros.
  *
- * The map is the usual one (Havlicek et al. 2019, Qiskit's ZZFeatureMap, full entanglement): [reps] times
- * H on every qubit, P(2 x_i) on qubit i, and exp(i phase) on the odd-parity states of each pair with
- * phase 2 (pi - x_i)(pi - x_j). P and rz differ only by a global phase, and cx rz(t) cx puts the phase on the parity.
+ * The map is dnalang-core's `qkernel` family "zz" (Havlicek et al. 2019, with neighbouring pairs only): [reps] times
+ * H on every qubit, rz(2 x_i) on qubit i, and rz(2 (pi - x_i)(pi - x_j)) on the parity of qubits i and j = i + 1.
  */
 object ZzKernel {
     const val MAX_FEATURES = 8
@@ -24,7 +23,7 @@ object ZzKernel {
         val lines = mutableListOf<String>()
         fun phases(v: List<Double>, sign: Int) {
             for (i in 0 until n) lines += "phase(${number(sign * 2 * v[i])}) @ [$i];"
-            for (i in 0 until n) for (j in i + 1 until n) lines += "pair(${number(sign * 2 * (PI - v[i]) * (PI - v[j]))}) @ [$i, $j];"
+            for (i in 0 until n - 1) lines += "pair(${number(sign * 2 * (PI - v[i]) * (PI - v[i + 1]))}) @ [$i, ${i + 1}];"
         }
         repeat(reps) {
             for (i in 0 until n) lines += "mix() @ [$i];"

@@ -31,7 +31,8 @@ class Compiled internal constructor(
     val name: String get() = circuit.name
 }
 
-class Compilation(val compiled: Compiled?, val diagnostics: List<Diagnostic>)
+/** [dynamic] is an OpenQASM program that reads correctly but is not a flat circuit, with the reason in [diagnostics]. */
+class Compilation(val compiled: Compiled?, val diagnostics: List<Diagnostic>, val dynamic: QasmProgram? = null)
 
 object Workbench {
     fun languageOf(source: String): SourceLanguage {
@@ -44,10 +45,7 @@ object Workbench {
         if (unpairedSurrogate(source)) throw ParseError("the text holds a broken character (an unpaired surrogate)")
         when (languageOf(source)) {
             SourceLanguage.DNA -> dna(source)
-            SourceLanguage.QASM3 -> {
-                val c = Qasm3.read(source)
-                Compilation(Compiled(source, SourceLanguage.QASM3, c, checkedQasm(c), null, emptyList()), emptyList())
-            }
+            SourceLanguage.QASM3 -> qasm(source)
         }
     } catch (e: DnaError) {
         failed(e.message.orEmpty())
@@ -69,6 +67,19 @@ object Workbench {
             Compiled(source, SourceLanguage.DNA, circuit, checkedQasm(circuit), Json.digest(projection), echoes), notes,
         )
     }
+
+    private fun qasm(source: String): Compilation {
+        fun ready(c: Circuit, notes: List<String>) = Compilation(
+            Compiled(source, SourceLanguage.QASM3, c, checkedQasm(c), null, emptyList()), notes.map { Diagnostic(false, null, null, it) },
+        )
+        // The flat form first: it is the only one that may hold delays.
+        val flat = try { Qasm3.read(source) } catch (e: DnaError) { if (DELAY.containsMatchIn(source)) throw e else null }
+        if (flat != null) return ready(flat, emptyList())
+        val program = QasmProgram.read(source)
+        val why = program.notFlat() ?: return program.toCircuit().let { (c, notes) -> ready(c, notes) }
+        return Compilation(null, listOf(Diagnostic.of("$why, which DNA-Lang circuits and saved records cannot hold", error = false)), program)
+    }
+    private val DELAY = Regex("""(?m)^\s*delay\b""")
 
     private fun checkedQasm(circuit: Circuit): String {
         val text = circuit.toQasm3()

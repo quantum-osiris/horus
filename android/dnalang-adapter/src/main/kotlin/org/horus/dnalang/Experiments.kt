@@ -338,11 +338,11 @@ class ExperimentStore(private val dir: File) {
         }
     }
 
-    /** Newest first. */
-    fun list(): List<RecordSummary> =
+    /** Newest first, at most [limit]. */
+    fun list(limit: Int = Int.MAX_VALUE): List<RecordSummary> =
         dir.listFiles().orEmpty().map { it.name.removeSuffix(".json") to it.name }
             .filter { (id, name) -> name.endsWith(".json") && Experiments.isId(id) }
-            .map { it.first }.sortedDescending().map(::summary)
+            .map { it.first }.sortedDescending().take(limit).map(::summary)
 
     fun summary(id: String): RecordSummary = try {
         with(Experiments) {

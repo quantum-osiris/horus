@@ -111,7 +111,7 @@ fun ExecutionTierAndCapsuleBar(
                     ) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                "ISA DRY-RUN VERIFIED · ${activeTarget.title}",
+                                "ESTIMATE · ${activeTarget.title}",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp,
@@ -119,7 +119,7 @@ fun ExecutionTierAndCapsuleBar(
                             )
                             Text("Basis ISA: ${activeTarget.isaSummary}", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = HorusPalette.TextSecondary)
                             Text(
-                                "Transpiled 2Q: $native2Q · Routing SWAPs: $swaps · QPU cost: \$0.00 (local ISA check)",
+                                "Transpiled 2Q: $native2Q · Routing SWAPs: $swaps · counted locally, nothing sent",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.5.sp,
                                 color = HorusPalette.AccentCyan,
@@ -239,7 +239,7 @@ fun PassOrderingOptimizerCard(
         title = "Seeded Pass-Ordering Optimizer & 3-Way Lens",
         subtitle = "Fitness = 10·N2q + 20·N3q + depth + 0.01·Nops · merkle:${report.merklePrefix}…",
         badge = report.equivalenceStatus,
-        badgeColor = if (report.equivalenceStatus == "UNITARY_EQUIVALENT") HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
+        badgeColor = if (report.equivalenceStatus == "SAME_OUTCOMES") HorusPalette.VerifiedGreen else HorusPalette.WarningAmber,
     ) {
         val rows = listOf(report.baseline, report.fixedPipeline, report.searchBest)
         for (r in rows) {
@@ -348,7 +348,7 @@ fun ThreeColumnDecisionMatrixCard(
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 MatrixRowHeader()
                 HorizontalDivider(color = HorusPalette.BorderSubtle)
-                MatrixDataRow("Provenance", "SIM_MEASURED", "ANALYTIC_MODEL", "ANALYTIC_MODEL", HorusPalette.AccentCyan)
+                MatrixDataRow("Provenance", "SIMULATED", "ROUGH MODEL", "ROUGH MODEL", HorusPalette.AccentCyan)
                 MatrixDataRow(
                     "Native 2Q",
                     "${matrix.logical2Q} (+${matrix.logical3Q} CCX)",

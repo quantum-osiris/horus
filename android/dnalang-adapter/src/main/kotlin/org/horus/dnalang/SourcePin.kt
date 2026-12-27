@@ -8,5 +8,5 @@ package org.horus.dnalang
  */
 object SourcePin {
     const val ROOT = "android/dnalang-adapter/src/main/kotlin/org/horus/dnalang"
-    const val SHA256 = "be913f7c274e534489927fa1254d0d7d51a94d8ca85310f430a1fc73c8a5dcb1"
+    const val SHA256 = "a1fd0827002583a281c58b8c35c0a0f8c60f461709609dce37ce7d6f127539e0"
 }

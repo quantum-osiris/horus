@@ -2,6 +2,7 @@
 package org.horus.dnalang
 
 import org.horus.dnalang.Fixtures.map
+import org.horus.dnalang.Fixtures.refuses
 import org.horus.dnalang.Fixtures.text
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,7 +81,7 @@ class CompilerConformanceTest {
         assertEquals(case["qasm3_sha256"], sha256Hex(c.toQasm3(dt, quantize = true)))
         val m = Identity.simulatorManifest(org, c, "", "sim", dt, quantize = true)
         assertEquals(Json.canonical(case.map("manifest")["timing"]), Json.canonical(m["timing"]))
-        Fixtures.refuses<TimingError>("not an exact integer multiple") { c.toQasm3(dt) }
+        refuses<TimingError>("not an exact integer multiple") { c.toQasm3(dt) }
     }
 
     @Test fun `decoupling parity needs the product of the pulses to be the identity`() {
@@ -97,14 +98,48 @@ class CompilerConformanceTest {
             assertNull("the LCID is defined on DNA-Lang only", c.lcid)
         }
         val head = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nbit[2] c;\n"
-        for (bad in listOf("ccx q[0], q[1], q[1];", "h q[2];", "cx q[0], q[0];", "rx q[0];", "h(1) q[0];", "rz(pi/2) q[0];", "reset q[0];",
-            "if (c[0] == 1) x q[0];", "h q[0]; h q[1];", "c[2] = measure q[0];", "nonsense", "rz(1e999) q[0];")) {
+        for (bad in listOf("ccx q[0], q[1], q[1];", "h q[2];", "cx q[0], q[0];", "rx q[0];", "h(1) q[0];", "rz(tau) q[0];", "rz(1e999) q[0];",
+            "c[2] = measure q[0];", "nonsense;", "u3(1,2,3) q[0];", "h r[0];", "cx q[0];", "cx q, q[1];", "if (c == 1) x q[0];", "rz(1/0) q[0];",
+            "if (c[0] == 1) { x q[0]; z q[0]; }", "gate foo a { h a; }", "h q[0]", "qubit[3] r;", "delay[10ns] q[0]; h q[0];", "/* */", "h q[0]; }")) {
             val d = Workbench.compile(head + "h q[0];\n" + bad + "\n")
             assertNull(bad, d.compiled)
+            assertNull(bad, d.dynamic)
             assertEquals(bad, 6, d.diagnostics.single().line)
         }
-        assertEquals(6, Workbench.compile(head + "c[0] = measure q[0];\nc[0] = measure q[1];\n").diagnostics.single().line)
-        for (text in listOf("OPENQASM 2.0;\n", "OPENQASM 3.0;\nqubit[1] q;\n", "OPENQASM 3.0;")) assertNull(Workbench.compile(text).compiled)
+        for (text in listOf("OPENQASM 4.0;\nqubit[1] q;", "OPENQASM 3.0;\ninclude \"mine.inc\";\nqubit[1] q;\n", "OPENQASM 3.0;")) assertNull(Workbench.compile(text).compiled)
+        // The strict reader takes only the emitted form.
+        for (text in listOf("OPENQASM 3.0;\nqubit[1] q;\n", head + "h q[0]; h q[1];\n", head + "rz(pi/2) q[0];\n", head + "c[0] = measure q[0];\nc[0] = measure q[1];\n")) {
+            refuses<ParseError>("") { Qasm3.read(text) }
+        }
+    }
+
+    @Test fun `everyday OpenQASM becomes the same flat circuit`() {
+        val c = Fixtures.compiled("""
+            // comment
+            OPENQASM 3.0; include "stdgates.inc";
+            qubit[3] q; bit[3] c;
+            h q; cx q[0], q[1]; rz(-3*pi/4 + (1 - .5e0)/2) q[2]; sdg q[0]; tdg q[1]; barrier q;
+            measure q -> c;
+        """.trimIndent())
+        assertEquals(listOf("h", "h", "h", "cx", "rz", "rz", "rz", "barrier", "measure", "measure", "measure"), c.circuit.ops.map { it.name })
+        assertEquals(-3 * Math.PI / 4 + 0.25, c.circuit.ops[4].param!!, 1e-15)
+        assertEquals(listOf(-Math.PI / 2, -Math.PI / 4), c.circuit.ops.subList(5, 7).map { it.param })
+        assertEquals(2, Workbench.compile(c.source).diagnostics.count { "global phase" in it.message && !it.error })
+        val qasm2 = "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg a[2];\ncreg b[2];\nh a[0];\ncx a[0],a[1];\nmeasure a -> b;\n"
+        assertEquals(mapOf("00" to .5, "11" to .5), Workbench.run(Fixtures.compiled(qasm2), RunSettings(10, 1)).probabilities!!.mapValues { Math.round(it.value * 1e9) / 1e9 })
+        for ((v, text) in listOf(Math.PI to "π", 2.0 to "4/2", -1.0 to "1-2", 14.0 to "2+3*4", 2 * Math.PI to "2*pi", 0.0 to "0", -6.0 to "-(1+2)*2", 8.0 to "2--6")) assertEquals(text, v, QasmProgram.angle(text), 1e-15)
+        for (bad in listOf("", "p", "2pi", "1e", "--", "(1", "1)", "sin(1)", "1//2", "(".repeat(5000))) refuses<IllegalArgumentException>("angle") { QasmProgram.angle(bad) }
+    }
+
+    @Test fun `programs that depend on measured bits are read whole or refused`() {
+        val head = "OPENQASM 3.0;\nqubit[3] q;\nbit[2] c;\nc[0] = measure q[0];\n"
+        fun read(s: String) = Workbench.compile(head + s).also { assertNull(it.compiled) }
+        val p = read("if (c[0] == 1 && c[1] == 0) { x q[1]; } h q[2];\nif (c[0] == 0) z q[2];").dynamic!!
+        assertEquals(listOf(listOf(0 to 1, 1 to 0), emptyList(), listOf(0 to 0)), p.ops.drop(1).map { it.condition })
+        for ((s, why) in listOf("reset q[1];" to "reset", "ccx q[0], q[1], q[2];" to "ccx", "c[0] = measure q[1];" to "second time")) {
+            val r = read(s)
+            assertTrue(why in r.diagnostics.single().message && r.dynamic != null && !r.diagnostics.single().error)
+        }
     }
 
     @Test fun `hostile input is refused quickly and never crashes`() {
