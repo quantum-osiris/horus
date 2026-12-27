@@ -17,7 +17,7 @@ from typing import Any, Sequence
 from horus.workspace_scan import copy_workspace
 from horus.engine.tools import ToolError_, Toolbox
 from horus.sandbox_os import run_in_os_sandbox
-from horus.verifier import _isolated_verifier_env
+from horus.verifier import _isolated_verifier_env, governed_verification
 
 _IDENT_RE = re.compile(r"[^a-zA-Z0-9_]+")
 
@@ -334,9 +334,21 @@ def audit_test_quality(
     )
 
 
+class TestRunRefused(RuntimeError):
+    """The profile, the mission or missing isolation stopped the run: it is evidence of nothing."""
+
+    __test__ = False  # not a test class, whatever its name
+
+
 def _run_pytest_isolated(ws: Path, targets: Sequence[str], *, use_os_sandbox: bool = True) -> tuple[int, str]:
     argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", *[str(t) for t in targets]]
     env = _isolated_verifier_env(ws, sys.executable)
+    guarded = governed_verification(argv, ws, use_os_sandbox=use_os_sandbox, timeout_s=45, env=env)
+    if guarded is not None:
+        rc, out, err, meta = guarded
+        if meta.get("sandbox_mode") == "blocked":
+            raise TestRunRefused(err)
+        return rc, ((out or "") + (err or "")).strip()
     if use_os_sandbox:
         rc, out, err, _meta = run_in_os_sandbox(
             argv, ws, shell=False, timeout_s=45, env=env, allow_network=False, require_os_sandbox=False
@@ -365,6 +377,15 @@ def verify_regression_test_discriminates(
     if not test_fp.is_relative_to(ws) or not test_fp.is_file():
         return {"discriminates": False, "reason": f"missing test file: {test_rel_path}"}
 
+    try:
+        return _discriminates(ws, test_rel_path, baseline_files, use_os_sandbox=use_os_sandbox, created_files=created_files)
+    except TestRunRefused as exc:
+        return {"discriminates": False, "failed_for_reason": False, "reason": f"test run refused: {exc}"}
+
+
+def _discriminates(
+    ws: Path, test_rel_path: str, baseline_files: dict[str, str], *, use_os_sandbox: bool, created_files: Sequence[str]
+) -> dict[str, Any]:
     rc_repaired, out_repaired = _run_pytest_isolated(ws, [test_rel_path], use_os_sandbox=use_os_sandbox)
     with tempfile.TemporaryDirectory(prefix="horus_discrim_") as tmpdir:
         base_dir = Path(tmpdir) / "baseline"
@@ -436,7 +457,10 @@ def run_lightweight_mutation_check(
         m_dir = Path(tmpdir) / "repo"
         copy_workspace(ws, m_dir, ignore=(".git", "__pycache__", ".pytest_cache"))
         (m_dir / target_rel_path).write_text(mutant_src, encoding="utf-8", newline="\n")
-        rc_m, out_m = _run_pytest_isolated(m_dir, test_targets or ["tests"], use_os_sandbox=use_os_sandbox)
+        try:
+            rc_m, out_m = _run_pytest_isolated(m_dir, test_targets or ["tests"], use_os_sandbox=use_os_sandbox)
+        except TestRunRefused as exc:
+            return {"mutant_tested": False, "killed": False, "reason": f"test run refused: {exc}"}
 
     return {
         "mutant_tested": True,
@@ -562,6 +586,14 @@ def run_mutation_suite(
             (m_dir / rel_p).write_text(mut["source"], encoding="utf-8", newline="\n")
             try:
                 rc_m, _ = _run_pytest_isolated(m_dir, list(test_targets) or ["tests"], use_os_sandbox=use_os_sandbox)
+            except TestRunRefused as exc:
+                return {
+                    "mutants_tested": 0,
+                    "mutants_killed": 0,
+                    "mutation_score": 0.0,
+                    "surviving_mutants": [],
+                    "reason": f"test run refused: {exc}",
+                }
             finally:
                 (m_dir / rel_p).write_text(originals[rel_p], encoding="utf-8", newline="\n")
             if rc_m != 0:
@@ -621,7 +653,15 @@ def run_property_and_invariant_checks(
         prop_fp = p_dir / prop_rel
         prop_fp.parent.mkdir(parents=True, exist_ok=True)
         prop_fp.write_text(prop_src, encoding="utf-8", newline="\n")
-        rc, out = _run_pytest_isolated(p_dir, [prop_rel], use_os_sandbox=use_os_sandbox)
+        try:
+            rc, out = _run_pytest_isolated(p_dir, [prop_rel], use_os_sandbox=use_os_sandbox)
+        except TestRunRefused as exc:
+            return {
+                "passed": False,
+                "returncode": None,
+                "samples_executed": 0,
+                "output_excerpt": f"test run refused: {exc}"[-600:],
+            }
 
     return {
         "passed": rc == 0,

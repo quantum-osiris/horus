@@ -24,6 +24,15 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, Mapping, Sequence
 
+from horus.configuration.enforcement import (
+    EffectRefused,
+    active_restrictions,
+    control_file_refusal,
+    governed_effect,
+    linked_file_refusal,
+    prompt_source,
+    read_gate,
+)
 from horus.db import record_verification_receipt, utc_now_iso
 from horus.engine.bridge_receipts import jcs_dumps
 from horus.engine.ollama_chat import OllamaChat
@@ -253,14 +262,15 @@ def _derive_plan_constraints(
 
 def _snapshot_context_for_planner(ws: Path, constraints: Mapping[str, Any]) -> str:
     lines: list[str] = ["Repository files (bounded read-only snapshot):"]
+    withheld = read_gate(ws)
     for rel in constraints["all_files"][:24]:
         fp = ws / rel
         if not fp.is_file():
             continue
-        txt = fp.read_text(encoding="utf-8", errors="replace")
+        txt = prompt_source(ws, rel, 1600, gate=withheld)
         role_tag = "EDITABLE" if rel in constraints["exact_writes"] else "PROTECTED/READ-ONLY"
         lines.append(f"\n--- {rel} ({role_tag}) ---")
-        lines.append(txt[:1600])
+        lines.append(txt)
     return "\n".join(lines)
 
 
@@ -564,12 +574,37 @@ def _check_stale_baseline(
     return len(drifted) == 0, drifted
 
 
-def _integrate_part_files(ws: Path, owned_payload: Mapping[str, bytes]) -> dict[str, str]:
-    new_hashes: dict[str, str] = {}
+def _integrate_part_files(ws: Path, owned_payload: Mapping[str, bytes], *, attempt_key: str = "") -> dict[str, str]:
+    """Copy a verified part into the shared workspace, under the profile and the mission.
+
+    The part was edited in a private copy. This is the write that reaches the operator's files, so
+    it is authorized on its own; ``attempt_key`` keeps it from being taken for the private edit.
+    """
+    targets: dict[str, tuple[Path, bytes]] = {}
+    restrictions = active_restrictions()
     for rel, content in sorted(owned_payload.items()):
         dest = (ws / rel).resolve()
         if not dest.is_relative_to(ws) or dest.is_symlink():
             raise ValueError(f"Refused unsafe integration target {rel}")
+        tool = "edit" if dest.exists() else "write_file"
+        refusal = (
+            next(filter(None, (restrictions.refusal(tool=tool, path=name)
+                               for name in dict.fromkeys((rel, dest.relative_to(ws).as_posix())))), None)
+            or linked_file_refusal(ws, dest, restrictions, tool=tool)
+            or control_file_refusal(ws, dest, restrictions)
+        )
+        if refusal:
+            raise EffectRefused(f"{refusal}. No part file was integrated.")
+        targets[rel] = (dest, content)
+    hashes = {rel: hashlib.sha256(content).hexdigest() for rel, (_dest, content) in targets.items()}
+    detail = {"stage": "team_integration", "attempt": attempt_key, "paths": sorted(hashes), "content_sha256": hashes}
+    with governed_effect("edit", detail):
+        return _write_part_files(targets)
+
+
+def _write_part_files(targets: Mapping[str, tuple[Path, bytes]]) -> dict[str, str]:
+    new_hashes: dict[str, str] = {}
+    for rel, (dest, content) in targets.items():
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".horus_part_", delete=False) as tf:
             tf.write(content)
@@ -803,9 +838,12 @@ def _run_peer_review(
     r_model = str(roster["engine_models"].get(reviewer_id) or "qwen25c-7b-16k:latest")
     r_digest = str(roster["model_digests"].get(reviewer_id) or "")
     cand_sha = compute_workspace_tree_sha256(ws)
-    diff_txt = _render_candidate_diff(before_bytes=initial_bytes, ws=ws, files=changed_files)
+    withheld = read_gate(ws)
+    diff_txt = _render_candidate_diff(
+        before_bytes=initial_bytes, ws=ws, files=[rel for rel in changed_files if not withheld(rel)]
+    )
     current_files_txt = "\n\n".join(
-        f"--- {rel} (current candidate) ---\n{(ws / rel).read_text(encoding='utf-8', errors='replace')[:2400]}"
+        f"--- {rel} (current candidate) ---\n{prompt_source(ws, rel, 2400, gate=withheld)}"
         for rel in changed_files
         if (ws / rel).is_file()
     )
@@ -1273,7 +1311,12 @@ def run_team_engineering_task(
                 base_ok2, drifted2 = _check_stale_baseline(ws, expected_hashes=expected_hashes)
                 if not base_ok2:
                     return False, f"Stale baseline during integration of `{part.id}`: {drifted2}", EngineOutcome.BLOCKED
-                new_owned = _integrate_part_files(ws, att_res["payload"])
+                try:
+                    new_owned = _integrate_part_files(
+                        ws, att_res["payload"], attempt_key=f"{plan_parent_id}:{plan.digest}:{part.id}:{att_num}"
+                    )
+                except EffectRefused as exc:
+                    return False, f"Integration of `{part.id}` refused: {exc}", EngineOutcome.BLOCKED
                 expected_hashes.update(new_owned)
                 cand_sha = compute_workspace_tree_sha256(ws)
                 _persist_part_attempt(

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from horus.configuration.enforcement import EffectRefused, governed_effect
 from horus.worker import legacy
 from horus.worker.legacy import jcs_canonical_bytes
 
@@ -107,6 +108,22 @@ def agent_argv(agent: str, prompt: str, model: Optional[str] = None) -> List[str
 
 class DispatchError(Exception):
     pass
+
+
+def refuse_if_governed() -> None:
+    """These agents are other programs with their own tools: HORUS cannot hold them to a profile or a mission.
+
+    The engine adapters (``horus.engines.base``) refuse external engines for the same reason.
+    """
+    from horus.configuration.enforcement import active_restrictions
+    from horus.missions.enforcement import mission_binding
+
+    if any(mission_binding()):
+        raise DispatchError("GOVERNED: a mission is bound, and an external coding agent would not run under it")
+    if active_restrictions().active:
+        raise DispatchError(
+            "GOVERNED: a restrictions profile is on, and an external coding agent would not follow it "
+            "(`horus config reset security.restrictions_profile` turns the profile off)")
 
 
 def _git(repo: Path, *args: str, check: bool = True, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -227,6 +244,7 @@ class Dispatcher:
             raise DispatchError("PROMPT_TOO_LARGE")
         if not legacy.rfc8785_available():  # every task ends in a receipt; refuse before any work
             raise DispatchError("RFC8785_UNAVAILABLE")
+        refuse_if_governed()
         repo_path = resolve_repo(repo)
         argv = agent_argv(agent, prompt, model)  # fails early when the agent is missing
         task_id = f"t-{uuid.uuid4().hex[:12]}"
@@ -266,19 +284,29 @@ class Dispatcher:
         if not t.receipt or not t.receipt.get("changed_files"):
             raise DispatchError("NOTHING_TO_PUSH")
         wt = Path(t.worktree)
-        _git(wt, "push", "-u", "origin", t.branch, timeout=300)
-        if open_pr and shutil.which("gh"):
-            body = (f"Agent task `{t.task_id}` ({t.agent}) from HORUS :8790.\n\n"
-                    f"Receipt JCS SHA-256: `{t.receipt_jcs_sha256}`\n"
-                    f"Verification exit code: {t.receipt.get('verify', {}).get('exit_code')}\n")
-            pr = subprocess.run(["gh", "pr", "create", "--head", t.branch, "--title",
-                                 f"agent/{t.task_id}: {t.agent} task", "--body", body],
-                                cwd=str(wt), capture_output=True, text=True, timeout=120)
-            if pr.returncode == 0:
-                t.pr_url = pr.stdout.strip().splitlines()[-1] if pr.stdout.strip() else None
+        detail = {"branch": t.branch, "head": t.receipt.get("head_sha"), "remote": "origin"}
+        push = ["git", "push", "-u", "origin", t.branch]
+        try:
+            with governed_effect("push", detail, tool="bash", command=" ".join(push)):
+                _git(wt, *push[1:], timeout=300)
+            if open_pr and shutil.which("gh"):
+                with governed_effect("pr_open", detail, tool="bash", command="gh pr create"):
+                    self._open_pr(t, wt)
+        except EffectRefused as exc:
+            raise DispatchError(f"GOVERNED: {exc}") from exc
         t.state = "approved"
         self._save(t)
         return t
+
+    def _open_pr(self, t: Task, wt: Path) -> None:
+        body = (f"Agent task `{t.task_id}` ({t.agent}) from HORUS :8790.\n\n"
+                f"Receipt JCS SHA-256: `{t.receipt_jcs_sha256}`\n"
+                f"Verification exit code: {t.receipt.get('verify', {}).get('exit_code')}\n")
+        pr = subprocess.run(["gh", "pr", "create", "--head", t.branch, "--title",
+                             f"agent/{t.task_id}: {t.agent} task", "--body", body],
+                            cwd=str(wt), capture_output=True, text=True, timeout=120)
+        if pr.returncode == 0:
+            t.pr_url = pr.stdout.strip().splitlines()[-1] if pr.stdout.strip() else None
 
     def discard(self, task_id: str) -> Task:
         t = self.get(task_id)
@@ -296,6 +324,7 @@ class Dispatcher:
     def _run(self, t: Task, repo: Path, argv: List[str], prompt: str, timeout_s: int) -> None:
         started = int(time.time() * 1000)
         try:
+            refuse_if_governed()  # a profile may have been turned on since the task was queued
             t.state = "running"
             t.base_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
             t.branch = f"agent/{t.task_id}"

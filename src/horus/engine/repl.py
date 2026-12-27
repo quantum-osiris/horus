@@ -45,7 +45,10 @@ SLASH_COMMANDS: tuple[tuple[str, str], ...] = (
 
 def _expand_file_references(text: str, repo: Path) -> tuple[str, list[str]]:
     """Resolve `@path` references safely inside `repo`, blocking secret paths."""
+    from horus.configuration.enforcement import read_gate
+
     guard = SafePathGuard(repo)
+    withheld = read_gate(repo)
     attached: list[str] = []
     warnings: list[str] = []
     seen: set[str] = set()
@@ -69,6 +72,10 @@ def _expand_file_references(text: str, repo: Path) -> tuple[str, list[str]]:
             continue
         if not resolved.is_file():
             warnings.append(f"[missing file @{raw_rel}]")
+            continue
+        refusal = withheld(raw_rel)
+        if refusal:
+            warnings.append(f"[blocked reference @{raw_rel}: {refusal}]")
             continue
         rel_disp = resolved.relative_to(repo.resolve()).as_posix()
         try:
@@ -131,7 +138,7 @@ def run_interactive_repl(
     emit = output_fn or (lambda s: print(s, flush=True))
     sess_file = _resolve_session_path(session_path, continue_last=continue_last)
     session = Session(sess_file, task="interactive-repl", model=model)
-    eff_client = client or OllamaChat(base_url=host)
+    eff_client = client or OllamaChat(base_url=host, guard_dispatch=True)
     cur_model = model
     ckpt_mgr = VibeWorkspaceCheckpointer(ws)
     totals = {"turns": 0, "prompt_tokens": 0, "completion_tokens": 0, "edits_applied": 0}

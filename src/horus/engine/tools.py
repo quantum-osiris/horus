@@ -13,6 +13,7 @@ Security properties (documented, not claimed as complete isolation):
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import shlex
 import shutil
 import tempfile
 import textwrap
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -541,19 +543,27 @@ class Toolbox:
         restrictions = restrictions if restrictions is not None else self.restrictions
         if not restrictions.active:
             return
+        target: Path | None = None
         paths: list[str | None] = [None]
         if rel is not None:
             paths = [self.canonicalize_path(rel)]
             try:
-                reached = self._resolve(rel, allow_nonexistent=True).relative_to(self.root).as_posix()
+                target = self._resolve(rel, allow_nonexistent=True)
+                reached = target.relative_to(self.root).as_posix()
             except (ToolError_, ValueError):
                 reached = None
             if reached and reached not in paths:
                 paths.append(reached)
+        done = "run" if command is not None else ("read" if tool == "read_file" else "written")
         for path in paths:
             refusal = restrictions.refusal(tool=tool, path=path, command=command)
             if refusal:
-                done = "run" if command is not None else ("read" if tool == "read_file" else "written")
+                raise ToolError_(f"{refusal}. Nothing was {done}.")
+        if target is not None and tool != "bash":  # a command sees the sandbox's own masks
+            from horus.configuration.enforcement import linked_file_refusal
+
+            refusal = linked_file_refusal(self.root, target, restrictions, tool=tool)
+            if refusal:
                 raise ToolError_(f"{refusal}. Nothing was {done}.")
 
     def _check_permitted(self, rel: str, *, tool: str = "edit") -> None:
@@ -571,9 +581,15 @@ class Toolbox:
             creates = False  # the path checks below give the real refusal
         # Creating a file is the profile's write_file, whichever HORUS tool does it.
         self._refuse_if_restricted("write_file" if creates else tool, rel)
+        p = self._resolve(rel, allow_nonexistent=True)
+        if self.governed:
+            from horus.configuration.enforcement import control_file_refusal
+
+            refusal = control_file_refusal(self.root, p, self.restrictions)
+            if refusal:
+                raise ToolError_(f"{refusal}. Nothing was written.")
         if not self.permitted_files:
             return
-        p = self._resolve(rel, allow_nonexistent=True)
         rel_posix = p.relative_to(self.root).as_posix()
         if not _is_path_permitted(rel_posix, self.permitted_files):
             raise ToolError_(
@@ -891,13 +907,37 @@ class Toolbox:
         note = _python_syntax_note(p, content)
         return f"wrote {path} ({len(content)} chars){note}"
 
-    def _authorize_command(self, command: str, *, check: bool = False) -> None:
+    def _workspace_state(self) -> str | None:
+        """Under a mission, the project's content: a command repeated after an edit is a new action.
+
+        On unchanged files the repeat stays a replay. None (keep the plain key) when it cannot be read whole.
+        """
+        if not self._mission_id:
+            return None
+        scan = WorkspaceScan(self.root)
+        digest = hashlib.sha256()
+        try:
+            for path in scan.files(project=True):
+                if self._mission_db and str(path).startswith(str(Path(self._mission_db).resolve())):
+                    continue  # the mission's own record changes with every action
+                name = path.relative_to(self.root).as_posix()
+                digest.update(f"{name}\0{hashlib.sha256(scan.read(path)).hexdigest()}\n".encode())
+        except ScanError:
+            return None
+        return digest.hexdigest()
+
+    def _authorize_command(self, command: str, *, check: bool = False, run: str | None = None) -> None:
         self._refuse_if_restricted("bash", command=command)
         try:
             is_test = check or _is_test_runner_invocation(shlex.split(command))
         except ValueError:
             is_test = False
-        replay = self._enforce_mission("test" if is_test else "build", detail={"command": command})
+        detail = {"command": command}
+        if run is not None:
+            detail["run"] = run
+        elif state := self._workspace_state():
+            detail["workspace_sha256"] = state
+        replay = self._enforce_mission("test" if is_test else "build", detail=detail)
         if replay is not None:
             raise _CommandReplay(self._replay_text(replay))
 
@@ -1074,7 +1114,10 @@ class Toolbox:
         """Trusted runner argv still needs the same policy, grant and containment."""
         if not self.use_os_sandbox:
             raise ToolError_("refused [CONTAINMENT_REQUIRED]: verification needs the OS sandbox")
-        self._authorize_command(shlex.join(argv))
+        # Authorized afresh every time. The workspace is mounted read-only with no network, so there is
+        # no effect to protect from a repeat, and a recorded DONE says nothing about the files as they
+        # are now: without this a mission could never check its work again after its first test run.
+        self._authorize_command(shlex.join(argv), run=uuid.uuid4().hex)
         result = run_in_os_sandbox(
             argv, self.root, shell=False, timeout_s=timeout_s, env=env or self._sanitized_env(),
             max_output_bytes=self.cmd_max_output_bytes, allow_network=False,

@@ -700,6 +700,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                             model=str(body.get("model") or "") or None,
                             ollama_provider=srv.ollama_provider,
                             litert_provider=srv.litert_provider,
+                            allow_gpu_contend=srv.allow_gpu_contend,
                         ))
                     elif path == "/api/brief/notes":
                         self._send_json(HTTPStatus.OK, wb.upsert_brief_note(body))
@@ -711,6 +712,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                             body=body,
                             ollama_provider=srv.ollama_provider,
                             litert_provider=srv.litert_provider,
+                            allow_gpu_contend=srv.allow_gpu_contend,
                         ))
                     elif path == "/api/dual-infer":
                         self._send_json(HTTPStatus.OK, wb.dual_intelligence_compare(
@@ -721,6 +723,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                             system_prompt=str(body.get("system_prompt") or "") or None,
                             ollama_provider=srv.ollama_provider,
                             litert_provider=srv.litert_provider,
+                            allow_gpu_contend=srv.allow_gpu_contend,
                         ))
                     elif path == "/api/missions/promote":
                         self._send_json(HTTPStatus.OK, wb.promote_to_mission(

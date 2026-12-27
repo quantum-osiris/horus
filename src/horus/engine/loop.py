@@ -512,7 +512,7 @@ def run_loop(
     except OSError:
         pass
     repository_scan = scan_repo_files(repo, limits=repository_limits)
-    client = client or OllamaChat()
+    client = client or OllamaChat(guard_dispatch=True)
     probed_context_length: int | None = None
     probe_error = ""
     if detect_model_context and chat_fn is None:
