@@ -39,7 +39,7 @@ from horus.tui.commands.registry import (
     list_command_names,
 )
 from horus.tui.input.completion import complete_at_reference, complete_slash_command, rank
-from horus.tui.input.composer import control_input_refusal
+from horus.tui.input.composer import REVIEW_HINT, control_input_refusal
 from horus.tui.rendering.theme import RenderProfile, _appearance_settings
 from horus.tui.runtime import INTERACTION_MODES, HorusRuntimeController
 from horus.tui.workspace import transcript as tr
@@ -347,6 +347,8 @@ class HorusWorkspaceApp(App[None]):
         self._offer_patch([str(f) for f in res.get("changed_files") or []], str(res.get("diff") or ""))
 
     def _command_result(self, res: CommandResult) -> None:
+        if res.command == "/execute" and (res.data.get("requires_authorization") or "returncode" in res.data):
+            return  # The approval bar and shell tool block already show the result.
         if res.data.get("appearance_changed"):
             self.restyle()
         if res.command == "/diff" and res.data.get("diff"):
@@ -367,7 +369,7 @@ class HorusWorkspaceApp(App[None]):
         self._doing, self._since, self._stopping = doing, self.now(), False
         self._main(HorusStreamCanvas).anchor()
 
-    def run_command(self, line: str) -> None:
+    def run_command(self, line: str, *, provenance: str = "typed") -> None:
         name = line.split()[0].lower()
         if name in ("/exit", "/quit"):
             self.action_leave()
@@ -376,7 +378,7 @@ class HorusWorkspaceApp(App[None]):
             return
         self.transcript.add(tr.Said(text=line))
         profile = self.look.profile_for(max(40, self._main(HorusStreamCanvas).size.width - 6))
-        self._begin("command", f"{name} is running", lambda c: execute_slash_command(line, c, profile, transport_provenance="typed"))
+        self._begin("command", f"{name} is running", lambda c: execute_slash_command(line, c, profile, transport_provenance=provenance))
 
     def _waiting(self) -> bool:
         if self.work is None:
@@ -390,6 +392,11 @@ class HorusWorkspaceApp(App[None]):
         leaving = message.mode == "slash" and message.provenance == "typed" and text.lower() in ("/exit", "/quit")
         if not leaving and self._waiting():
             return
+        if message.mode == "review":
+            self._close_menu()
+            self._say("warning", f"{REVIEW_HINT}\n{text}")
+            composer.reviewing = text
+            return
         composer.reset()
         self._close_menu()
         refusal = control_input_refusal(text, message.mode, message.provenance)
@@ -401,7 +408,7 @@ class HorusWorkspaceApp(App[None]):
         if self._main(ApprovalBar).subject == "patch":  # going on means keeping the changes
             self._close_bar()
         if message.mode == "slash":
-            self.run_command(text)
+            self.run_command(text, provenance=message.provenance)
         elif message.mode == "shell":
             self._begin("shell", "Command is running", lambda c: c.execute_governed_shell(text[1:]))
         else:

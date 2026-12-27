@@ -618,7 +618,8 @@ fun IsisScreen(
  * Safe Chip-Based Local Model Selection, Live AI Self-Test, NEXUS Keyboard, and Ambient Display.
  */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
+    updateLauncher: AndroidUpdateLauncher,
     coordinator: HorusWorkstationCoordinator,
     connectivity: NodeConnectivitySnapshot?,
     onConnectivityChanged: () -> Unit,
@@ -686,7 +687,7 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item(key = "app-updates") { AndroidUpdateCard() }
+        item(key = "app-updates") { AndroidUpdateCard(updateLauncher) }
         item {
             SectionCard(
                 title = "Dual-Substrate Routing & Live AI Self-Test",

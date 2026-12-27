@@ -25,6 +25,16 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Capture the checkout at build time. A fetched or built APK may never be installed.
+val horusRevision = if (rootProject.file("../.git").exists()) {
+    runCatching {
+        providers.exec {
+            workingDir(rootProject.projectDir.parentFile)
+            commandLine("git", "describe", "--always", "--abbrev=40", "--dirty", "--match", "")
+        }.standardOutput.asText.get().trim()
+    }.getOrNull()?.takeIf { it.matches(Regex("[0-9a-f]{40}(-dirty)?")) }
+} else null
+
 android {
     namespace = "org.horus.app"
     compileSdk = 37
@@ -35,6 +45,7 @@ android {
         versionCode = 2
         versionName = "0.3.0-horus-keyboard"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "HORUS_REVISION", "\"${horusRevision.orEmpty()}\"")
         buildConfigField("String", "HORUS_GEMINI_KEY", "\"${horusLocalKey("GEMINI_API_KEY")}\"")
         buildConfigField("String", "HORUS_MISTRAL_KEY", "\"${horusLocalKey("MISTRAL_API_KEY")}\"")
         // Bearer token for the HORUS :8790 worker when reached over Tailscale (from ~/.env.local, never committed).

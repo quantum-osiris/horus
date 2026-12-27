@@ -3,8 +3,7 @@
 
 """The composer, the menus above it and the bar that asks for a decision.
 
-Pasted text is only ever text. It never runs as `/command` or `!shell`, and a paste can not answer
-an approval: that takes a key pressed while the bar has the focus.
+Single-line pasted commands require a separate review. A paste cannot answer an approval.
 """
 
 from __future__ import annotations
@@ -22,6 +21,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Static, TextArea
 
+from horus.tui.input.composer import pasted_command_mode
 from horus.tui.workspace.look import MODE_LABELS, Look, shorten
 from horus.tui.workspace.stream import look_of
 
@@ -140,6 +140,9 @@ class HorusComposer(TextArea):
         self._at: int | None = None  # where in the history
         self._draft = ""
         self._only_text = False  # what is here came from a paste into an empty composer
+        self._has_paste = False
+        self.reviewing = ""
+        self._pasted_history: set[str] = set()
         self._folded: dict[str, str] = {}
         self._pastes = 0
 
@@ -165,6 +168,8 @@ class HorusComposer(TextArea):
     def reset(self) -> None:
         self.text = ""
         self._only_text = False
+        self._has_paste = False
+        self.reviewing = ""
         self._folded.clear()
         self._at = None
 
@@ -172,6 +177,7 @@ class HorusComposer(TextArea):
         """Put text the operator chose into the composer, cursor at the end."""
         self.reset()
         self.text = text
+        self._only_text = self._has_paste = text in self._pasted_history
         self.move_cursor(self.document.end)
 
     def replace_word(self, length: int, text: str) -> None:
@@ -181,7 +187,13 @@ class HorusComposer(TextArea):
     def submit(self) -> None:
         text = self.full_text().strip()
         if text:
-            self.post_message(self.Submitted(text, self.mode, "bracketed_paste" if self._only_text else "typed"))
+            provenance = "bracketed_paste" if self._only_text else "mixed" if self._has_paste else "typed"
+            review = pasted_command_mode(text, provenance, self.reviewing)
+            if review in ("shell", "slash"):
+                provenance = "reviewed_paste"
+            if self._has_paste:
+                self._pasted_history.add(text)
+            self.post_message(self.Submitted(text, review or self.mode, provenance))
 
     # Keys
 
@@ -221,6 +233,8 @@ class HorusComposer(TextArea):
         text = event.text.replace("\r\n", "\n").replace("\r", "\n")
         if not text:
             return
+        self.reviewing = ""
+        self._has_paste = True
         if not self.text:
             self._only_text = True
         lines = text.splitlines()
@@ -235,12 +249,17 @@ class HorusComposer(TextArea):
     def _emptied(self) -> None:
         if not self.text:
             self._only_text = False
+            self._has_paste = False
+            self.reviewing = ""
 
     def _browse(self, step: int) -> bool:
         if self._at is None:
             if step > 0 or not self.sent:
                 return False
             self._draft, self._at = self.text, len(self.sent)
+            if self._has_paste:
+                self._draft = self.full_text()
+                self._pasted_history.add(self._draft)
         at = self._at + step
         if at < 0:
             return True

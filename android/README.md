@@ -47,7 +47,8 @@ script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/
 2. Set `allow-external-apps=true` in `~/.termux/termux.properties` and run
    `termux-reload-settings`. Only grant the Termux command permission to apps you trust.
    Apps with this permission can run commands as your Termux user.
-3. In HORUS tap the gear (**Workstation Setup**) → **App updates** → **Update HORUS**.
+3. When the launch banner says **Update available**, tap **Update**. You can also tap
+   the gear (**Workstation Setup**) → **App updates** → **Update HORUS**.
    Grant **Run commands in Termux environment** when prompted. If already denied,
    use **Open app settings** to grant it under **Permissions**, then retry.
 4. Follow the build stages, short Git commit and sampled Gradle task names on the card.
@@ -57,6 +58,19 @@ script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/
    while Termux is in the background, tap **Reopen installer**. This checks the APK
    against the SHA-256 from this build before opening it again. If the APK has changed,
    start a new build. Build completion alone does not confirm installation.
+
+When the app opens or returns to the foreground it reads the public GitHub ref for
+`quantum-osiris/horus` on `main` over HTTPS. It sends no project data, credentials or
+installed commit. Quick returns within one minute reuse the result. **Check again**
+in Setup forces a refresh. An unavailable check never counts as up to date. You can
+still try to build through Termux.
+
+**Installed** comes from the Git checkout when Gradle built this APK. **Latest main**
+comes from GitHub. HORUS compares all 40 characters and displays the first ten.
+Locally modified and unknown builds are labeled separately. The running build may
+fetch a newer commit than the launch check. Its commit is shown under **Build**.
+Only installing the APK changes **Installed**. When the commits match, **Rebuild main**
+lets you build the same revision again.
 
 HORUS runs `horus android update` in a Termux Bash login shell. If
 `~/.venvs/horus-alpha/bin/horus` exists, update the CLI in that environment.

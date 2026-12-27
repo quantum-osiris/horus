@@ -47,13 +47,14 @@ class CommandResult:
 
 
 COMMAND_SPECS: tuple[CommandSpec, ...] = (
-    # Engineering (9)
+    # Engineering (10)
     CommandSpec("/plan", "Engineering", "<objective>", "Build deterministic S10 10-stage execution plan & checklist", "quality.procedures.plan"),
     CommandSpec("/work", "Engineering", "<objective>", "Execute procedure-directed PQE + QCA work in current workspace", "quality.orchestrator.work"),
     CommandSpec("/tasks", "Engineering", "[filter]", "Inspect active/scheduled engineering task queue & dependencies", "tui.runtime.tasks"),
     CommandSpec("/dispatch", "Engineering", "<objective>", "Delegate engineering task through Engineering Quality Dispatcher", "quality.orchestrator.dispatch"),
     CommandSpec("/diff", "Engineering", "[path]", "Inspect syntax-highlighted git source modifications", "git.working_tree_diff"),
     CommandSpec("/test", "Engineering", "[target]", "Execute pytest inside bounded bwrap OS sandbox", "sandbox.pytest"),
+    CommandSpec("/execute", "Engineering", "<command>", "Run a shell command under the same policy as !command", "tui.runtime.execute_governed_shell"),
     CommandSpec("/verify", "Engineering", "", "Request independent QCA verification & tamper-evident receipt", "quality.qca.verify"),
     CommandSpec("/checkpoint", "Engineering", "[label]", "Create reversible Vibe workspace checkpoint & reconcile baseline", "assimilated.vibe_checkpoints.save"),
     CommandSpec("/undo", "Engineering", "", "Governed rollback to most recent workspace checkpoint", "assimilated.vibe_checkpoints.undo"),
@@ -477,12 +478,12 @@ def execute_slash_command(
         )
 
     # Security gate: `/approve` MUST NEVER execute from a pasted block!
-    if cmd == "/approve" and transport_provenance != "typed":
+    if cmd in ("/approve", "/deny") and transport_provenance != "typed":
         return CommandResult(
             command=cmd,
             ok=False,
             code="DENIED",
-            text="DENIED: `/approve` requires direct interactive operator typing and cannot be triggered from pasted content.",
+            text=f"DENIED: `{cmd}` requires direct interactive operator typing and cannot be triggered from pasted content.",
         )
 
     if cmd == "/pair":
@@ -631,6 +632,19 @@ def execute_slash_command(
         rendered = render_diff_lines(diff, profile) if diff else []
         return CommandResult(command=cmd, ok=True, text="\n".join(rendered) or "No changes.",
                              data={"lines": len(rendered), "diff": diff})
+
+    if cmd == "/execute":
+        if transport_provenance not in ("typed", "reviewed_paste"):
+            return CommandResult(command=cmd, ok=False, code="DENIED", text="Review the pasted command before executing it.")
+        if not arg or not arg.isprintable() or len(raw_line.strip().splitlines()) != 1:
+            return CommandResult(command=cmd, ok=False, code="INVALID_ARGS", text="Usage: /execute <single-line shell command>")
+        if controller.chat_only:
+            return CommandResult(command=cmd, ok=False, code="PROJECT_REQUIRED", text=PROJECT_REQUIRED)
+        result = controller.execute_governed_shell(arg)
+        if result.get("requires_authorization"):
+            prompt = render_approval_dialog(result["authorization_request"], profile)
+            return CommandResult(command=cmd, ok=False, code="AUTHORIZATION_REQUIRED", text=prompt, data=result)
+        return CommandResult(command=cmd, ok=bool(result.get("ok")), text=str(result.get("output") or ""), data=result)
 
     if cmd == "/test":
         target = arg or ("tests" if (controller.repo / "tests").exists() else ".")

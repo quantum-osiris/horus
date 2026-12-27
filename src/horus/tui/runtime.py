@@ -1176,6 +1176,10 @@ class HorusRuntimeController:
                     self._active_proc = None
         dur_ms = int((time.monotonic() - t0) * 1000)
         combined = sanitize_terminal_output((out or "") + ("\n" + err if err else ""), allow_sgr=False, redact=True).strip()
+        # Keep the workspace preview bounded while showing the final test summary or error.
+        preview = combined
+        if len(preview) > 4000:
+            preview = combined[:960] + "\n[... middle of output omitted ...]\n" + combined[-3000:]
         self.journal.emit(
             "tool.completed",
             producer="horus.shell",
@@ -1191,7 +1195,7 @@ class HorusRuntimeController:
                 "exit_code": rc,
                 "duration_ms": dur_ms,
                 "summary": f"rc={rc} ({len(combined.splitlines())} lines)",
-                "output": combined[:4000],
+                "output": preview,
             },
             execution_node=self.node_id,
         )

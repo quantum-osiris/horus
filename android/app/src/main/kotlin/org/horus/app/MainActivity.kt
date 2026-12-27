@@ -82,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -121,6 +122,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AndroidUpdates.restore(applicationContext)
+        lifecycleScope.launch { AndroidUpdates.main.check() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -178,6 +185,7 @@ private fun HorusWorkstationShell(
         if (hasEndpoint) HorusModeTab.DEVELOPER else if (hasCachedBrief) HorusModeTab.BRIEF else HorusModeTab.WORKSTATION
     }
     var activeTab by rememberSaveable { mutableStateOf(initialTab) }
+    val updateLauncher = rememberAndroidUpdateLauncher()
     var postureOverride by rememberSaveable { mutableStateOf(layoutStore.postureOverride) }
     var activeNexusProfile by rememberSaveable { mutableStateOf(WorkstationNexusProfile.PYTHON) }
     var showCommandPalette by rememberSaveable { mutableStateOf(false) }
@@ -426,6 +434,15 @@ private fun HorusWorkstationShell(
                     }
                 }
 
+                AndroidUpdateBanner(
+                    visible = activeTab != HorusModeTab.SETTINGS && !WindowInsets.isImeVisible,
+                    onDetails = { activeTab = HorusModeTab.SETTINGS },
+                    onUpdate = {
+                        activeTab = HorusModeTab.SETTINGS
+                        updateLauncher.start()
+                    },
+                )
+
                 if (showCaptureBanner && lastCapturedText.isNotBlank()) {
                     Surface(color = HorusPalette.BgElevated) {
                         Row(
@@ -562,6 +579,7 @@ private fun HorusWorkstationShell(
                                 onPromoteSeed = { promoteSeed = it },
                             )
                             HorusModeTab.SETTINGS -> SettingsScreen(
+                                updateLauncher = updateLauncher,
                                 coordinator = coordinator,
                                 connectivity = connectivity,
                                 onConnectivityChanged = { probeTick++ },

@@ -27,14 +27,30 @@ _UNSOLICITED_OSC_RE = re.compile(r"\x1b\]1[01];[^\x07\x1b]*(?:\x07|\x1b\\)")
 # An escape sequence whose end has not arrived yet.
 _UNFINISHED_ESC_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*|O|\][^\x07\x1b]*\x1b?)?\Z")
 _MALFORMED_MOUSE_RE = re.compile(r"\x1b\[<[^Mm]*NaN[^Mm]*[Mm]")
+_SLASH_TOKEN = re.compile(r"^/[A-Za-z?][A-Za-z0-9_-]*$")
+REVIEW_HINT = "Review the pasted command. Press Enter again to run, edit to revise, or Ctrl+C to cancel."
+
+
+def pasted_command_mode(text: str, provenance: str, reviewed: str) -> str:
+    """Only a second submit of the same, visible single line can dispatch a pasted command."""
+    if provenance == "typed" or not text.strip():
+        return ""
+    token = text.split()[0].lower()
+    if not (text.startswith("!") or _SLASH_TOKEN.fullmatch(token)):
+        return ""
+    if token in ("/approve", "/deny") or not text.isprintable():
+        return ""
+    if text != reviewed:
+        return "review"
+    return "shell" if text.startswith("!") else "slash"
 
 
 @dataclass(frozen=True)
 class ComposerEvent:
-    kind: str  # "submit" | "interrupt" | "eof" | "palette" | "toggle_details" | "reverse_search" | "hotkey_panel" | "complete" | "noop"
+    kind: str  # "submit" | "review" | "interrupt" | "eof" | "palette" | "toggle_details" | "reverse_search" | "hotkey_panel" | "complete" | "noop"
     text: str = ""
     mode: str = "prompt"  # "prompt" | "slash" | "shell"
-    transport_provenance: str = "typed"  # "typed" | "bracketed_paste"
+    transport_provenance: str = "typed"  # typed, mixed, bracketed_paste, recalled_paste or reviewed_paste
     panel: str = ""
     display: str = ""  # a submitted text as it looked in the editor, with long pastes folded
     pasted: tuple[str, ...] = ()  # every bracketed-paste block in the submission (untrusted evidence)
@@ -71,6 +87,7 @@ class ComposerState:
     history: list[str] = field(default_factory=list)
     history_idx: int = -1
     draft: str = ""  # what was being typed before going back through the history
+    draft_pasted: bool = False
     pasted_blocks: dict[str, str] = field(default_factory=dict)
     paste_counter: int = 0
     in_bracketed_paste: bool = False
@@ -78,6 +95,7 @@ class ComposerState:
     literal_pasted: bool = False
     paste_segments: list[str] = field(default_factory=list)
     history_pastes: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    reviewing: str = ""
 
     def current_text(self) -> str:
         return "\n".join(self.buffer)
@@ -99,11 +117,16 @@ class ComposerState:
         self.pasted_blocks.clear()
         self.literal_pasted = False
         self.paste_segments = []
+        self.reviewing = ""
 
     def submitted_pastes(self, full: str) -> tuple[str, ...]:
         """Pasted blocks in this submission, including ones brought back from history."""
         segs = [s for s in self.paste_segments if s.strip()]
-        for old in self.history_pastes.values():
+        # Only recalled input inherits history. Typing a previously refused line is a fresh action.
+        if 0 <= self.history_idx < len(self.history):
+            old = self.history_pastes.get(self.history[self.history_idx], ())
+            if old and full.strip().startswith(("/", "!")):
+                return (full,)  # Editing or trimming a recalled command cannot make it typed.
             segs += [s for s in old if s.strip() and s in full and s not in segs]
         return tuple(segs)
 
@@ -122,6 +145,7 @@ class ComposerState:
             return
         norm = s.replace("\r\n", "\n").replace("\r", "\n")
         if from_paste:
+            self.reviewing = ""
             if self.is_empty():
                 self.literal_pasted = True
             self.paste_segments.append(norm)
@@ -247,8 +271,10 @@ class ComposerState:
     def history_prev(self) -> None:
         if not self.history:
             return
+        self.reviewing = ""
         if self.history_idx < 0:
             self.draft = self.expanded_text()
+            self.draft_pasted = bool(self.paste_segments)
             self.history_idx = len(self.history) - 1
         elif self.history_idx > 0:
             self.history_idx -= 1
@@ -260,6 +286,7 @@ class ComposerState:
     def history_next(self) -> None:
         if self.history_idx < 0:
             return
+        self.reviewing = ""
         if self.history_idx + 1 < len(self.history):
             self.history_idx += 1
             entry = self.history[self.history_idx]
@@ -268,7 +295,7 @@ class ComposerState:
             self.col = len(self.buffer[-1])
         else:
             self.clear()
-            self.insert_text(self.draft)
+            self.insert_text(self.draft, from_paste=self.draft_pasted)
 
 
 def _home(state: ComposerState) -> None:
@@ -467,6 +494,18 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
                 prov = "recalled_paste"  # brought back from history: provenance kept inert
             else:
                 prov = "mixed" if pastes else "typed"
+            line = full.strip()
+            # A typed slash command with pasted arguments retains its existing path, except for shell execution.
+            if prov != "mixed" or mode != "slash" or line.lower().startswith("/execute"):
+                review = pasted_command_mode(line, prov, state.reviewing)
+                if review == "review":
+                    state.reviewing = line
+                    events.append(ComposerEvent(kind="review", text=line, transport_provenance=prov))
+                    continue
+                if review:
+                    mode, prov = review, "reviewed_paste"
+                    # History drops final line breaks. Keep the exact reviewed line marked as pasted.
+                    full, pastes = line, (line,)
             if full.strip() and state.history[-1:] != [full]:
                 state.history.append(full)
             if pastes:
@@ -483,13 +522,19 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
 def control_input_refusal(text: str, mode: str, provenance: str) -> str:
     """Why this text must not run as a command and must not go to the model either, or "".
 
-    Pasted text never runs as `/command` or `!shell`, and a command must start at column 1.
+    Clipboard contents cannot authorize actions. A reviewed command keeps its provenance.
     """
     if mode in ("slash", "shell") and provenance == "typed":
         return ""
     first_line = text.splitlines()[0].strip() if text else ""
     first_token = first_line.split()[0] if first_line else ""
-    looks_like_slash = bool(re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_token))
+    looks_like_slash = bool(_SLASH_TOKEN.fullmatch(first_token))
+    if provenance == "reviewed_paste" and mode == pasted_command_mode(text, provenance, text) and mode in ("slash", "shell"):
+        return ""
+    if provenance != "typed" and first_token.lower() in ("/approve", "/deny"):
+        return "Type approval decisions directly. A paste cannot grant or deny permission."
+    if provenance != "typed" and (looks_like_slash or first_line.startswith("!")) and not text.isprintable():
+        return "Paste one command at a time on a single line. Nothing ran or went to chat."
     if not (
         mode in ("slash", "shell")
         or first_line.startswith(("/approve", "/deny"))

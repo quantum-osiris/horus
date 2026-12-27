@@ -20,6 +20,7 @@ internal const val TERMUX_PERMISSION = "com.termux.permission.RUN_COMMAND"
 
 /** One phone build at a time, independent of the lifetime of the Settings composable. */
 internal object AndroidUpdates {
+    val main = MainRevisionCheck(BuildConfig.HORUS_REVISION)
     var state by mutableStateOf(AndroidUpdateState())
         private set
     private var loaded = false

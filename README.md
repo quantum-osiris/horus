@@ -68,8 +68,9 @@ The offline install above uses `--no-deps`, so the full-screen workspace also ne
 ### Update the Android app from Termux
 
 In Termux, run `horus android update` once to install the latest `main`. After
-[one-time setup](android/README.md#update-from-horus), tap the gear in HORUS and select
-**App updates → Update HORUS** to run the same command and follow the build on your phone.
+[one-time setup](android/README.md#update-from-horus), HORUS checks GitHub when opened.
+Tap **Update** by the installed and latest commits to start the build. The gear opens
+**App updates** for progress and manual checks. The APK update leaves the Python CLI unchanged.
 
 ### The workspace
 
@@ -85,6 +86,27 @@ In Termux, run `horus android update` once to install the latest `main`. After
 | `Ctrl+O` | Open or close all thoughts and tools |
 | `Esc` | Stop the work that is running |
 | `?` | All keys |
+
+### Paste a terminal command
+
+In either HORUS console, paste a single line beginning with `/` or `!`. Press **Enter** to
+review it, then **Enter** again to submit that exact line. Edit and review again, or
+press **Ctrl+C** to cancel. Trailing clipboard line breaks are fine. A multi-command
+paste spanning several lines cannot run as a batch.
+
+```text
+/execute pytest -v --tb=short tests/test_example.py
+```
+
+`/execute <command>` uses the same shell policy as `!<command>`. When approval is required,
+read the action and press **y** in the workspace or type `/approve <id>` in the inline
+console. Approval and denial decisions must be typed. Project changes via `/repo <path>`
+and pairing operations keep their existing direct-input checks. Plain pasted prose stays
+in the normal conversation or planning flow.
+
+After a CLI upgrade, restart HORUS in the environment where you run the console.
+
+### Approvals and display
 
 A command that changes something waits for `y`. Changes a turn made are already in the files; the bar under them keeps them (`y`), undoes them (`n`), shows the diff (`d`) or takes new instructions (`g`). `/repo <path>` attaches another project without leaving. The header shows `Tier-1 Verified` only for an accepted independent check with a receipt, and `—` for anything that was not measured.
 

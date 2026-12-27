@@ -474,6 +474,49 @@ def test_pasted_controls_do_not_run(drive: Any, repo: Path) -> None:
     drive(steps, ["That is a shell command."])
 
 
+def test_pasted_execute_reviews_then_uses_the_existing_approval_bar(drive: Any, repo: Path) -> None:
+    async def steps(d: Desk) -> None:
+        command = "/execute touch reviewed.txt"
+        d.app.composer.post_message(events.Paste(command + "\n"))
+        await d.until(lambda: d.app.composer.text)
+        await d.pilot.press("enter")
+        await d.idle()
+        assert d.app.composer.text.strip() == command
+        assert "Press Enter again" in d.screen()
+        assert not d.app.query_one(ApprovalBar).is_open
+        await d.pilot.press("enter")
+        await d.look_at_bar()
+        assert not (repo / "reviewed.txt").exists()
+        await d.pilot.press("y")
+        await d.until(lambda: (repo / "reviewed.txt").exists())
+        await d.idle()
+        await d.pilot.press("up", "enter")
+        await d.idle()
+        assert d.app.composer.text == command
+        assert not d.app.query_one(ApprovalBar).is_open
+
+    drive(steps)
+
+
+def test_pasted_commands_support_edit_cancel_and_keep_decisions_typed(drive: Any) -> None:
+    async def steps(d: Desk) -> None:
+        d.app.composer.post_message(events.Paste("/status"))
+        await d.until(lambda: d.app.composer.text)
+        await d.pilot.press("enter", "space", "a", "enter")
+        await d.idle()
+        assert d.app.composer.text == "/status a"
+        await d.pilot.press("ctrl+c")
+        await d.until(lambda: not d.app.composer.text)
+        d.app.composer.post_message(events.Paste("/approve auth_123"))
+        await d.until(lambda: d.app.composer.text)
+        await d.pilot.press("enter")
+        await d.idle()
+        assert "Type approval decisions directly" in d.screen()
+        assert not d.app.composer.text
+
+    drive(steps)
+
+
 # Agents
 
 

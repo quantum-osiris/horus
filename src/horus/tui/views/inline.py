@@ -26,6 +26,7 @@ from horus.tui.components.approval import render_approval_dialog
 from horus.tui.components.cards import render_tool_card
 from horus.tui.input.completion import complete_at_cursor
 from horus.tui.input.composer import (
+    REVIEW_HINT,
     ComposerEvent,
     ComposerState,
     TerminalInput,
@@ -461,6 +462,12 @@ def run_interactive_session(
                             else:
                                 say(profile.style("state_amber", f"[Not approved: {res.get('reason')}. Nothing was executed.]"))
                             continue
+                        if ev.kind == "review":
+                            say(render_notice(profile, REVIEW_HINT, kind="warn"))
+                            say(sanitize_terminal_output(ev.text, allow_sgr=False, redact=True))
+                            # Already buffered Enter repeats cannot confirm what we just displayed.
+                            keys.unread = keys.unread.lstrip("\r\n")
+                            continue
                         if ev.kind != "submit":
                             continue
 
@@ -470,7 +477,7 @@ def run_interactive_session(
                         turns_executed += 1
 
                         # Security invariant: pasted content is NEVER auto-executed as `/command` or `!shell`!
-                        if ev.mode == "slash" and ev.transport_provenance in ("typed", "mixed"):  # typed command, pasted argument
+                        if ev.mode == "slash" and ev.transport_provenance in ("typed", "mixed", "reviewed_paste"):
                             with working(f"{text.split()[0]} is running"):
                                 cmd_res = execute_slash_command(
                                     text,
@@ -481,7 +488,8 @@ def run_interactive_session(
                             if cmd_res.data.get("appearance_changed"):  # a new theme applies at once
                                 profile = detect_render_profile(force_plain=force_plain, columns=profile.columns, rows=profile.rows)
                             if cmd_res.text:
-                                say(profile.style("state_red", cmd_res.text) if not cmd_res.ok else cmd_res.text)
+                                failed = not cmd_res.ok and not cmd_res.data.get("requires_authorization")
+                                say(profile.style("state_red", cmd_res.text) if failed else cmd_res.text)
                             if cmd_res.data.get("switched_session"):
                                 composer.history = controller.prompt_history()
                                 _restore_paste_provenance(composer)
@@ -495,7 +503,7 @@ def run_interactive_session(
                                 break
                             continue
 
-                        if ev.mode == "shell" and ev.transport_provenance == "typed":
+                        if ev.mode == "shell" and ev.transport_provenance in ("typed", "reviewed_paste"):
                             with working("Command is running"):
                                 sh_res = controller.execute_governed_shell(text[1:])
                             if sh_res.get("requires_authorization"):
