@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 from horus.research import experiments as ex
+from horus.research.local_sim import MAX_QUBITS
 from horus.research.toolchain import _CACHE, Toolchain, discover, run_dnalang
 
 Result = tuple[bool, str, str, dict[str, Any]]
@@ -21,7 +23,10 @@ _BAR = 28
 def _unavailable(tc: Toolchain) -> Result:
     return (False, "UNAVAILABLE",
             (f"DNA-Lang is UNAVAILABLE: {tc.reason}\n"
-            "Point HORUS at the environment that has it: /settings research.dnalang_env /path/to/venv"),
+            "Install it next to HORUS (this is all a phone in Termux needs):\n"
+            "  git clone https://github.com/quantum-osiris/dnalang-core ~/dnalang-core\n"
+            f"  {shlex.quote(sys.executable)} -m pip install -e ~/dnalang-core\n"
+            "Or point HORUS at an environment that has it: /settings research.dnalang_env /path/to/venv"),
             {"toolchain": tc.to_dict()})
 
 
@@ -66,7 +71,9 @@ def quantum(arg: str) -> Result:
     lines = [
         f"DNA-Lang {tc.dnalang_version} at {tc.dnalang_source}" + (f" ({tc.dnalang_revision})" if tc.dnalang_revision else ""),
         f"Python {tc.python} ({tc.python_version})",
-        f"Simulator: {tc.simulator or 'NONE (qiskit-aer is not installed in that environment)'} (local, ideal, no noise model)",
+        f"Simulator: {tc.simulator or 'NONE'} (local, ideal, no noise model)"
+        + (f" · built into HORUS, used because qiskit-aer is not installed there; up to {MAX_QUBITS} entangled qubits"
+           if tc.uses_builtin_simulator else ""),
         "Hardware execution: not enabled. Circuits run on the local simulator only.",
     ]
     if examples:
@@ -191,7 +198,8 @@ def experiments(arg: str) -> Result:
         if verb == "compare" and len(words) == 3:
             c = ex.compare(words[1], words[2])
             lines = [f"{c['comparison']} · total variation distance {c['total_variation_distance']:.4f} (0 identical · 1 disjoint)"
-                     + ("" if c["same_circuit"] else " · DIFFERENT circuits"),
+                     + ("" if c["same_circuit"] else " · DIFFERENT circuits")
+                     + ("" if c["same_simulator"] else " · DIFFERENT simulators"),
                      f"shots {c['shots'][0]} vs {c['shots'][1]} · seeds {c['seeds'][0]} vs {c['seeds'][1]}"]
             lines += [f"  {k}  {a:.3f}  {b:.3f}" for k, (a, b) in c["outcomes"].items()]
             return True, "OK", "\n".join(lines), c

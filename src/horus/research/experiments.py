@@ -8,6 +8,7 @@ results. Results are always labelled local simulation: nothing here is a hardwar
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -23,7 +24,9 @@ from typing import Any
 from horus import __version__
 from horus.config import get_horus_home
 from horus.research import evidence
-from horus.research.toolchain import Toolchain, discover, run_dnalang
+from horus.research.toolchain import (
+    Toolchain, builtin_simulator_sha256, discover, run_builtin_simulator, run_dnalang,
+)
 
 SCHEMA = "horus.experiment.v1"
 MAX_SHOTS = 1_000_000
@@ -32,6 +35,12 @@ LIMITATIONS = (
     "Local simulation on an ideal (noiseless) simulator: not a measurement on quantum hardware.",
     "Counts are sampled with the recorded seed; another seed gives different counts.",
 )
+BUILTIN_LIMITATION = (
+    "HORUS's built-in exact simulator: delays and barriers do nothing, and the same seed gives other "
+    "counts under qiskit-aer."
+)
+# What Android (EACCES) and filesystems without hard links answer to link(2).
+_NO_HARD_LINKS = {errno.EACCES, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}
 
 
 class ExperimentError(ValueError):
@@ -59,16 +68,40 @@ def _save(manifest: dict[str, Any]) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{manifest['experiment_id']}.json"
     manifest["receipt_sha256"] = evidence.receipt(manifest)
-    with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8") as tmp:
-        json.dump(manifest, tmp, indent=1, sort_keys=True, allow_nan=False)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-        # Make a complete file visible atomically, never replace an existing ID.
-        try:
-            os.link(tmp.name, path)
-        except FileExistsError as exc:
-            raise ExperimentError("experiment ID collision, original preserved") from exc
+    fd, tmp = tempfile.mkstemp(dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(manifest, stream, indent=1, sort_keys=True, allow_nan=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _publish(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return path
+
+
+def _publish(tmp: str, path: Path) -> None:
+    """Make a complete file visible atomically, never replace an existing ID."""
+    try:
+        os.link(tmp, path)
+        return
+    except FileExistsError as exc:
+        raise ExperimentError("experiment ID collision, original preserved") from exc
+    except OSError as exc:
+        if exc.errno not in _NO_HARD_LINKS:
+            raise
+    # rename() is atomic but would replace an existing record, so hold the ID exclusively while checking.
+    claim = path.with_suffix(".claim")
+    try:
+        os.close(os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError as exc:
+        raise ExperimentError("experiment ID collision, original preserved") from exc
+    try:
+        if os.path.lexists(path):
+            raise ExperimentError("experiment ID collision, original preserved")
+        os.rename(tmp, path)
+    finally:
+        claim.unlink(missing_ok=True)
 
 
 def _read_record(exp_id: str) -> dict[str, Any]:
@@ -198,7 +231,8 @@ def simulate(
         "dependent_variables": ["measurement outcome counts", "outcome probabilities"],
         "controls": ["circuit fixed by SHA-256", "fixed simulator seed", "ideal simulator, no noise model"],
         "experimental_unit": "one simulated execution of the circuit, repeated `shots` times",
-        "randomization": {"seed": seed, "applies_to": "simulator sampling (dnalang run --seed)"},
+        "randomization": {"seed": seed, "applies_to": "simulator sampling (" + (
+            tc.simulator if tc.uses_builtin_simulator else "dnalang run --seed") + ")"},
         "shots": int(shots),
         "seed": seed,
         "execution_environment": {
@@ -218,6 +252,9 @@ def simulate(
         "reproduces": reproduces,
         "reproduced": None,
     }
+    if tc.uses_builtin_simulator:
+        manifest["execution_environment"]["simulator_sha256"] = builtin_simulator_sha256()
+        manifest["limitations"].append(BUILTIN_LIMITATION)
     if reproduces:
         manifest["reproduced"] = False
         manifest["replay_status"] = "FAILED"
@@ -247,17 +284,23 @@ def _execute(m: dict, tc: Toolchain, circuit: Path) -> None:
     m["artifacts"]["openqasm3"] = qasm
     prov["openqasm3_sha256"] = _sha256(qasm.encode())
     if not tc.simulator:
-        raise ExperimentError("no local simulator in the DNA-Lang environment (qiskit-aer is not installed there)")
+        raise ExperimentError("no local simulator in the DNA-Lang environment")
     rc, ir, _, env["ir_sandbox"] = run_dnalang(tc, "ir", circuit)
     if rc != 0:
         raise ExperimentError(f"IR inspection failed (exit {rc})")
     profile = evidence.circuit_profile(qasm, evidence.decode(ir).get("circuit"))
     prov["circuit_profile"] = profile
-    opts = ["--shots", str(m["shots"]), "--seed", str(m["seed"])]
-    rc, reply, _, env["run_sandbox"] = run_dnalang(tc, "run", circuit, opts)
+    if tc.uses_builtin_simulator:
+        # These operations hash to the compiler's own IR digest, checked in circuit_profile.
+        _, width, ops = evidence.read_operations(qasm)
+        rc, reply, err, env["run_sandbox"] = run_builtin_simulator(tc, ops, width, m["shots"], m["seed"])
+    else:
+        opts = ["--shots", str(m["shots"]), "--seed", str(m["seed"])]
+        rc, reply, _, env["run_sandbox"] = run_dnalang(tc, "run", circuit, opts)
+        err = ""
     m["artifacts"]["counts_output_sha256"] = _sha256(reply.encode())
     if rc != 0:
-        raise ExperimentError(f"simulation failed (exit {rc})")
+        raise ExperimentError(f"simulation failed (exit {rc})" + (f": {err.strip()[-400:]}" if err.strip() else ""))
     if pin != evidence.compiler_pin(tc.dnalang_source) or _sha256(circuit.read_bytes()) != prov["circuit_sha256"]:
         raise ExperimentError("compiler or circuit changed during execution")
     counts = evidence.decode(reply)
@@ -339,6 +382,7 @@ def compare(a: str, b: str) -> dict[str, Any]:
         outcome = "MATCHING_IDENTITY_AND_COUNTS"
     return {"a": a, "b": b, "total_variation_distance": tvd,
             "comparison": outcome,
+            "same_simulator": ma["execution_environment"]["simulator"] == mb["execution_environment"]["simulator"],
             "same_circuit": ma["dataset_provenance"]["circuit_sha256"] == mb["dataset_provenance"]["circuit_sha256"],
             "shots": [ma["shots"], mb["shots"]], "seeds": [ma["seed"], mb["seed"]],
             "outcomes": {k: [pa.get(k, 0.0), pb.get(k, 0.0)] for k in keys}}

@@ -105,8 +105,8 @@ def _seconds(ns: str) -> str:
     return left + ("." + right if right else "")
 
 
-def circuit_profile(qasm: str, info: dict) -> dict:
-    """Rebuild Circuit.canonical() from the flat QASM and compare native CLI ir.
+def read_operations(qasm: str) -> tuple[int, int, list[list]]:
+    """Read the flat QASM into (qubits, classical bits, Circuit.canonical() rows).
 
     Width is the classical register size, which may differ from the qubit
     span. A future lowering dialect needs its own checked reader.
@@ -119,25 +119,23 @@ def circuit_profile(qasm: str, info: dict) -> dict:
     if not qreg or not creg:
         raise ValueError("missing q or c register declaration")
     n, width = int(qreg[1]), int(creg[1])
-    ops, mapping, schedule = [], [], []
+    ops: list[list] = []
     assigned = set()
-    for index, line in enumerate(lines[4:]):
+    for line in lines[4:]:
         params, duration, cbit = [], None, None
         if m := _MEASURE.fullmatch(line):
             name, wires, cbit = "measure", [int(m[2])], int(m[1])
             if cbit >= width or cbit in assigned:
                 raise ValueError("invalid or duplicate classical destination")
             assigned.add(cbit)
-            mapping.append([wires[0], cbit])
         elif m := _DELAY.fullmatch(line):
             name, wires, duration = "delay", [int(m[2])], _seconds(m[1])
-            schedule.append([index, name, wires, duration])
         elif m := _GATE.fullmatch(line):
             name = m[1]
             wires = [int(q) for q in re.findall(r"q\[([0-9]+)\]", m[3])]
-            if name == "barrier":
-                schedule.append([index, name, wires, None])
-            elif not ((name in _ONE and len(wires) == 1) or (name in _TWO and len(wires) == 2)):
+            if name != "barrier" and not (
+                (name in _ONE and len(wires) == 1) or (name in _TWO and len(wires) == 2)
+            ):
                 raise ValueError("unknown or malformed gate")
             if (m[2] is not None) != (name in {"rx", "ry", "rz", "rzz"}):
                 raise ValueError("invalid gate parameter count")
@@ -153,6 +151,15 @@ def circuit_profile(qasm: str, info: dict) -> dict:
         ops.append([name, wires, params, duration, cbit])
     if len(assigned) != width:
         raise ValueError("incomplete measurement map")
+    return n, width, ops
+
+
+def circuit_profile(qasm: str, info: dict) -> dict:
+    """Rebuild Circuit.canonical() from the flat QASM and compare native CLI ir."""
+    n, width, ops = read_operations(qasm)
+    mapping = [[wires[0], cbit] for name, wires, _, _, cbit in ops if name == "measure"]
+    schedule = [[index, name, wires, duration] for index, (name, wires, _, duration, _) in enumerate(ops)
+                if name in ("delay", "barrier")]
     # This serialization is the compiler's native digest, separate from JCS.
     ir_sha = hashlib.sha256(json.dumps(ops, separators=(",", ":")).encode()).hexdigest()
     expected = {"n_qubits": n, "ops": len(ops), "sha256": ir_sha}

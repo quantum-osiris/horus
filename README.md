@@ -135,6 +135,15 @@ horus capture bell.horus.json --check
 horus capture bell.horus.json --qasm --out bell.qasm
 ```
 
+### Run DNA-Lang experiments, on a phone too
+
+With `dnalang-core` installed next to HORUS, `/simulate bell 1000 7` compiles a circuit, simulates it
+locally and saves the run; `/experiments` lists, shows, reruns, compares and exports saved runs.
+`qiskit-aer` does the simulation where it is installed. Without it (Termux, a plain install) HORUS uses
+its own exact simulator in plain Python, for up to 20 qubits entangled together. Every record names the
+simulator. The same seed gives different counts under a different simulator, so a rerun across
+simulators is a new comparison and not a reproduction. Neither one models noise or uses hardware.
+
 ### Review a provider target offline
 
 Use `horus backends` to list catalog targets and check whether this process has

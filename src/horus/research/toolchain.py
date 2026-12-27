@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Find the DNA-Lang toolchain and run its CLI on a private copy of a circuit.
 
-HORUS does not install DNA-Lang or its simulator. It looks for a Python environment that can already
+HORUS does not install DNA-Lang or qiskit-aer. It looks for a Python environment that can already
 import ``dnalang`` (the ``research.dnalang_env`` setting, else ``~/.venvs/osiris``, else HORUS's own),
-and runs ``python -m dnalang.cli`` inside the OS sandbox with the network off.
+and runs ``python -m dnalang.cli`` inside the OS sandbox with the network off. Where that environment has
+no qiskit-aer (Termux, a plain install), ``local_sim`` simulates the compiled circuit instead, the same way.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -18,6 +20,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from horus.research import local_sim
 from horus.sandbox_os import run_in_os_sandbox
 
 _PROBE = (
@@ -43,10 +46,14 @@ class Toolchain:
     dnalang_source: str = ""
     dnalang_revision: str = ""
     python_version: str = ""
-    simulator: str = ""  # "qiskit-aer <version>", local; empty when no simulator is installed
+    simulator: str = ""  # "qiskit-aer <version>", or local_sim.LABEL when that environment has no Aer
     prefix: str = ""
     base_prefix: str = ""
     qiskit_version: str = ""
+
+    @property
+    def uses_builtin_simulator(self) -> bool:
+        return self.simulator == local_sim.LABEL
 
     @property
     def examples(self) -> Path | None:
@@ -127,7 +134,7 @@ def _probe_all(configured: str, timeout_s: float) -> Toolchain:
         source = Path(info["file"]).resolve().parent.parent
         return Toolchain(
             True, "", py, str(info.get("dnalang") or "?"), str(source), _git_revision(source),
-            str(info.get("python") or ""), f"qiskit-aer {info['aer']}" if info.get("aer") else "",
+            str(info.get("python") or ""), f"qiskit-aer {info['aer']}" if info.get("aer") else local_sim.LABEL,
             str(info.get("prefix") or ""), str(info.get("base_prefix") or ""), str(info.get("qiskit") or ""),
         )
     return Toolchain(False, "; ".join(tried) or "no interpreter to try")
@@ -146,4 +153,27 @@ def run_dnalang(tc: Toolchain, command: str, circuit: Path, options: list[str] |
         binds = [Path(p) for p in (tc.prefix, tc.base_prefix, tc.dnalang_source) if p]
         rc, out, err, meta = run_in_os_sandbox(argv, work, timeout_s=timeout_s, env=_env(work),
                                                allow_network=False, extra_ro_binds=binds)
+        return rc, out or "", err or "", str(meta.get("sandbox_mode") or "unknown")
+
+
+def builtin_simulator_sha256() -> str:
+    """The exact built-in simulator source, so a changed simulator never passes for the same one."""
+    return hashlib.sha256(Path(local_sim.__file__).read_bytes()).hexdigest()
+
+
+def run_builtin_simulator(tc: Toolchain, ops: list[list[Any]], num_bits: int, shots: int, seed: int,
+                          *, timeout_s: int = 300) -> tuple[int, str, str, str]:
+    """Simulate checked operations with ``local_sim``, in the same interpreter and sandbox as the compiler."""
+    local_sim.plan(ops, num_bits, shots)  # refuse a circuit that is too large before starting anything
+    with tempfile.TemporaryDirectory(prefix="horus_research_") as tmp:
+        work = Path(tmp)
+        shutil.copyfile(local_sim.__file__, work / "local_sim.py")
+        request = {"ops": ops, "num_bits": num_bits, "shots": shots, "seed": seed}
+        (work / "request.json").write_text(json.dumps(request), encoding="utf-8")
+        binds = [Path(p) for p in (tc.prefix, tc.base_prefix) if p]
+        rc, out, err, meta = run_in_os_sandbox([tc.python, "-I", "local_sim.py", "request.json"], work,
+                                               timeout_s=timeout_s, env=_env(work), allow_network=False,
+                                               extra_ro_binds=binds)
+        if meta.get("timed_out"):
+            err = f"stopped after {timeout_s} seconds; try fewer qubits, gates or shots"
         return rc, out or "", err or "", str(meta.get("sandbox_mode") or "unknown")
