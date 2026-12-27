@@ -22,7 +22,7 @@ jobs:
           echo "disk.dataPartition.size=3G" >> "$ANDROID_AVD_HOME/t.avd/config.ini"; emulator -list-avds
           emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.log 2>&1 &
           (timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done') || { tail -40 emu.log; exit 1; }
-          python3 .github/screen_check.py | tee shots.log
+          pip install -q pillow; python3 -u .github/screen_check.py | tee shots.log
           mkdir -p shots; cp shots.log emu.log shots/
       - if: always()
         uses: actions/upload-artifact@v4

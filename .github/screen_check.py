@@ -10,7 +10,7 @@ def nodes():
         shell("uiautomator dump /sdcard/u.xml"); x = shell("cat /sdcard/u.xml")
         if "<node" in x: break
         time.sleep(1)
-    return [(m[1], m[2], list(map(int, m[3:7]))) for m in (re.search(r'text="([^"]*)".*?content-desc="([^"]*)".*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t) for t in re.findall(r"<node[^>]*>", x)) if m]
+    return [(m[1], m[2], [int(m[k]) for k in (3, 4, 5, 6)]) for m in (re.search(r'text="([^"]*)".*?content-desc="([^"]*)".*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t) for t in re.findall(r"<node[^>]*>", x)) if m]
 W, H = 1080, 2400
 def size():
     global W, H
@@ -24,6 +24,7 @@ def find(text, scroll=True, x=None):
         shell(f"input swipe {cx} {int(H*.72)} {cx} {int(H*.42)} 300"); time.sleep(.6)
     return None
 def tap(text, **k):
+    global H
     b = find(text, **k)
     print("tap", text, b, flush=True)
     if not b: shot("missing_" + re.sub(r"\W", "_", text)); return False
@@ -58,4 +59,12 @@ else: print("no editor node")
 shell("input keyevent BACK"); time.sleep(1); shot("error"); print(texts())
 shell("wm size 2200x2000; wm density 380"); time.sleep(4); size(); shot("unfolded"); print(texts())
 tap("Run", x=W//4); time.sleep(3); shot("unfolded_run")
-log = sh("logcat", "-d", "-b", "crash").stdout.decode(errors="replace"); (S / "crash.txt").write_text(log); print("CRASH LOG", len(log), log[:3000])
+log = sh("logcat", "-d", "-b", "crash").stdout.decode(errors="replace"); (S / "crash.txt").write_text(log); 
+import base64, io
+from PIL import Image
+for f in sorted(S.glob("*.png")):
+    try:
+        im = Image.open(f).convert("RGB"); im.thumbnail((1000, 1200)); b = io.BytesIO(); im.save(b, "WEBP", quality=55)
+        print("SHOT", f.stem, base64.b64encode(b.getvalue()).decode())
+    except Exception as e: print("SHOTFAIL", f, e)
+print("CRASH LOG", len(log), log[:3000])
