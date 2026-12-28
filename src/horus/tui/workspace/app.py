@@ -27,6 +27,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.filter import LineFilter, Monochrome, NoColor
+from textual.geometry import Size
 from textual.screen import ModalScreen
 from textual.widgets import TextArea
 
@@ -41,6 +42,7 @@ from horus.tui.commands.registry import (
 )
 from horus.tui.input.completion import complete_at_reference, complete_slash_command, rank
 from horus.tui.input.composer import REVIEW_HINT, control_input_refusal
+from horus.tui.rendering.banner import horus_banner
 from horus.tui.rendering.theme import RenderProfile, _appearance_settings
 from horus.tui.runtime import INTERACTION_MODES, HorusRuntimeController
 from horus.tui.workspace import transcript as tr
@@ -184,6 +186,7 @@ class HorusWorkspaceApp(App[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         self.screen_stack[0].set_class(event.size.width < NARROW, "narrow")
+        self._welcome(event.size)
 
     def _main(self, kind: Any) -> Any:
         """A widget of the workspace itself, also while a card lies over it."""
@@ -203,20 +206,33 @@ class HorusWorkspaceApp(App[None]):
             # As exact as it is shown, so that the header is drawn again only when it reads differently.
             self._main(HorusHeaderWidget).memory = (round(memory[0], 1), round(memory[1])) if memory else None
 
-    def _welcome(self) -> None:
+    def _welcome(self, size: Size | None = None) -> None:
         look = self.look
-        text = Text.assemble((f"{look.glyph('brand')} HORUS\n", f"bold {look.gold}"))
+        welcome = self._main(Welcome)
+        # React before reflow. The previous widget width can wrap the mark
+        # into an anchored scrollback and push the welcome off-screen.
+        width, height = size or self.size
+        width -= welcome.styles.margin.width + self._main(HorusStreamCanvas).styles.padding.width + 1
+        inspector = self._main(Inspector)
+        if inspector.has_class("open") and inspector.styles.width:
+            width -= int(inspector.styles.width.value)
+        # A standard 80x24 workspace keeps three lines of introductory text.
+        # Reserve the multi-line artwork for taller terminals.
+        mark_width = width if height >= 26 else min(width, 24)
+        mark = horus_banner(mark_width) if height >= 22 and width >= 40 else ""
+        title = mark + "\n" if mark else f"{look.glyph('brand')} HORUS"
+        text = Text.assemble((title + "\n", f"bold {look.gold}"))
         if self.snap.hosted_chat:
             text.append("Ask OSIRIS or type /assist and a question. Review the prompt in your browser.\n", style=look.fg)
-            text.append("Text only · No files or history attached · /repo shows the project", style=look.muted)
-            self._main(Welcome).update(text)
+            text.append(look.plain("Text only · No files or history attached · /repo shows the project"), style=look.muted)
+            welcome.update(text)
             return
         if self.snap.chat_only:
             text.append("No project attached. You can chat, or attach one with /repo <path>.\n", style=look.fg)
         else:
             text.append("Ask about this project or describe a change.\n", style=look.fg)
         text.append(look.plain("Shift+Tab changes the mode · Ctrl+P finds everything · ? lists the keys"), style=look.muted)
-        self._main(Welcome).update(text)
+        welcome.update(text)
 
     def hint(self, text: str, for_s: float = 5.0) -> None:
         """A line on the composer's frame that goes away by itself."""
@@ -665,6 +681,7 @@ class HorusWorkspaceApp(App[None]):
         inspector = self._main(Inspector)
         inspector.toggle_class("open")
         self.screen_stack[0].set_class(inspector.has_class("open"), "inspecting")
+        self._welcome()
         if inspector.has_class("open"):
             self._show_inspector()
             self._look_around()

@@ -484,7 +484,7 @@ def execute_slash_command(
         if cmd == "/assist":
             if not arg:
                 return CommandResult(cmd, True, text=terminal.NOTICE)
-            reply = controller.run_conversational_objective(arg)
+            reply = controller.run_conversational_objective(arg, explicit_assist=True)
             # Textual already displays stream.completed and error.structured events.
             shown = controller.mode == "workspace" and reply.get("assignment_id")
             return CommandResult(cmd, reply["ok"], code=reply.get("code", "OK"),

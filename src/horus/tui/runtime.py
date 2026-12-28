@@ -54,7 +54,8 @@ from horus.sandbox_os import SandboxUnavailableError, probe_bwrap_sandbox, run_i
 from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
-from horus.tui.intent import asks_about_tests, forbids_changes, is_coding_request, is_planning_request, only_asks
+from horus.tui.console_help import console_answer
+from horus.tui.intent import asks_about_tests, console_intent, forbids_changes, is_coding_request, is_planning_request, only_asks
 from horus.tui.components.approval import AuthorizationBroker, AuthorizationError, AuthorizationRequest
 from horus.tui.input.completion import expand_safe_file_references
 from horus.tui.rendering.ansi import sanitize_terminal_output
@@ -770,7 +771,7 @@ class HorusRuntimeController:
 
     def proposal_route(self, text: str, pasted: tuple[str, ...], provenance: str) -> str:
         """'create', 'revise' or '' (ordinary conversation)."""
-        if self.provider == "qal":
+        if self.provider == "qal" or console_intent(text):
             return ""
         from horus.proposals.intake import split_submission, wants_proposal
 
@@ -1315,6 +1316,7 @@ class HorusRuntimeController:
         request_id: str | None = None,
         resumes: str | None = None,
         accept_current_files: bool = False,
+        explicit_assist: bool = False,
     ) -> dict[str, Any]:
         """Run one chat request. `resumes` names the interrupted request this one continues: HORUS
         compares the files with how they were when that request first started and says what changed."""
@@ -1327,13 +1329,33 @@ class HorusRuntimeController:
             binding = self._claim(raw_objective, "chat", request_id, resumes, accept_current_files)
             if isinstance(binding, dict):
                 return binding
-            res = self._run_conversational_objective(
-                raw_objective, on_delta=on_delta, request_id=request_id, resumes=resumes, binding=binding
-            )
+            # Keep request de-duplication, the mission binding and the completion
+            # event, but don't create a checkpoint, inspect files or spend context.
+            intent = "" if resumes or explicit_assist else console_intent(raw_objective)
+            if intent:
+                res = self._console_reply(intent, raw_objective, request_id, binding)
+            else:
+                res = self._run_conversational_objective(
+                    raw_objective, on_delta=on_delta, request_id=request_id, resumes=resumes, binding=binding
+                )
             self._completed(request_id, "chat", res, binding)
             if res.get("ok"):
                 discard_request_original(resumes or request_id, request_id, session_id=self.state.session_id)
             return res
+
+    def _console_reply(self, intent: str, prompt: str, request_id: str, binding: Assignment) -> dict[str, Any]:
+        binding.route(self.conn, {"engine_id": "horus.console", "model": None, "policy": "read_only", "competencies": {}})
+        # Don't persist pasted paths, session IDs or other terminal metadata.
+        self._submitted("[HORUS startup screen]" if intent == "startup" else prompt, "chat", request_id, **binding.public())
+        answer = console_answer(intent, self)
+        self.journal.emit(
+            "stream.completed", producer="horus.runtime", correlation_id=request_id,
+            payload={"content": answer, "provider": "builtin", "untrusted_proposal": True,
+                     "edits_applied": 0, "attached_files": [], "blocked_references": []},
+            execution_node=self.node_id,
+        )
+        return {"ok": True, "read_only": True, "content": answer, "attached_files": [], "blocked_references": [],
+                "stats": {"edits_applied": 0}, "acceptance_state": self.state.acceptance_state.value}
 
     def _terminal_chat(self, prompt: str, binding: Assignment, request_id: str | None) -> dict[str, Any]:
         # A single reviewed message, outside the tool loop. Do not expand references,
@@ -1574,6 +1596,16 @@ class HorusRuntimeController:
         else:  # the last message is a tool result or an instruction, not something the model said
             answer = f"[Stopped without a final answer: {stats.failure_class or 'turn limit reached'}]"
         final_txt = sanitize_terminal_output(answer, allow_sgr=False, redact=True)
+        if stats.failure_class == "context_exhausted":
+            if fresh is not None:
+                fresh.path.unlink(missing_ok=True)
+            why = ("The context window filled before a final answer. Check /context, then use /compact "
+                   "or ask about one file at a time.")
+            if stats.edits_applied:
+                why += f" Review {stats.edits_applied} edit(s) with /diff before retrying."
+            self.journal.emit("error.structured", producer="horus.inference", correlation_id=corr_id,
+                              payload={"code": "NO_ANSWER", "message": why})
+            return {"ok": False, "code": "NO_ANSWER", "error": why, "content": "", "stats": stats.__dict__}
         if read_only and (not msgs or msgs[-1].get("role") != "assistant" or msgs[-1].get("tool_calls")
                           or not final_txt.strip() or stats.failure_class == "no_answer"):
             if fresh is not None:

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Sequence
 
 from horus.tui.rendering.ansi import clip_to_width, display_width, strip_ansi
+from horus.tui.rendering.banner import horus_banner
 
 if TYPE_CHECKING:  # pragma: no cover
     from horus.tui.rendering.theme import RenderProfile
@@ -494,19 +495,28 @@ def render_header(profile: RenderProfile, facts: HeaderFacts) -> str:
     top = f"{m(b.tl + b.h)} {profile.style('gold_accent', profile.style('bold', title))} "
     top += m(b.h * max(1, width - display_width(title) - 5) + b.tr)
     lines = [top]
-    mark_w = display_width(WORDMARK[0])
-    if profile.unicode_ok and cols >= WORDMARK_MIN_COLUMNS and profile.rows >= WORDMARK_MIN_ROWS and inner >= mark_w + 33:
-        side = [
-            *(profile.style("fg_high", t) for t in TITLE_LINE.split(sep)),
-            *(profile.style("fg_muted", t) for t in TAGLINE.split(sep)),
-        ]
-        for i, mark in enumerate(WORDMARK):
-            text = side[i] if i < len(side) else ""
-            lines.append(row(f"{profile.style('gold_accent', mark)}    {text}".rstrip()))
+    # Keep the six-row Unicode lettering on large screens. Common 80x24
+    # terminals and ASCII TTYs have room for the lighter line art instead.
+    heading = _ascii(profile, TITLE_LINE).split(sep)
+    motto = _ascii(profile, TAGLINE).split(sep)
+    available = inner - max(map(display_width, heading + motto)) - 4
+    if profile.unicode_ok and cols >= WORDMARK_MIN_COLUMNS and profile.rows >= WORDMARK_MIN_ROWS:
+        mark = list(WORDMARK)
+    elif profile.rows >= 22 and inner >= 72:
+        mark = horus_banner(available).splitlines()
     else:
-        for ln in wrap_parts(_ascii(profile, TITLE_LINE).split(sep), inner, sep):
+        mark = []
+    if mark:
+        side = [profile.style("fg_high", t) for t in heading] + [m(t) for t in motto]
+        mark_width = max(map(display_width, mark))
+        for i, line in enumerate(mark):
+            text = side[i] if i < len(side) else ""
+            gap = " " * (4 + mark_width - display_width(line))
+            lines.append(row(f"{profile.style('gold_accent', line)}{gap}{text}".rstrip()))
+    else:
+        for ln in wrap_parts(heading, inner, sep):
             lines.append(row(profile.style("fg_high", ln)))
-        for ln in wrap_parts(_ascii(profile, TAGLINE).split(sep), inner, sep):
+        for ln in wrap_parts(motto, inner, sep):
             lines.append(row(profile.style("fg_muted", ln)))
     lines.append(m(b.lt + b.h * (width - 2) + b.rt))
 

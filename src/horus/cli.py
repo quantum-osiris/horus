@@ -400,6 +400,7 @@ def _generation_settings(settings: Any) -> dict[str, Any]:
 
 
 def _cmd_headless_run(args: argparse.Namespace) -> int:
+    from horus.tui.intent import console_intent
     from horus.tui.runtime import HorusRuntimeController
     from horus.tui.views.headless import run_headless_json
 
@@ -430,7 +431,8 @@ def _cmd_headless_run(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    _start_local_ollama(settings, getattr(args, "host", None), getattr(args, "provider", "ollama"))
+    if getattr(args, "procedure", False) or getattr(args, "resumes", None) or not console_intent(objective):
+        _start_local_ollama(settings, getattr(args, "host", None), getattr(args, "provider", "ollama"))
     gen = _generation_settings(settings)
     gen.pop("tool_details")
     ctrl = HorusRuntimeController(

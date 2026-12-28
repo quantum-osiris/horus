@@ -74,7 +74,8 @@ def test_404_names_the_model_and_requires_explicit_selection(tmp_path):
     client = Client(err, err, err, "OK")
     ctrl = runtime.HorusRuntimeController(repo=tmp_path, model="qwen25c-7b-16k:latest", client=client)
     try:
-        result = ctrl.run_conversational_objective("what can you do?")
+        # Built-in capability help no longer exercises the configured model.
+        result = ctrl.run_conversational_objective("? Explain the difference between a qubit and a bit.")
         assert result["code"] == "UNAVAILABLE" and not result["ok"]
         assert "/model" in result["error"] and "qwen25c-7b-16k:latest" in result["error"]
         assert {r[0] for r in client.requests} == {"qwen25c-7b-16k:latest"}
