@@ -163,7 +163,9 @@ class CloudFrontierClient(private val keyVault: SovereignApiKeyVault) {
         cleanPrompt: String,
         intent: EnhanceIntent,
         receipt: Sys021EvidenceReceipt,
-        modelOverride: String? = null
+        modelOverride: String? = null,
+        /** Used instead of [intent]'s prompt when the keyboard matched the request to the app. */
+        systemPrompt: String = intent.systemPrompt
     ): String = withContext(Dispatchers.IO) {
         Sys025StaticFirewall.assertSafePayload(cleanPrompt)
 
@@ -175,9 +177,9 @@ class CloudFrontierClient(private val keyVault: SovereignApiKeyVault) {
         val model = modelOverride?.takeIf { it.isNotBlank() } ?: provider.defaultModel
 
         val rawReply = when (provider) {
-            CloudProvider.GEMINI -> callGeminiHttps(apiKey, model, intent.systemPrompt, cleanPrompt, receipt)
-            CloudProvider.ANTHROPIC -> callAnthropicHttps(apiKey, model, intent.systemPrompt, cleanPrompt, receipt)
-            CloudProvider.MISTRAL -> callMistralHttps(apiKey, model, intent.systemPrompt, cleanPrompt, receipt)
+            CloudProvider.GEMINI -> callGeminiHttps(apiKey, model, systemPrompt, cleanPrompt, receipt)
+            CloudProvider.ANTHROPIC -> callAnthropicHttps(apiKey, model, systemPrompt, cleanPrompt, receipt)
+            CloudProvider.MISTRAL -> callMistralHttps(apiKey, model, systemPrompt, cleanPrompt, receipt)
         }
         Sys021TextSanitizer.sanitize(rawReply).cleanText.trim()
     }

@@ -1,6 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Build the latest main in Termux private storage and open Android's installer.
+# HORUS_BRANCH=<name> tries an unmerged branch instead: its unit tests must pass first, and the
+# HORUS command line in Termux is left as it is. The next ordinary update goes back to main.
 set -euo pipefail
 umask 077
 
@@ -35,7 +37,11 @@ aapt=$(command -v aapt2)
 "$aapt" version
 
 repo=https://github.com/quantum-osiris/horus.git
+HORUS_SOURCE_SET=${HORUS_SOURCE:+yes}
 root="$HOME/.local/share/horus-build"
+branch=${HORUS_BRANCH:-main}
+[[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$branch" != *..* ]] || die "HORUS_BRANCH is not a branch name."
+[[ "$branch" == main || -z "$update_id$HORUS_SOURCE_SET" ]] || die "HORUS_BRANCH can't be combined with an in-app update or HORUS_SOURCE."
 src="${HORUS_SOURCE:-$root/main}"
 export ANDROID_HOME="${HORUS_ANDROID_HOME:-$root/sdk}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
@@ -57,13 +63,13 @@ fi
 if [[ -n "${HORUS_SOURCE:-}" ]]; then
     revision=$(git ls-remote --exit-code "$repo" refs/heads/main | cut -f1)
 else
-    git -C "$src" fetch --depth=1 --no-tags "$repo" refs/heads/main
+    git -C "$src" fetch --depth=1 --no-tags "$repo" "refs/heads/$branch"
     revision=$(git -C "$src" rev-parse --verify 'FETCH_HEAD^{commit}')
     git -C "$src" switch --quiet --detach --no-overwrite-ignore "$revision"
 fi
 head=$(git -C "$src" rev-parse --verify HEAD)
 [[ "$head" == "$revision" ]] || die "Expected main at $revision. Update $src or unset HORUS_SOURCE."
-printf 'Building quantum-osiris/horus main at %s\n' "$revision"
+printf 'Building quantum-osiris/horus %s at %s\n' "$branch" "$revision"
 report_update "source:$revision"
 
 # Google's command-line tools 20 use a Java SDK manager that runs on OpenJDK 17.
@@ -95,6 +101,8 @@ fi
 
 cd "$src/android"
 export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.native=false -Dorg.gradle.vfs.watch=false"
+gradle_tasks=(:app:assembleDebug)
+[[ "$branch" == main ]] || gradle_tasks=(:app:testDebugUnitTest :app:assembleDebug)
 assemble_app() {
     bash ./gradlew --no-daemon --max-workers=2 --console=plain \
         -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8 -Dorg.gradle.native=false" \
@@ -102,7 +110,7 @@ assemble_app() {
         -Porg.gradle.java.installations.auto-download=false \
         -Pkotlin.compiler.execution.strategy=in-process \
         -Pandroid.aapt2FromMavenOverride="$aapt" \
-        -Phorus.envFile=/dev/null :app:assembleDebug
+        -Phorus.envFile=/dev/null "${gradle_tasks[@]}"
 }
 if [[ -n "$update_id" ]]; then
     report_update gradle

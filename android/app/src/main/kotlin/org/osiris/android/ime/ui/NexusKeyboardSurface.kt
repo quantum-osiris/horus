@@ -87,10 +87,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import org.osiris.android.ime.ai.AospLexicon
+import org.osiris.android.ime.clipboard.ClipHistoryRepository
+import org.osiris.android.ime.clipboard.ClipSearchStrip
 import org.osiris.android.ime.clipboard.EncryptedClipboardRepository
 import org.osiris.android.ime.clipboard.NexusClipboardDrawer
 import org.osiris.android.ime.context.KeyboardContextClassifier
 import org.osiris.android.ime.context.CompletionReadPolicy
+import org.osiris.android.ime.context.EnhanceSurface
 import org.osiris.android.ime.context.KeyboardContextKind
 import org.osiris.android.ime.hud.DualSubstrateHudController
 import org.osiris.android.ime.hud.DualSubstrateTerminalHudStrip
@@ -161,6 +164,30 @@ interface KeyboardActionListener {
     fun onSendSpecialKey(keyCode: Int, ctrl: Boolean = false) {}
     /** An editing tile in the split-gap deck. */
     fun onDeckTool(tool: DeckTool) {}
+    /** Insert a saved clip, and count it as pasted. */
+    fun onInsertClip(text: String) = onCommitText(text)
+    /** "This app is…": step to the next label for the app being typed in. */
+    fun onNextSurface() {}
+}
+
+/** While the clip search is open, keys type into the search line and never into the app. */
+private class ClipSearchKeys(
+    private val behind: KeyboardActionListener,
+    private val query: () -> String,
+    private val setQuery: (String) -> Unit,
+    private val close: () -> Unit
+) : KeyboardActionListener by behind {
+    override fun onCommitText(text: String) = setQuery((query() + text).take(80))
+    override fun onBackspaceChar() = setQuery(query().dropLast(1))
+    override fun onSwipeDeleteWords(wordCount: Int, finalized: Boolean) {
+        if (finalized) setQuery("")
+    }
+    override fun onCancelSwipeDelete() = Unit
+    override fun onMoveCursor(deltaChars: Int, extendSelection: Boolean) = Unit
+    override fun onEnterAction() = close()
+    override fun onPickSuggestion(prefix: String, word: String) = setQuery((query().removeSuffix(prefix) + word).take(80))
+    override fun onSendSpecialKey(keyCode: Int, ctrl: Boolean) = Unit
+    override fun onDeckTool(tool: DeckTool) = Unit
 }
 
 private object SamsungFoldKeyMaps {
@@ -260,6 +287,7 @@ fun NexusKeyboardSurface(
     privacyDecision: PrivacyDecision,
     hudController: DualSubstrateHudController,
     clipboardRepository: EncryptedClipboardRepository,
+    clipHistory: ClipHistoryRepository,
     listener: KeyboardActionListener,
     inputConnectionProvider: () -> InputConnection?,
     autoShiftFlow: StateFlow<AutoShift> = remember { MutableStateFlow(AutoShift()) },
@@ -267,8 +295,11 @@ fun NexusKeyboardSurface(
     /** Counts finished text fields, so per-field UI can close itself. */
     fieldChangeFlow: StateFlow<Int> = remember { MutableStateFlow(0) },
     /** Selection indices from onUpdateSelection, for the deck's "n characters selected" line. */
-    selectionFlow: StateFlow<SelectionSpan> = remember { MutableStateFlow(SelectionSpan()) }
+    selectionFlow: StateFlow<SelectionSpan> = remember { MutableStateFlow(SelectionSpan()) },
+    /** What Enhance does in this app. */
+    surfaceFlow: StateFlow<EnhanceSurface> = remember { MutableStateFlow(EnhanceSurface.OTHER) }
 ) {
+    val surface by surfaceFlow.collectAsState()
     val autoShift by autoShiftFlow.collectAsState()
     val selection by selectionFlow.collectAsState()
     val voice by voiceState.collectAsState()
@@ -329,10 +360,20 @@ fun NexusKeyboardSurface(
         }
     }
     var showClipboardDrawer by remember { mutableStateOf(false) }
+    // Null: not searching. Otherwise what has been typed into the clip search so far.
+    var clipQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(fieldChange) { clipQuery = null }
+    val keyListener = if (clipQuery == null) listener else ClipSearchKeys(
+        behind = listener,
+        query = { clipQuery.orEmpty() },
+        setQuery = { clipQuery = it },
+        close = { clipQuery = null }
+    )
 
     LaunchedEffect(privacyDecision.bypass) {
         if (privacyDecision.bypass) {
             showClipboardDrawer = false
+            clipQuery = null
             showAiPanel = false
         }
     }
@@ -389,17 +430,17 @@ fun NexusKeyboardSurface(
 
             KeyRole.ENTER -> {
                 listener.onHapticTick(strong = true)
-                listener.onEnterAction()
+                keyListener.onEnterAction()
             }
 
             KeyRole.SPACE -> {
                 listener.onHapticTick()
-                listener.onCommitText(" ")
+                keyListener.onCommitText(" ")
             }
 
             KeyRole.BACKSPACE -> {
                 listener.onHapticTick()
-                listener.onBackspaceChar()
+                keyListener.onBackspaceChar()
             }
 
             KeyRole.ALPHA, KeyRole.NUMBER, KeyRole.PUNCTUATION -> {
@@ -418,10 +459,10 @@ fun NexusKeyboardSurface(
                 }
                 if (ctrlKeyCode != null) {
                     ctrlArmed = false
-                    listener.onSendSpecialKey(ctrlKeyCode, ctrl = true)
+                    keyListener.onSendSpecialKey(ctrlKeyCode, ctrl = true)
                 } else {
                     ctrlArmed = false
-                    listener.onCommitText(out)
+                    keyListener.onCommitText(out)
                 }
                 if (shiftState == ShiftState.SHIFTED && keyPage == KeyPage.ALPHA) {
                     shiftState = ShiftState.LOWER
@@ -519,8 +560,10 @@ fun NexusKeyboardSurface(
                     listener.onHapticTick()
                     val opening = !showClipboardDrawer
                     showAiPanel = false
+                    clipQuery = null
                     showClipboardDrawer = opening
                     if (opening) {
+                        clipHistory.load()
                         clipboardRepository.captureCurrentSystemClipExplicit(privacyDecision)
                     }
                 }
@@ -563,7 +606,13 @@ fun NexusKeyboardSurface(
                 privacyDecision = privacyDecision,
                 palette = palette,
                 inputConnectionProvider = inputConnectionProvider,
-                onClose = { showAiPanel = false }
+                onClose = { showAiPanel = false },
+                surface = surface,
+                surfaceChosen = config.surfaceChoices.containsKey(privacyDecision.targetPackage),
+                onNextSurface = {
+                    listener.onHapticTick()
+                    listener.onNextSurface()
+                }
             )
         }
 
@@ -622,7 +671,8 @@ fun NexusKeyboardSurface(
                 privacyDecision = privacyDecision,
                 palette = palette,
                 inputConnectionProvider = inputConnectionProvider,
-                terminalContext = contextKind == KeyboardContextKind.TERMINAL
+                terminalContext = contextKind == KeyboardContextKind.TERMINAL,
+                surface = surface
             )
         }
 
@@ -639,16 +689,36 @@ fun NexusKeyboardSurface(
             )
         }
 
+        clipQuery?.let { query ->
+            ClipSearchStrip(
+                history = clipHistory,
+                query = query,
+                palette = palette,
+                onInsertClip = { text ->
+                    listener.onHapticTick()
+                    clipQuery = null
+                    listener.onInsertClip(text)
+                },
+                onClose = { clipQuery = null }
+            )
+        }
+
         if (showClipboardDrawer && !privacyDecision.bypass) {
             NexusClipboardDrawer(
                 repository = clipboardRepository,
+                history = clipHistory,
                 privacyDecision = privacyDecision,
                 palette = palette,
                 drawerHeight = matrixHeightDp,
                 isWideUnfolded = isUnfoldedWidePosture,
                 onInsertSnippet = { snippet ->
                     listener.onHapticTick()
-                    listener.onCommitText(snippet)
+                    listener.onInsertClip(snippet)
+                },
+                onSearch = {
+                    listener.onHapticTick()
+                    showClipboardDrawer = false
+                    clipQuery = ""
                 },
                 onPinCurrentSelectionFromEditor = {
                     inputConnectionProvider()?.getSelectedText(0)?.toString()
@@ -683,7 +753,7 @@ fun NexusKeyboardSurface(
                                 keyPage = keyPage,
                                 terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                                 onKeyTap = handleKeyTap,
-                                listener = listener
+                                listener = keyListener
                             )
                         }
                         if (!dockedRight) {
@@ -706,7 +776,7 @@ fun NexusKeyboardSurface(
                         keyPage = keyPage,
                         terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                         onKeyTap = handleKeyTap,
-                        listener = listener,
+                        listener = keyListener,
                         showCenterDeck = deckMode != CenterDeckMode.HIDDEN,
                         centerDeck = {
                             CenterDeck(
@@ -723,7 +793,8 @@ fun NexusKeyboardSurface(
                                 onOpenAiPanel = triggerAiActions,
                                 onHaptic = { listener.onHapticTick() },
                                 decksOpen = decksOpen,
-                                onToggleDecks = { decksOpen = !decksOpen }
+                                onToggleDecks = { decksOpen = !decksOpen },
+                                surface = surface
                             )
                         }
                     )
@@ -737,7 +808,7 @@ fun NexusKeyboardSurface(
                         keyPage = keyPage,
                         terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                         onKeyTap = handleKeyTap,
-                        listener = listener
+                        listener = keyListener
                     )
                 }
             }

@@ -52,6 +52,9 @@ try:  # Node Alpha relay helpers; optional (osiris-cli is read-only, imported if
 except Exception:  # pragma: no cover - depends on the host
     from horus.worker import _alpha_stub as edge_ipc_client  # type: ignore
 
+from horus.worker import enhance_context
+from horus.worker.clients import ClientKeyStore
+
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost"})
 DEFAULT_PORT = 8790
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -59,6 +62,7 @@ HEALTH_SIGNING_DOMAIN = "OSIRIS-BETA-HEALTH-V1"
 RECEIPT_SIGNING_DOMAIN = "OSIRIS-BETA-RECEIPT-V1"
 CLIENT_REQ_SIGNING_DOMAIN = "OSIRIS-BETA-CLIENT-REQ-V1"
 CLIENT_REPLAY_WINDOW_S = 300
+CLIENT_PUBKEY_HEADER = "X-OSIRIS-Client-Pubkey-Ed25519"
 CHALLENGE_HEX_RE = re.compile(r"^[0-9a-fA-F]{16,128}$")
 NONCE_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 
@@ -152,10 +156,14 @@ def scrub_ungrounded_claims(text: str) -> Tuple[str, List[str]]:
     stripped = text.strip()
     if not stripped:
         return "", []
-    segments = [seg.strip() for seg in re.split(r"(?<=[.!?])\s+|\n+", stripped) if seg.strip()]
+    # Odd entries are the separators, kept so paragraphs, list items and code keep their lines.
+    pieces = re.split(r"(\n+|(?<=[.!?])[ \t]+)", stripped)
     kept: List[str] = []
     dropped: List[str] = []
-    for seg in segments:
+    for i in range(0, len(pieces), 2):
+        seg, sep = pieces[i].strip(), (pieces[i + 1] if i + 1 < len(pieces) else "")
+        if not seg:
+            continue
         reasons: List[str] = []
         for pattern, reason in UNGROUNDED_CLAIM_PATTERNS:
             if pattern.search(seg) and reason not in reasons:
@@ -163,8 +171,8 @@ def scrub_ungrounded_claims(text: str) -> Tuple[str, List[str]]:
         if reasons:
             dropped.append(f"{seg} [{'; '.join(reasons)}]")
         else:
-            kept.append(seg)
-    return " ".join(kept).rstrip("\r\n"), dropped
+            kept.append(pieces[i].rstrip() + sep)
+    return "".join(kept).strip(), dropped
 
 
 class CanonicalizationUnavailable(RuntimeError):
@@ -355,6 +363,8 @@ def call_local_ollama(
     model: str = "qwen2.5-coder:7b",
     ollama_url: str = DEFAULT_OLLAMA_URL,
     timeout: float = 90.0,
+    max_tokens: int = 512,
+    num_ctx: int = 4096,
 ) -> Tuple[bool, str, str]:
     from osiris_cli.orchestration import model_router
     from osiris_cli.providers.ollama_compat import is_loopback_endpoint
@@ -385,10 +395,10 @@ def call_local_ollama(
             endpoint=ollama_url,
             system=system_prompt,
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=512,
+            max_tokens=max_tokens,
             temperature=0.2,
             timeout_s=float(timeout_budget),
-            num_ctx=4096,
+            num_ctx=num_ctx,
             think=False,
             task_family="code",
         )
@@ -460,6 +470,7 @@ def execute_grounded_enhance(
     preferred_model: str = "qwen2.5-coder:7b",
     ollama_url: str = DEFAULT_OLLAMA_URL,
     ollama_caller: Optional[Callable[..., Tuple[bool, str, str]]] = None,
+    context: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     caller = ollama_caller or call_local_ollama
     pre_clean_draft, input_dropped = scrub_ungrounded_claims(draft_text)
@@ -474,11 +485,20 @@ def execute_grounded_enhance(
         }
 
     sys_prompt = resolve_enhance_system_prompt(preset=preset, instruction=instruction)
+    reference, context_used = enhance_context.reference_block(
+        context or [], scrub=lambda t: scrub_ungrounded_claims(t)[0]
+    )
+    budget: Dict[str, int] = {}
+    if context_used:
+        sys_prompt = f"{sys_prompt} {enhance_context.SYSTEM_RULE}"
+        effective_input = f"{reference}\n\n{enhance_context.DRAFT_HEADING}\n{effective_input}"
+        budget = {"max_tokens": 1024, "num_ctx": 8192}
     ok, reply, used = caller(
         effective_input,
         system_prompt=sys_prompt,
         model=preferred_model,
         ollama_url=ollama_url,
+        **budget,
     )
     if not ok:
         return {
@@ -510,6 +530,7 @@ def execute_grounded_enhance(
         "dropped_claims": combined_dropped,
         "preset_applied": (preset or "grounded_sys024").strip().lower(),
         "model_used": used,
+        "context_items_used": context_used,
     }
 
 
@@ -524,6 +545,7 @@ def execute_governed_cli_command(
     ollama_caller: Optional[Callable[..., Tuple[bool, str, str]]] = None,
     client_authenticated: bool = False,
     authenticated_client_id: Optional[str] = None,
+    context: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     ws_root = workspace_root if workspace_root is not None else resolve_default_workspace_root()
     text = raw_command.strip()
@@ -546,6 +568,7 @@ def execute_governed_cli_command(
             preferred_model=preferred_model,
             ollama_url=ollama_url,
             ollama_caller=ollama_caller,
+            context=context,
         )
 
     bad_claim = contains_refuted_claim(text)
@@ -734,15 +757,24 @@ def build_worker_handler(
     worker_identity: Optional[WorkerEd25519Identity] = None,
     trusted_client_keys: Optional[Dict[str, str]] = None,
     require_client_auth: bool = True,
+    client_store: Optional[ClientKeyStore] = None,
 ):
+    """``trusted_client_keys`` fixes the approved keys; otherwise ``client_store`` is read live, so
+    ``horus worker allow`` takes effect without a restart."""
     identity = (
         worker_identity
         if worker_identity is not None
         else WorkerEd25519Identity(Ed25519PrivateKey.generate())
     )
-    pinned_clients: Dict[str, str] = (
-        dict(trusted_client_keys) if trusted_client_keys is not None else load_trusted_client_keys()
-    )
+    if client_store is None and trusted_client_keys is None:
+        client_store = ClientKeyStore()
+    fixed_clients: Dict[str, str] = dict(trusted_client_keys or {})
+
+    def pinned_key(key_id: str) -> Optional[str]:
+        if key_id in fixed_clients:
+            return fixed_clients[key_id]
+        return client_store.get(key_id) if client_store is not None else None
+
     replay_guard = ClientReplayGuard()
 
     class CliWorkerHandler(BaseHTTPRequestHandler):
@@ -803,6 +835,21 @@ def build_worker_handler(
                 return
             self._send_json(404, {"error": "NOT_FOUND"})
 
+        def _list_as_waiting(self, store: ClientKeyStore, key_id: str, ts: str, nonce: str, sig_b64: str,
+                             route_path: str, raw_body: bytes) -> bool:
+            pub_b64 = (self.headers.get(CLIENT_PUBKEY_HEADER) or "").strip()
+            if not pub_b64 or len(pub_b64) > 64:
+                return False
+            try:
+                if abs(time.time() - int(ts)) > CLIENT_REPLAY_WINDOW_S:
+                    return False
+                pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64, validate=True))
+                pub.verify(base64.b64decode(sig_b64, validate=True),
+                           _client_request_preimage("POST", route_path, ts, nonce, raw_body))
+            except (ValueError, InvalidSignature):
+                return False
+            return store.record_waiting(key_id, pub_b64)
+
         def do_POST(self) -> None:
             route_path = self.path.split("?", 1)[0]
             if route_path not in ("/v1/cli/execute", "/v1/enhance"):
@@ -824,9 +871,15 @@ def build_worker_handler(
                 if not (c_key_id and c_ts_str and c_nonce and c_sig_b64):
                     self._send_json(401, {"ok": False, "error": "CLIENT_AUTH_REQUIRED"})
                     return
-                pub_b64 = pinned_clients.get(c_key_id)
+                pub_b64 = pinned_key(c_key_id)
                 if not pub_b64:
-                    self._send_json(403, {"ok": False, "error": "CLIENT_KEY_UNPINNED"})
+                    # Still refused. A key that signed this request correctly is listed for the
+                    # operator, who alone can approve it with `horus worker allow <id>`.
+                    waiting = client_store is not None and self._list_as_waiting(
+                        client_store, c_key_id, c_ts_str, c_nonce, c_sig_b64, route_path, raw_body
+                    )
+                    self._send_json(403, {"ok": False, "error": "CLIENT_KEY_UNPINNED",
+                                          "client_key_id": c_key_id[:64], "waiting_for_approval": waiting})
                     return
                 try:
                     c_ts = int(c_ts_str)
@@ -868,7 +921,9 @@ def build_worker_handler(
             if route_path == "/v1/enhance":
                 draft = str(req.get("draft") or req.get("prompt") or req.get("command") or "")
                 command = f"/enhance {draft}"
+                context_items = enhance_context.clean_items(req.get("context"))
             else:
+                context_items = []
                 command = str(req.get("command") or "")
 
             ack_key_hex = str(req.get("ack_hmac_key_hex") or "").strip()
@@ -907,6 +962,7 @@ def build_worker_handler(
                 ollama_caller=ollama_caller,
                 client_authenticated=client_authenticated,
                 authenticated_client_id=authenticated_client_id,
+                **({"context": context_items} if context_items else {}),
             )
             output_text = str(result.get("output_text", ""))
             dropped_claims = list(result.get("dropped_claims") or [])
@@ -951,6 +1007,7 @@ def build_worker_handler(
                     "output_text": output_text,
                     "dropped_claims": dropped_claims,
                     "model_used": receipt_obj["model_used"],
+                    "context_items_used": int(result.get("context_items_used") or 0),
                     "execution_class": receipt_obj["execution_class"],
                     "hardware": False,
                     "receipt_jcs_sha256": receipt_hash,

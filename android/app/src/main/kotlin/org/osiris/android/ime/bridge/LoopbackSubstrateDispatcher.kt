@@ -13,6 +13,7 @@ import org.osiris.android.execution.DefaultFixedLengthLoopbackPoster
 import org.osiris.android.execution.FixedLengthLoopbackPoster
 import org.osiris.android.execution.LoopbackHttpResult
 import org.osiris.android.execution.SignedBetaLoopbackPoster
+import org.osiris.android.ime.context.EnhanceContext
 import org.osiris.android.ime.governance.GovernancePolicyException
 import org.osiris.android.ime.governance.Rfc8785Jcs
 import org.osiris.android.ime.governance.Sys021EvidenceReceipt
@@ -106,8 +107,41 @@ data class BetaWorkerResponse(
     val execution_id: String? = null,
     val task_id: String? = null,
     val receipt_jcs_sha256: String? = null,
-    val responder_node: String? = null
+    val responder_node: String? = null,
+    /** How many reference items the worker used; null from a worker too old to take any. */
+    val context_items_used: Int? = null
 )
+
+/** The worker's text, and whether it used the reference items sent with the request. */
+data class EnhanceReply(val text: String, val contextItemsUsed: Int?)
+
+/** Refusals from the PC worker, said as what happened and what to do. Pure Kotlin. */
+object BetaRefusal {
+    const val UNPINNED = "CLIENT_KEY_UNPINNED"
+
+    /** The PC command that allows this phone, or null when [message] is about something else. */
+    fun fixCommand(message: String?): String? =
+        message?.let { Regex("horus worker allow [0-9a-f]{16}").find(it)?.value }
+
+    fun explain(status: Int, body: String, shortCode: String): String {
+        fun refusedFor(code: String) = "\"$code\"" in body
+        return when {
+            UNPINNED in body && shortCode.isNotEmpty() ->
+                "Your PC hasn't allowed this phone yet, so nothing was run. This phone's code is $shortCode. " +
+                    "On the PC, check it against `horus worker clients`, then run: " +
+                    "horus worker allow ${shortCode.replace(" ", "")}"
+            refusedFor("BEARER_TOKEN_REQUIRED") ->
+                "Without the USB cable your PC also asks for the HORUS worker token, and this copy of the app " +
+                    "doesn't have one. Plug in USB, or install the app from the PC."
+            refusedFor("CLIENT_TIMESTAMP_EXPIRED") ->
+                "Your PC refused this because its clock and the phone's differ by more than 5 minutes."
+            refusedFor("OLLAMA_ENHANCE_FAILED") -> "Your PC answered, but its model didn't: " +
+                runCatching { BETA_JSON.decodeFromString<BetaWorkerResponse>(body).output_text }
+                    .getOrNull().orEmpty().take(200)
+            else -> "β:8790 HTTP $status: ${body.take(200)}"
+        }
+    }
+}
 
 /** ACT-09: last dispatch phase timings (payload build vs sign+transport). */
 data class DispatchTiming(
@@ -118,15 +152,22 @@ data class DispatchTiming(
 
 private val BETA_JSON = Json { ignoreUnknownKeys = true }
 
-/** The poster the keyboard uses: Node Beta requests signed with this app's client key. */
-fun signedBetaPoster(context: Context): FixedLengthLoopbackPoster {
+/** This app's client key for Node Beta. The private half never leaves the phone. */
+fun betaRequestSigner(context: Context): BetaClientRequestSigner {
     val storage = context.createDeviceProtectedStorageContext() ?: context
-    val key = BrokerEd25519Crypto.loadOrCreate(File(storage.filesDir, "keys/osiris_broker_client_ed25519.key"))
-    return SignedBetaLoopbackPoster(BetaClientRequestSigner(key), bearerToken = org.horus.app.BuildConfig.HORUS_WORKER_TOKEN)
+    return BetaClientRequestSigner(
+        BrokerEd25519Crypto.loadOrCreate(File(storage.filesDir, "keys/osiris_broker_client_ed25519.key"))
+    )
 }
 
+/** The poster the keyboard uses: Node Beta requests signed with this app's client key. */
+fun signedBetaPoster(signer: BetaClientRequestSigner): FixedLengthLoopbackPoster =
+    SignedBetaLoopbackPoster(signer, bearerToken = org.horus.app.BuildConfig.HORUS_WORKER_TOKEN)
+
 class LoopbackSubstrateDispatcher(
-    private val betaPoster: FixedLengthLoopbackPoster = DefaultFixedLengthLoopbackPoster
+    private val betaPoster: FixedLengthLoopbackPoster = DefaultFixedLengthLoopbackPoster,
+    /** This phone's code, for the message shown while the PC has not allowed it. */
+    private val clientShortCode: String = ""
 ) {
     @Volatile
     var lastDispatchTiming: DispatchTiming? = null
@@ -254,8 +295,9 @@ class LoopbackSubstrateDispatcher(
         intentName: String,
         receipt: Sys021EvidenceReceipt,
         preset: String = "grounded_sys024",
-        instruction: String = ""
-    ): String = withContext(Dispatchers.IO) {
+        instruction: String = "",
+        context: EnhanceContext = EnhanceContext.NONE
+    ): EnhanceReply = withContext(Dispatchers.IO) {
         val text = Sys021TextSanitizer.sanitize(cleanPrompt).cleanText
         Sys025StaticFirewall.assertSafePayload(text)
         val fields = mutableMapOf<String, Any>(
@@ -274,8 +316,15 @@ class LoopbackSubstrateDispatcher(
                 "preset" to preset
         )
         if (instruction.isNotBlank()) fields["instruction"] = instruction
-        val proposed = postBeta8790Enhance(Rfc8785Jcs.canonicalize(fields))
-        Sys021TextSanitizer.sanitize(proposed).cleanText
+        if (context.items.isNotEmpty()) {
+            fields["context"] = context.items.map { item ->
+                val clean = Sys021TextSanitizer.sanitize(item.text).cleanText
+                Sys025StaticFirewall.assertSafePayload(clean)
+                mapOf("label" to item.label, "text" to clean)
+            }
+        }
+        val reply = postBeta8790Enhance(Rfc8785Jcs.canonicalize(fields))
+        reply.copy(text = Sys021TextSanitizer.sanitize(reply.text).cleanText)
     }
 
     suspend fun dispatchBeta8790BoundedAdvance(
@@ -354,7 +403,11 @@ class LoopbackSubstrateDispatcher(
                     if (remoteError.isNotBlank()) {
                         throw GovernancePolicyException(
                             result.statusCode.coerceIn(400, 599),
-                            "β:8790 refused advance: $remoteError"
+                            if (remoteError == BetaRefusal.UNPINNED) {
+                                BetaRefusal.explain(result.statusCode, result.body, clientShortCode)
+                            } else {
+                                "β:8790 refused advance: $remoteError"
+                            }
                         )
                     }
                     break
@@ -365,13 +418,13 @@ class LoopbackSubstrateDispatcher(
         results
     }
 
-    private fun postBeta8790Enhance(payloadJson: String): String {
+    private fun postBeta8790Enhance(payloadJson: String): EnhanceReply {
         val bytes = payloadJson.toByteArray(StandardCharsets.UTF_8)
         val result = postBeta8790EnhanceBytes(bytes)
         if (result.statusCode !in 200..299) {
             throw GovernancePolicyException(
                 result.statusCode.coerceIn(400, 599),
-                "β:8790 HTTP ${result.statusCode}: ${result.body.take(200)}"
+                BetaRefusal.explain(result.statusCode, result.body, clientShortCode)
             )
         }
         val resp = runCatching { BETA_JSON.decodeFromString<BetaWorkerResponse>(result.body) }.getOrNull()
@@ -382,7 +435,7 @@ class LoopbackSubstrateDispatcher(
                 "β:8790 enhance refused: ${resp.error ?: "unknown"}"
             )
         }
-        return resp.output_text.orEmpty()
+        return EnhanceReply(resp.output_text.orEmpty(), resp.context_items_used)
     }
 
     private fun postBeta8790EnhanceBytes(payloadBytes: ByteArray): LoopbackHttpResult =

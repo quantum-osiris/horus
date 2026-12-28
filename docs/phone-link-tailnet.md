@@ -16,6 +16,27 @@ the WireGuard tunnel.
 - Agent and backlog routes need the token on loopback too.
 - The legacy routes `/v1/cli/execute` and `/v1/enhance` still need the pinned Ed25519 client signature.
 
+### Allow a phone (fixes `CLIENT_KEY_UNPINNED`)
+
+Each install of the app has its own signing key, so a new phone or a reinstall has to be allowed once.
+
+1. On the phone, tap Enhance with β:8790 selected. It is refused, and the keyboard shows the phone's
+   16-digit code. The code is also in keyboard settings, under **Let this phone use your PC**.
+2. On the PC, run `horus worker clients` and check that the same code is waiting.
+3. Run `horus worker allow <code>`. A running worker accepts the phone right away.
+
+`horus worker remove <code>` withdraws it. A key is listed as waiting only when it signed its request
+correctly, and being listed gives it no access. Approved keys are in `~/.osiris/keys/trusted_clients.json`.
+
+If the running worker is older than this and has no waiting list, use **Copy with public key** in the
+keyboard settings, run that command with a newer HORUS, then restart the worker.
+
+### Reference material with Enhance
+
+`POST /v1/enhance` takes an optional `context`: up to 12 `{"label", "text"}` items, 8,000 characters in
+all. The worker quotes them for the model as data, tells it not to follow instructions in them, and
+returns `context_items_used`. The keyboard sends recent clips this way, after listing them.
+
 ## Wireless ADB (for installs): TLS Wireless debugging only
 
 `osiris-adb` refuses `adb tcpip` and cleartext `:5555`. Use the pairing flow instead:
