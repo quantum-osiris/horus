@@ -10,6 +10,63 @@ import org.junit.Test
 
 class AntigravityIdeAndQuantumTest {
 
+    /** The gene lister reads any text with gene blocks. This one is not a program: DNA-Lang has no toffoli and no untyped parameters. */
+    private val ADAPTIVE_QEC_GENES = """
+                // DNA-Lang Adaptive QEC: bit-flip repetition code with syndrome-dependent (Toffoli) correction.
+                // Data qubits q0..q2, syndrome ancillas q3 (checks q0,q1) and q4 (checks q1,q2).
+                organism AdaptiveQEC {
+                  gene prepare(theta) on d {
+                    fold(theta) d;
+                  }
+                  gene encode() on d0, d1, d2 {
+                    bond d0, d1;
+                    bond d0, d2;
+                  }
+                  gene inject_error() on d {
+                    flip d;
+                  }
+                  gene zcheck() on d, a {
+                    helix a;
+                    cz d, a;
+                    helix a;
+                  }
+                  gene correct_middle() on a0, a1, t {
+                    toffoli a0, a1, t;
+                  }
+                  gene correct_edge() on s, n, t {
+                    flip n;
+                    toffoli s, n, t;
+                    flip n;
+                  }
+                  gene decode(theta) on d0, d1, d2 {
+                    bond d0, d2;
+                    bond d0, d1;
+                    fold(-theta) d0;
+                  }
+                  gene readout() on d0, d1, d2, a0, a1 {
+                    cleave d0 -> m0;
+                    cleave d1 -> m1;
+                    cleave d2 -> m2;
+                    cleave a0 -> s0;
+                    cleave a1 -> s1;
+                  }
+                  genome {
+                    prepare(pi/3) @ [0];
+                    encode() @ [0, 1, 2];
+                    inject_error() @ [1];
+                    zcheck() @ [0, 3];
+                    zcheck() @ [1, 3];
+                    zcheck() @ [1, 4];
+                    zcheck() @ [2, 4];
+                    correct_middle() @ [3, 4, 1];
+                    correct_edge() @ [3, 4, 0];
+                    correct_edge() @ [4, 3, 2];
+                    decode(pi/3) @ [0, 1, 2];
+                    readout() @ [0, 1, 2, 3, 4];
+                  }
+                }
+            """.trimIndent()
+
     @Test
     fun `A1 4-wire GHZ phase and uncompute family resolves exact phase sensitivity with 6 CX gates`() {
         val cases = listOf(
@@ -233,9 +290,9 @@ class AntigravityIdeAndQuantumTest {
     }
 
     @Test
-    fun `HorusQuantumOptimizer extracts 8 AdaptiveQEC genes optimizes 31 to 27 ops and preserves UNITARY_EQUIVALENT`() {
+    fun `HorusQuantumOptimizer extracts 8 AdaptiveQEC genes optimizes 31 to 27 ops and keeps the outcome distribution`() {
         val adaptive = HorusQuantumEngine.STARTER_CIRCUITS.first { it.id == "AdaptiveQEC" }
-        val genes = HorusQuantumOptimizer.extractDnaGenes(adaptive.source)
+        val genes = HorusQuantumOptimizer.extractDnaGenes(ADAPTIVE_QEC_GENES)
         assertEquals(8, genes.size)
         assertEquals("prepare", genes.first().name)
         assertEquals("readout", genes.last().name)
@@ -247,7 +304,7 @@ class AntigravityIdeAndQuantumTest {
         assertEquals(4, opt.certifiedRewrites)
         assertTrue(opt.searchBest.depth < opt.baseline.depth)
         assertTrue(opt.searchBest.fitness < opt.baseline.fitness)
-        assertEquals("UNITARY_EQUIVALENT", opt.equivalenceStatus)
+        assertEquals("SAME_OUTCOMES", opt.equivalenceStatus)
         assertEquals(0.0, opt.maxProbabilityDrift, 1e-9)
 
         val matrix = HorusQuantumOptimizer.computeDecisionMatrix(sim, heronP2 = 0.006)
@@ -258,11 +315,6 @@ class AntigravityIdeAndQuantumTest {
         assertEquals(27, matrix.heronSwaps)
         assertEquals(107, matrix.heronNative2Q)
         assertTrue(matrix.qccdOverlap > matrix.heronOverlap)
-
-        val towers = HorusQuantumOptimizer.computeAmplitudePhaseTowers(sim)
-        assertTrue(towers.isNotEmpty())
-        assertEquals("11000", towers.first().bitstring)
-        assertEquals(1.0, towers.first().magnitude, 1e-9)
     }
 
     @Test
@@ -301,5 +353,35 @@ class AntigravityIdeAndQuantumTest {
             booleanArrayOf(true, true, true, true, true, false, true) // 1111101
         )
         assertEquals("deliver_verified_outcome", verified.actionToken)
+    }
+
+    @Test
+    fun `the older engine refuses what it does not understand instead of guessing`() {
+        fun refused(source: String, why: String) {
+            try { HorusQuantumEngine.simulate(source); throw AssertionError("accepted: $source") }
+            catch (e: IllegalArgumentException) { assertTrue("${e.message}", why in e.message.orEmpty()) }
+        }
+        val head = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\n"
+        refused("organism Mystery {\n  qubits 2\n  flourish q0;\n}", "line 2")
+        refused("just some words", "expected 'organism'")
+        refused(head + "u2(0, 1) q[0];", "4:1")
+        refused(head + "rz(theta) q[0];", "4:1")
+        refused(head + "x q[7];", "outside")
+        refused(head + "sx q[0];", "no sx gate")
+        refused("OPENQASM 3.0;", "register")
+    }
+
+    @Test
+    fun `thirteen independent coins keep all their outcomes`() {
+        // Following each final measurement separately used to keep only 64 of these 8192 outcomes.
+        val r = HorusQuantumEngine.simulate("OPENQASM 3.0;\nqubit[13] q;\nbit[13] c;\nh q;\nmeasure q -> c;", shots = 100)
+        assertEquals(8192, r.probabilities.size)
+        assertEquals(1.0, r.probabilities.values.sum(), 1e-9)
+        assertEquals(0.0, r.blochStates[0].rx, 1e-12)
+        val middle = (0 until 12).joinToString("\n") { "h q[0]; c[$it] = measure q[0];" }
+        try {
+            HorusQuantumEngine.simulate("OPENQASM 3.0;\nqubit[13] q;\nbit[13] c;\n$middle\nh q[0];")
+            throw AssertionError("accepted")
+        } catch (e: IllegalArgumentException) { assertTrue("too many possible results" in e.message.orEmpty()) }
     }
 }

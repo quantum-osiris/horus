@@ -1,8 +1,12 @@
 package org.horus.app
 
+import org.horus.dnalang.QasmProgram
+import org.horus.dnalang.Simulator
+import org.horus.dnalang.SourceLanguage
+import org.horus.dnalang.Workbench
+import org.horus.dnalang.ZzKernel
 import java.security.MessageDigest
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
@@ -12,8 +16,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin deterministic classical quantum circuit compiler, statevector simulator,
- * Bloch-sphere partial-trace analyzer, Heavy-Hex vs QCCD routing estimator, and
+ * The Circuits screen's older engine. It runs OpenQASM programs whose later gates depend on measured bits, and it
+ * feeds the analysis cards: Bloch-sphere partial traces, Heavy-Hex vs QCCD routing estimator, and
  * RFC-8785-style SHA-256 simulation receipt generator for HORUS Antigravity IDE.
  *
  * Governance invariant: every local run sets `hardware = false`,
@@ -48,7 +52,6 @@ object HorusQuantumEngine {
         val ops: List<QuantumOp>,
         val openQasm3: String,
         val sourceLanguage: String,
-        val warnings: List<String> = emptyList(),
     )
 
     data class QubitBlochState(
@@ -115,8 +118,9 @@ object HorusQuantumEngine {
         val summary: String,
         val language: String, // "dna" or "qasm"
         val source: String,
-        val companionQasm: String? = null,
-    )
+    ) {
+        val fileName: String get() = "$id.$language"
+    }
 
     private class Mulberry32(seed: Int) {
         private var state: Int = seed
@@ -142,312 +146,34 @@ object HorusQuantumEngine {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun compileSourceToCircuit(rawSource: String, fallbackName: String = "Circuit"): ParsedCircuit {
-        val trimmed = rawSource.trim()
-        val matchingTemplate = STARTER_CIRCUITS.firstOrNull { it.source.trim() == trimmed && it.companionQasm != null }
-        if (matchingTemplate?.companionQasm != null) {
-            return parseOpenQasm3(
-                qasm = matchingTemplate.companionQasm,
-                circuitName = matchingTemplate.id,
-                originLang = "dna::}{::lang -> OpenQASM 3.0",
-            )
-        }
-        val lower = trimmed.lowercase(Locale.US)
-        val looksQasm = lower.startsWith("openqasm") || "qubit[" in lower || "qreg " in lower
-        return if (looksQasm) {
-            parseOpenQasm3(trimmed, fallbackName, "OpenQASM 3.0")
-        } else {
-            val loweredQasm = lowerDnaToOpenQasm3(trimmed)
-            parseOpenQasm3(loweredQasm, extractOrganismName(trimmed) ?: fallbackName, "dna::}{::lang -> OpenQASM 3.0")
-        }
-    }
-
-    private fun extractOrganismName(dna: String): String? =
-        Regex("""(?:organism|circuit)\s+([A-Za-z_][A-Za-z0-9_]*)""").find(dna)?.groupValues?.get(1)
-
     /**
-     * Lowers flat or genome-block DNA-Lang organisms (`helix`, `flip`, `phase_flip`,
-     * `fold(theta)`, `twist(phi)`, `bond`, `cz`, `toffoli`, `cleave`, `recycle`) into OpenQASM 3.0.
+     * Reads OpenQASM, or compiles dna::}{::lang with the real compiler and reads what it emits. Throws
+     * [IllegalArgumentException] with the reason when the program is wrong or uses something this engine lacks.
      */
-    fun lowerDnaToOpenQasm3(dnaSource: String): String {
-        val noComments = dnaSource.lines()
-            .map { line -> line.substringBefore("//").trim() }
-            .filter { it.isNotEmpty() }
-        val declaredQubits = Regex("""qubits\s+(\d+)""").find(dnaSource)?.groupValues?.get(1)?.toIntOrNull()
-        val qIndices = Regex("""(?:q|\[)\s*(\d+)""").findAll(dnaSource)
-            .mapNotNull { it.groupValues[1].toIntOrNull() }
-            .toList()
-        val nQ = max(declaredQubits ?: ((qIndices.maxOrNull() ?: 1) + 1), 1)
-        val out = mutableListOf(
-            "OPENQASM 3.0;",
-            "include \"stdgates.inc\";",
-            "qubit[$nQ] q;",
-            "bit[$nQ] c;",
-        )
-        var measuredAny = false
-        for (rawLine in noComments) {
-            val statements = rawLine.split(';').map { it.trim() }.filter { it.isNotEmpty() }
-            for (stmt in statements) {
-                when {
-                    stmt.startsWith("helix ") -> parseWireIdx(stmt.removePrefix("helix"))?.let { out += "h q[$it];" }
-                    stmt.startsWith("h ") -> parseWireIdx(stmt.removePrefix("h"))?.let { out += "h q[$it];" }
-                    stmt.startsWith("flip ") -> parseWireIdx(stmt.removePrefix("flip"))?.let { out += "x q[$it];" }
-                    stmt.startsWith("x ") -> parseWireIdx(stmt.removePrefix("x"))?.let { out += "x q[$it];" }
-                    stmt.startsWith("phase_flip ") -> parseWireIdx(stmt.removePrefix("phase_flip"))?.let { out += "z q[$it];" }
-                    stmt.startsWith("z ") -> parseWireIdx(stmt.removePrefix("z"))?.let { out += "z q[$it];" }
-                    stmt.startsWith("fold(") -> {
-                        val angle = stmt.substringAfter("fold(").substringBefore(")")
-                        val wire = parseWireIdx(stmt.substringAfter(")"))
-                        if (wire != null) out += "ry($angle) q[$wire];"
-                    }
-                    stmt.startsWith("twist(") -> {
-                        val angle = stmt.substringAfter("twist(").substringBefore(")")
-                        val wire = parseWireIdx(stmt.substringAfter(")"))
-                        if (wire != null) out += "rz($angle) q[$wire];"
-                    }
-                    stmt.startsWith("rx(") || stmt.startsWith("ry(") || stmt.startsWith("rz(") -> {
-                        val gate = stmt.take(2)
-                        val angle = stmt.substringAfter("(").substringBefore(")")
-                        val wire = parseWireIdx(stmt.substringAfter(")"))
-                        if (wire != null) out += "$gate($angle) q[$wire];"
-                    }
-                    stmt.startsWith("bond ") || stmt.startsWith("cx ") -> {
-                        val args = stmt.substringAfter(' ').split(',').mapNotNull { parseWireIdx(it) }
-                        if (args.size >= 2) out += "cx q[${args[0]}], q[${args[1]}];"
-                    }
-                    stmt.startsWith("cz ") -> {
-                        val args = stmt.substringAfter(' ').split(',').mapNotNull { parseWireIdx(it) }
-                        if (args.size >= 2) out += "cz q[${args[0]}], q[${args[1]}];"
-                    }
-                    stmt.startsWith("toffoli ") || stmt.startsWith("ccx ") -> {
-                        val args = stmt.substringAfter(' ').split(',').mapNotNull { parseWireIdx(it) }
-                        if (args.size >= 3) out += "ccx q[${args[0]}], q[${args[1]}], q[${args[2]}];"
-                    }
-                    stmt.startsWith("recycle") -> parseWireIdx(stmt.removePrefix("recycle"))?.let { out += "reset q[$it];" }
-                    stmt.startsWith("cleave ") || stmt.startsWith("measure ") -> {
-                        val lhs = stmt.substringAfter(' ').substringBefore("->")
-                        val rhs = stmt.substringAfter("->", lhs)
-                        val q = parseWireIdx(lhs)
-                        val c = parseWireIdx(rhs) ?: q
-                        if (q != null && c != null) {
-                            out += "c[$c] = measure q[$q];"
-                            measuredAny = true
-                        }
-                    }
-                }
-            }
-        }
-        if (out.size <= 4) {
-            // Default Bell pair if organism used high-level declarative headers without inline gates
-            out += "h q[0];"
-            if (nQ >= 2) out += "cx q[0], q[1];"
-        }
-        if (!measuredAny) {
-            for (i in 0 until nQ) out += "c[$i] = measure q[$i];"
-        }
-        return out.joinToString("\n")
-    }
-
-    private fun parseWireIdx(token: String): Int? =
-        Regex("""(\d+)""").find(token.trim())?.groupValues?.get(1)?.toIntOrNull()
-
-    fun parseAngleRadians(expr: String): Double {
-        val s = expr.trim().lowercase(Locale.US).replace("π", "pi").replace(" ", "")
-        if (s.isEmpty()) return 0.0
-        // Simple arithmetic parser supporting +/-, *, / and pi
-        val plusMinusTokens = mutableListOf<String>()
-        val current = StringBuilder()
-        for (i in s.indices) {
-            val ch = s[i]
-            if ((ch == '+' || ch == '-') && i > 0 && s[i - 1] != 'e' && s[i - 1] != '*' && s[i - 1] != '/') {
-                plusMinusTokens += current.toString()
-                current.clear()
-            }
-            current.append(ch)
-        }
-        if (current.isNotEmpty()) plusMinusTokens += current.toString()
-        var sum = 0.0
-        for (term in plusMinusTokens) {
-            var sign = 1.0
-            var body = term
-            if (body.startsWith("-")) {
-                sign = -1.0
-                body = body.drop(1)
-            } else if (body.startsWith("+")) {
-                body = body.drop(1)
-            }
-            val mulParts = body.split('*')
-            var prod = 1.0
-            for (mp in mulParts) {
-                val divParts = mp.split('/')
-                var v = atomValue(divParts[0])
-                for (d in 1 until divParts.size) {
-                    val denom = atomValue(divParts[d])
-                    if (abs(denom) > 1e-15) v /= denom
-                }
-                prod *= v
-            }
-            sum += sign * prod
-        }
-        return sum
-    }
-
-    private fun atomValue(atom: String): Double = when (atom) {
-        "", "1" -> 1.0
-        "pi" -> PI
-        else -> if (atom.endsWith("pi")) {
-            (atom.removeSuffix("pi").toDoubleOrNull() ?: 1.0) * PI
-        } else {
-            atom.toDoubleOrNull() ?: 0.0
-        }
+    fun compileSourceToCircuit(rawSource: String, fallbackName: String = "Circuit"): ParsedCircuit {
+        if (Workbench.languageOf(rawSource) == SourceLanguage.QASM3) return parseOpenQasm3(rawSource, fallbackName, "OpenQASM 3.0")
+        val c = Workbench.compile(rawSource)
+        val compiled = c.compiled
+            ?: throw IllegalArgumentException(c.diagnostics.first { it.error }.let { d -> d.line?.let { "line $it: ${d.message}" } ?: d.message })
+        return parseOpenQasm3(compiled.qasm, compiled.name, "dna::}{::lang -> OpenQASM 3.0")
     }
 
     fun parseOpenQasm3(qasm: String, circuitName: String = "OpenQASM3", originLang: String = "OpenQASM 3.0"): ParsedCircuit {
-        var numQubits = 0
-        var numClbits = 0
-        val ops = mutableListOf<QuantumOp>()
-        val warnings = mutableListOf<String>()
-
-        val cleanedLines = qasm.lines()
-            .map { it.substringBefore("//").trim() }
-            .filter { it.isNotEmpty() }
-        val statements = cleanedLines.joinToString(" ")
-            .split(';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-
-        for (rawStmt in statements) {
-            var stmt = rawStmt
-            if (stmt.startsWith("OPENQASM", ignoreCase = true) || stmt.startsWith("include", ignoreCase = true)) {
-                continue
-            }
-            Regex("""(?:qubit\[(\d+)\]|qreg\s+\w+\[(\d+)\])""", RegexOption.IGNORE_CASE).find(stmt)?.let { m ->
-                val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull() ?: 0
-                numQubits = max(numQubits, n)
-                continue
-            }
-            Regex("""(?:bit\[(\d+)\]|creg\s+\w+\[(\d+)\])""", RegexOption.IGNORE_CASE).find(stmt)?.let { m ->
-                val n = (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull() ?: 0
-                numClbits = max(numClbits, n)
-                continue
-            }
-
-            var condition: ClassicalCondition? = null
-            if (stmt.startsWith("if", ignoreCase = true)) {
-                val openParen = stmt.indexOf('(')
-                val closeParen = stmt.indexOf(')')
-                if (openParen >= 0 && closeParen > openParen) {
-                    val condExpr = stmt.substring(openParen + 1, closeParen)
-                    val checks = Regex("""\w+\[(\d+)\]\s*==\s*([01])""").findAll(condExpr)
-                        .map { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
-                        .toList()
-                    if (checks.isNotEmpty()) {
-                        condition = ClassicalCondition(checks)
-                    }
-                    stmt = stmt.substring(closeParen + 1).trim().trimStart('{').trimEnd('}').trim()
-                }
-            }
-
-            // Measurement: `c[0] = measure q[0]` or `measure q[0] -> c[0]`
-            val assignMeas = Regex("""\w+\[(\d+)\]\s*=\s*measure\s+\w+\[(\d+)\]""", RegexOption.IGNORE_CASE).find(stmt)
-            if (assignMeas != null) {
-                val cIdx = assignMeas.groupValues[1].toInt()
-                val qIdx = assignMeas.groupValues[2].toInt()
-                numQubits = max(numQubits, qIdx + 1)
-                numClbits = max(numClbits, cIdx + 1)
-                ops += QuantumOp(GateKind.MEASURE, listOf(qIdx), classicalBit = cIdx, condition = condition, label = "M")
-                continue
-            }
-            val arrowMeas = Regex("""measure\s+\w+\[(\d+)\]\s*->\s*\w+\[(\d+)\]""", RegexOption.IGNORE_CASE).find(stmt)
-            if (arrowMeas != null) {
-                val qIdx = arrowMeas.groupValues[1].toInt()
-                val cIdx = arrowMeas.groupValues[2].toInt()
-                numQubits = max(numQubits, qIdx + 1)
-                numClbits = max(numClbits, cIdx + 1)
-                ops += QuantumOp(GateKind.MEASURE, listOf(qIdx), classicalBit = cIdx, condition = condition, label = "M")
-                continue
-            }
-            if (stmt.equals("measure q", ignoreCase = true) || stmt.startsWith("measure ", ignoreCase = true)) {
-                val qIdx = parseWireIdx(stmt)
-                if (qIdx != null) {
-                    numQubits = max(numQubits, qIdx + 1)
-                    numClbits = max(numClbits, qIdx + 1)
-                    ops += QuantumOp(GateKind.MEASURE, listOf(qIdx), classicalBit = qIdx, condition = condition, label = "M")
-                } else if (numQubits > 0) {
-                    numClbits = max(numClbits, numQubits)
-                    for (i in 0 until numQubits) {
-                        ops += QuantumOp(GateKind.MEASURE, listOf(i), classicalBit = i, condition = condition, label = "M")
-                    }
-                }
-                continue
-            }
-
-            // Reset: `reset q[5]`
-            if (stmt.startsWith("reset ", ignoreCase = true)) {
-                val qIdx = parseWireIdx(stmt)
-                if (qIdx != null) {
-                    numQubits = max(numQubits, qIdx + 1)
-                    ops += QuantumOp(GateKind.RESET, listOf(qIdx), condition = condition, label = "|0⟩")
-                }
-                continue
-            }
-
-            // Parameterized rotation: rx(theta) q[i], ry(theta) q[i], rz(theta) q[i]
-            val rotMatch = Regex("""^(rx|ry|rz)\s*\(([^)]+)\)\s*(.+)$""", RegexOption.IGNORE_CASE).find(stmt)
-            if (rotMatch != null) {
-                val gName = rotMatch.groupValues[1].uppercase(Locale.US)
-                val angle = parseAngleRadians(rotMatch.groupValues[2])
-                val wire = parseWireIdx(rotMatch.groupValues[3])
-                if (wire != null) {
-                    numQubits = max(numQubits, wire + 1)
-                    val kind = GateKind.valueOf(gName)
-                    ops += QuantumOp(kind, listOf(wire), angleRad = angle, condition = condition, label = gName)
-                }
-                continue
-            }
-
-            // Standard unparameterized gates
-            val parts = stmt.split(Regex("""\s+"""), limit = 2)
-            val gateToken = parts[0].lowercase(Locale.US)
-            val argsRaw = parts.getOrElse(1) { "" }
-            val wires = Regex("""\w+\[(\d+)\]""").findAll(argsRaw).map { it.groupValues[1].toInt() }.toList()
-            wires.maxOrNull()?.let { numQubits = max(numQubits, it + 1) }
-
-            val kind = when (gateToken) {
-                "h" -> GateKind.H
-                "x" -> GateKind.X
-                "y" -> GateKind.Y
-                "z" -> GateKind.Z
-                "s" -> GateKind.S
-                "sdg" -> GateKind.SDG
-                "t" -> GateKind.T
-                "tdg" -> GateKind.TDG
-                "cx", "cnot" -> GateKind.CX
-                "cz" -> GateKind.CZ
-                "swap" -> GateKind.SWAP
-                "ccx", "toffoli" -> GateKind.CCX
-                "barrier" -> null
-                else -> {
-                    warnings += "Ignored unsupported statement: $stmt"
-                    null
-                }
-            }
-            if (kind != null && wires.isNotEmpty()) {
-                ops += QuantumOp(kind, wires, condition = condition, label = kind.name)
-            }
+        // Waiting does nothing in a noiseless run, so delays are left out here.
+        val program = QasmProgram.read(qasm.lines().joinToString("\n") { if (FLAT_DELAY.matches(it.trim())) "" else it })
+        val ops = program.ops.filter { it.name != "barrier" }.map { step ->
+            val kind = KINDS[step.name] ?: throw IllegalArgumentException("line ${step.line}: this analysis has no ${step.name} gate")
+            QuantumOp(
+                kind, step.qubits, angleRad = step.angle ?: 0.0, classicalBit = step.cbit ?: -1,
+                condition = step.condition.ifEmpty { null }?.let(::ClassicalCondition),
+                label = when (kind) { GateKind.MEASURE -> "M"; GateKind.RESET -> "|0⟩"; else -> kind.name },
+            )
         }
-        if (numQubits == 0) numQubits = 2
-        if (numClbits == 0) numClbits = numQubits
-        return ParsedCircuit(
-            name = circuitName,
-            numQubits = numQubits,
-            numClbits = numClbits,
-            ops = ops,
-            openQasm3 = qasm.trim(),
-            sourceLanguage = originLang,
-            warnings = warnings,
-        )
+        return ParsedCircuit(circuitName, program.numQubits, program.numCbits, ops, qasm.trim(), originLang)
     }
+
+    private val FLAT_DELAY = Regex("""delay\[[0-9.]+(ns|us|ms|s|dt)] q\[[0-9]+];""")
+    private val KINDS = GateKind.entries.associateBy { it.name.lowercase(Locale.US) }
 
     fun simulate(
         rawSource: String,
@@ -456,7 +182,8 @@ object HorusQuantumEngine {
         circuitName: String = "WorkbenchCircuit",
         maxLocalQubits: Int = MAX_LOCAL_QUBITS,
     ): QuantumSimulationResult {
-        val safeShots = shots.coerceIn(16, 16_384)
+        require(shots in 1..Simulator.MAX_SHOTS) { "shots must be between 1 and ${Simulator.MAX_SHOTS}" }
+        val safeShots = shots
         val circuit = compileSourceToCircuit(rawSource, circuitName)
         val routing = estimateRouting(circuit)
         val srcHash = sha256Hex(rawSource.trim())
@@ -501,7 +228,12 @@ object HorusQuantumEngine {
         initRe[0] = 1.0
         var branches = listOf(SimBranch(1.0, initRe, initIm, IntArray(max(circuit.numClbits, circuit.numQubits))))
 
-        for (op in circuit.ops) {
+        // A qubit's last measurement changes neither the outcome probabilities nor later gates: it only removes that
+        // qubit's X and Y components. Following both results of every such measurement would double the work each time.
+        val finalReads = finalMeasurements(circuit.ops)
+        val readOut = finalReads.map { circuit.ops[it].targets[0] }.toSet()
+        for ((opIndex, op) in circuit.ops.withIndex()) {
+            if (opIndex in finalReads) continue
             val nextBranches = mutableListOf<SimBranch>()
             for (b in branches) {
                 val condMet = op.condition?.bitChecks?.all { (idx, expected) ->
@@ -562,14 +294,10 @@ object HorusQuantumEngine {
                     }
                 }
             }
-            // Bound branch growth while keeping dominant weight
-            branches = if (nextBranches.size <= 64) {
-                nextBranches
-            } else {
-                val top = nextBranches.sortedByDescending { it.weight }.take(64)
-                val wSum = top.sumOf { it.weight }.coerceAtLeast(1e-12)
-                top.map { it.copy(weight = it.weight / wSum) }
+            if (nextBranches.size.toLong() * dim > MAX_BRANCH_AMPLITUDES) {
+                throw IllegalArgumentException("the measurements inside this circuit have too many possible results to follow on this device")
             }
+            branches = nextBranches
         }
 
         val fullProbs = DoubleArray(dim)
@@ -618,7 +346,8 @@ object HorusQuantumEngine {
             .associate { it.key to it.value }
 
         val blochStates = (0 until circuit.numQubits).map { wire ->
-            computeBlochForWire(branches, circuit.numQubits, wire)
+            val b = computeBlochForWire(branches, circuit.numQubits, wire)
+            if (wire in readOut) b.copy(rx = 0.0, ry = 0.0, purity = 0.5 * (1.0 + b.rz * b.rz)) else b
         }
 
         val canonicalOut = sortedCounts.entries.sortedBy { it.key }
@@ -648,6 +377,23 @@ object HorusQuantumEngine {
                 receiptSha256 = rcptHash,
             ),
         )
+    }
+
+    private const val MAX_BRANCH_AMPLITUDES = 1L shl 20
+
+    /** Unconditional measurements after which nothing touches the qubit and nothing reads or rewrites the bit. */
+    private fun finalMeasurements(ops: List<QuantumOp>): Set<Int> {
+        val out = hashSetOf<Int>()
+        val usedQubits = hashSetOf<Int>()
+        val usedBits = hashSetOf<Int>()
+        for (i in ops.indices.reversed()) {
+            val op = ops[i]
+            if (op.kind == GateKind.MEASURE && op.condition == null && op.targets[0] !in usedQubits && op.classicalBit !in usedBits) out += i
+            usedQubits += op.targets
+            if (op.classicalBit >= 0) usedBits += op.classicalBit
+            op.condition?.bitChecks?.forEach { usedBits += it.first }
+        }
+        return out
     }
 
     private fun probWireOne(re: DoubleArray, im: DoubleArray, wire: Int): Double {
@@ -880,68 +626,117 @@ object HorusQuantumEngine {
 
     val STARTER_CIRCUITS: List<StarterCircuitTemplate> = listOf(
         StarterCircuitTemplate(
+            id = "BellPhiPlus",
+            title = "Bell State |Φ+⟩ (2Q Baseline)",
+            category = "DNA-Lang",
+            qubits = 2,
+            summary = "Two entangled qubits: 00 and 11 with probability 1/2 each.",
+            language = "dna",
+            source = """
+                lang dna 0.5;
+
+                // One gene, one instance: a Bell pair.
+                organism BellPhiPlus {
+                  gene bell_pair() on a, b {
+                    helix a;
+                    bond a, b;
+                    cleave a -> ca;
+                    cleave b -> cb;
+                  }
+
+                  genome {
+                    bell_pair() @ [0, 1];
+                  }
+                }
+            """.trimIndent(),
+        ),
+        StarterCircuitTemplate(
+            id = "GHZ4Parity",
+            title = "GHZ-4 with a parity readout",
+            category = "DNA-Lang",
+            qubits = 4,
+            summary = "A four-qubit GHZ state read along the angle phi = pi/4, where only outcomes with an odd number of ones occur.",
+            language = "dna",
+            source = """
+                lang dna 0.5;
+
+                organism GHZ4Parity {
+                  gene prep() on q0, q1, q2, q3 {
+                    helix q0;
+                    bond q0, q1;
+                    bond q1, q2;
+                    bond q2, q3;
+                  }
+                  // Reads cos(phi) X + sin(phi) Y.
+                  gene readout(phi: angle) on q {
+                    twist(-phi) q;
+                    helix q;
+                    cleave q -> c;
+                  }
+                  genome {
+                    prep() @ [0, 1, 2, 3];
+                    readout(pi()/4) @ [0];
+                    readout(pi()/4) @ [1];
+                    readout(pi()/4) @ [2];
+                    readout(pi()/4) @ [3];
+                  }
+                }
+            """.trimIndent(),
+        ),
+        StarterCircuitTemplate(
+            id = "XY4Echo",
+            title = "XY4 decoupling sequence",
+            category = "DNA-Lang",
+            qubits = 2,
+            summary = "X and Y pulses with waits between them, shifted by half a slot on the second qubit. Without noise it returns to 00.",
+            language = "dna",
+            source = """
+                lang dna 0.5;
+
+                organism XY4Echo {
+                  gene xy4(T: duration) on q {
+                    helix q;
+                    wait(T/8) q;  echo(X) q;
+                    wait(T/4) q;  echo(Y) q;
+                    wait(T/4) q;  echo(X) q;
+                    wait(T/4) q;  echo(Y) q;
+                    wait(T/8) q;
+                    helix q;
+                    cleave q -> c;
+                  }
+                  gene xy4_shifted(T: duration) on q {
+                    helix q;
+                    wait(T/4) q;  echo(X) q;
+                    wait(T/4) q;  echo(Y) q;
+                    wait(T/4) q;  echo(X) q;
+                    wait(T/4) q;  echo(Y) q;
+                    helix q;
+                    cleave q -> c;
+                  }
+                  genome {
+                    xy4(8us) @ [0];
+                    xy4_shifted(8us) @ [1];
+                  }
+                }
+            """.trimIndent(),
+        ),
+        StarterCircuitTemplate(
+            id = "ZzKernel",
+            title = "ZZ feature map kernel",
+            category = "DNA-Lang",
+            qubits = 2,
+            summary = "One entry of a quantum kernel for two data points. Its value is the probability of 00.",
+            language = "dna",
+            source = ZzKernel.source(listOf(0.4, 1.1), listOf(0.5, 0.9)),
+        ),
+        StarterCircuitTemplate(
             id = "AdaptiveQEC",
             title = "Adaptive QEC (3Q Bit-Flip + Toffoli)",
             category = "QEC",
             qubits = 5,
             summary = "Injects X fault on q[1], extracts H-CZ-H syndromes into q[3..4], recovers via Toffoli -> 11000 (100%).",
-            language = "dna",
+            language = "qasm",
             source = """
-                // DNA-Lang Adaptive QEC: bit-flip repetition code with syndrome-dependent (Toffoli) correction.
-                // Data qubits q0..q2, syndrome ancillas q3 (checks q0,q1) and q4 (checks q1,q2).
-                organism AdaptiveQEC {
-                  gene prepare(theta) on d {
-                    fold(theta) d;
-                  }
-                  gene encode() on d0, d1, d2 {
-                    bond d0, d1;
-                    bond d0, d2;
-                  }
-                  gene inject_error() on d {
-                    flip d;
-                  }
-                  gene zcheck() on d, a {
-                    helix a;
-                    cz d, a;
-                    helix a;
-                  }
-                  gene correct_middle() on a0, a1, t {
-                    toffoli a0, a1, t;
-                  }
-                  gene correct_edge() on s, n, t {
-                    flip n;
-                    toffoli s, n, t;
-                    flip n;
-                  }
-                  gene decode(theta) on d0, d1, d2 {
-                    bond d0, d2;
-                    bond d0, d1;
-                    fold(-theta) d0;
-                  }
-                  gene readout() on d0, d1, d2, a0, a1 {
-                    cleave d0 -> m0;
-                    cleave d1 -> m1;
-                    cleave d2 -> m2;
-                    cleave a0 -> s0;
-                    cleave a1 -> s1;
-                  }
-                  genome {
-                    prepare(pi/3) @ [0];
-                    encode() @ [0, 1, 2];
-                    inject_error() @ [1];
-                    zcheck() @ [0, 3];
-                    zcheck() @ [1, 3];
-                    zcheck() @ [1, 4];
-                    zcheck() @ [2, 4];
-                    correct_middle() @ [3, 4, 1];
-                    correct_edge() @ [3, 4, 0];
-                    correct_edge() @ [4, 3, 2];
-                    decode(pi/3) @ [0, 1, 2];
-                    readout() @ [0, 1, 2, 3, 4];
-                  }
-                }
-            """.trimIndent(),
-            companionQasm = """
                 OPENQASM 3.0;
                 include "stdgates.inc";
                 qubit[5] q;
@@ -970,22 +765,8 @@ object HorusQuantumEngine {
             category = "QEC",
             qubits = 6,
             summary = "5 data + 1 recycled syndrome ancilla (XZZXI cyclic checks + 15-syndrome classical feed-forward) -> 000000 (100%).",
-            language = "dna",
+            language = "qasm",
             source = """
-                // DNA-Lang v2 [[5,1,3]] Laflamme Perfect Code: suppresses arbitrary single-qubit X, Y, Z faults.
-                organism LaflammePerfect513 {
-                  qubits 6
-                  syndromes 4
-                  readouts 5
-                  genome {
-                    prepare(pi/3, pi/5) @ [0]
-                    encode_513() @ [0, 1, 2, 3, 4]
-                    inject_depolarizing_fault() @ [2]
-                    feedforward_decode() @ [0, 1, 2, 3, 4]
-                  }
-                }
-            """.trimIndent(),
-            companionQasm = """
                 OPENQASM 3.0;
                 include "stdgates.inc";
                 qubit[6] q;
@@ -1117,28 +898,11 @@ object HorusQuantumEngine {
             source = buildRepetitionSyndromeQasm(distance = 7, faultWire = 5),
         ),
         StarterCircuitTemplate(
-            id = "BellPhiPlus",
-            title = "Bell State |Φ+⟩ (2Q Baseline)",
-            category = "Baseline",
-            qubits = 2,
-            summary = "Canonical 2-qubit maximally entangled pair: 50% |00⟩ + 50% |11⟩.",
-            language = "dna",
-            source = """
-                organism BellPhiPlus {
-                  qubits 2
-                  helix q0;
-                  bond q0, q1;
-                  cleave q0 -> c0;
-                  cleave q1 -> c1;
-                }
-            """.trimIndent(),
-        ),
-        StarterCircuitTemplate(
             id = "SurfacePatch16Q_Capsule",
-            title = "Surface Code 16Q (Capsule Handoff Demo)",
+            title = "Surface-code patch, 16 qubits",
             category = "Capsule",
             qubits = 16,
-            summary = "16-qubit Heavy-Hex syndrome patch (>13Q mobile limit) demonstrating deterministic Execution Capsule CLI handoff.",
+            summary = "Sixteen qubits, two of them measured. The simulators on the phone run it; the analysis below stops at 13 qubits.",
             language = "qasm",
             source = """
                 OPENQASM 3.0;

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +26,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,7 +44,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -597,42 +594,6 @@ private fun BlochAxisBar(axis: String, value: Double, color: Color) {
                 .background(HorusPalette.BgElevated),
         ) {
             Box(Modifier.fillMaxWidth(norm).fillMaxHeight().background(color))
-        }
-    }
-}
-
-@Composable
-fun RoutingAndReceiptCard(result: HorusQuantumEngine.QuantumSimulationResult) {
-    val context = LocalContext.current
-    val rcpt = result.receipt
-
-    SectionCard(
-        title = "Evidence Receipt (RFC 8785 JCS)",
-        subtitle = "${rcpt.engine} · ${rcpt.scientificValidity}",
-        badge = rcpt.evidenceClass,
-        badgeColor = HorusPalette.ResearchViolet,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = HorusPalette.BgCode,
-            border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("receipt_id:     ${rcpt.receiptId}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = HorusPalette.AccentCyan)
-                Text("source_sha256:  ${rcpt.sourceSha256.take(28)}…", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = HorusPalette.TextMuted)
-                Text("qasm_sha256:    ${rcpt.qasmSha256.take(28)}…", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = HorusPalette.TextMuted)
-                Text("receipt_sha256: ${rcpt.receiptSha256.take(28)}…", fontFamily = FontFamily.Monospace, fontSize = 10.5.sp, color = HorusPalette.VerifiedGreen)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { copyToClipboard(context, "OpenQASM 3.0", result.circuit.openQasm3) }) {
-                Text("Copy OpenQASM 3.0", fontSize = 11.5.sp)
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { copyToClipboard(context, "OSIRIS Receipt SHA-256", rcpt.receiptSha256) }) {
-                Text("Copy Receipt SHA", fontSize = 11.5.sp)
-            }
         }
     }
 }

@@ -1,0 +1,137 @@
+{
+ "acceptance_criteria": null,
+ "artifacts": {
+  "counts_output_sha256": "0e14e7bdea3c09c9092ba541709fe60c144dc06091707f1d638baa07ed5cbc7e",
+  "openqasm3": "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nbit[2] c;\nh q[0];\ndelay[1000ns] q[1];\ncx q[0], q[1];\nbarrier q[0], q[1];\nc[0] = measure q[0];\nc[1] = measure q[1];\nbarrier q[0], q[1];\n",
+  "source": "lang dna 0.5;\n// π ≠ 3\norganism Bell {\n  gene g() on a, b { helix a; wait(1us) b; bond a, b; barrier a, b; cleave a -> x; cleave b -> y; }\n  genome { g() @ [0, 1]; }\n}\n",
+  "source_language": "dna::}{::lang"
+ },
+ "baseline": null,
+ "controls": [
+  "circuit fixed by SHA-256",
+  "fixed simulator seed",
+  "ideal simulator, no noise model"
+ ],
+ "created_at": "2026-12-27T04:00:00+00:00",
+ "dataset_provenance": {
+  "circuit": "bell.dna",
+  "circuit_profile": {
+   "ir": {
+    "n_qubits": 2,
+    "ops": 7,
+    "sha256": "02e31ba8a881f991bda3ff7f9b7f8774b57f830690166c49b65a6785027fb9e9"
+   },
+   "measurement_map": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "num_bits": 2,
+   "schedule": [
+    [
+     1,
+     "delay",
+     [
+      1
+     ],
+     "0.000001"
+    ],
+    [
+     3,
+     "barrier",
+     [
+      0,
+      1
+     ],
+     null
+    ],
+    [
+     6,
+     "barrier",
+     [
+      0,
+      1
+     ],
+     null
+    ]
+   ],
+   "schedule_unit": "seconds",
+   "timing_model": "ideal_idle"
+  },
+  "circuit_sha256": "bbdae6362fb4b8be1f471ff46aba5753a9a22f9d74eae47991eb2d00e4714205",
+  "compiler_pin": {
+   "git_head": null,
+   "working_tree_sha256": "be913f7c274e534489927fa1254d0d7d51a94d8ca85310f430a1fc73c8a5dcb1"
+  },
+  "lcid": "bf090918bfac8e0b89c4a02b2d1ca8d189c6140e8e7d59525d79da0ddcf68778",
+  "openqasm3_sha256": "7bba21786ebb1ad70fb40c289aba7142fb2bb55a45b4ebc8efbed294275ba2c5"
+ },
+ "dependent_variables": [
+  "measurement outcome counts",
+  "outcome probabilities"
+ ],
+ "disconfirming_outcomes": null,
+ "error": null,
+ "execution_environment": {
+  "hardware": false,
+  "kind": "local_simulation",
+  "platform": "test",
+  "python": "none (Kotlin)",
+  "sandbox": "android-app",
+  "simulator": "horus-kotlin-statevector 1",
+  "simulator_sha256": "be913f7c274e534489927fa1254d0d7d51a94d8ca85310f430a1fc73c8a5dcb1"
+ },
+ "execution_identity_sha256": "7a15c8d56714c0234a456945552e4894e62cb60a433d7484fe2cf7fdee4e2020",
+ "execution_mode": "CLASSICAL_SIMULATION",
+ "execution_tier": "IDEAL SIM",
+ "experiment_id": "exp_20261227040000_000001",
+ "experimental_unit": "one simulated execution of the circuit, repeated `shots` times",
+ "hypothesis": "",
+ "independent_variables": {
+  "circuit": "bell.dna",
+  "seed": 7,
+  "shots": 1000
+ },
+ "limitations": [
+  "Local simulation on an ideal (noiseless) simulator: not a measurement on quantum hardware.",
+  "Counts are sampled with the recorded seed; another seed gives different counts.",
+  "Delays and barriers do nothing in this simulation."
+ ],
+ "randomization": {
+  "applies_to": "simulator sampling (horus-kotlin-statevector 1)",
+  "seed": 7
+ },
+ "receipt_sha256": "329926c715bf41e1588e111743b7e8d8ea8a4d27d10241a3cb9653b9dd9bfe2e",
+ "reproduced": null,
+ "reproduces": null,
+ "research_question": "Is it a Bell pair?",
+ "results": {
+  "counts": {
+   "00": 537,
+   "11": 463
+  },
+  "counts_sha256": "0e14e7bdea3c09c9092ba541709fe60c144dc06091707f1d638baa07ed5cbc7e",
+  "probabilities": {
+   "00": 0.537,
+   "11": 0.463
+  },
+  "total_shots": 1000
+ },
+ "schema": "horus.experiment.v1",
+ "seed": 7,
+ "shots": 1000,
+ "status": "completed",
+ "versions": {
+  "dnalang": "horus-dnalang-kotlin 1",
+  "dnalang_ported_from": "dnalang-core 65a5e5a007220a8487790ec35a6f55fa21a47919",
+  "dnalang_revision": null,
+  "dnalang_source": "android/dnalang-adapter/src/main/kotlin/org/horus/dnalang",
+  "horus": "0.0.0-test",
+  "qiskit": null
+ }
+}

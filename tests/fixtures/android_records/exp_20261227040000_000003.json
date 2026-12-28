@@ -1,0 +1,147 @@
+{
+ "acceptance_criteria": null,
+ "artifacts": {
+  "counts_output_sha256": "f300a6243eea3bacb6982439b30a6c0cad69ead72f24741814b089b2339817be",
+  "openqasm3": "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nbit[2] c;\nh q[0];\ndelay[1000ns] q[1];\ncx q[0], q[1];\nbarrier q[0], q[1];\nc[0] = measure q[0];\nc[1] = measure q[1];\nbarrier q[0], q[1];\n",
+  "source": "lang dna 0.5;\n// π ≠ 3\norganism Bell {\n  gene g() on a, b { helix a; wait(1us) b; bond a, b; barrier a, b; cleave a -> x; cleave b -> y; }\n  genome { g() @ [0, 1]; }\n}\n",
+  "source_language": "dna::}{::lang"
+ },
+ "baseline": null,
+ "controls": [
+  "circuit fixed by SHA-256",
+  "fixed simulator seed",
+  "stated noise model, simulated exactly"
+ ],
+ "created_at": "2026-12-27T04:00:00+00:00",
+ "dataset_provenance": {
+  "circuit": "bell.dna",
+  "circuit_profile": {
+   "ir": {
+    "n_qubits": 2,
+    "ops": 7,
+    "sha256": "02e31ba8a881f991bda3ff7f9b7f8774b57f830690166c49b65a6785027fb9e9"
+   },
+   "measurement_map": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "num_bits": 2,
+   "schedule": [
+    [
+     1,
+     "delay",
+     [
+      1
+     ],
+     "0.000001"
+    ],
+    [
+     3,
+     "barrier",
+     [
+      0,
+      1
+     ],
+     null
+    ],
+    [
+     6,
+     "barrier",
+     [
+      0,
+      1
+     ],
+     null
+    ]
+   ],
+   "schedule_unit": "seconds",
+   "timing_model": "ideal_idle"
+  },
+  "circuit_sha256": "bbdae6362fb4b8be1f471ff46aba5753a9a22f9d74eae47991eb2d00e4714205",
+  "compiler_pin": {
+   "git_head": null,
+   "working_tree_sha256": "be913f7c274e534489927fa1254d0d7d51a94d8ca85310f430a1fc73c8a5dcb1"
+  },
+  "lcid": "bf090918bfac8e0b89c4a02b2d1ca8d189c6140e8e7d59525d79da0ddcf68778",
+  "openqasm3_sha256": "7bba21786ebb1ad70fb40c289aba7142fb2bb55a45b4ebc8efbed294275ba2c5"
+ },
+ "dependent_variables": [
+  "measurement outcome counts",
+  "outcome probabilities"
+ ],
+ "disconfirming_outcomes": null,
+ "error": null,
+ "execution_environment": {
+  "hardware": false,
+  "kind": "local_simulation",
+  "noise": {
+   "model": "pauli-depolarizing+readout-flip",
+   "one_qubit": "0.001",
+   "readout_flip": "0.02",
+   "two_qubit": "0.01"
+  },
+  "platform": "test",
+  "python": "none (Kotlin)",
+  "sandbox": "android-app",
+  "simulator": "horus-kotlin-density-matrix 1",
+  "simulator_sha256": "be913f7c274e534489927fa1254d0d7d51a94d8ca85310f430a1fc73c8a5dcb1"
+ },
+ "execution_identity_sha256": "b223d0b6518785264d75a252b0791d4fa29821f0643a1cfa32279164e8d72810",
+ "execution_mode": "CLASSICAL_SIMULATION",
+ "execution_tier": "NOISY SIM",
+ "experiment_id": "exp_20261227040000_000003",
+ "experimental_unit": "one simulated execution of the circuit, repeated `shots` times",
+ "hypothesis": "",
+ "independent_variables": {
+  "circuit": "bell.dna",
+  "seed": 11,
+  "shots": 2000
+ },
+ "limitations": [
+  "Local simulation with the stated noise model: not a measurement on quantum hardware and not a model of a named device.",
+  "Counts are sampled with the recorded seed; another seed gives different counts.",
+  "Delays and barriers do nothing in this simulation."
+ ],
+ "randomization": {
+  "applies_to": "simulator sampling (horus-kotlin-density-matrix 1)",
+  "seed": 11
+ },
+ "receipt_sha256": "35f9ea2791c62c72e19254c4f00c125a22044eb2eebc0345682ca9e6b3fa057a",
+ "reproduced": null,
+ "reproduces": null,
+ "research_question": "Is it a Bell pair?",
+ "results": {
+  "counts": {
+   "00": 976,
+   "01": 40,
+   "10": 42,
+   "11": 942
+  },
+  "counts_sha256": "f300a6243eea3bacb6982439b30a6c0cad69ead72f24741814b089b2339817be",
+  "probabilities": {
+   "00": 0.488,
+   "01": 0.02,
+   "10": 0.021,
+   "11": 0.471
+  },
+  "total_shots": 2000
+ },
+ "schema": "horus.experiment.v1",
+ "seed": 11,
+ "shots": 2000,
+ "status": "completed",
+ "versions": {
+  "dnalang": "horus-dnalang-kotlin 1",
+  "dnalang_ported_from": "dnalang-core 65a5e5a007220a8487790ec35a6f55fa21a47919",
+  "dnalang_revision": null,
+  "dnalang_source": "android/dnalang-adapter/src/main/kotlin/org/horus/dnalang",
+  "horus": "0.0.0-test",
+  "qiskit": null
+ }
+}

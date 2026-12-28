@@ -1,7 +1,12 @@
 package org.horus.app
 
 import android.Manifest
+import android.app.Application
+import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -16,22 +21,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,25 +46,49 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.horus.dnalang.DnaLang
+import org.horus.dnalang.ExperimentStore
+import org.horus.dnalang.Host
+
+/** Keeps the workbench across navigation, folding and rotation. */
+class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
+    val session = HorusQuantumEngine.STARTER_CIRCUITS.first().let { first ->
+        WorkbenchSession(
+            viewModelScope, ExperimentStore(File(app.filesDir, "experiments")),
+            Host(BuildConfig.VERSION_NAME, "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.SUPPORTED_ABIS.first()}"),
+            Dispatchers.Default, first.source, first.fileName,
+        )
+    }
+}
 
 @Composable
 fun AntigravityIdeScreen(
@@ -74,70 +98,70 @@ fun AntigravityIdeScreen(
     onConsumeIncomingDraft: () -> Unit,
     onPromoteSeed: (MissionDraftSeed) -> Unit,
     jumpTarget: EditorJumpTarget? = null,
+    workbench: WorkbenchViewModel = viewModel(),
 ) {
-    val starterList = HorusQuantumEngine.STARTER_CIRCUITS
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val session = workbench.session
+    val state by session.state.collectAsState()
     var activePane by rememberSaveable { mutableStateOf(IdeWorkspacePane.WORKBENCH) }
-    var selectedTemplateId by rememberSaveable { mutableStateOf(starterList.first().id) }
-    var editorSource by rememberSaveable { mutableStateOf(starterList.first().source) }
-    var cursorOffset by rememberSaveable { mutableIntStateOf(0) }
-    var highlightedFaultLine by rememberSaveable { mutableIntStateOf(0) }
-    var shotsInput by rememberSaveable { mutableStateOf("1024") }
-    var seedInput by rememberSaveable { mutableStateOf("42") }
     var tierIdx by rememberSaveable { mutableIntStateOf(0) }
     var targetIdx by rememberSaveable { mutableIntStateOf(0) }
+    var analysisOpen by rememberSaveable { mutableStateOf(false) }
+    var jumpLine by remember { mutableStateOf<Int?>(null) }
     val activeTier = QuantumBarModel.pick(QuantumExecutionTier.entries, tierIdx)
     val activeTarget = QuantumBarModel.pick(QuantumBackendTarget.entries, targetIdx)
-    var simResult by remember {
-        mutableStateOf(
-            HorusQuantumEngine.simulate(
-                rawSource = starterList.first().source,
-                shots = 1024,
-                seed = 42,
-                circuitName = starterList.first().id,
-            )
-        )
-    }
-
     val captureGuard = remember { HorusCaptureGovernanceGuard() }
     val watchdog = remember { HorusPowerAndLinkWatchdog() }
-    var heronP2 by rememberSaveable { mutableFloatStateOf(0.006f) }
 
-    val optReport = remember(simResult.circuit) {
-        HorusQuantumOptimizer.runPassOrderingSearch(simResult.circuit)
+    // The field owns the text while someone types. It is replaced only when a program is loaded.
+    var editor by remember(state.loaded) { mutableStateOf(TextFieldValue(state.source)) }
+    // Survives the system closing the app in the background. Long programs would not fit in saved state.
+    var kept by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(Unit) {
+        kept?.let { (source, name) -> if (session.state.value.loaded == 0 && session.state.value.source != source) session.load(source, name) }
     }
-    val decisionMatrix = remember(simResult, heronP2) {
-        HorusQuantumOptimizer.computeDecisionMatrix(simResult, heronP2 = heronP2.toDouble())
+    LaunchedEffect(state.source, state.fileName) {
+        kept = if (state.source.length <= 50_000) listOf(state.source, state.fileName) else null
     }
-    val selectTemplate: (HorusQuantumEngine.StarterCircuitTemplate) -> Unit = { tmpl ->
-        selectedTemplateId = tmpl.id
-        editorSource = tmpl.source
-        cursorOffset = 0
-        highlightedFaultLine = 0
-        simResult = HorusQuantumEngine.simulate(
-            tmpl.source,
-            shotsInput.toIntOrNull() ?: 1024,
-            seedInput.toIntOrNull() ?: 42,
-            tmpl.id,
-        )
+    fun moveTo(line: Int, column: Int) {
+        editor = editor.copy(selection = TextRange(EditorLineCursorMetrics.offsetForLineAndColumn(editor.text, line, column)))
     }
-    val forkOptimizedToEditor: (String) -> Unit = { optimizedQasm ->
-        editorSource = optimizedQasm
-        cursorOffset = 0
-        highlightedFaultLine = 0
-        simResult = HorusQuantumEngine.simulate(
-            rawSource = optimizedQasm,
-            shots = shotsInput.toIntOrNull() ?: 1024,
-            seed = seedInput.toIntOrNull() ?: 42,
-            circuitName = "${simResult.circuit.name}_opt",
-        )
+
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val (name, text) = withContext(Dispatchers.IO) { WorkbenchFiles.read(context, uri) }
+                session.load(text, name)
+            } catch (e: IOException) {
+                session.say("The file could not be opened: ${e.message}", error = true)
+            } catch (e: SecurityException) {
+                session.say("Android did not allow opening that file.", error = true)
+            }
+        }
+    }
+    var toWrite by remember { mutableStateOf<String?>(null) }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val text = toWrite
+        toWrite = null
+        if (uri != null && text != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) { WorkbenchFiles.write(context, uri, text) }
+                session.say("Saved.")
+            } catch (e: IOException) {
+                session.say("The file could not be saved: ${e.message}", error = true)
+            } catch (e: SecurityException) {
+                session.say("Android did not allow saving there.", error = true)
+            }
+        }
     }
 
     LaunchedEffect(jumpTarget?.revision) {
         val jt = jumpTarget ?: return@LaunchedEffect
         if (jt.revision > 0) {
             activePane = IdeWorkspacePane.WORKBENCH
-            highlightedFaultLine = jt.line1Based.coerceAtLeast(1)
-            cursorOffset = EditorLineCursorMetrics.offsetForLineAndColumn(editorSource, jt.line1Based, jt.col1Based)
+            jumpLine = jt.line1Based.coerceAtLeast(1)
+            moveTo(jt.line1Based, jt.col1Based)
         }
     }
 
@@ -146,9 +170,7 @@ fun AntigravityIdeScreen(
             val cleaned = incomingDraft.removePrefix("__COMPILE_DNA__:").trim()
             val lower = cleaned.lowercase(Locale.US)
             if ("openqasm" in lower || "organism " in lower || "qubit[" in lower || "helix " in lower) {
-                editorSource = cleaned
-                cursorOffset = 0
-                simResult = HorusQuantumEngine.simulate(cleaned, 1024, 42, "CapturedCircuit")
+                session.load(cleaned, if ("openqasm" in lower) "shared.qasm" else "shared.dna")
                 activePane = IdeWorkspacePane.WORKBENCH
             } else {
                 captureGuard.submitCapture(cleaned, "inbox/shared_capture.md", "OPERATOR_LOCAL", "stage")
@@ -156,6 +178,72 @@ fun AntigravityIdeScreen(
             }
             onConsumeIncomingDraft()
         }
+    }
+
+    val editorCard: @Composable () -> Unit = {
+        WorkbenchEditorCard(
+            state = state,
+            editor = editor,
+            onEdit = { next ->
+                if (next.text != editor.text) jumpLine = null
+                editor = next
+                session.edit(next.text)
+            },
+            jumpLine = jumpLine,
+            onJump = ::moveTo,
+            onForm = session::setForm,
+            onRun = session::run,
+            onStop = session::stop,
+            onOpenFile = { openFile.launch(arrayOf("*/*")) },
+            onSaveFile = { toWrite = state.source; saveFile.launch(state.fileName) },
+            onKernel = { session.load(it, "ZzKernel.dna") },
+            onPromote = state.run?.recordId?.let { id ->
+                {
+                    val run = state.run!!
+                    onPromoteSeed(
+                        MissionDraftSeed(
+                            title = "Review circuit ${run.name}",
+                            objective = "Review the local simulation ${run.name} (${run.tier}, ${run.shots} shots, seed ${run.seed}), record $id.\n\n${run.source.take(20_000)}",
+                            kind = "research",
+                        )
+                    )
+                }
+            },
+        )
+    }
+    val resultCards: @Composable () -> Unit = {
+        state.run?.let { WorkbenchResultCard(it, stale = it.source != state.source) }
+        WorkbenchCircuitCard(state)
+        WorkbenchRecordsCard(
+            records = state.records,
+            busy = state.busy != null,
+            notice = state.notice,
+            onCheck = session::check,
+            onRerun = session::rerun,
+            onOpen = session::openRecord,
+            onExport = { id ->
+                scope.launch {
+                    try {
+                        toWrite = session.recordText(id)
+                        saveFile.launch("$id.json")
+                    } catch (e: IllegalArgumentException) {
+                        session.say(WorkbenchSession.sentence(e.message), error = true, record = id)
+                    } catch (e: IOException) {
+                        session.say(WorkbenchSession.sentence(e.message), error = true, record = id)
+                    }
+                }
+            },
+        )
+        CircuitAnalysisSection(
+            source = state.current?.let { c -> c.compiled?.qasm ?: c.dynamic?.let { state.source } },
+            dna = state.source,
+            name = state.current?.compiled?.name?.takeIf { it != "circuit" } ?: state.fileName,
+            open = analysisOpen,
+            onToggle = { analysisOpen = !analysisOpen },
+            tier = activeTier,
+            target = activeTarget,
+            onFork = { qasm -> session.load(qasm, "optimized.qasm") },
+        )
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -172,8 +260,8 @@ fun AntigravityIdeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // One bar for every choice the screen used to stack as chip rows: the pane, and in
-                    // the IDE the starter circuit, the execution tier and the backend target.
-                    for (picker in QuantumBarModel.pickersFor(activePane)) {
+                    // the IDE the example circuit and, with the analysis open, the execution tier and the backend target.
+                    for (picker in QuantumBarModel.pickersFor(activePane, analysisOpen)) {
                         when (picker) {
                             QuantumBarPicker.PANE -> HorusPickerChip(
                                 label = activePane.label,
@@ -184,12 +272,12 @@ fun AntigravityIdeScreen(
                             )
                             QuantumBarPicker.CIRCUIT -> {
                                 val templates = HorusQuantumEngine.STARTER_CIRCUITS
-                                val current = templates.indexOfFirst { it.id == selectedTemplateId }
+                                val current = templates.indexOfFirst { it.source == state.source }
                                 HorusPickerChip(
-                                    label = templates.getOrNull(current)?.let { "${it.id} (${it.qubits}Q)" } ?: "Circuit",
+                                    label = templates.getOrNull(current)?.let { "${it.id} (${it.qubits}Q)" } ?: "Examples",
                                     options = templates.map { "${it.category}: ${it.id} (${it.qubits}Q)" },
                                     selectedIndex = current,
-                                    onSelect = { selectTemplate(templates[it]) },
+                                    onSelect = { session.load(templates[it].source, templates[it].fileName) },
                                     testTag = "ide_circuit_picker",
                                 )
                             }
@@ -229,134 +317,28 @@ fun AntigravityIdeScreen(
             if (wideSplit && activePane == IdeWorkspacePane.WORKBENCH) {
                 Row(Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
+                        modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        ExecutionTierAndCapsuleBar(simResult, optReport, decisionMatrix, activeTier, activeTarget)
-                        WorkbenchEditorSection(
-                            selectedTemplateId = selectedTemplateId,
-                            editorSource = editorSource,
-                            cursorOffset = cursorOffset,
-                            faultLine = highlightedFaultLine.takeIf { it > 0 },
-                            simResult = simResult,
-                            shotsInput = shotsInput,
-                            seedInput = seedInput,
-                            onSourceAndCursorChange = { src, cur ->
-                                editorSource = src
-                                cursorOffset = cur
-                            },
-                            onShotsChange = { shotsInput = it },
-                            onSeedChange = { seedInput = it },
-                            onRunSim = {
-                                simResult = HorusQuantumEngine.simulate(
-                                    editorSource,
-                                    shotsInput.toIntOrNull() ?: 1024,
-                                    seedInput.toIntOrNull() ?: 42,
-                                    selectedTemplateId,
-                                )
-                            },
-                            onPromote = {
-                                onPromoteSeed(
-                                    MissionDraftSeed(
-                                        title = "Quantum Circuit Verification: ${simResult.circuit.name}",
-                                        objective = "Verify ${simResult.circuit.name} (${simResult.circuit.numQubits}Q) receipt ${simResult.receipt.receiptId}\n\n${simResult.circuit.openQasm3}",
-                                        kind = "research",
-                                    )
-                                )
-                            },
-                        )
-                        FaultInjectionVsControlCard(simResult.circuit)
-                        PassOrderingOptimizerCard(optReport, onForkOptimizedQasm = forkOptimizedToEditor)
-                    }
+                    ) { editorCard() }
                     VerticalDivider(color = HorusPalette.BorderSubtle)
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp),
+                        modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        QuantumCircuitDiagramCard(simResult.circuit, editorSource, optReport)
-                        Quantum3dHistogramSuiteCard(simResult, decisionMatrix)
-                        BlochSphereVisualizerCard(simResult.blochStates)
-                        ThreeColumnDecisionMatrixCard(
-                            result = simResult,
-                            heronP2 = heronP2,
-                            onHeronP2Change = { heronP2 = it },
-                            matrix = decisionMatrix,
-                        )
-                        RoutingAndReceiptCard(simResult)
-                    }
+                    ) { resultCards() }
                 }
             } else {
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        when (activePane) {
-                            IdeWorkspacePane.WORKBENCH -> {
-                                ExecutionTierAndCapsuleBar(simResult, optReport, decisionMatrix, activeTier, activeTarget)
-                                WorkbenchEditorSection(
-                                    selectedTemplateId = selectedTemplateId,
-                                    editorSource = editorSource,
-                                    cursorOffset = cursorOffset,
-                                    faultLine = highlightedFaultLine.takeIf { it > 0 },
-                                    simResult = simResult,
-                                    shotsInput = shotsInput,
-                                    seedInput = seedInput,
-                                    onSourceAndCursorChange = { src, cur ->
-                                        editorSource = src
-                                        cursorOffset = cur
-                                    },
-                                    onShotsChange = { shotsInput = it },
-                                    onSeedChange = { seedInput = it },
-                                    onRunSim = {
-                                        simResult = HorusQuantumEngine.simulate(
-                                            editorSource,
-                                            shotsInput.toIntOrNull() ?: 1024,
-                                            seedInput.toIntOrNull() ?: 42,
-                                            selectedTemplateId,
-                                        )
-                                    },
-                                    onPromote = {
-                                        onPromoteSeed(
-                                            MissionDraftSeed(
-                                                title = "Quantum Circuit Verification: ${simResult.circuit.name}",
-                                                objective = "Verify ${simResult.circuit.name} (${simResult.circuit.numQubits}Q) receipt ${simResult.receipt.receiptId}",
-                                                kind = "research",
-                                            )
-                                        )
-                                    },
-                                )
-                                QuantumCircuitDiagramCard(simResult.circuit, editorSource, optReport)
-                                Quantum3dHistogramSuiteCard(simResult, decisionMatrix)
-                                BlochSphereVisualizerCard(simResult.blochStates)
-                                FaultInjectionVsControlCard(simResult.circuit)
-                                PassOrderingOptimizerCard(optReport, onForkOptimizedQasm = forkOptimizedToEditor)
-                                ThreeColumnDecisionMatrixCard(
-                                    result = simResult,
-                                    heronP2 = heronP2,
-                                    onHeronP2Change = { heronP2 = it },
-                                    matrix = decisionMatrix,
-                                )
-                                RoutingAndReceiptCard(simResult)
-                            }
-                            IdeWorkspacePane.CAPTURE -> CaptureAndVoicePane(captureGuard, isis, coordinator, onPromoteSeed)
-                            IdeWorkspacePane.POWER_VAULT -> PowerAndVaultPane(watchdog)
-                            IdeWorkspacePane.EVIDENCE -> EvidenceAndQualificationPane()
+                    when (activePane) {
+                        IdeWorkspacePane.WORKBENCH -> {
+                            editorCard()
+                            resultCards()
                         }
+                        IdeWorkspacePane.CAPTURE -> CaptureAndVoicePane(captureGuard, isis, coordinator, onPromoteSeed)
+                        IdeWorkspacePane.POWER_VAULT -> PowerAndVaultPane(watchdog)
+                        IdeWorkspacePane.EVIDENCE -> EvidenceAndQualificationPane()
                     }
                 }
             }
@@ -364,175 +346,92 @@ fun AntigravityIdeScreen(
     }
 }
 
+/** Files the user picks in Android's own dialog. Nothing else on the phone is read or written. */
+private object WorkbenchFiles {
+    fun read(context: Context, uri: Uri): Pair<String, String> {
+        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+        val limit = DnaLang.MAX_SOURCE
+        val bytes = (context.contentResolver.openInputStream(uri) ?: throw IOException("it is not available")).use { input ->
+            val out = ByteArrayOutputStream()
+            val part = ByteArray(65_536)
+            while (true) {
+                val n = input.read(part)
+                if (n < 0) break
+                out.write(part, 0, n)
+                if (out.size() > limit) throw IOException("it is larger than a program can be")
+            }
+            out.toByteArray()
+        }
+        val text = try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (e: CharacterCodingException) {
+            throw IOException("it is not a text file", e)
+        }
+        return (name ?: "opened.dna") to text.removePrefix("\uFEFF").replace("\r\n", "\n")
+    }
+
+    fun write(context: Context, uri: Uri, text: String) {
+        // "wt" cuts off what is left of a longer file.
+        (context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("the place is not available")).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+    }
+}
+
+private class CircuitAnalysis(val sim: HorusQuantumEngine.QuantumSimulationResult, val opt: HorusQuantumOptimizer.OptimizationReport)
+
+/** The diagram, optimizer and backend estimates. Worked out only when opened, and never part of a record. */
 @Composable
-private fun WorkbenchEditorSection(
-    selectedTemplateId: String,
-    editorSource: String,
-    cursorOffset: Int,
-    faultLine: Int?,
-    simResult: HorusQuantumEngine.QuantumSimulationResult,
-    shotsInput: String,
-    seedInput: String,
-    onSourceAndCursorChange: (String, Int) -> Unit,
-    onShotsChange: (String) -> Unit,
-    onSeedChange: (String) -> Unit,
-    onRunSim: () -> Unit,
-    onPromote: () -> Unit,
+private fun CircuitAnalysisSection(
+    source: String?,
+    dna: String,
+    name: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    tier: QuantumExecutionTier,
+    target: QuantumBackendTarget,
+    onFork: (String) -> Unit,
 ) {
-    var tfValue by remember(editorSource, cursorOffset) {
-        val safe = cursorOffset.coerceIn(0, editorSource.length)
-        mutableStateOf(TextFieldValue(text = editorSource, selection = TextRange(safe)))
+    var heronP2 by rememberSaveable { mutableFloatStateOf(0.006f) }
+    val analysis by produceState<Pair<CircuitAnalysis?, String?>>(null to null, source, open) {
+        value = null to null
+        if (!open) return@produceState
+        value = if (source == null) null to "Fix the errors in the program first." else try {
+            withContext(Dispatchers.Default) {
+                val circuit = HorusQuantumEngine.parseOpenQasm3(source)
+                require(circuit.numQubits <= HorusQuantumEngine.MAX_LOCAL_QUBITS && circuit.ops.size <= 2_000) {
+                    "The analysis covers up to ${HorusQuantumEngine.MAX_LOCAL_QUBITS} qubits and 2000 gates."
+                }
+                val sim = HorusQuantumEngine.simulate(source, circuitName = name)
+                CircuitAnalysis(sim, HorusQuantumOptimizer.runPassOrderingSearch(sim.circuit)) to null
+            }
+        } catch (e: IllegalArgumentException) {
+            null to WorkbenchSession.sentence(e.message)
+        }
     }
-    val cursorMetrics = remember(tfValue.text, tfValue.selection.end) {
-        EditorLineCursorMetrics.resolveCursor(tfValue.text, tfValue.selection.end)
-    }
-
     SectionCard(
-        title = "Antigravity DNA-Lang & OpenQASM 3.0 Workbench",
-        subtitle = "Deterministic Mulberry32 statevector & projective QEC branch engine (<=13Q local)",
-        badge = if (faultLine != null) "DIAG Ln $faultLine" else "OFFLINE READY",
-        badgeColor = if (faultLine != null) HorusPalette.ErrorRose else HorusPalette.VerifiedGreen,
+        title = "Circuit analysis",
+        subtitle = "Diagram, optimizer and rough hardware estimates",
+        trailing = { TextButton(onClick = onToggle, modifier = Modifier.testTag("ide_analysis_toggle")) { Text(if (open) "Hide" else "Show", fontSize = 12.sp) } },
     ) {
-        // The starter circuit is picked in the screen's top bar.
-        HorusQuantumEngine.STARTER_CIRCUITS.firstOrNull { it.id == selectedTemplateId }?.let { tmpl ->
-            Text(tmpl.summary, fontSize = 12.sp, color = HorusPalette.TextSecondary)
-        }
-
-        // Line-Numbered Quantum Source Editor + Live Status HUD
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = HorusPalette.BgCode,
-            border = BorderStroke(1.dp, HorusPalette.BorderSubtle),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                val totalLines = cursorMetrics.totalLines.coerceAtLeast(1)
-                Row(Modifier.fillMaxWidth().padding(10.dp)) {
-                    Column(
-                        modifier = Modifier.padding(end = 10.dp),
-                        horizontalAlignment = Alignment.End,
-                    ) {
-                        for (ln in 1..totalLines) {
-                            val isFault = faultLine == ln
-                            val isActive = cursorMetrics.line1Based == ln
-                            val prefix = when {
-                                isFault -> "● "
-                                isActive -> "› "
-                                else -> "  "
-                            }
-                            Text(
-                                text = "$prefix${ln.toString().padStart(2, ' ')}",
-                                fontFamily = HorusFonts.Mono,
-                                fontWeight = if (isFault || isActive) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                textAlign = TextAlign.End,
-                                color = when {
-                                    isFault -> HorusPalette.ErrorRose
-                                    isActive -> HorusPalette.AccentCyan
-                                    else -> HorusPalette.TextMuted
-                                },
-                            )
-                        }
-                    }
-
-                    Box(
-                        Modifier
-                            .width(1.dp)
-                            .height((totalLines * 18).coerceAtLeast(126).dp)
-                            .background(HorusPalette.BorderSubtle),
-                    )
-                    androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
-
-                    BasicTextField(
-                        value = tfValue,
-                        onValueChange = { next ->
-                            tfValue = next
-                            onSourceAndCursorChange(next.text, next.selection.end)
-                        },
-                        textStyle = TextStyle(
-                            fontFamily = HorusFonts.Mono,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = HorusPalette.VerifiedGreen,
-                        ),
-                        cursorBrush = SolidColor(HorusPalette.AccentCyan),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 126.dp)
-                            .testTag("ide_source_editor"),
-                    )
-                }
-
-                HorizontalDivider(color = HorusPalette.BorderSubtle)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(HorusPalette.BgElevated.copy(alpha = 0.72f))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Ln ${cursorMetrics.line1Based}, Col ${cursorMetrics.column1Based}",
-                        fontFamily = HorusFonts.Mono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        color = HorusPalette.AccentCyan,
-                    )
-                    Text(
-                        text = "${simResult.circuit.numQubits}Q • ${simResult.circuit.ops.size} ops",
-                        fontFamily = HorusFonts.Mono,
-                        fontSize = 10.5.sp,
-                        color = HorusPalette.VerifiedGreen,
-                    )
-                    Text(
-                        text = simResult.receipt.evidenceClass,
-                        fontFamily = HorusFonts.Mono,
-                        fontSize = 10.5.sp,
-                        color = HorusPalette.ResearchViolet,
-                    )
-                    Text(
-                        text = "JCS ${simResult.receipt.receiptSha256.take(10)}",
-                        fontFamily = HorusFonts.Mono,
-                        fontSize = 10.5.sp,
-                        color = HorusPalette.TextMuted,
-                    )
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedTextField(
-                value = shotsInput,
-                onValueChange = onShotsChange,
-                label = { Text("Shots") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
+        if (open) {
+            Text(
+                "The hardware numbers come from gate counts and assumed error rates. They are not measurements, and delays are ignored.",
+                fontSize = 12.sp, color = HorusPalette.TextSecondary,
             )
-            OutlinedTextField(
-                value = seedInput,
-                onValueChange = onSeedChange,
-                label = { Text("PRNG Seed") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                onClick = onRunSim,
-                modifier = Modifier.testTag("ide_run_simulation_button"),
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Run Classical Simulation")
-                Text(" Run Classical Sim", fontWeight = FontWeight.SemiBold)
-            }
-            FilledTonalButton(onClick = onPromote) {
-                Text("Promote Mission")
-            }
+            analysis.second?.let { Text(it, fontSize = 12.sp, color = HorusPalette.WarningAmber) }
+            if (analysis.first == null && analysis.second == null) Text("Working…", fontSize = 12.sp, color = HorusPalette.TextMuted)
         }
     }
+    val a = analysis.first ?: return
+    val matrix = remember(a, heronP2) { HorusQuantumOptimizer.computeDecisionMatrix(a.sim, heronP2 = heronP2.toDouble()) }
+    ExecutionTierAndCapsuleBar(a.sim, a.opt, matrix, tier, target)
+    QuantumCircuitDiagramCard(a.sim.circuit, dna, a.opt)
+    Quantum3dHistogramSuiteCard(a.sim, matrix)
+    BlochSphereVisualizerCard(a.sim.blochStates)
+    FaultInjectionVsControlCard(a.sim.circuit)
+    PassOrderingOptimizerCard(a.opt, onForkOptimizedQasm = onFork)
+    ThreeColumnDecisionMatrixCard(result = a.sim, heronP2 = heronP2, onHeronP2Change = { heronP2 = it }, matrix = matrix)
 }
 
 @Composable
