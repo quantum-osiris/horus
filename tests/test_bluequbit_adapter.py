@@ -11,6 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
+# peaked_solver imports these at module level; they come with the "full" extra and are absent on Termux.
+pytest.importorskip("numpy")
+pytest.importorskip("qiskit")
+pytest.importorskip("qiskit_aer")
+
 from horus.integrations.bluequbit_adapter import (
     BlueQubitAdapter,
     BlueQubitExecutionError,

@@ -7,6 +7,11 @@ from __future__ import annotations
 
 import pytest
 
+# peaked_solver imports these at module level; they come with the "full" extra and are absent on Termux.
+pytest.importorskip("numpy")
+pytest.importorskip("qiskit")
+pytest.importorskip("qiskit_aer")
+
 from horus.research.contracts import ExecutionTier
 from horus.research.peaked_solver import (
     PeakedSolverError,
