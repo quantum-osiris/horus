@@ -11,7 +11,7 @@ import kotlinx.serialization.SerializationException
 
 internal val githubBuild get() = BuildConfig.HORUS_RELEASE_KEY.isNotEmpty()
 
-internal data class GitHubRelease(val revision: String, val digest: String) {
+internal data class GitHubRelease(val revision: String, val digest: String, val code: Int = 0) {
     init {
         require(revision.matches(Regex("[a-f0-9]{40}")) && digest.matches(Regex("[a-f0-9]{64}")))
     }
@@ -48,13 +48,27 @@ internal fun parseRelease(
         return null
     }
     if (release.draft || release.prerelease) return null
+    val signed = parseSignedNote(release.body, installed, installedCode, publicKey) ?: return null
+    if (release.tag != "android-${signed.revision}") return null
+    val apk = release.assets.singleOrNull { it.name == "HORUS.apk" } ?: return null
+    if (apk.state != "uploaded" || (apk.digest != null && apk.digest != "sha256:${signed.digest}")) return null
+    return signed
+}
+
+internal fun newestSigned(first: GitHubRelease?, second: GitHubRelease?): GitHubRelease? = when {
+    first == null -> second
+    second == null -> first
+    first.code == second.code && first != second -> null
+    first.code >= second.code -> first
+    else -> second
+}
+
+internal fun parseSignedNote(body: String, installed: String, installedCode: Int, publicKey: String): GitHubRelease? {
+    if (body.length > 65_536) return null
     val (payload, version, revision, digest, signature) =
-        manifest.findAll(release.body).singleOrNull()?.destructured ?: return null
+        manifest.findAll(body).singleOrNull()?.destructured ?: return null
     val code = version.toIntOrNull() ?: return null
     if (code < installedCode || (code == installedCode) != (revision == installed)) return null
-    if (release.tag != "android-$revision") return null
-    val apk = release.assets.singleOrNull { it.name == "HORUS.apk" } ?: return null
-    if (apk.state != "uploaded" || (apk.digest != null && apk.digest != "sha256:$digest")) return null
     val verified = try {
         val base64 = Base64.getDecoder()
         val key = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(base64.decode(publicKey)))
@@ -68,5 +82,5 @@ internal fun parseRelease(
     } catch (_: IllegalArgumentException) {
         false
     }
-    return if (verified) GitHubRelease(revision, digest) else null
+    return if (verified) GitHubRelease(revision, digest, code) else null
 }

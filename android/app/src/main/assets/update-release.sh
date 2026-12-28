@@ -46,8 +46,14 @@ report_update "source:$revision"
 
 if [[ "$mode" == upgrade ]]; then
     report_update download
-    curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 \
-        --output "$stage/HORUS.apk" "$repo/releases/download/android-$revision/HORUS.apk" || exit 73
+    download_apk() {
+        curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 \
+            --output "$stage/HORUS.apk" "$1"
+    }
+    # Both origins use the same signed digest and are pinned to the CLI source revision.
+    download_apk "$repo/releases/download/android-$revision/HORUS.apk" ||
+        download_apk "https://raw.githubusercontent.com/quantum-osiris/horus/android-file-$revision/HORUS.apk" ||
+        exit 73
     report_update verify
     printf '%s  %s\n' "$digest" "$stage/HORUS.apk" | sha256sum -c - || exit 72
     mv -f "$stage/HORUS.apk" "$root/HORUS.apk"

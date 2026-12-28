@@ -67,7 +67,7 @@ The offline install above uses `--no-deps`, so the full-screen workspace also ne
 
 ### Install HORUS on Android
 
-[Download the latest signed HORUS.apk](https://github.com/quantum-osiris/horus/releases/latest/download/HORUS.apk)
+[Download the latest signed HORUS.apk](https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/HORUS.apk)
 on Android 13 or newer. Follow [one-time Termux setup](android/README.md#install-the-github-apk)
 to install the CLI. **Update both** uses the same signed release for the CLI and the app.
 No Android build tools are needed on the phone. Check the migration notes before switching

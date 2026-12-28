@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 
 private const val MAIN_REF = "https://api.github.com/repos/quantum-osiris/horus/git/ref/heads/main"
 private const val RELEASE = "https://api.github.com/repos/quantum-osiris/horus/releases/latest"
+private const val DOWNLOADS = "https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/update.txt"
 private const val MAX_RESPONSE = 16_384
 private val sha = Regex("[a-f0-9]{40}")
 internal val updateJson = Json { ignoreUnknownKeys = true }
@@ -65,7 +66,7 @@ internal data class MainRevision(
 
 private class RateLimited : IOException()
 
-private fun githubJson(url: String, limit: Int): String? {
+private fun githubText(url: String, limit: Int): String? {
     return try {
         val request = URL(url).openConnection() as HttpsURLConnection
         try {
@@ -74,7 +75,7 @@ private fun githubJson(url: String, limit: Int): String? {
             request.instanceFollowRedirects = false
             request.useCaches = false
             request.setRequestProperty("User-Agent", "HORUS-Android")
-            request.setRequestProperty("Accept", "application/vnd.github+json")
+            request.setRequestProperty("Accept", if (url == DOWNLOADS) "text/plain" else "application/vnd.github+json")
             when (request.responseCode) {
                 200 -> request.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     val buffer = CharArray(limit + 1)
@@ -101,16 +102,25 @@ private fun githubJson(url: String, limit: Int): String? {
 
 private fun readMain(installed: String): MainRevision {
     val unavailable = MainRevision(installed, error = "Couldn’t check GitHub. Check your connection and retry.")
-    return try {
-        val latest = githubJson(MAIN_REF, MAX_RESPONSE)?.let(::parseMainRef)
-        if (!githubBuild) return latest?.let { MainRevision(installed, it) } ?: unavailable
-        val body = githubJson(RELEASE, 65_536) ?: return unavailable.copy(latest = latest)
-        val release = parseRelease(body, installed, BuildConfig.VERSION_CODE, BuildConfig.HORUS_RELEASE_KEY)
-            ?: return MainRevision(installed, latest, error = "Couldn’t verify the GitHub APK. Check again later.")
-        MainRevision(installed, latest, release = release)
+    var limited = false
+    fun read(url: String, limit: Int) = try {
+        githubText(url, limit)
     } catch (_: RateLimited) {
-        unavailable.copy(error = "GitHub limited update checks. Try again later.")
+        limited = true
+        null
     }
+    val latest = read(MAIN_REF, MAX_RESPONSE)?.let(::parseMainRef)
+    val rateError = "GitHub limited update checks. Try again later."
+    if (!githubBuild) return latest?.let { MainRevision(installed, it) }
+        ?: if (limited) unavailable.copy(error = rateError) else unavailable
+    val key = BuildConfig.HORUS_RELEASE_KEY
+    val code = BuildConfig.VERSION_CODE
+    val mirror = read(DOWNLOADS, 2048)?.let { parseSignedNote(it, installed, code, key) }
+    val release = read(RELEASE, 65_536)?.let { parseRelease(it, installed, code, key) }
+    val target = newestSigned(release, mirror)
+        ?: return MainRevision(installed, latest, error = if (limited) rateError
+            else "Couldn’t verify the GitHub APK. Check again later.")
+    return MainRevision(installed, latest, release = target)
 }
 
 /** Called on the main thread. Coalesce activity restarts and quick round trips to Termux. */

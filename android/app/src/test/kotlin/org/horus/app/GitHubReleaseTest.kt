@@ -30,7 +30,7 @@ class GitHubReleaseTest {
 
     @Test
     fun verifiedReleaseDeterminesTheTargetEvenWhenMainIsAhead() {
-        val release = GitHubRelease(revision, digest)
+        val release = GitHubRelease(revision, digest, 282)
         assertEquals(release, parse())
         assertEquals(release, parse(installed = revision, code = 282))
         val current = MainRevision(revision, other, release = release)
@@ -38,6 +38,21 @@ class GitHubReleaseTest {
         assertFalse(current.available)
         assertTrue(MainRevision(other, other, release = release).available)
         assertFalse(MainRevision(other, revision, error = "unverified").available)
+    }
+
+    @Test
+    fun mirrorRequiresTheSameSignatureAndCannotRollbackOrOverrideATie() {
+        val key = Base64.getEncoder().encodeToString(keys.public.encoded)
+        val signed = parseRelease(response, other, 281, key)!!
+        assertEquals(signed, parseSignedNote(manifest, other, 281, key))
+        assertNull(parseSignedNote(manifest.replace(digest, "f".repeat(64)), other, 281, key))
+        assertNull(parseSignedNote(manifest, other, 283, key))
+        assertNull(parseSignedNote(manifest + manifest, other, 281, key))
+        assertEquals(signed, newestSigned(null, signed))
+        assertEquals(signed, newestSigned(signed, null))
+        assertEquals(signed, newestSigned(signed.copy(code = 281), signed))
+        assertEquals(signed, newestSigned(signed, signed.copy(code = 281)))
+        assertNull(newestSigned(signed, signed.copy(digest = "f".repeat(64))))
     }
 
     @Test

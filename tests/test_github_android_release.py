@@ -39,7 +39,11 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     tool("pkg", '[[ "$*" == "install -y python-pip" ]]')
     tool("am", 'echo "${!#}" >> "$HOME/events"')
     tool("curl", """
-[[ "${!#}" == "https://github.com/quantum-osiris/horus/releases/download/android-$EXPECTED/HORUS.apk" ]]
+if [[ "${USE_MIRROR:-}" ]]; then
+    [[ "${!#}" == "https://raw.githubusercontent.com/quantum-osiris/horus/android-file-$EXPECTED/HORUS.apk" ]] || exit 22
+else
+    [[ "${!#}" == "https://github.com/quantum-osiris/horus/releases/download/android-$EXPECTED/HORUS.apk" ]]
+fi
 while [[ $1 != --output ]]; do shift; done
 printf "test release" > "$2"
 """)
@@ -87,6 +91,16 @@ def test_download_and_cli_use_signed_commit_even_when_main_moves(tmp_path, relea
         "packages", "fetch", f"source:{release}", "download", "verify", "cli",
         f"cli-ready:{release}", f"install:{DIGEST}",
     ]
+
+
+def test_pinned_github_mirror_uses_identical_checks(tmp_path, release, monkeypatch):
+    monkeypatch.setenv("USE_MIRROR", "1")
+    assert run_update(tmp_path, release, digest="0" * 64).returncode == 72
+    assert not (tmp_path / "cli").exists()
+    proc = run_update(tmp_path, release)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "installer").exists()
+    assert (tmp_path / "cli").read_text() == release
 
 
 def test_sync_only_skips_download_and_installer(tmp_path, release):

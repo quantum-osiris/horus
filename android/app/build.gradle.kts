@@ -63,6 +63,13 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // Compress published builds to fit GitHub's 100 MiB file limit without dropping any ABI.
+    if (releaseCode != null) {
+        packaging {
+            jniLibs.useLegacyPackaging = true
+            dex.useLegacyPackaging = true
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
     testOptions {
         unitTests.isReturnDefaultValues = true

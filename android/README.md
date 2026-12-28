@@ -5,7 +5,7 @@ tasks, stop, changes, "HORUS" on selected text, and a button that starts the ser
 
 ## Install the GitHub APK
 
-1. On Android 13 or newer, [download HORUS.apk](https://github.com/quantum-osiris/horus/releases/latest/download/HORUS.apk).
+1. On Android 13 or newer, [download HORUS.apk](https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/HORUS.apk).
    Open it, allow installs from your browser or file manager if prompted, then tap **Install**.
    The APK can run without Termux. Termux is needed to manage the local CLI.
 2. To use the joint updater, install [Termux from F-Droid](https://f-droid.org/packages/com.termux/)
@@ -41,9 +41,12 @@ The [CLI selection rules](#which-cli-gets-updated) also apply to GitHub releases
 
 ## Neon AI Gateway
 
-1. On a previous GitHub build, tap **Update both** and confirm the Android update.
-   On a fresh install, use **Install or sync Termux CLI**. Restart open HORUS terminal
-   sessions to load the new CLI.
+1. If you're on 0.3.282, open the [signed GitHub download](https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/HORUS.apk)
+   once and tap **Update**. That build only looks for release attachments.
+   On 0.3.305 or newer, tap **Update both** when the banner appears.
+   After a manual APK upgrade or a fresh install, open **Workstation Setup → App updates**
+   and tap **Install or sync Termux CLI** once. Restart open HORUS terminal sessions
+   to load the new CLI.
 2. Under **Workstation Setup → Neon AI Gateway**, tap **Sign in**, or run
    `horus gateway login` at the Termux shell. Enter your existing `ai_gateway:invoke`
    credential for **quantum-agent-lab-dev → development** at the hidden prompt.
@@ -104,6 +107,13 @@ outside the repository, default `~/.local/share/horus-android-signing/` or set
 The publisher checks the certificate and public key, disables local key injection,
 verifies the APK, signs the update metadata, and publishes the APK and checksum.
 Publishing is a separate maintainer step after pushing main.
+
+If release attachments are unavailable, use `android/publish-release.sh --mirror`.
+It publishes a compressed, signed APK and signed version record on the separate
+`android-downloads` branch, pins a copy with `android-file-<commit>`, and creates
+a release with a direct download link. This leaves the last attachment-based release
+available to older clients. From 0.3.305, HORUS checks both sources and chooses the
+highest verified Android version. Conflicting records at the same version are rejected.
 
 ## Build and install on the phone
 
