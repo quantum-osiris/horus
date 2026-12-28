@@ -35,6 +35,8 @@ from horus.engine.structured_tools import recover_incomplete_transactions, regis
 from horus.engine.tools import ToolError_, Toolbox, command_reads_only
 from horus.engines.base import stop_active_engines
 from horus.engines.registry import discover_all_engines
+from horus.inference import terminal
+from horus.inference.base import ProviderUnavailableError
 from horus.inference.litert import LiteRTLMProvider
 from horus.memory.experience_ledger import retrieve_verified_experience
 from horus.missions.authorization import MissionStore
@@ -283,7 +285,7 @@ class HorusRuntimeController:
         self._link: Any = None
         self.task_timeout_s = int(task_timeout_s)
         self._floor_owner = object()
-        self._interaction = "agent"
+        self._interaction = "chat" if provider == "qal" else "agent"
         self._policy_before_swarm = "single"
         try:
             self._open_session(session_id, resume_last=resume_last)
@@ -310,6 +312,9 @@ class HorusRuntimeController:
                 (str(self.repo),),
             ).fetchone()
 
+        # Never silently change the destination of a saved session.
+        if resumed_row is not None and (resumed_row["provider"] == "qal") != (self.provider == "qal"):
+            raise ValueError("Open this session with its original provider.")
         if resumed_row is not None and str(resumed_row["workspace_path"]) != str(self.repo):
             raise ValueError("session belongs to a different workspace")
         # Preflight the exact events we will replay. Recovery may modify the
@@ -575,7 +580,8 @@ class HorusRuntimeController:
         current = current_restrictions(settings)
         identity = runtime_identity(
             settings=settings, restrictions=current, model=self.model, provider=self.provider,
-            host=self.host or getattr(self.client, "base_url", None), context_tokens=self.num_ctx,
+            host=None if self.provider == "qal" else self.host or getattr(self.client, "base_url", None),
+            context_tokens=self.num_ctx,
             temperature=self.temperature, max_output_tokens=self.num_predict,
             mission_id=(os.environ.get("HORUS_MISSION_ID") or "").strip() or None,
         )
@@ -724,6 +730,8 @@ class HorusRuntimeController:
         if clean not in INTERACTION_MODES:
             return {"ok": False, "code": "INVALID_ARGS",
                     "message": f"Unknown mode {mode!r}. Valid values: {', '.join(INTERACTION_MODES)}."}
+        if self.provider == "qal" and clean != "chat":
+            return {"ok": False, "code": "UNAVAILABLE", "message": terminal.NOTICE}
         if self.chat_only and clean != "chat":
             return {"ok": False, "code": "PROJECT_REQUIRED", "message": PROJECT_REQUIRED}
         if clean == "swarm" and self.policy != "team":
@@ -762,6 +770,8 @@ class HorusRuntimeController:
 
     def proposal_route(self, text: str, pasted: tuple[str, ...], provenance: str) -> str:
         """'create', 'revise' or '' (ordinary conversation)."""
+        if self.provider == "qal":
+            return ""
         from horus.proposals.intake import split_submission, wants_proposal
 
         typed, pasted_text, _prov = split_submission(text, pasted)
@@ -935,6 +945,8 @@ class HorusRuntimeController:
         return ck, sha
 
     def switch_model(self, model_name: str) -> dict[str, Any]:
+        if self.provider == "qal":
+            raise ValueError(terminal.NOTICE)
         clean = str(model_name or "").strip()
         if not clean:
             raise ValueError("Model identifier must be non-empty")
@@ -958,6 +970,8 @@ class HorusRuntimeController:
         return {"model": self.model, "num_ctx": self.num_ctx, "profile": prof}
 
     def switch_provider(self, provider_name: str) -> dict[str, Any]:
+        if self.provider == "qal":
+            return {"ok": False, "code": "UNAVAILABLE", "message": terminal.NOTICE}
         clean = str(provider_name or "").strip().lower()
         if clean not in {"ollama", "litert", "auto"}:
             return {
@@ -1032,7 +1046,7 @@ class HorusRuntimeController:
         tags_map: dict[str, Any] = {}
         resident: list[dict[str, Any]] | None = None
         reachable = False
-        if self.chat_fn is None:
+        if self.chat_fn is None and self.provider != "qal":
             tags_map, _ = self.client.probe_tags_detailed()
             resident = self.client.probe_ps_live()
             reachable = bool(tags_map) or (self.client.probe_version()[0] is not None)
@@ -1321,6 +1335,35 @@ class HorusRuntimeController:
                 discard_request_original(resumes or request_id, request_id, session_id=self.state.session_id)
             return res
 
+    def _terminal_chat(self, prompt: str, binding: Assignment, request_id: str | None) -> dict[str, Any]:
+        # A single reviewed message, outside the tool loop. Do not expand references,
+        # append repository facts/history or interpret an answer as an engine action.
+        self._cancel_event.clear()
+        self._record_route(binding, self.engine_id, "read_only")
+        clean = sanitize_terminal_output(prompt, tab_width=0)
+        self._submitted(clean, "chat", request_id, **binding.public())
+        try:
+            if clean != prompt:
+                raise ProviderUnavailableError("Remove secrets and control characters before sending.")
+            answer = sanitize_terminal_output(terminal.ask(prompt, self._cancel_event)).strip()
+            if not answer or self._cancel_event.is_set():
+                raise ProviderUnavailableError("No OSIRIS response received.")
+        except (ProviderUnavailableError, KeyboardInterrupt) as exc:
+            stopped = isinstance(exc, KeyboardInterrupt) or self._cancel_event.is_set()
+            code = "CANCELLED" if stopped else "UNAVAILABLE"
+            error = "Stopped." if stopped else sanitize_terminal_output(str(exc))
+            self.journal.emit("error.structured", producer="horus.inference", correlation_id=request_id or "",
+                              payload={"code": code, "message": error}, execution_node=self.node_id)
+            return {"ok": False, "code": code, "error": error}
+        text = f"[ASSERTED] {answer}"
+        self.journal.emit("stream.completed", producer="horus.inference", correlation_id=request_id or "",
+                          payload={"content": text, "untrusted_proposal": True, "edits_applied": 0,
+                                   "attached_files": [], "provider": self.provider, "model": self.model},
+                          execution_node=self.node_id)
+        self._sync_session_row(last_objective=clean)
+        return {"ok": True, "read_only": True, "content": text, "attached_files": [],
+                "acceptance_state": self.state.acceptance_state.value}
+
     def _run_conversational_objective(
         self,
         raw_objective: str,
@@ -1331,6 +1374,8 @@ class HorusRuntimeController:
         resumes: str | None = None,
     ) -> dict[str, Any]:
         """Execute conversational / tool-assisted engineering objective with checkpoints & untrusted-completion separation."""
+        if self.provider == "qal":
+            return self._terminal_chat(raw_objective, binding, request_id)
         drafts_text = bool(re.match(r"(?i)^\s*(?:please\s+)?(?:give me|draft|write|generate|make)\s+"
                                     r"(?:(?:the|an?|exact|one|single|claude|code|codex)\s+)*prompt\b", raw_objective))
         read_only_request = (

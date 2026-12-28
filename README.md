@@ -97,6 +97,19 @@ Confirm installation in Android and restart any open CLI sessions. Running
 | `Esc` | Stop the work that is running |
 | `?` | All keys |
 
+### Quantum Agent Lab terminal
+
+In the hosted Linux terminal, run `horus` in the workspace. Type a question or
+`/assist <question>`, then review the exact prompt in Quantum Agent Lab. Only this
+turn goes to the free OSIRIS CPU model. File references stay literal and prior
+turns remain in the session journal. Replies carry `[ASSERTED]` and cannot invoke
+tools. Use `/repo` to inspect the active project, Esc to stop waiting, and `/exit`
+to return to the shell.
+
+The sandbox sets `HORUS_QAL_TERMINAL=1` and provides a root-owned Linux socket
+at `/tmp/horus-assist.sock`. A missing socket, denial or timeout ends the request.
+Standalone clients keep their configured local provider.
+
 ### Paste a terminal command
 
 In either HORUS console, paste a single line beginning with `/` or `!`. Press **Enter** to

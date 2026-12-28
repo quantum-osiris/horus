@@ -332,6 +332,7 @@ def _cmd_physics_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_tui(args: argparse.Namespace) -> int:
+    from horus.inference import terminal
     from horus.tui import launch_horus_tui
 
     mode: str | None = getattr(args, "mode", None)
@@ -354,7 +355,18 @@ def _cmd_tui(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    _start_local_ollama(settings, getattr(args, "host", None), getattr(args, "provider", "ollama"))
+    generation = _generation_settings(settings)
+    host = getattr(args, "host", None) or settings.get("models.ollama_url")
+    provider = getattr(args, "provider", None) or "ollama"
+    if terminal.enabled():
+        if any(getattr(args, flag, None) for flag in ("model", "provider", "host", "engine", "policy", "team")):
+            print("The Quantum Agent Lab terminal uses a fixed OSIRIS CPU model and text-only chat.", file=sys.stderr)
+            return 2
+        provider, model, engine_id, policy, host = "qal", terminal.MODEL, "native_horus", "single", None
+        generation.update(num_ctx=4096, num_predict=512, temperature=0.1)
+        mode = mode or "workspace"
+    else:
+        _start_local_ollama(settings, getattr(args, "host", None), provider)
     session_id = getattr(args, "session", None)
     resume = bool(getattr(args, "resume", False)) or (
         session_id is None and bool(settings.get("general.resume_last_session"))
@@ -363,15 +375,15 @@ def _cmd_tui(args: argparse.Namespace) -> int:
         mode=mode,
         repo=repo,
         model=model,
-        provider=getattr(args, "provider", "ollama"),
+        provider=provider,
         engine_id=engine_id,
         policy=policy,
         db_path=getattr(args, "db", None),
         session_id=session_id,
         resume_last=resume,
-        host=getattr(args, "host", None) or settings.get("models.ollama_url"),
+        host=host,
         use_os_sandbox=not bool(getattr(args, "no_os_sandbox", False)),
-        **_generation_settings(settings),
+        **generation,
     )
     return 0
 
@@ -500,7 +512,7 @@ def _add_tui_launch_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--inline", action="store_true", help="Launch inline scrollback-preserving console")
     p.add_argument("--repo", default=".", help="Target repository workspace (default: .)")
     p.add_argument("--model", default=None, help="Local inference model tag")
-    p.add_argument("--provider", default="ollama", choices=("ollama", "litert", "auto"), help="Local inference provider")
+    p.add_argument("--provider", default=None, choices=("ollama", "litert", "auto"), help="Local inference provider")
     p.add_argument("--engine", default=None, help="Engine for engineering tasks (default: native_horus; upstream adapters stay fail-closed when unavailable)")
     p.add_argument("--policy", default=None, choices=("single", "heterogeneous", "team"), help="Execution policy (single, heterogeneous, team)")
     p.add_argument("--team", action="store_true", help="Alias for --policy team")

@@ -54,6 +54,7 @@ class Snapshot:
     receipt: str = ""  # of the independent check this session's state rests on
     receipts: tuple[dict[str, Any], ...] = ()  # the latest on this machine, whatever the project
     details_expanded: bool = False
+    hosted_chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -275,6 +276,7 @@ class WorkspaceEngine:
             st.acceptance_state.value == "VERIFIED_SUCCESS" else "",
             receipts=tuple(dict(r) for r in rows),
             details_expanded=st.details_expanded,
+            hosted_chat=c.provider == "qal",
         )
 
     def _qualifications(self, c: HorusRuntimeController) -> tuple[int, int] | None:

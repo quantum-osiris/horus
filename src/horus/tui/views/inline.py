@@ -330,7 +330,10 @@ def run_interactive_session(
                         session_id=controller.state.session_id,
                     )
                 )
-                if controller.chat_only:
+                if controller.provider == "qal":
+                    from horus.inference import terminal
+                    emit(render_callout("info", terminal.NOTICE, profile))
+                elif controller.chat_only:
                     emit(render_callout("info", f"Text chat: no project tools or @files. {PROJECT_REQUIRED}", profile))
                 recap = render_session_recap(controller, profile)
                 if recap:
