@@ -218,6 +218,9 @@ def validate_record(m: dict) -> None:
         or not env["simulator"]
     ):
         raise ValueError("invalid local execution class")
+    # Only records from the Android workbench state a tier or a noise model so far.
+    if m.get("execution_tier", "IDEAL SIM") != ("NOISY SIM" if env.get("noise") is not None else "IDEAL SIM"):
+        raise ValueError("simulation label does not match the noise model")
     qasm = m["artifacts"]["openqasm3"]
     if hashlib.sha256(qasm.encode()).hexdigest() != prov["openqasm3_sha256"]:
         raise ValueError("stored QASM digest mismatch")

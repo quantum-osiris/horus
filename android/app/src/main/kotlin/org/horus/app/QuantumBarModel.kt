@@ -15,8 +15,8 @@ enum class IdeWorkspacePane(val label: String) {
 }
 
 enum class QuantumExecutionTier(val badge: String, val subtitle: String) {
-    TIER_1_SIM("1 · Sim (Free)", "Deterministic in-app statevector & projective branch engine (hardware=false)"),
-    TIER_2_DRY_RUN("2 · Dry Run", "Target ISA transpilation & coupling layout check (0 QPU credits)"),
+    TIER_1_SIM("1 · Sim (Free)", "Simulated in the app"),
+    TIER_2_DRY_RUN("2 · Dry Run", "Estimate of two-qubit gates and swaps on the target. Nothing is sent."),
     TIER_3_CAPSULE("3 · QPU Capsule", "Unsigned RFC 8785 Execution Capsule staged for local Ed25519 countersigning"),
 }
 
@@ -30,10 +30,12 @@ enum class QuantumBackendTarget(val title: String, val shortTitle: String, val i
 enum class QuantumBarPicker { PANE, CIRCUIT, TIER, TARGET }
 
 object QuantumBarModel {
-    /** The pane chip is always there; the circuit, tier and target chips belong to the IDE pane. */
-    fun pickersFor(pane: IdeWorkspacePane): List<QuantumBarPicker> =
-        if (pane == IdeWorkspacePane.WORKBENCH) QuantumBarPicker.entries.toList()
-        else listOf(QuantumBarPicker.PANE)
+    /** The pane chip is always there, the starter circuits belong to the IDE pane, and tier and target to its open analysis. */
+    fun pickersFor(pane: IdeWorkspacePane, analysisOpen: Boolean): List<QuantumBarPicker> = when {
+        pane != IdeWorkspacePane.WORKBENCH -> listOf(QuantumBarPicker.PANE)
+        analysisOpen -> QuantumBarPicker.entries.toList()
+        else -> listOf(QuantumBarPicker.PANE, QuantumBarPicker.CIRCUIT)
+    }
 
     /** Clamps a saved index so a shorter list after an update never crashes the screen. */
     fun <T> pick(entries: List<T>, savedIndex: Int): T = entries[savedIndex.coerceIn(0, entries.lastIndex)]

@@ -1,19 +1,16 @@
 package org.horus.app
 
+import org.horus.dnalang.FloatText
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * Deterministic circuit pass-ordering optimizer, parallel wire-depth scheduler,
  * fault-injection vs matched-control comparator, 3-column backend decision matrix
- * (Statevector vs IBM Heron r2 Heavy-Hex vs All-to-All QCCD), complex amplitude/phase
- * extractor, and HORUS 7-bit `employee.dna` rule table evaluator.
+ * (Statevector vs IBM Heron r2 Heavy-Hex vs All-to-All QCCD), and HORUS 7-bit `employee.dna` rule table evaluator.
  */
 object HorusQuantumOptimizer {
 
@@ -86,13 +83,6 @@ object HorusQuantumOptimizer {
         val qccdHqc: Double,
         val heronNoisyProbs: Map<String, Double>,
         val qccdNoisyProbs: Map<String, Double>,
-    )
-
-    data class AmplitudePhaseTower(
-        val bitstring: String,
-        val probability: Double,
-        val magnitude: Double,
-        val phaseRadians: Double,
     )
 
     /**
@@ -294,7 +284,7 @@ object HorusQuantumOptimizer {
                 }
                 HorusQuantumEngine.GateKind.RESET -> "reset q[${op.targets[0]}];"
                 HorusQuantumEngine.GateKind.RX, HorusQuantumEngine.GateKind.RY, HorusQuantumEngine.GateKind.RZ ->
-                    "${op.kind.name.lowercase(Locale.US)}(${"%.8f".format(Locale.US, op.angleRad)}) q[${op.targets[0]}];"
+                    "${op.kind.name.lowercase(Locale.US)}(${FloatText.repr(op.angleRad)}) q[${op.targets[0]}];"
                 HorusQuantumEngine.GateKind.CX, HorusQuantumEngine.GateKind.CZ, HorusQuantumEngine.GateKind.SWAP ->
                     "${op.kind.name.lowercase(Locale.US)} q[${op.targets[0]}], q[${op.targets[1]}];"
                 HorusQuantumEngine.GateKind.CCX ->
@@ -351,7 +341,7 @@ object HorusQuantumOptimizer {
         }
         val rewrites = (baseRow.totalOps - bestRow.totalOps).coerceAtLeast(0)
         val merkle = HorusQuantumEngine.sha256Hex("${baseRow.emittedQasm}::${bestRow.emittedQasm}").take(16)
-        val eqStatus = if (maxDrift < 1e-7) "UNITARY_EQUIVALENT" else "DRIFT_DETECTED"
+        val eqStatus = if (maxDrift < 1e-7) "SAME_OUTCOMES" else "DRIFT_DETECTED"
         return OptimizationReport(
             baseline = baseRow,
             fixedPipeline = fixedRow,
@@ -542,41 +532,6 @@ object HorusQuantumOptimizer {
             heronNoisyProbs = heronDist,
             qccdNoisyProbs = qccdDist,
         )
-    }
-
-    /**
-     * Computes complex amplitude magnitude and quantum phase angle `φ ∈ [-π, π]` per basis state
-     * for pure unitary circuits (or effective coherent projection) to power the 3D Phase-Tower Histogram.
-     */
-    fun computeAmplitudePhaseTowers(result: HorusQuantumEngine.QuantumSimulationResult): List<AmplitudePhaseTower> {
-        if (result.probabilities.isEmpty()) return emptyList()
-        // Estimate relative phase from single-qubit Bloch (rx, ry) angles on active wires
-        val wireAngles = result.blochStates.map { b ->
-            if (abs(b.rx) + abs(b.ry) > 1e-5) atan2(b.ry, b.rx) else 0.0
-        }
-        return result.probabilities.entries.take(8).mapIndexed { idx, (bitstr, prob) ->
-            var phase = 0.0
-            for (cIdx in bitstr.indices) {
-                val wire = bitstr.length - 1 - cIdx
-                if (bitstr[cIdx] == '1' && wire in wireAngles.indices) {
-                    phase += wireAngles[wire]
-                }
-            }
-            // Wrap into [-PI, PI]
-            while (phase > PI) phase -= 2.0 * PI
-            while (phase < -PI) phase += 2.0 * PI
-            if (abs(phase) < 1e-4 && idx > 0 && result.probabilities.size == 2) {
-                // Distinguish relative parity on multi-qubit entangled superpositions
-                val zSign = result.blochStates.firstOrNull()?.rx ?: 1.0
-                if (zSign < -0.1) phase = PI
-            }
-            AmplitudePhaseTower(
-                bitstring = bitstr,
-                probability = prob,
-                magnitude = sqrt(prob.coerceAtLeast(0.0)),
-                phaseRadians = phase,
-            )
-        }
     }
 
     // -------------------------------------------------------------------------

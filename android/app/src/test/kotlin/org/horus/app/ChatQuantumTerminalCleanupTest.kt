@@ -67,10 +67,15 @@ class ChatQuantumTerminalCleanupTest {
     fun `the IDE pane gets every picker in one bar and other panes only the pane picker`() {
         assertEquals(
             listOf(QuantumBarPicker.PANE, QuantumBarPicker.CIRCUIT, QuantumBarPicker.TIER, QuantumBarPicker.TARGET),
-            QuantumBarModel.pickersFor(IdeWorkspacePane.WORKBENCH),
+            QuantumBarModel.pickersFor(IdeWorkspacePane.WORKBENCH, analysisOpen = true),
+        )
+        assertEquals(
+            "tier and target change only the analysis",
+            listOf(QuantumBarPicker.PANE, QuantumBarPicker.CIRCUIT),
+            QuantumBarModel.pickersFor(IdeWorkspacePane.WORKBENCH, analysisOpen = false),
         )
         for (pane in IdeWorkspacePane.entries - IdeWorkspacePane.WORKBENCH) {
-            assertEquals(listOf(QuantumBarPicker.PANE), QuantumBarModel.pickersFor(pane))
+            assertEquals(listOf(QuantumBarPicker.PANE), QuantumBarModel.pickersFor(pane, analysisOpen = true))
         }
     }
 

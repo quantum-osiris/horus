@@ -200,8 +200,9 @@ undo; in sensitive fields the deck shows nothing but a note, and in terminals it
   available under Missions.
 - **Code** contains Editor and Terminal. Repeating a command with the same output and exit code
   moves its card to the bottom and increments the run count. Changed output gets a separate card.
-- **Quantum** offers Circuits and Lab. The Quantum IDE top bar holds the pane, circuit, execution
-  tier and target pickers. Other panes keep only the pane picker.
+- **Quantum** offers Circuits and Lab. Circuits is the DNA-Lang workbench described
+  [below](#circuits-workbench). Its top bar holds the pane and example pickers, plus tier and target
+  while the circuit analysis is open. Other panes keep only the pane picker.
 - **EQD** holds Scorecard, Rule Lab and Copilot 2.0. **Brief** shows the daily brief.
   The gear opens Setup and search opens the command palette.
 - **AI tools:** Explain, Find bugs, Write tests, Refactor, Add docs, Fix error, To OpenQASM and Ask. Each
@@ -209,6 +210,32 @@ undo; in sensitive fields the deck shows nothing but a note, and in terminals it
   HORUS on the paired PC or in Termux, or Ollama in Termux. There is no cloud route. A HORUS placeholder
   answer (no model loaded) is shown as an error. Answers are shown for review; the file changes only on
   Replace, Insert below or New file, and Undo puts the previous text back. Nothing is run or tested.
+
+## Circuits workbench
+
+Write or open a `.dna` program or an OpenQASM 3 file, see errors on their lines, read the OpenQASM 3
+that the compiler produces, and run it on the phone. The compiler is a Kotlin port of `dnalang-core`
+(commit in `DnaLang.PORTED_FROM`) and needs no network, Termux or PC.
+
+| Engine | Runs | Label |
+| :--- | :--- | :--- |
+| Statevector | Any flat circuit with up to 20 qubits entangled together | `IDEAL SIM` |
+| Stabilizer | Clifford circuits only, up to 512 qubits | `IDEAL SIM` |
+| Density matrix | Up to 10 qubits, with the gate and readout error probabilities you set | `NOISY SIM` |
+
+The same circuit, shots and seed give the same counts as HORUS's Python simulator in a statevector run. Delays
+do nothing. OpenQASM with `reset`, `ccx` or gates that depend on measured bits runs up to 13 qubits
+on an older engine and is not saved as a record. Anything the readers do not understand is an error.
+
+Every finished run becomes a `horus.experiment.v1` record in the app's private storage, in the format of
+`src/horus/research/experiments.py`. **Check** verifies the record and the runs it repeats, **Run again**
+saves a second record that says whether the counts match, and **Export** writes the file where you choose.
+The receipt in a record shows later changes. It does not prove who made it, and no record is a hardware
+result. Uninstalling the app deletes the records.
+
+The tests in `dnalang-adapter` compare the compiler with dnalang-core on 257 programs and the simulators
+with independently computed probabilities (within 1e-11). After changing a file in that package, set
+`SourcePin.SHA256` to the value the failing test prints.
 
 ## Pairing with your PC
 
