@@ -1,5 +1,8 @@
 package org.osiris.android.ime.hud
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import androidx.compose.animation.AnimatedVisibility
@@ -33,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -997,6 +1001,7 @@ fun DualSubstrateTerminalHudStrip(
                 ReviewedPromptDiffCard(
                     proposal = diff,
                     palette = palette,
+                    terminalContext = terminalContext,
                     onAcceptInsert = {
                         controller.insertExplicitlySelectedResult(
                             ic = inputConnectionProvider(),
@@ -1256,9 +1261,11 @@ fun DualSubstrateTerminalHudStrip(
 private fun ReviewedPromptDiffCard(
     proposal: ReviewedDiffProposal,
     palette: ImeThemePalette,
+    terminalContext: Boolean,
     onAcceptInsert: () -> Unit,
     onRevertDiscard: () -> Unit
 ) {
+    val context = LocalContext.current
     Surface(
         color = palette.keyboardBackground,
         border = BorderStroke(1.dp, palette.actionKeyContainer),
@@ -1295,14 +1302,14 @@ private fun ReviewedPromptDiffCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 6.dp)
-                    .heightIn(max = 96.dp)
+                    .heightIn(max = if (proposal.insertAtCursor) 200.dp else 96.dp)
                     .verticalScroll(rememberScrollState())
                     .clip(RoundedCornerShape(6.dp))
                     .background(palette.alphaKeyContainer)
                     .padding(8.dp)
             ) {
                 val annotated = buildWordDiffAnnotatedString(
-                    original = proposal.originalText,
+                    original = if (proposal.insertAtCursor) "" else proposal.originalText,
                     proposed = proposal.proposedText
                 )
                 Text(
@@ -1324,22 +1331,37 @@ private fun ReviewedPromptDiffCard(
                 ) {
                     Text("Revert", color = palette.keyLabelSecondary, fontSize = 12.sp)
                 }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = onAcceptInsert,
-                    enabled = !proposal.isStreaming &&
-                        proposal.proposedText.isNotBlank() &&
-                        proposal.dispositionLabel == "INSERT_REVIEWED_PROMPT",
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.actionKeyContainer
-                    )
-                ) {
-                    Text(
-                        text = if (proposal.isStreaming) "Synthesizing…" else "Insert (No Submit)",
-                        color = palette.actionKeyLabel,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (!proposal.isStreaming && proposal.proposedText.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                                ?.setPrimaryClip(ClipData.newPlainText("HORUS", proposal.proposedText))
+                        },
+                        border = BorderStroke(1.dp, palette.keyBorder)
+                    ) {
+                        Text("Copy", color = palette.keyLabelPrimary, fontSize = 12.sp)
+                    }
+                }
+                // A several-line repo check is for reading and copying; on a prompt line it would run together.
+                if (!proposal.insertAtCursor || ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = onAcceptInsert,
+                        enabled = !proposal.isStreaming &&
+                            proposal.proposedText.isNotBlank() &&
+                            proposal.dispositionLabel == "INSERT_REVIEWED_PROMPT",
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.actionKeyContainer
+                        )
+                    ) {
+                        Text(
+                            text = if (proposal.isStreaming) "Synthesizing…" else "Insert (No Submit)",
+                            color = palette.actionKeyLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

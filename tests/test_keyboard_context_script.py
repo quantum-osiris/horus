@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import pty
+import re
 import shutil
 import signal
 import subprocess
@@ -17,7 +18,9 @@ import pytest
 from horus.db import init_db
 from horus.tui.runtime import TUI_SESSIONS_SQL
 
-SCRIPT = Path(__file__).resolve().parents[1] / "android/app/src/main/assets/keyboard_context.py"
+MAIN = Path(__file__).resolve().parents[1] / "android/app/src/main"
+SCRIPT = MAIN / "assets/keyboard_context.py"
+KOTLIN = MAIN / "kotlin/org/osiris/android/ime/context/PhoneContextSources.kt"
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
@@ -28,6 +31,13 @@ def script():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def app_start_command() -> str:
+    """The bash line in the app's own source, so this test and the app can't drift apart."""
+    line = re.search(r'arrayOf\("-lc", "((?:[^"\\]|\\.)*)", script\)', KOTLIN.read_text(encoding="utf-8"))
+    assert line, "the app starts the script differently now"
+    return re.sub(r"\\(.)", r"\1", line.group(1))
 
 
 def git(repo: Path, *args: str) -> None:
@@ -157,7 +167,7 @@ def test_it_finds_the_open_terminals_folder_the_way_the_app_starts_it(repo, home
         time.sleep(0.4)
         os.write(fd, b"sleep 30\n")
         time.sleep(0.4)
-        start = 'command -v python3 >/dev/null || exit 127; exec python3 -I -c "$0" "$@"'
+        start = app_start_command()
         env = {**os.environ, "PATH": f"{Path(sys.executable).parent}:{os.environ['PATH']}"}
         done = subprocess.run(["bash", "-c", start, SCRIPT.read_text(encoding="utf-8"), "repo"], cwd="/", env=env,
                               capture_output=True, text=True, timeout=30, start_new_session=True)
