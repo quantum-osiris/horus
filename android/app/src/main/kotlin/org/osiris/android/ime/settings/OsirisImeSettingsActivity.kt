@@ -91,6 +91,8 @@ import org.osiris.android.ime.ai.BrokerAiRuntime
 import org.osiris.android.ime.bridge.betaRequestSigner
 import org.osiris.android.ime.cloud.CloudProvider
 import org.osiris.android.ime.cloud.SovereignApiKeyVault
+import org.osiris.android.ime.context.ContextPickerActivity
+import org.osiris.android.ime.context.TERMUX_RUN_PERMISSION
 import org.osiris.android.ime.prefs.AiBackendMode
 import org.osiris.android.ime.prefs.ImeConfig
 import org.osiris.android.ime.prefs.ImeLayoutMode
@@ -515,6 +517,22 @@ fun OsirisImeSettingsScreen(
                     checked = config.enhanceUsesClips,
                     onCheckedChange = { scope.launch { repository.setEnhanceUsesClips(it) } }
                 )
+                PreferenceSwitchRow(
+                    title = "Use a new screenshot in Enhance",
+                    subtitle = "When you tap Enhance, the text of a screenshot from the last 10 minutes is read on " +
+                        "this phone and offered. The picture isn't sent. Google's ML Kit does the reading; it sends " +
+                        "Google usage figures about itself, not your pictures or their text.",
+                    checked = config.enhanceUsesScreenshots,
+                    onCheckedChange = { scope.launch { repository.setEnhanceUsesScreenshots(it) } }
+                )
+                PreferenceSwitchRow(
+                    title = "Read the open repo in Termux",
+                    subtitle = "In Termux, Enhance first reads the open repository and your recent HORUS requests. " +
+                        "Analyze repo and the Repo & HORUS button also read its GitHub and HORUS memory.",
+                    checked = config.enhanceUsesRepo,
+                    onCheckedChange = { scope.launch { repository.setEnhanceUsesRepo(it) } }
+                )
+                ContextAccessRows()
                 Text(
                     text = "Turning saved clips on or off, pausing, searching and deleting are in the keyboard's " +
                         "clipboard drawer.",
@@ -1001,6 +1019,43 @@ private fun SettingsSectionCard(
         }
     }
 }
+
+/** What Android and Termux still have to allow before screenshots and the repo can be read. */
+@Composable
+private fun ContextAccessRows() {
+    val context = LocalContext.current
+    fun allowed(p: String) = context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AssistChip(
+            onClick = { ContextPickerActivity.open(context, ContextPickerActivity.SCREENSHOTS) },
+            label = {
+                Text(if (allowed(Manifest.permission.READ_MEDIA_IMAGES)) "Screenshots: allowed" else "Allow screenshots")
+            }
+        )
+        AssistChip(
+            onClick = { ContextPickerActivity.open(context, ContextPickerActivity.TERMUX) },
+            label = { Text(if (allowed(TERMUX_RUN_PERMISSION)) "Termux: allowed" else "Allow Termux") }
+        )
+    }
+    Text(
+        text = "For screenshots, choose to allow all photos. Termux also needs this once, typed or pasted there: " +
+            TERMUX_ALLOW_COMMAND,
+        color = Color(0xFF94A3B8),
+        fontSize = 12.sp
+    )
+    AssistChip(
+        onClick = {
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+                ?.setPrimaryClip(android.content.ClipData.newPlainText("HORUS", TERMUX_ALLOW_COMMAND))
+        },
+        label = { Text("Copy the Termux command") }
+    )
+}
+
+/** Adds the line only when it is missing, and keeps the rest of the file. */
+private const val TERMUX_ALLOW_COMMAND =
+    "mkdir -p ~/.termux && { grep -qs '^allow-external-apps *= *true' ~/.termux/termux.properties || " +
+        "printf '\\nallow-external-apps=true\\n' >> ~/.termux/termux.properties; } && termux-reload-settings"
 
 /** What to compare and run on the PC so its worker (β:8790) accepts this phone. */
 @Composable

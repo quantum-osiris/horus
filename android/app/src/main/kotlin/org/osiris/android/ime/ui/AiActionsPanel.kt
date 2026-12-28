@@ -41,8 +41,10 @@ import kotlinx.coroutines.delay
 import org.osiris.android.ime.ai.AiAction
 import org.osiris.android.ime.ai.AiOutputKind
 import org.osiris.android.ime.ai.GeneratedResultTools
+import org.osiris.android.ime.context.ContextSources
 import org.osiris.android.ime.context.EnhanceSurface
 import org.osiris.android.ime.context.KeyboardContextKind
+import org.osiris.android.ime.context.ShelfSlot
 import org.osiris.android.ime.hud.DualSubstrateHudController
 import org.osiris.android.ime.hud.HudMessage
 import org.osiris.android.ime.hud.SendPreviewCard
@@ -119,6 +121,9 @@ fun AiActionsPanel(
             }
         }
 
+        controller.sources?.let { ContextSourceRow(it, palette) }
+
+        state.notice?.let { Text(text = it, color = palette.keyLabelSecondary, fontSize = 12.sp) }
         state.errorBanner?.let { HudMessage(it, palette) }
 
         state.pendingSend?.let { pending ->
@@ -142,6 +147,32 @@ fun AiActionsPanel(
             )
         }
     }
+}
+
+/** "Add" buttons: a screenshot, the open repo with HORUS memory, or a file. Tap again to take one off. */
+@Composable
+private fun ContextSourceRow(sources: ContextSources, palette: ImeThemePalette) {
+    val shelf by sources.shelf.collectAsState()
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = "Add:", color = palette.keyLabelSecondary, fontSize = 13.sp)
+        ShelfSlot.entries.forEach { slot ->
+            val added = slot in shelf.entries
+            PanelButton(
+                label = when {
+                    slot in shelf.loading -> "${slot.label} …"
+                    added -> "✓ ${slot.label}"
+                    else -> "+ ${slot.label}"
+                },
+                palette = palette,
+                highlighted = added
+            ) { sources.toggle(slot) }
+        }
+    }
+    shelf.message?.let { Text(text = it, color = palette.keyLabelSecondary, fontSize = 12.sp) }
 }
 
 /**
@@ -207,14 +238,18 @@ fun AiReviewCard(
                     }
                 } else {
                     if (ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
-                        PanelButton(label = "Replace", palette = palette, highlighted = true) {
+                        PanelButton(
+                            label = if (proposal.insertAtCursor) "Insert" else "Replace",
+                            palette = palette,
+                            highlighted = true
+                        ) {
                             controller.insertExplicitlySelectedResult(
                                 ic = inputConnectionProvider(),
                                 currentPackage = privacyDecision.targetPackage,
                                 terminalContext = terminalContext
                             )
                         }
-                        PanelButton(label = "Insert below", palette = palette) {
+                        if (!proposal.insertAtCursor) PanelButton(label = "Insert below", palette = palette) {
                             controller.insertProposalBelow(
                                 ic = inputConnectionProvider(),
                                 currentPackage = privacyDecision.targetPackage,

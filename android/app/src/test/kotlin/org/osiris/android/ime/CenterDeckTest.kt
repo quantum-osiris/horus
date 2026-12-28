@@ -291,7 +291,7 @@ class CenterDeckTest {
             CenterDeckModel.stripActions(KeyboardContextKind.PROSE)
         )
         assertEquals(
-            listOf(AiAction.GENERATE_CODE, AiAction.ENHANCE_PROMPT),
+            listOf(AiAction.GENERATE_CODE, AiAction.ANALYZE_REPO), // ✨ itself is Enhance in a terminal.
             CenterDeckModel.stripActions(KeyboardContextKind.TERMINAL)
         )
     }

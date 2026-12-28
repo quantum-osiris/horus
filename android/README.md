@@ -194,7 +194,7 @@ keys while the strip is collapsed. The expanded controls depend on the gap width
 - Narrower, unsplit, one-handed or floating: nothing in the gap; ✨ in the toolbar still opens the panel.
 
 AI tiles: Enhance prompt, LinkedIn post, Fix grammar, Rewrite, Shorter, Professional, Generate code,
-Quantum circuit (OpenQASM 3), As prompt, Advance and Research. Each works on the selection, or the whole
+Quantum circuit (OpenQASM 3), As prompt, Advance, Research and Analyze repo. Each works on the selection, or the whole
 field when nothing is selected, and shows the result for review; nothing changes until Replace or Insert
 below is tapped. A quantum circuit comes with a structure check of its text (header, registers,
 measurements, gate names); it is not compiled or simulated.
@@ -203,6 +203,27 @@ Where the text goes: with an on-device model loaded, nowhere; otherwise to the P
 (the USB or link forward to your PC), only after a second tap on the same tile. The deck never uses the
 cloud providers and adds no API keys. Edit tiles ask the app's own field to select, copy, cut, paste or
 undo; in sensitive fields the deck shows nothing but a note, and in terminals it offers cursor keys only.
+
+### What Enhance can use besides your text
+
+Enhance prompt, LinkedIn post, Generate code and Analyze repo can take reference material along. Anything
+that goes to the PC or a cloud model is listed first; tap an item to take it out, or **Show all** to read it.
+
+| Source | How it is read | What it needs |
+|---|---|---|
+| Recent clips | From the encrypted clip history on the phone | Saving turned on in the clipboard drawer |
+| Screenshot | On an Enhance tap, the newest one from the last 10 minutes; **+ Screenshot** takes one from the last day. ML Kit's bundled model reads the text on the phone and the picture is not sent | Access to all photos |
+| Open repo | `app/src/main/assets/keyboard_context.py` runs in Termux: branch, changed file names, latest commits, README, "next" sections. Termux only by itself; elsewhere with **+ Repo & HORUS** | The "run commands in Termux" permission, `allow-external-apps=true`, and Python and Git in Termux |
+| GitHub | Open pull requests and issues of that repo, with Termux's own `gh` sign-in, or the public API for a public repo. Read by Analyze repo and **+ Repo & HORUS** | `gh auth login` in Termux for a private repo |
+| HORUS | Recent requests and active memory entries from `~/.horus/horus.db`, opened read-only, with their status | HORUS used in Termux |
+| File or Drive | **+ File or Drive** opens Android's file picker, which lists Google Drive when its app is signed in. Text, PDF (Android 15+), pictures, and Google files that Drive hands out as text or PDF | Nothing; one file at a time |
+
+These stay in memory only, for 30 minutes at most or until the screen goes off. Lines that look like a
+secret are dropped. The Termux reader never opens `.env` files or shell history. ML Kit sends Google usage
+figures about itself, not images or their text.
+
+A keyboard can't read Termux's screen, and Android has no way for it to search all of Drive without a
+Google sign-in of its own, so neither is offered.
 
 ## Fold workstation
 

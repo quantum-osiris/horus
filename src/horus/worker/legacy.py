@@ -109,6 +109,13 @@ ENHANCE_PRESET_PROMPTS: Dict[str, str] = {
         "Tighten and shorten the user's text while keeping its exact factual meaning, caveats, run IDs, and "
         "literal identifiers. Keep prose as natural prose. Output ONLY the shortened text with no trailing newline."
     ),
+    # A request about the reference material, such as the keyboard's "Analyze repo". The other presets
+    # rewrite the text they are given; this one answers it.
+    "reference_task": (
+        "Carry out the user's request using only the reference material in the message. Say plainly when it does "
+        "not hold enough to answer. Never claim that anything was run, tested or verified, and never add facts, "
+        "files, results or metrics that are not in it. Output ONLY the answer, in plain text."
+    ),
     "code_qasm_dna": (
         "Refine the user's code, OpenQASM 3, or dna::}{::lang snippet for syntactic precision and clarity. "
         "Preserve literal identifiers (dna::}{::lang), use only valid gates/syntax, include no stubs or placeholders, "

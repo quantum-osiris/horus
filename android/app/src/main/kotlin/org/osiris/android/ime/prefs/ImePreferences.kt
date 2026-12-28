@@ -218,6 +218,10 @@ data class ImeConfig(
     val allowLocalLoopbackFallback: Boolean = true,
     /** Offer recent clips to Enhance as reference (listed before anything leaves the phone). */
     val enhanceUsesClips: Boolean = true,
+    /** Read the text of a screenshot from the last ten minutes, once photo access is allowed. */
+    val enhanceUsesScreenshots: Boolean = true,
+    /** In Termux, read the open repository first, once running Termux commands is allowed. */
+    val enhanceUsesRepo: Boolean = true,
     /** Apps the operator labelled by hand, by package name. */
     val surfaceChoices: Map<String, EnhanceSurface> = emptyMap()
 ) {
@@ -289,6 +293,8 @@ object ImeConfigCodec {
         const val AI_BACKEND_MODE = "ai_backend_mode"
         const val ALLOW_LOCAL_LOOPBACK_FALLBACK = "allow_local_loopback_fallback"
         const val ENHANCE_USES_CLIPS = "enhance_uses_clips"
+        const val ENHANCE_USES_SCREENSHOTS = "enhance_uses_screenshots"
+        const val ENHANCE_USES_REPO = "enhance_uses_repo"
         const val SURFACE_CHOICES = "enhance_surface_choices"
     }
 
@@ -342,6 +348,8 @@ object ImeConfigCodec {
             aiBackendMode = AiBackendMode.fromName(str(Keys.AI_BACKEND_MODE)),
             allowLocalLoopbackFallback = bool(Keys.ALLOW_LOCAL_LOOPBACK_FALLBACK, true),
             enhanceUsesClips = bool(Keys.ENHANCE_USES_CLIPS, true),
+            enhanceUsesScreenshots = bool(Keys.ENHANCE_USES_SCREENSHOTS, true),
+            enhanceUsesRepo = bool(Keys.ENHANCE_USES_REPO, true),
             surfaceChoices = EnhanceSurfaceClassifier.decodeChoices(str(Keys.SURFACE_CHOICES))
         )
     }
@@ -381,6 +389,8 @@ object ImeConfigCodec {
         put(Keys.AI_BACKEND_MODE, config.aiBackendMode.name)
         put(Keys.ALLOW_LOCAL_LOOPBACK_FALLBACK, config.allowLocalLoopbackFallback)
         put(Keys.ENHANCE_USES_CLIPS, config.enhanceUsesClips)
+        put(Keys.ENHANCE_USES_SCREENSHOTS, config.enhanceUsesScreenshots)
+        put(Keys.ENHANCE_USES_REPO, config.enhanceUsesRepo)
         put(Keys.SURFACE_CHOICES, EnhanceSurfaceClassifier.encodeChoices(config.surfaceChoices))
     }
 }
@@ -424,6 +434,12 @@ class ImePreferencesRepository(context: Context) {
 
     fun setEnhanceUsesClips(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.ENHANCE_USES_CLIPS, enabled) }
+
+    fun setEnhanceUsesScreenshots(enabled: Boolean) =
+        write { putBoolean(ImeConfigCodec.Keys.ENHANCE_USES_SCREENSHOTS, enabled) }
+
+    fun setEnhanceUsesRepo(enabled: Boolean) =
+        write { putBoolean(ImeConfigCodec.Keys.ENHANCE_USES_REPO, enabled) }
 
     /** Null goes back to working it out automatically. */
     fun setSurfaceChoice(packageName: String, surface: EnhanceSurface?) {

@@ -221,6 +221,9 @@ fun CenterDeck(
                             )
                             // Narrower decks and the open ✨ panel show messages above the keys.
                             if (reviewHere && CenterDeckModel.reviewInsideDeck(mode)) {
+                                state.notice?.let {
+                                    Text(text = it, color = palette.keyLabelSecondary, fontSize = 11.sp)
+                                }
                                 state.errorBanner?.let { HudMessage(it, palette, fontSize = 11.sp) }
                                 state.pendingSend?.let { pending ->
                                     SendPreviewCard(
@@ -328,7 +331,7 @@ fun DeckReviewStrip(
     val state by controller.state.collectAsState()
     val proposal = state.activeDiff?.takeIf { it.action != null }
     val banner = state.errorBanner
-    if (proposal == null && banner == null && state.pendingSend == null) return
+    if (proposal == null && banner == null && state.pendingSend == null && state.notice == null) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -336,6 +339,7 @@ fun DeckReviewStrip(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        state.notice?.let { Text(text = it, color = palette.keyLabelSecondary, fontSize = 12.sp) }
         if (banner != null) HudMessage(banner, palette)
         state.pendingSend?.let { pending ->
             SendPreviewCard(

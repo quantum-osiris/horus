@@ -186,6 +186,14 @@ def test_context_is_quoted_as_data_and_bounded():
     assert enhance_context.clean_items("not a list") == []
 
 
+def test_a_request_about_the_repo_is_answered_not_rewritten():
+    """The keyboard's Analyze repo sends this preset; the others tell the model to polish the text."""
+    prompt = legacy.resolve_enhance_system_prompt("reference_task", "Say what looks unfinished.")
+    assert prompt.startswith("Carry out the user's request using only the reference material")
+    assert "Never claim that anything was run, tested or verified" in prompt
+    assert prompt.endswith("Say what looks unfinished.")
+
+
 def test_enhance_uses_context_and_says_how_much():
     seen = {}
 

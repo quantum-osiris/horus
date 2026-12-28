@@ -18,6 +18,7 @@ androidxDatastore = "1.1.2"
 androidxSavedstate = "1.2.1"
 litertlm = "0.18.0"
 bouncycastle = "1.79"
+mlkitTextRecognition = "16.0.1"
 kotlin = "2.3.20"
 nav3Core = "1.0.1"
 lifecycleViewmodelNav3 = "2.10.0"
@@ -54,6 +55,7 @@ androidx-savedstate-ktx = { module = "androidx.savedstate:savedstate-ktx", versi
 androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
+mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTextRecognition" }
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 
 [plugins]

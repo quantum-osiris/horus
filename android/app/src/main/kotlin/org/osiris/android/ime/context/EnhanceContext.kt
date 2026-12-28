@@ -8,8 +8,26 @@ import org.osiris.android.ime.clipboard.ClipSecretFilter
 import org.osiris.android.ime.clipboard.SavedClip
 import java.security.MessageDigest
 
+/** Where a piece of context came from. */
+enum class ContextSource(val one: String, val many: String = one) {
+    CLIP("1 recent clip", "recent clips"),
+    SCREENSHOT("the text of 1 screenshot", "screenshots' text"),
+    FILE("1 file", "files"),
+    REPO("your open repo"),
+    GITHUB("its GitHub"),
+    RECENT("your recent HORUS requests"),
+    MEMORY("your HORUS memory");
+
+    fun count(n: Int): String = if (n == 1) one else "$n $many"
+}
+
 /** One thing Enhance may use besides the text itself. [label] is what the operator and model see. */
-data class ContextItem(val id: String, val label: String, val text: String)
+data class ContextItem(
+    val id: String,
+    val label: String,
+    val text: String,
+    val source: ContextSource = ContextSource.CLIP
+)
 
 /**
  * What goes along with the text: chosen here, shown to the operator, and sent exactly as shown.
@@ -23,13 +41,17 @@ data class EnhanceContext(val items: List<ContextItem> = emptyList()) {
             sha256(items.joinToString("") { "${it.label.length}:${it.label}${it.text.length}:${it.text}" })
         }
 
-    /** "2 recent clips", or "" for none. */
-    val summary: String
-        get() = when (items.size) {
-            0 -> ""
-            1 -> "1 recent clip"
-            else -> "${items.size} recent clips"
+    /** What goes along, one phrase for each source: "your open repo", "2 recent clips". */
+    val parts: List<String>
+        get() = ContextSource.entries.mapNotNull { s ->
+            items.count { it.source == s }.takeIf { it > 0 }?.let(s::count)
         }
+
+    /** "2 recent clips", or "" for none. */
+    val summary: String get() = inWords(parts)
+
+    /** For the repo check, which is about the project and not about what was copied. */
+    fun withoutClips(): EnhanceContext = EnhanceContext(items.filterNot { it.source == ContextSource.CLIP })
 
     /** For models called straight from the phone. The PC worker builds the same layout itself. */
     fun promptWith(text: String): String {
@@ -57,6 +79,8 @@ data class EnhanceContext(val items: List<ContextItem> = emptyList()) {
         fun budgetFor(target: SubstrateTarget): Int =
             if (target == SubstrateTarget.ALPHA_ON_DEVICE) 1_500 else 6_000
 
+        /** The PC worker takes 12 items; keep in step with MAX_ITEMS in enhance_context.py. */
+        const val MAX_ITEMS = 12
         private const val MIN_USEFUL_CHARS = 12
         private const val MAX_CHARS_PER_CLIP = 2_500
         private val MARKERS = Regex("<{3,}|>{3,}")
@@ -89,6 +113,38 @@ data class EnhanceContext(val items: List<ContextItem> = emptyList()) {
             }
             return EnhanceContext(items)
         }
+
+        /**
+         * Everything offered for this text: what was read from screenshots, files, the repository and
+         * HORUS ([work]), then recent clips. They share the budget, so one long item can't push the
+         * others out, and clips keep a third of it when there are any.
+         */
+        fun offer(
+            work: List<ContextItem>,
+            clips: List<SavedClip>,
+            draft: String,
+            budgetChars: Int,
+            nowMs: Long
+        ): EnhanceContext {
+            val fromClips = fromClips(clips, draft, budgetChars, nowMs)
+            if (work.isEmpty()) return fromClips
+            var left = if (fromClips.items.isEmpty()) budgetChars else budgetChars * 2 / 3
+            val picked = mutableListOf<ContextItem>()
+            val candidates = work.take(MAX_ITEMS - MAX_CLIPS)
+            candidates.forEachIndexed { i, item ->
+                val text = item.text.take(left / (candidates.size - i))
+                if (text.length >= MIN_USEFUL_CHARS) {
+                    picked += item.copy(text = text)
+                    left -= text.length
+                }
+            }
+            val rest = budgetChars - picked.sumOf { it.text.length }
+            return EnhanceContext(picked + fromClips(clips, draft, rest, nowMs).items)
+        }
+
+        /** "a", "a and b", "a, b and c". */
+        fun inWords(parts: List<String>): String =
+            if (parts.size < 2) parts.joinToString("") else "${parts.dropLast(1).joinToString(", ")} and ${parts.last()}"
 
         fun ago(ms: Long): String = when (val min = ms / 60_000) {
             0L -> "just now"

@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Start or attach HORUS sessions in Termux. User grants in system settings. -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+    <!-- Enhance can use the text of a new screenshot. Asked for when the operator taps Screenshot. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- Explicit user-triggered ISIS voice dictation (never listens in background). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Keyboard haptics and the vibration preview in keyboard settings. -->
@@ -120,6 +122,16 @@
             android:label="HORUS Keyboard Settings"
             android:launchMode="singleTop"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <!-- File picker and permission questions for the keyboard, which can't show them itself. -->
+        <activity
+            android:name="org.osiris.android.ime.context.ContextPickerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Only the one-shot PendingIntent given to Termux reaches it. -->
+        <receiver android:name="org.osiris.android.ime.context.TermuxContextReceiver" android:exported="false" />
 
         <!-- The one HORUS keyboard -->
         <service

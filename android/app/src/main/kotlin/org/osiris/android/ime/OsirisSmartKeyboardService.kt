@@ -53,8 +53,11 @@ import org.osiris.android.ime.clipboard.PasteDetector
 import org.osiris.android.ime.clipboard.osirisClipboardDataStore
 import org.osiris.android.ime.cloud.CloudFrontierClient
 import org.osiris.android.ime.cloud.SovereignApiKeyVault
+import org.osiris.android.ime.context.ContextShelf
 import org.osiris.android.ime.context.EnhanceSurface
 import org.osiris.android.ime.context.EnhanceSurfaceClassifier
+import org.osiris.android.ime.context.PhoneContextSources
+import org.osiris.android.ime.context.ScreenshotReader
 import org.osiris.android.ime.governance.SovereignEd25519Vault
 import org.osiris.android.ime.governance.Sys021ReceiptLedger
 import org.osiris.android.ime.hud.DualSubstrateHudController
@@ -94,6 +97,9 @@ import kotlin.math.abs
  * - No passive polling of the editor; extraction happens on explicit user gestures. The one other
  *   look is [PasteDetector]'s: when the cursor jumps by exactly the length of the last saved copy,
  *   the text just before it is compared with that copy, to count the paste.
+ * - A screenshot's text, a picked file and the open Termux repository are read only on an Enhance tap
+ *   or an "Add" tap, after the operator allowed it. They stay in memory ([ContextShelf]), are listed
+ *   before anything leaves the phone, and are dropped after 30 minutes or when the screen goes off.
  * - Selection / diff / swipe-delete / volatile clipboard RAM buffers are zeroed in
  *   onFinishInput() and on Intent.ACTION_SCREEN_OFF, which also drops the decrypted clip history
  *   and its key from memory.
@@ -176,6 +182,8 @@ class OsirisSmartKeyboardService :
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                 clipboardRepository.purgeVolatileEphemeral(null)
                 clipHistory.lock()
+                ContextShelf.shared.clear()
+                ScreenshotReader.forget()
                 hudController.clearEphemeralBuffers()
                 ed25519Vault.zeroMemoryCache()
             }
@@ -218,7 +226,8 @@ class OsirisSmartKeyboardService :
             clipsSupplier = { clipHistory.state.value.clips },
             useClipsSupplier = {
                 latestConfigFlow.value.enhanceUsesClips && clipboardRepository.state.value.optInEnabled
-            }
+            },
+            sources = PhoneContextSources(applicationContext, serviceScope, { latestConfigFlow.value })
         )
         clipboardRepository = EncryptedClipboardRepository(
             appContext = applicationContext,
