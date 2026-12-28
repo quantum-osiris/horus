@@ -17,6 +17,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -25,12 +30,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.osiris.android.ime.ai.AiAction
 import org.osiris.android.ime.bridge.BetaRefusal
+import org.osiris.android.ime.context.EnhanceContext
 import org.osiris.android.ime.context.PendingSend
 import org.osiris.android.ime.prefs.ImeThemePalette
 
 /**
- * Everything that is about to leave the phone, and where it goes. Tapping a clip takes it out.
+ * Everything that is about to leave the phone, and where it goes. Tapping an item takes it out;
+ * "Show all" opens the full text of a long one.
  * Nothing is sent until Send, or a second tap on the action.
  */
 @Composable
@@ -41,6 +49,7 @@ fun SendPreviewCard(
     onSend: () -> Unit,
     onCancel: () -> Unit
 ) {
+    var opened by remember { mutableStateOf(emptySet<String>()) }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = palette.keyboardBackground,
@@ -69,14 +78,28 @@ fun SendPreviewCard(
                 }
                 pending.offered.items.forEach { item ->
                     val out = item.id in pending.leftOut
-                    Text(
-                        text = "${if (out) "☐" else "☑"} ${item.label}: “${SendPreviewText.oneLine(item.text)}”",
-                        color = if (out) palette.keyLabelSecondary else palette.keyLabelPrimary,
-                        fontSize = 12.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().clickable { onToggle(item.id) }.padding(vertical = 6.dp)
-                    )
+                    val open = item.id in opened
+                    val shown = if (open) "\n${item.text}" else " “${SendPreviewText.oneLine(item.text)}”"
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            text = "${if (out) "☐" else "☑"} ${item.label}:$shown",
+                            color = if (out) palette.keyLabelSecondary else palette.keyLabelPrimary,
+                            fontSize = 12.sp,
+                            maxLines = if (open) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).clickable { onToggle(item.id) }.padding(vertical = 6.dp)
+                        )
+                        if (SendPreviewText.isCut(item.text)) {
+                            Text(
+                                text = if (open) "Less" else "Show all",
+                                color = palette.keyLabelSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .clickable { opened = if (open) opened - item.id else opened + item.id }
+                                    .padding(6.dp)
+                            )
+                        }
+                    }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -100,12 +123,20 @@ fun SendPreviewCard(
 
 object SendPreviewText {
     fun title(p: PendingSend): String {
-        val clips = p.context.summary
-        val what = if (p.textFromClip != null) "your last copy" else "your text (${p.textChars} characters)"
-        return "Send $what${if (clips.isEmpty()) "" else " and $clips"} to ${p.destination}?"
+        val what = when {
+            p.textFromClip != null -> "your last copy"
+            p.mode == "ai:${AiAction.ANALYZE_REPO.name}" -> "a request to look over your repo"
+            else -> "your text (${p.textChars} characters)"
+        }
+        return "Send ${EnhanceContext.inWords(listOf(what) + p.context.parts)} to ${p.destination}?"
     }
 
-    fun oneLine(text: String): String = text.replace(Regex("\\s+"), " ").trim().take(160)
+    const val PREVIEW_CHARS = 160
+
+    fun oneLine(text: String): String = text.replace(Regex("\\s+"), " ").trim().take(PREVIEW_CHARS)
+
+    /** True when the one-line preview leaves something out, so the operator can open all of it. */
+    fun isCut(text: String): Boolean = text.trim().length > PREVIEW_CHARS || text.trim().contains('\n')
 }
 
 /** A message from the last action, with a Copy button when it holds a command to run on the PC. */

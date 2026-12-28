@@ -126,10 +126,12 @@ object CenterDeckModel {
             AiAction.QUANTUM_CIRCUIT,
             AiAction.PROMPT,
             AiAction.ADVANCE,
-            AiAction.RESEARCH
+            AiAction.RESEARCH,
+            AiAction.ANALYZE_REPO
         )
         KeyboardContextKind.TERMINAL -> listOf(
             AiAction.GENERATE_CODE,
+            AiAction.ANALYZE_REPO,
             AiAction.ENHANCE_PROMPT,
             AiAction.PROMPT,
             AiAction.ADVANCE,

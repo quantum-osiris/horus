@@ -79,6 +79,16 @@ enum class AiAction(
             "If the text is ambiguous, choose the smallest circuit that fits and say so in one comment line. " +
             "Return only the program.",
         shortLabel = "Circuit", glyph = "QC", group = AiActionGroup.BUILD, output = AiOutputKind.QASM
+    ),
+    /** Works on [ANALYZE_REQUEST] and the repository facts, not on the field's text. */
+    ANALYZE_REPO(
+        "Analyze repo", "reference_task",
+        "Using only the repository facts in the reference material, write three short parts: " +
+            "where the repository stands, what looks unfinished or at risk, and one ready-to-use prompt the " +
+            "author can give a coding agent for the most useful next step. Name real files, branches, pull " +
+            "requests and issues from the facts. Do not claim that anything was run, tested or checked, do " +
+            "not invent files or results, and say so when the facts are not enough.",
+        shortLabel = "Repo check", glyph = "Repo", group = AiActionGroup.BUILD, usesContext = true
     );
 
     val systemPrompt: String
@@ -98,6 +108,8 @@ enum class AiAction(
         }
 
     companion object {
+        const val ANALYZE_REQUEST = "Look over this repository and tell me what to do next."
+
         /** Grammar fixes keep line breaks: the worker joins lines, so each line is sent on its own. */
         const val MAX_LINES_SENT_SEPARATELY = 8
 
