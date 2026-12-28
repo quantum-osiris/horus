@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +43,9 @@ internal fun HorusChatScreen(
     var toRemove by remember { mutableStateOf<ChatThread?>(null) }
     val defaultModel = remember(coordinator) { coordinator.prefs.primaryModel }
     val selectedModel = thread.chosenModel ?: defaultModel
-    val preferred = selectedModel.ifBlank { "Automatic" }
+    val neon = thread.neonModel
+    val app = LocalContext.current.applicationContext
+    val preferred = neon?.let { "Neon · ${it.name}" } ?: selectedModel.ifBlank { "Automatic" }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(color = HorusPalette.BgCard) {
             Row(
@@ -66,6 +69,10 @@ internal fun HorusChatScreen(
                 }
             }
         }
+        if (neon != null) {
+            Text("Cloud · current message only · ${neon.price}", color = HorusPalette.WarningAmber,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
         key(thread) {
             val list = rememberLazyListState()
             LaunchedEffect(thread.turns.size, sending, thread.issue) {
@@ -87,7 +94,8 @@ internal fun HorusChatScreen(
                             Text("What can I help with?", style = MaterialTheme.typography.headlineSmall,
                                 fontFamily = HorusFonts.Display)
                             Spacer(Modifier.height(10.dp))
-                            Text("No tools run here. HORUS nodes may retain messages in receipts.", color = HorusPalette.TextSecondary,
+                            Text(if (neon == null) "No tools run here. HORUS nodes may retain messages in receipts."
+                                else "Neon may retain prompts. Do not share secrets or private work.", color = HorusPalette.TextSecondary,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }
@@ -135,7 +143,10 @@ internal fun HorusChatScreen(
                     onClick = {
                         if (sending) model.stop(thread)
                         else if (thread === model.active) {
-                            model.send { prompt, route -> inferChat(coordinator, prompt, route, selectedModel) }
+                            model.send { prompt, route ->
+                                if (neon == null) inferChat(coordinator, prompt, route, selectedModel)
+                                else gatewayReply(NeonGateway.request(app, gatewayPayload(prompt, route, neon)), neon)
+                            }
                         }
                     },
                     enabled = sending || thread.draft.isNotBlank(),
@@ -195,15 +206,27 @@ internal fun HorusChatScreen(
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(16.dp)) {
                 item {
                     Text("Model for this chat", style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { thread.chosenModel = null; picker = false }) {
+                    if (thread.route != null) Text("Start a new chat to switch between local and cloud.",
+                        color = HorusPalette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = thread.route != NEON_ROUTE,
+                        onClick = { thread.neonModel = null; thread.chosenModel = null; picker = false }) {
                         Text("Use default · " + defaultModel.ifBlank { "Automatic" })
                     }
                     if (options == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     else if (options.isNullOrEmpty()) Text("No models listed. Check your connection in Setup.")
                 }
-                items(options.orEmpty()) { tag ->
-                    Text(tag, color = if (tag == selectedModel) HorusPalette.AccentCyan else HorusPalette.TextPrimary,
-                        modifier = Modifier.fillMaxWidth().clickable { thread.chosenModel = tag; picker = false }
+                if (thread.route == null || thread.route == NEON_ROUTE) {
+                    item {
+                        NeonChoices(neon, onSetup = { picker = false; onOpenSettings() }) { selection ->
+                            thread.neonModel = selection
+                            thread.chosenModel = null
+                            picker = false
+                        }
+                    }
+                }
+                items(if (thread.route == NEON_ROUTE) emptyList() else options.orEmpty()) { tag ->
+                    Text(tag, color = if (neon == null && tag == selectedModel) HorusPalette.AccentCyan else HorusPalette.TextPrimary,
+                        modifier = Modifier.fillMaxWidth().clickable { thread.neonModel = null; thread.chosenModel = tag; picker = false }
                             .padding(vertical = 14.dp))
                 }
                 item {

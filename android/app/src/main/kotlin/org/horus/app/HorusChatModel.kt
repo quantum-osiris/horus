@@ -28,6 +28,7 @@ internal class ChatThread {
     var pending by mutableStateOf<String?>(null)
     var issue by mutableStateOf<String?>(null)
     var chosenModel by mutableStateOf<String?>(null)
+    internal var neonModel by mutableStateOf<NeonModel?>(null)
     var route: String? = null
     var job: Job? = null
     val title get() = (turns.firstOrNull()?.question ?: pending ?: draft).trim()
@@ -120,7 +121,7 @@ class HorusChatModel : ViewModel() {
     }
 
     internal fun newChat() {
-        val empty = threads.firstOrNull { it.turns.isEmpty() && it.draft.isEmpty() && it.pending == null && it.chosenModel == null }
+        val empty = threads.firstOrNull { it.turns.isEmpty() && it.draft.isEmpty() && it.pending == null && it.chosenModel == null && it.neonModel == null }
         active = empty ?: ChatThread().also { threads = listOf(it) + threads }
     }
 
@@ -142,7 +143,7 @@ class HorusChatModel : ViewModel() {
         val question = thread.draft.trim()
         if (thread.pending != null || question.isBlank()) return
         val prompt = try {
-            chatPrompt(thread.turns, question)
+            if (thread.neonModel == null) chatPrompt(thread.turns, question) else question
         } catch (_: IllegalArgumentException) {
             thread.issue = "Shorten this message to fit the local context window."
             return

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,7 +60,8 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/verify", "Engineering", "", "Request independent QCA verification & tamper-evident receipt", "quality.qca.verify"),
     CommandSpec("/checkpoint", "Engineering", "[label]", "Create reversible Vibe workspace checkpoint & reconcile baseline", "assimilated.vibe_checkpoints.save"),
     CommandSpec("/undo", "Engineering", "", "Governed rollback to most recent workspace checkpoint", "assimilated.vibe_checkpoints.undo"),
-    # Intelligence (10)
+    # Intelligence
+    CommandSpec("/gateway", "Intelligence", "[models|status|free <message>]", "Neon development chat, one free prompt without history or tools", "inference.neon.chat"),
     CommandSpec("/model", "Intelligence", "[model_tag]", "Discover installed Ollama models or switch active model", "inference.ollama.models"),
     CommandSpec("/provider", "Intelligence", "[ollama|litert|auto]", "Inspect or switch local inference provider (zero-spend)", "inference.router.provider"),
     CommandSpec("/engine", "Intelligence", "[engine_id]", "Inspect or select qualified engineering execution engine", "engines.registry.select"),
@@ -101,7 +103,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
 )
 
 _QAL_FIXED = {"/provider", "/model", "/engine", "/mode"}
-_QAL_DISABLED = {"/work", "/dispatch", "/plan"}
+_QAL_DISABLED = {"/gateway", "/work", "/dispatch", "/plan"}
 QAL_COMMAND_SPECS = (
     CommandSpec("/assist", "Intelligence", "<message>", "Ask OSIRIS through Quantum Agent Lab", "qal.chat"),
     *(s for s in COMMAND_SPECS if s.name not in _QAL_FIXED | _QAL_DISABLED),
@@ -747,6 +749,19 @@ def execute_slash_command(
             data=restored,
         )
 
+    if cmd == "/gateway":
+        from horus import gateway
+        from horus.inference.neon import GatewayError
+
+        if controller.mode == "headless" or terminal.enabled():
+            return CommandResult(cmd, False, code="DENIED", text="Use the interactive local terminal for Neon.")
+        try:
+            return CommandResult(cmd, True, text=gateway.slash(arg))
+        except GatewayError as exc:
+            return CommandResult(cmd, False, code="UNAVAILABLE", text=str(exc))
+        except (OSError, sqlite3.Error):
+            return CommandResult(cmd, False, code="UNAVAILABLE", text=gateway.ERROR)
+
     if cmd == "/model":
         if arg:
             try:
@@ -760,7 +775,8 @@ def execute_slash_command(
             except ValueError as exc:
                 return CommandResult(command=cmd, ok=False, code="DENIED", text=str(exc))
         tel = controller.inspect_models_telemetry()
-        lines = [f"Local Inference Models (ollama_reachable={tel['ollama_reachable']}):"]
+        lines = [f"Local Inference Models (ollama_reachable={tel['ollama_reachable']}):",
+                 "Use /gateway models for opt-in Neon chat. Engineering stays local."]
         for m in tel["models"]:
             mark = "*" if m["active"] else " "
             res_tag = "RESIDENT" if m["resident"] else "cold"

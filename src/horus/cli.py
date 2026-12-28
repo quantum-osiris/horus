@@ -538,6 +538,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    from horus.gateway import register as register_gateway
+    register_gateway(subparsers)
+
     p_tui = subparsers.add_parser("tui", help="Launch HORUS S10 interactive terminal engineering console")
     _add_tui_launch_flags(p_tui)
     p_tui.set_defaults(func=_cmd_tui)

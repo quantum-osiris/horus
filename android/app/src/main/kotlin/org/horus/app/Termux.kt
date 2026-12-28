@@ -91,22 +91,40 @@ internal fun reopenInstaller(context: Context, digest: String): String? {
     )
 }
 
+internal enum class GatewayAction(val verb: String) { LOGIN("login"), BUDGET("budget"), LOGOUT("logout") }
+
+// Keep credentials and prompts out of shell arguments. Use the same Python environment as the updater.
+private val gatewayShell = """
+    export PATH="$TERMUX_HOME/.local/bin:${'$'}PATH"
+    if [ -x "$TERMUX_HOME/.venvs/horus-alpha/bin/horus" ]; then
+        source "$TERMUX_HOME/.venvs/horus-alpha/bin/activate" || exit 1
+    fi
+""".trimIndent()
+
+internal fun startGatewaySetup(context: Context, action: GatewayAction) =
+    launchTermuxScript(context, "$gatewayShell\nhorus gateway ${action.verb}\nexec bash -l", background = false)
+
+internal fun startGatewayRequest(context: Context, input: String, callback: PendingIntent) =
+    launchTermuxScript(context, "$gatewayShell\nexec horus gateway bridge", true, callback, input)
+
 private fun launchTermuxScript(
     context: Context,
     script: String,
     background: Boolean,
     result: PendingIntent? = null,
+    input: String? = null,
 ): String? {
     val intent = Intent("com.termux.RUN_COMMAND")
         .setComponent(ComponentName("com.termux", "com.termux.app.RunCommandService"))
         .putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BASH)
         .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", script))
         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+    if (input != null) intent.putExtra("com.termux.RUN_COMMAND_STDIN", input + "\n")
     if (result != null) {
         // Interactive terminal for SDK prompts, without initially switching away from HORUS.
         intent.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "2")
             .putExtra("com.termux.RUN_COMMAND_WORKDIR", TERMUX_HOME)
-            .putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", "Update HORUS")
+            .putExtra("com.termux.RUN_COMMAND_COMMAND_LABEL", if (input != null) "HORUS · Neon" else "Update HORUS")
             .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", result)
     }
     return try {

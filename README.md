@@ -73,6 +73,15 @@ to install the CLI. **Update both** uses the same signed release for the CLI and
 No Android build tools are needed on the phone. Check the migration notes before switching
 from a local build.
 
+### Optional Neon AI Gateway
+
+The [Android and Termux setup](android/README.md#neon-ai-gateway) shares one
+development login and a local spending limit. Ollama remains the default. Run
+`horus gateway login` in Termux, then `horus gateway` for the interactive
+local and cloud model picker. In the HORUS terminal, use `/gateway models`,
+`/gateway free <message>` and `/gateway status` for one-turn, free-only assistance.
+The normal engineering session keeps its existing provider and authority.
+
 ### Build the Android app from Termux
 
 In Termux, run `horus android update` once to install the latest `main`. After

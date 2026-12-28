@@ -39,6 +39,57 @@ commit and verifies the downloaded APK before changing the CLI. Android checks t
 signer at installation. If the APK is already current, sync only updates the CLI.
 The [CLI selection rules](#which-cli-gets-updated) also apply to GitHub releases.
 
+## Neon AI Gateway
+
+1. On a previous GitHub build, tap **Update both** and confirm the Android update.
+   On a fresh install, use **Install or sync Termux CLI**. Restart open HORUS terminal
+   sessions to load the new CLI.
+2. Under **Workstation Setup → Neon AI Gateway**, tap **Sign in**, or run
+   `horus gateway login` at the Termux shell. Enter your existing `ai_gateway:invoke`
+   credential for **quantum-agent-lab-dev → development** at the hidden prompt.
+   Use only a credential whose origin and scope you have verified. Do not put a token
+   in the chat, command line, a project file, or the APK. Login checks access to
+   the development model list and resets this device to a zero USD daily limit.
+3. Start a new **Chat**, tap the current model at the top, choose **Load Neon models**
+   and select a model. Free models appear first. The header shows when cloud chat is
+   selected. Start a new chat to return to local inference. **Check usage** shows
+   the local day's totals in UTC without a network call.
+4. In Termux, `horus gateway` opens the local and Neon picker. For scripts,
+   `horus gateway models` lists current enabled and priced text models.
+   `horus gateway ask --model free` reads one message from stdin. The equivalent
+   interactive slash command is `/gateway free <message>`. An exact free ID also works.
+   `horus gateway status` shows the shared device totals and `horus gateway logout`
+   removes the local credential, retaining usage history. Signing out does not revoke
+   the Neon credential or cancel work already submitted.
+
+Only a message explicitly sent in Neon mode goes to the hosted model. Do not include
+private information. Neon and its providers may retain messages. Each turn stands
+alone. HORUS sends no transcript, attachments, clipboard, memory, or repository data
+automatically. Answers are unverified text and cannot run tools or qualify THOTH.
+The keyboard, agent loop, and automatic routing do not fall back to the gateway.
+
+HORUS intersects the development branch's enabled models with released text models in
+[Neon's pricing catalog](https://neon.com/models.json) before each request. The
+`free` option prefers `deepseek-v4-1-flash-1214-fast`, then `kimi-k3-1-pro-fast`,
+only at verified zero rates. Missing pricing or loss of free eligibility blocks the
+affected choice. There is no automatic retry or paid fallback.
+
+**Daily limit** opens a confirmation prompt in Termux (`horus gateway budget`).
+Only a positive limit and an explicit selection in a picker allow paid calls.
+The bridge cannot change the limit. Rates shown are conservative upper estimates
+per million tokens, including the highest published text tier. HORUS reserves
+estimated input bytes plus framing and the output allowance before dispatch.
+It uses reported token counts to settle the estimate, rounded up to microdollars.
+Lost or uncertain replies keep their reservation until UTC rollover. This is a
+device-side estimate. Provider billing, price changes in flight and other devices
+can differ. The organization balance is managed separately by Neon.
+
+The Termux user owns `~/.local/share/horus-gateway/` (mode 700).
+The login is a mode-600 `development.key` file in private storage, accessible to
+processes running as that Termux user. The SQLite ledger stores counts, model IDs
+and cost estimates. Android sends a bounded JSON request over Termux stdin and
+receives the result through a private one-use callback. No web server is needed.
+
 ## Publish a signed release
 
 From a clean, full checkout of the latest main with JDK 17, Android SDK 37, build tools

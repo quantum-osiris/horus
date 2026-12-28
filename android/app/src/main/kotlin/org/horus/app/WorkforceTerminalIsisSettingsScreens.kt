@@ -688,6 +688,7 @@ internal fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "app-updates") { AndroidUpdateCard(updateLauncher) }
+        item(key = "neon-gateway") { NeonSetupCard() }
         item {
             SectionCard(
                 title = "Dual-Substrate Routing & Live AI Self-Test",

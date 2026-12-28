@@ -66,6 +66,7 @@ _BIDI_CODEPOINTS: frozenset[int] = frozenset(
 )
 
 _SECRET_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bnt_live_[A-Za-z0-9._~-]+"), "[REDACTED_NEON]"),
     (re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"), "ghp_[REDACTED]"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "github_pat_[REDACTED]"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "sk-[REDACTED]"),

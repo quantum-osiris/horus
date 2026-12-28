@@ -38,6 +38,7 @@
 
         <!-- Only the one-shot PendingIntent given to Termux can report completion. -->
         <receiver android:name=".AndroidUpdateResultReceiver" android:exported="false" />
+        <receiver android:name=".GatewayResultReceiver" android:exported="false" />
 
         <!-- Signature-gated bridge so org.horus.keyboard stays 100% network-free. -->
         <provider
