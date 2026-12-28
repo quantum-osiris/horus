@@ -11,8 +11,9 @@ import java.util.UUID
  * The preimage must match `_client_request_preimage` in osiris-cli `osiris_cli/mobile_cli_worker.py` byte for byte:
  * `OSIRIS-BETA-CLIENT-REQ-V1 || 0x00 || METHOD \n PATH \n TIMESTAMP_S \n NONCE \n hex(SHA-256(body))`.
  *
- * The worker accepts [keyId] only when its operator has pinned [publicKeyB64] under that id in
- * `~/.osiris/keys/trusted_clients.json`. This class never enrolls itself.
+ * The worker accepts [keyId] only when its operator has allowed [publicKeyB64] under that id in
+ * `~/.osiris/keys/trusted_clients.json` (`horus worker allow <code>`). This class never enrolls itself:
+ * sending the public key ([HEADER_PUBLIC_KEY]) only lets the worker list the phone as waiting.
  */
 class BetaClientRequestSigner(
     private val keyPair: BrokerEd25519Crypto.BrokerEd25519KeyPair,
@@ -25,6 +26,7 @@ class BetaClientRequestSigner(
         const val HEADER_TIMESTAMP = "X-OSIRIS-Timestamp"
         const val HEADER_NONCE = "X-OSIRIS-Nonce"
         const val HEADER_SIGNATURE = "X-OSIRIS-Signature-Ed25519"
+        const val HEADER_PUBLIC_KEY = "X-OSIRIS-Client-Pubkey-Ed25519"
         const val BETA_WORKER_PORT = 8790
 
         private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost")
@@ -41,6 +43,9 @@ class BetaClientRequestSigner(
 
     val publicKeyB64: String get() = keyPair.publicKeyB64
     val keyId: String = "osiris-android-${keyPair.fingerprintSha256.take(16)}"
+
+    /** The part of [keyId] the operator compares with the PC, e.g. "5647 5aa7 5463 474c". */
+    val shortCode: String get() = keyId.takeLast(16).chunked(4).joinToString(" ")
 
     /** Headers for one request. Each call uses a fresh nonce, so a retry must call this again. */
     fun headersFor(method: String, url: String, body: ByteArray): Map<String, String> {
@@ -77,6 +82,7 @@ class SignedBetaLoopbackPoster(
     ): LoopbackHttpResult {
         val headers = if (BetaClientRequestSigner.isBetaWorkerUrl(endpointUrl)) {
             requestSigner.headersFor("POST", endpointUrl, payloadBytes) +
+                mapOf(BetaClientRequestSigner.HEADER_PUBLIC_KEY to requestSigner.publicKeyB64) +
                 (if (bearerToken.isNotBlank()) mapOf("Authorization" to "Bearer $bearerToken") else emptyMap())
         } else {
             emptyMap()

@@ -1,6 +1,7 @@
 package org.osiris.android.ime.ui
 
 import org.osiris.android.ime.ai.AiAction
+import org.osiris.android.ime.context.EnhanceSurface
 import org.osiris.android.ime.context.KeyboardContextKind
 
 /**
@@ -93,7 +94,17 @@ object CenterDeckModel {
         !decksOpen && (mode == CenterDeckMode.COMPACT || mode == CenterDeckMode.FULL)
 
     /** The field's top actions, in the order [actionsFor] ranks them. */
-    fun stripActions(context: KeyboardContextKind): List<AiAction> = actionsFor(context).take(STRIP_ACTION_COUNT)
+    fun stripActions(
+        context: KeyboardContextKind,
+        surface: EnhanceSurface = EnhanceSurface.CHATBOT
+    ): List<AiAction> = actionsFor(context, surface).take(STRIP_ACTION_COUNT)
+
+    /** The same actions, with the one that fits this app first. */
+    fun actionsFor(context: KeyboardContextKind, surface: EnhanceSurface): List<AiAction> {
+        val actions = actionsFor(context)
+        if (context == KeyboardContextKind.TERMINAL || surface.action !in actions) return actions
+        return listOf(surface.action) + (actions - surface.action)
+    }
 
     /** Results are reviewed above the keys unless the open FULL deck can show them in the gap. */
     fun reviewAboveKeys(mode: CenterDeckMode, decksOpen: Boolean): Boolean =

@@ -62,6 +62,10 @@ import org.osiris.android.ime.bridge.SubstrateTarget
 import org.osiris.android.ime.cloud.CloudFrontierClient
 import org.osiris.android.ime.cloud.CloudProvider
 import org.osiris.android.ime.cloud.SovereignApiKeyVault
+import org.osiris.android.ime.clipboard.SavedClip
+import org.osiris.android.ime.context.EnhanceContext
+import org.osiris.android.ime.context.EnhanceSurface
+import org.osiris.android.ime.context.PendingSend
 import org.osiris.android.ime.governance.Sys021ReceiptLedger
 import org.osiris.android.ime.governance.Sys021TextSanitizer
 import org.osiris.android.ime.prefs.AiBackendMode
@@ -70,6 +74,16 @@ import org.osiris.android.ime.privacy.PrivacyDecision
 
 /** Longest text the ✨ actions send at once. */
 const val MAX_AI_SOURCE_CHARS = 6_000
+
+/** Termux: how recent the last copy must be to be worked on when the field reads as empty. */
+const val TERMINAL_CLIP_MAX_AGE_MS = 10 * 60_000L
+
+const val TERMINAL_EMPTY_NOTE =
+    "Termux doesn't let a keyboard read its text. Copy it in Termux first, then tap Enhance."
+
+const val TERMINAL_NO_CLIPS_NOTE =
+    "Termux doesn't let a keyboard read its text. Turn on saving in the keyboard's clipboard, copy the text in " +
+        "Termux, then tap Enhance."
 
 /** Why a multi-line result can't go into a terminal field. */
 const val TERMINAL_MULTILINE_NOTE =
@@ -94,7 +108,9 @@ data class ReviewedDiffProposal(
     /** Offset of the extracted text within the editor; selection indices are relative to it. */
     val startOffset: Int = 0,
     /** Set for the ✨ panel's actions. */
-    val action: AiAction? = null
+    val action: AiAction? = null,
+    /** What was used besides the text, e.g. "Used 2 recent clips". */
+    val contextNote: String = ""
 )
 
 /** ACT-08: pure staleness check (unit-testable, no Android deps). */
@@ -118,7 +134,11 @@ data class HudUiState(
     val errorBanner: String? = null,
     val cloudKeyConfigured: Boolean = false,
     /** "enhance" or "advance" while a send beyond the handset waits for its second tap. */
-    val pendingOffHandsetConfirm: String? = null
+    val pendingOffHandsetConfirm: String? = null,
+    /** The list to read before that second tap, when more than the text itself would be sent. */
+    val pendingSend: PendingSend? = null,
+    /** True: Enhance follows the app being typed in. False: it uses [selectedIntent]. */
+    val autoIntent: Boolean = true
 )
 
 class DualSubstrateHudController(
@@ -130,7 +150,13 @@ class DualSubstrateHudController(
     private val apiKeyVault: SovereignApiKeyVault,
     private val activeProviderSupplier: () -> CloudProvider,
     private val backendModeSupplier: () -> AiBackendMode,
-    private val allowLocalFallbackSupplier: () -> Boolean
+    private val allowLocalFallbackSupplier: () -> Boolean,
+    /** What the operator is writing in, for Enhance's automatic mode. */
+    private val surfaceSupplier: () -> EnhanceSurface = { EnhanceSurface.OTHER },
+    /** Saved clips already in memory, newest first; empty when the history is off or locked. */
+    private val clipsSupplier: () -> List<SavedClip> = { emptyList() },
+    private val useClipsSupplier: () -> Boolean = { true },
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
     /** ACT-10: HORUS task lifecycle controller (governed 8790 submission). */
     val horusTaskController = HorusTaskController(scope, dispatcher, receiptLedger)
@@ -144,11 +170,96 @@ class DualSubstrateHudController(
     /** Two-tap confirmation before text leaves the handset (β:8790 or cloud). */
     private val offHandsetGate = OffHandsetConfirmGate()
 
+    /** Clips the operator took out of a preview stay out until another field is opened. */
+    private val leftOut = mutableSetOf<String>()
+
+    /** Repeats the waiting request, for the preview card's Send button. */
+    private var resend: ((InputConnection?, PrivacyDecision) -> Unit)? = null
+
     fun currentSession(): Long = sessionCounter.get()
+
+    /** The preview card's Send: the same as tapping the action again. */
+    fun confirmPendingSend(ic: InputConnection?, privacyDecision: PrivacyDecision) {
+        resend?.invoke(ic, privacyDecision)
+    }
+
+    /** Take one clip out of what is about to be sent, or put it back. */
+    fun togglePendingItem(id: String) {
+        val pending = _state.value.pendingSend ?: return
+        val next = pending.copy(leftOut = if (id in pending.leftOut) pending.leftOut - id else pending.leftOut + id)
+        if (id in next.leftOut) leftOut += id else leftOut -= id
+        offHandsetGate.rearm(next.digest)
+        _state.update { it.copy(pendingSend = next) }
+    }
+
+    private fun recentClips(usesContext: Boolean, draft: String, target: SubstrateTarget): EnhanceContext =
+        if (usesContext && useClipsSupplier()) {
+            EnhanceContext.fromClips(clipsSupplier(), draft, EnhanceContext.budgetFor(target), clock())
+        } else {
+            EnhanceContext.NONE
+        }
+
+    /**
+     * Termux shows a keyboard an empty field, so there the text to work on is the last thing
+     * copied, if that was in the last ten minutes. It is named before it is sent.
+     */
+    private fun lastCopyForTerminal(): String? =
+        clipsSupplier().firstOrNull()?.takeIf {
+            surfaceSupplier() == EnhanceSurface.TERMINAL && it.copies > 0 &&
+                clock() - it.lastAtMs in 0..TERMINAL_CLIP_MAX_AGE_MS
+        }?.text
+
+    private fun emptySourceMessage(): String =
+        when {
+            surfaceSupplier() != EnhanceSurface.TERMINAL -> "Select or type some text first."
+            clipsSupplier().isEmpty() -> TERMINAL_NO_CLIPS_NOTE
+            else -> TERMINAL_EMPTY_NOTE
+        }
+
+    /**
+     * True when the text and [offered] may go now. Otherwise the second tap is asked for: with the
+     * list of what goes along, or with [plainMessage] when it is only the text.
+     */
+    private fun confirmed(
+        mode: String,
+        target: SubstrateTarget,
+        privacyDecision: PrivacyDecision,
+        shown: PendingSend?,
+        offered: EnhanceContext,
+        textChars: Int,
+        textFromClip: String?,
+        plainMessage: String,
+        repeat: (InputConnection?, PrivacyDecision) -> Unit
+    ): Boolean {
+        val send = shown ?: PendingSend(
+            mode, HudChipLabels.destinationName(target, activeProviderSupplier().label), textChars, textFromClip,
+            offered, leftOut.filterTo(mutableSetOf()) { id -> offered.items.any { it.id == id } }
+        )
+        val outcome = offHandsetGate.check(
+            mode, target, privacyDecision.targetPackage, sessionCounter.get(), send.digest
+        )
+        if (outcome == OffHandsetConfirmGate.Outcome.PROCEED) {
+            resend = null
+            _state.update { it.copy(pendingSend = null) }
+            return true
+        }
+        resend = repeat
+        val needsList = send.offered.items.isNotEmpty() || textFromClip != null
+        _state.update {
+            it.copy(
+                activeDiff = null,
+                errorBanner = if (needsList) null else plainMessage,
+                pendingOffHandsetConfirm = mode,
+                pendingSend = send.takeIf { needsList }
+            )
+        }
+        return false
+    }
 
     /** ACT-08: editor/session/app changed -> all in-flight proposals are stale. */
     fun invalidateSession() {
         sessionCounter.incrementAndGet()
+        leftOut.clear()
         clearEphemeralBuffers()
         // A HORUS draft awaiting authorization is bound to the editor it came from.
         horusTaskController.onEditorChanged()
@@ -175,10 +286,14 @@ class DualSubstrateHudController(
         val selection = ic?.getSelectedText(0)?.toString().orEmpty()
         val hasSelection = selection.isNotBlank()
         val rawFieldSource = if (hasSelection) selection else extracted?.text?.toString().orEmpty()
-        val source = overrideSourceText ?: rawFieldSource
-        val sanitized = Sys021TextSanitizer.sanitize(source).cleanText.trim()
+        val mode = "ai:${action.name}"
+        // On the second tap, what was listed is what goes, even if something was copied since.
+        val shown = _state.value.pendingSend?.takeIf { it.mode == mode }
+        val typed = Sys021TextSanitizer.sanitize(overrideSourceText ?: rawFieldSource).cleanText.trim()
+        val fromClip = if (typed.isNotEmpty()) null else if (shown != null) shown.textFromClip else lastCopyForTerminal()
+        val sanitized = fromClip ?: typed
         if (sanitized.isEmpty()) {
-            _state.update { it.copy(errorBanner = "Select or type some text first.") }
+            _state.update { it.copy(errorBanner = emptySourceMessage()) }
             return
         }
         if (sanitized.length > MAX_AI_SOURCE_CHARS) {
@@ -189,19 +304,13 @@ class DualSubstrateHudController(
         val onDevice = _state.value.modelStatus.ready
         val destination =
             if (onDevice) SubstrateTarget.ALPHA_ON_DEVICE else SubstrateTarget.BETA_WORKSTATION_8790
-        val mode = "ai:${action.name}"
-        val gate = offHandsetGate.check(mode, destination, privacyDecision.targetPackage, sessionCounter.get())
-        if (gate == OffHandsetConfirmGate.Outcome.NEEDS_CONFIRMATION) {
-            _state.update {
-                it.copy(
-                    activeDiff = null,
-                    errorBanner = "This sends your text to your PC (β:8790). " +
-                        "Tap ${action.label} again to send it.",
-                    pendingOffHandsetConfirm = mode
-                )
-            }
-            return
-        }
+        val offered = recentClips(action.usesContext, sanitized, destination)
+        val mayRun = confirmed(
+            mode, destination, privacyDecision, shown, offered, sanitized.length, fromClip,
+            plainMessage = "This sends your text to your PC (β:8790). Tap ${action.label} again to send it."
+        ) { nextIc, decision -> submitAiAction(nextIc, decision, action, overrideSourceText) }
+        if (!mayRun) return
+        val context = shown?.context ?: offered
 
         val selStart = extracted?.selectionStart?.coerceAtLeast(0) ?: 0
         val selEnd = extracted?.selectionEnd?.coerceAtLeast(0) ?: 0
@@ -218,7 +327,8 @@ class DualSubstrateHudController(
             receiptHashPrefix = "",
             sourceAtDispatch = rawFieldSource,
             startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
-            action = action
+            action = action,
+            contextNote = contextNote(context, fromClip != null)
         )
         _state.update { it.copy(errorBanner = null, pendingOffHandsetConfirm = null, activeDiff = proposal) }
 
@@ -234,10 +344,13 @@ class DualSubstrateHudController(
                     sanitizedPayloadText = text
                 )
                 var hashPrefix = ""
+                var used: Int? = context.items.size
                 val result = if (onDevice) {
                     hashPrefix = mint(sanitized).eventHash.take(12)
                     var last = ""
-                    liteRtEngine.streamWithSystemPrompt(sanitized, action.systemPrompt).collect { partial ->
+                    liteRtEngine.streamWithSystemPrompt(
+                        context.promptWith(sanitized), context.systemWith(action.systemPrompt)
+                    ).collect { partial ->
                         last = partial
                         _state.update { it.copy(activeDiff = it.activeDiff?.copy(proposedText = partial)) }
                     }
@@ -254,8 +367,9 @@ class DualSubstrateHudController(
                                 intentName = "AI_${action.name}",
                                 receipt = receipt,
                                 preset = action.preset,
-                                instruction = action.instruction
-                            ).trim()
+                                instruction = action.instruction,
+                                context = context
+                            ).also { used = it.contextItemsUsed }.text.trim()
                         }
                     }.joinToString("\n")
                 }
@@ -265,7 +379,8 @@ class DualSubstrateHudController(
                             // Code and circuits lose markdown fences before review; prose is trimmed.
                             proposedText = GeneratedResultTools.cleanForReview(action, result),
                             isStreaming = false,
-                            receiptHashPrefix = hashPrefix
+                            receiptHashPrefix = hashPrefix,
+                            contextNote = contextNote(context, fromClip != null, used)
                         )
                     )
                 }
@@ -284,6 +399,16 @@ class DualSubstrateHudController(
                 }
             }
         }
+    }
+
+    private fun contextNote(context: EnhanceContext, textFromClip: Boolean, used: Int? = context.items.size): String {
+        val clips = when {
+            context.items.isEmpty() -> ""
+            used == null || used == 0 -> "Your PC's HORUS didn't use the clips. Update it to add them."
+            else -> "Used ${context.summary}."
+        }
+        return listOf(if (textFromClip) "Worked on your last copy." else "", clips)
+            .filter { it.isNotEmpty() }.joinToString(" ")
     }
 
     /** Drop the current proposal or cancel the running one. */
@@ -311,6 +436,7 @@ class DualSubstrateHudController(
                 selectedSubstrate = next,
                 errorBanner = null,
                 pendingOffHandsetConfirm = null,
+                pendingSend = null,
                 cloudKeyConfigured = apiKeyVault.hasKey(activeProviderSupplier())
             )
         }
@@ -319,8 +445,11 @@ class DualSubstrateHudController(
     fun cycleEnhanceIntent() {
         _state.update { cur ->
             val all = EnhanceIntent.entries
-            val next = all[(cur.selectedIntent.ordinal + 1) % all.size]
-            cur.copy(selectedIntent = next)
+            when {
+                cur.autoIntent -> cur.copy(autoIntent = false, selectedIntent = all.first())
+                cur.selectedIntent == all.last() -> cur.copy(autoIntent = true, selectedIntent = all.first())
+                else -> cur.copy(selectedIntent = all[cur.selectedIntent.ordinal + 1])
+            }
         }
     }
 
@@ -351,33 +480,36 @@ class DualSubstrateHudController(
             extracted?.text?.toString().orEmpty()
         }
 
-        val sanitized = Sys021TextSanitizer.sanitize(sourceDraft).cleanText.trim()
+        val shown = _state.value.pendingSend?.takeIf { it.mode == mode }
+        val typed = Sys021TextSanitizer.sanitize(sourceDraft).cleanText.trim()
+        val fromClip = if (typed.isNotEmpty()) null else if (shown != null) shown.textFromClip else lastCopyForTerminal()
+        val sanitized = fromClip ?: typed
         if (sanitized.isEmpty()) {
-            _state.update {
-                it.copy(errorBanner = "Highlight text or type a draft before tapping Enhance.")
-            }
+            _state.update { it.copy(errorBanner = emptySourceMessage()) }
+            return
+        }
+        if (sanitized.length > MAX_AI_SOURCE_CHARS) {
+            _state.update { it.copy(errorBanner = "That's a lot of text. Select a shorter passage.") }
             return
         }
 
         // Text that leaves the handset (β:8790 workstation or cloud) needs a second tap.
         val selectedNow = _state.value.selectedSubstrate
-        val gateOutcome = offHandsetGate.check(
-            mode = mode,
-            selected = selectedNow,
-            targetPackage = privacyDecision.targetPackage,
-            sessionId = sessionCounter.get()
-        )
-        if (gateOutcome == OffHandsetConfirmGate.Outcome.NEEDS_CONFIRMATION) {
-            _state.update {
-                it.copy(
-                    errorBanner = OffHandsetConfirmGate.confirmPrompt(
-                        mode, offHandsetGate.destinationFor(mode, selectedNow)
-                    ),
-                    pendingOffHandsetConfirm = mode
-                )
-            }
-            return
+        val destination = offHandsetGate.destinationFor(mode, selectedNow)
+        // Automatic mode does what the ✨ action for this app does; the other modes are fixed.
+        val auto = if (_state.value.autoIntent && mode == OffHandsetConfirmGate.MODE_ENHANCE) {
+            surfaceSupplier().action
+        } else {
+            null
         }
+        val offered = recentClips(auto?.usesContext == true && destination != SubstrateTarget.ALPHA_TERMUX_8765, sanitized, destination)
+        val mayRun = confirmed(
+            mode, destination, privacyDecision, shown, offered, sanitized.length, fromClip,
+            plainMessage = OffHandsetConfirmGate.confirmPrompt(mode, destination)
+        ) { nextIc, decision -> submitSelectedTextForProcessing(nextIc, decision, mode) }
+        if (!mayRun) return
+        val context = shown?.context ?: offered
+        val note = contextNote(context, fromClip != null)
         _state.update { it.copy(pendingOffHandsetConfirm = null, errorBanner = null) }
 
         activeJob?.cancel()
@@ -396,6 +528,7 @@ class DualSubstrateHudController(
 
                 val target = _state.value.selectedSubstrate
                 val intent = _state.value.selectedIntent
+                val systemPrompt = context.systemWith(auto?.systemPrompt ?: intent.systemPrompt)
 
                 if (mode == "advance") {
                     _state.update {
@@ -489,7 +622,9 @@ class DualSubstrateHudController(
                                     )
                                 )
                             }
-                            liteRtEngine.streamAutoEnhance(sanitized, intent).collect { partial ->
+                            liteRtEngine.streamWithSystemPrompt(
+                                context.promptWith(sanitized), systemPrompt
+                            ).collect { partial ->
                                 _state.update { cur ->
                                     cur.copy(
                                         activeDiff = cur.activeDiff?.copy(proposedText = partial)
@@ -497,7 +632,7 @@ class DualSubstrateHudController(
                                 }
                             }
                             _state.update { cur ->
-                                cur.copy(activeDiff = cur.activeDiff?.copy(isStreaming = false))
+                                cur.copy(activeDiff = cur.activeDiff?.copy(isStreaming = false, contextNote = note))
                             }
                         } else if (!_state.value.health.alphaHud8765Listening) {
                             _state.update {
@@ -564,12 +699,17 @@ class DualSubstrateHudController(
                         // ACT-03: "enhance" is a single signed /v1/enhance round-trip;
                         // "advance" runs the bounded k<=3 governed loop. Both return
                         // text for REVIEW ONLY (INSERT_REVIEWED_PROMPT, never executed).
+                        var used: Int? = null
                         val proposed = if (mode == "enhance") {
+                            // The worker reads the instruction, not the intent's name.
                             dispatcher.dispatchBeta8790Enhance(
                                 cleanPrompt = sanitized,
-                                intentName = intent.name,
-                                receipt = receipt
-                            )
+                                intentName = auto?.let { "AI_${it.name}" } ?: intent.name,
+                                receipt = receipt,
+                                preset = auto?.preset ?: "grounded_sys024",
+                                instruction = auto?.instruction ?: intent.systemPrompt,
+                                context = context
+                            ).also { used = it.contextItemsUsed }.text
                         } else {
                             dispatcher.dispatchBeta8790BoundedAdvance(
                                 seedPrompt = sanitized,
@@ -590,7 +730,8 @@ class DualSubstrateHudController(
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,                                    isStreaming = false,
                                     sourceBadge = "β:8790 RTX-5070Ti",
-                                    receiptHashPrefix = receipt.eventHash.take(12)
+                                    receiptHashPrefix = receipt.eventHash.take(12),
+                                    contextNote = contextNote(context, fromClip != null, used)
                                 )
                             )
                         }
@@ -600,9 +741,10 @@ class DualSubstrateHudController(
                         val provider = activeProviderSupplier()
                         val enhanced = cloudClient.enhanceOverHttps(
                             provider = provider,
-                            cleanPrompt = sanitized,
+                            cleanPrompt = context.promptWith(sanitized),
                             intent = intent,
-                            receipt = receipt
+                            receipt = receipt,
+                            systemPrompt = systemPrompt
                         )
                         _state.update {
                             it.copy(
@@ -618,12 +760,15 @@ class DualSubstrateHudController(
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,                                    isStreaming = false,
                                     sourceBadge = "☁ ${provider.name}",
-                                    receiptHashPrefix = receipt.eventHash.take(12)
+                                    receiptHashPrefix = receipt.eventHash.take(12),
+                                    contextNote = note
                                 )
                             )
                         }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (err: Throwable) {
                 _state.update {
                     it.copy(
@@ -759,7 +904,10 @@ class DualSubstrateHudController(
         activeJob = null
         scope.launch { liteRtEngine.cancelInFlight() }
         offHandsetGate.reset()
-        _state.update { it.copy(activeDiff = null, errorBanner = null, pendingOffHandsetConfirm = null) }
+        resend = null
+        _state.update {
+            it.copy(activeDiff = null, errorBanner = null, pendingOffHandsetConfirm = null, pendingSend = null)
+        }
     }
 }
 
@@ -769,7 +917,8 @@ fun DualSubstrateTerminalHudStrip(
     privacyDecision: PrivacyDecision,
     palette: ImeThemePalette,
     inputConnectionProvider: () -> InputConnection?,
-    terminalContext: Boolean = false
+    terminalContext: Boolean = false,
+    surface: EnhanceSurface = EnhanceSurface.OTHER
 ) {
     val uiState by controller.state.collectAsState()
     val task by controller.horusTask.collectAsState()
@@ -799,6 +948,16 @@ fun DualSubstrateTerminalHudStrip(
             }
         }
 
+        uiState.pendingSend?.let { pending ->
+            SendPreviewCard(
+                pending = pending,
+                palette = palette,
+                onToggle = controller::togglePendingItem,
+                onSend = { controller.confirmPendingSend(inputConnectionProvider(), privacyDecision) },
+                onCancel = controller::discardProposal
+            )
+        }
+
         uiState.errorBanner?.let { msg ->
             Row(
                 modifier = Modifier
@@ -808,7 +967,9 @@ fun DualSubstrateTerminalHudStrip(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(msg, color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                HudMessage(
+                    msg, palette, color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.weight(1f)
+                )
                 Text(
                     text = "✕",
                     color = Color(0xFFFCA5A5),
@@ -875,7 +1036,7 @@ fun DualSubstrateTerminalHudStrip(
                     onClick = { controller.cycleEnhanceIntent() }
                 ) {
                     Text(
-                        text = "Mode: ${uiState.selectedIntent.label}",
+                        text = HudChipLabels.modeChip(uiState.autoIntent, uiState.selectedIntent, surface),
                         color = palette.keyLabelSecondary,
                         fontSize = 11.sp
                     )
@@ -1038,6 +1199,10 @@ private fun ReviewedPromptDiffCard(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp
                 )
+            }
+
+            if (proposal.contextNote.isNotEmpty()) {
+                Text(text = proposal.contextNote, color = palette.keyLabelSecondary, fontSize = 11.sp)
             }
 
             Column(

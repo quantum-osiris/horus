@@ -32,8 +32,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.osiris.android.ime.context.EnhanceSurface
 import org.osiris.android.ime.context.KeyboardContextKind
 import org.osiris.android.ime.hud.DualSubstrateHudController
+import org.osiris.android.ime.hud.HudMessage
+import org.osiris.android.ime.hud.SendPreviewCard
 import org.osiris.android.ime.prefs.ImeThemePalette
 import org.osiris.android.ime.privacy.PrivacyDecision
 
@@ -63,7 +66,8 @@ fun CenterDeck(
     onHaptic: () -> Unit,
     /** False: the short strip; true: the tabbed deck. See [CenterDeckModel.showsStrip]. */
     decksOpen: Boolean = false,
-    onToggleDecks: () -> Unit = {}
+    onToggleDecks: () -> Unit = {},
+    surface: EnhanceSurface = EnhanceSurface.CHATBOT
 ) {
     if (mode == CenterDeckMode.HIDDEN) return
     val state by controller.state.collectAsState()
@@ -130,7 +134,7 @@ fun CenterDeck(
                         onOpenAiPanel()
                     }
                 )
-                CenterDeckModel.stripActions(contextKind).forEach { action ->
+                CenterDeckModel.stripActions(contextKind, surface).forEach { action ->
                     DeckTile(
                         label = CenterDeckModel.label(action, CenterDeckMode.COMPACT),
                         palette = palette,
@@ -161,9 +165,7 @@ fun CenterDeck(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                state.errorBanner?.let {
-                    Text(text = it, color = palette.bypassBadgeTint, fontSize = 11.sp)
-                }
+                state.errorBanner?.let { HudMessage(it, palette, fontSize = 11.sp) }
                 AiReviewCard(
                     controller = controller,
                     proposal = proposal,
@@ -219,8 +221,17 @@ fun CenterDeck(
                             )
                             // Narrower decks and the open ✨ panel show messages above the keys.
                             if (reviewHere && CenterDeckModel.reviewInsideDeck(mode)) {
-                                state.errorBanner?.let {
-                                    Text(text = it, color = palette.bypassBadgeTint, fontSize = 11.sp)
+                                state.errorBanner?.let { HudMessage(it, palette, fontSize = 11.sp) }
+                                state.pendingSend?.let { pending ->
+                                    SendPreviewCard(
+                                        pending = pending,
+                                        palette = palette,
+                                        onToggle = controller::togglePendingItem,
+                                        onSend = {
+                                            controller.confirmPendingSend(inputConnectionProvider(), privacyDecision)
+                                        },
+                                        onCancel = controller::discardProposal
+                                    )
                                 }
                             }
                             if (proposal != null) {
@@ -231,7 +242,7 @@ fun CenterDeck(
                                 )
                             }
                             TileGrid(
-                                tiles = CenterDeckModel.actionsFor(contextKind).map { action ->
+                                tiles = CenterDeckModel.actionsFor(contextKind, surface).map { action ->
                                     DeckTileSpec(
                                         label = CenterDeckModel.label(action, mode),
                                         highlighted = state.pendingOffHandsetConfirm == "ai:${action.name}",
@@ -317,7 +328,7 @@ fun DeckReviewStrip(
     val state by controller.state.collectAsState()
     val proposal = state.activeDiff?.takeIf { it.action != null }
     val banner = state.errorBanner
-    if (proposal == null && banner == null) return
+    if (proposal == null && banner == null && state.pendingSend == null) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -325,8 +336,15 @@ fun DeckReviewStrip(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (banner != null) {
-            Text(text = banner, color = palette.bypassBadgeTint, fontSize = 12.sp)
+        if (banner != null) HudMessage(banner, palette)
+        state.pendingSend?.let { pending ->
+            SendPreviewCard(
+                pending = pending,
+                palette = palette,
+                onToggle = controller::togglePendingItem,
+                onSend = { controller.confirmPendingSend(inputConnectionProvider(), privacyDecision) },
+                onCancel = controller::discardProposal
+            )
         }
         if (proposal != null) {
             AiReviewCard(

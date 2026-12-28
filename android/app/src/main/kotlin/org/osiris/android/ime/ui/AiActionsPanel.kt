@@ -41,8 +41,11 @@ import kotlinx.coroutines.delay
 import org.osiris.android.ime.ai.AiAction
 import org.osiris.android.ime.ai.AiOutputKind
 import org.osiris.android.ime.ai.GeneratedResultTools
+import org.osiris.android.ime.context.EnhanceSurface
 import org.osiris.android.ime.context.KeyboardContextKind
 import org.osiris.android.ime.hud.DualSubstrateHudController
+import org.osiris.android.ime.hud.HudMessage
+import org.osiris.android.ime.hud.SendPreviewCard
 import org.osiris.android.ime.hud.ProposalInsertion
 import org.osiris.android.ime.hud.ReviewedDiffProposal
 import org.osiris.android.ime.prefs.ImeThemePalette
@@ -59,7 +62,11 @@ fun AiActionsPanel(
     privacyDecision: PrivacyDecision,
     palette: ImeThemePalette,
     inputConnectionProvider: () -> InputConnection?,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    surface: EnhanceSurface = EnhanceSurface.CHATBOT,
+    /** False while the surface is worked out automatically, true once the operator set it. */
+    surfaceChosen: Boolean = false,
+    onNextSurface: () -> Unit = {}
 ) {
     val state by controller.state.collectAsState()
     val context = LocalContext.current
@@ -77,7 +84,12 @@ fun AiActionsPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CenterDeckModel.actionsFor(KeyboardContextKind.PROSE).forEach { action ->
+            PanelButton(
+                label = "This app: ${surface.label}${if (surfaceChosen) "" else " (auto)"} ▸",
+                palette = palette,
+                onClick = onNextSurface
+            )
+            CenterDeckModel.actionsFor(KeyboardContextKind.PROSE, surface).forEach { action ->
                 PanelButton(
                     label = action.label,
                     palette = palette,
@@ -107,8 +119,16 @@ fun AiActionsPanel(
             }
         }
 
-        state.errorBanner?.let {
-            Text(text = it, color = palette.bypassBadgeTint, fontSize = 12.sp)
+        state.errorBanner?.let { HudMessage(it, palette) }
+
+        state.pendingSend?.let { pending ->
+            SendPreviewCard(
+                pending = pending,
+                palette = palette,
+                onToggle = controller::togglePendingItem,
+                onSend = { controller.confirmPendingSend(inputConnectionProvider(), privacyDecision) },
+                onCancel = controller::discardProposal
+            )
         }
 
         if (proposal != null) {
@@ -164,8 +184,8 @@ fun AiReviewCard(
                 color = palette.keyLabelSecondary,
                 fontSize = 11.sp
             )
-            if (note != null) {
-                Text(text = note, color = palette.keyLabelSecondary, fontSize = 11.sp)
+            listOfNotNull(note, proposal.contextNote.ifEmpty { null }).forEach {
+                Text(text = it, color = palette.keyLabelSecondary, fontSize = 11.sp)
             }
             Text(
                 text = proposal.proposedText.ifEmpty { "…" },

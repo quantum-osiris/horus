@@ -73,6 +73,11 @@ class BetaClientRequestSignerTest {
     }
 
     @Test
+    fun `the code shown to the operator is the key's own fingerprint`() {
+        assertEquals("5647 5aa7 5463 474c", BetaClientRequestSigner(fixedKeyPair()).shortCode)
+    }
+
+    @Test
     fun `each request gets a fresh nonce`() {
         val signer = BetaClientRequestSigner(BrokerEd25519Crypto.generateEphemeral())
         val a = signer.headersFor("POST", executeUrl, ByteArray(0))
@@ -158,6 +163,8 @@ class BetaClientRequestSignerTest {
         poster.postJson(executeUrl, "{}".toByteArray(), 1, 1)
         poster.postJson(alphaUrl, "{}".toByteArray(), 1, 1)
         assertEquals(signer.keyId, seen.getValue(executeUrl)["X-OSIRIS-Client-Key-Id"])
+        // Lets the PC list this phone as waiting for approval; goes to the worker only.
+        assertEquals(signer.publicKeyB64, seen.getValue(executeUrl)["X-OSIRIS-Client-Pubkey-Ed25519"])
         assertTrue(seen.getValue(alphaUrl).isEmpty())
     }
 }

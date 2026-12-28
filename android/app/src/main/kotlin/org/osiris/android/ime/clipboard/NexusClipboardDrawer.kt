@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -23,10 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ContentPasteGo
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
@@ -40,8 +45,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -53,21 +60,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.osiris.android.ime.context.EnhanceContext
 import org.osiris.android.ime.prefs.ImeThemePalette
 import org.osiris.android.ime.privacy.PrivacyDecision
 
 @Composable
 fun NexusClipboardDrawer(
     repository: EncryptedClipboardRepository,
+    history: ClipHistoryRepository,
     privacyDecision: PrivacyDecision,
     palette: ImeThemePalette,
     drawerHeight: Dp,
     isWideUnfolded: Boolean,
     onInsertSnippet: (String) -> Unit,
     onPinCurrentSelectionFromEditor: () -> String?,
+    onSearch: () -> Unit,
     onCloseDrawer: () -> Unit
 ) {
     val state by repository.state.collectAsState()
+    val saved by history.state.collectAsState()
+    var confirmClear by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(privacyDecision.bypass) {
@@ -101,16 +113,16 @@ fun NexusClipboardDrawer(
                 Spacer(Modifier.width(4.dp))
                 Column {
                     Text(
-                        text = "Sovereign Clipboard & Pinned Snippets",
+                        text = "Clipboard",
                         color = palette.keyLabelPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (state.optInEnabled) {
-                            "Zero background polling • ${state.keystoreTierLabel}"
+                            ClipDrawerText.status(saved.paused, saved.clips.size)
                         } else {
-                            "Opt-in disabled • Zero clipboard reads"
+                            "Off. HORUS doesn't read the clipboard."
                         },
                         color = palette.keyLabelSecondary,
                         fontSize = 10.sp
@@ -121,16 +133,21 @@ fun NexusClipboardDrawer(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.optInEnabled) {
                     DrawerActionChip(
-                        label = "Capture Clip",
-                        icon = Icons.Default.ContentPasteGo,
+                        label = "Search",
+                        icon = Icons.Default.Search,
                         palette = palette,
-                        onClick = {
-                            repository.captureCurrentSystemClipExplicit(privacyDecision)
-                        }
+                        onClick = onSearch
                     )
                     Spacer(Modifier.width(6.dp))
                     DrawerActionChip(
-                        label = "Pin Selection",
+                        label = if (saved.paused) "Resume" else "Pause",
+                        icon = if (saved.paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        palette = palette,
+                        onClick = { history.setPaused(!saved.paused) }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    DrawerActionChip(
+                        label = "Pin selection",
                         icon = Icons.Default.Add,
                         palette = palette,
                         onClick = {
@@ -142,12 +159,12 @@ fun NexusClipboardDrawer(
                     )
                     Spacer(Modifier.width(4.dp))
                     IconButton(
-                        onClick = { repository.purgeVolatileEphemeral("RAM clips cleared.") },
+                        onClick = { confirmClear = !confirmClear },
                         modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = "Purge Ephemeral Clips",
+                            contentDescription = "Clear all saved clips",
                             tint = palette.keyLabelSecondary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -162,7 +179,25 @@ fun NexusClipboardDrawer(
             }
         }
 
-        state.statusBanner?.let { msg ->
+        if (state.optInEnabled && confirmClear) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Delete all ${saved.clips.size} saved clips for good? Pinned snippets stay.",
+                    color = palette.bypassBadgeTint,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                )
+                DrawerActionChip("Delete all", Icons.Default.DeleteSweep, palette) {
+                    confirmClear = false
+                    repository.purgeVolatileEphemeral(null)
+                    history.clearAll()
+                }
+                Spacer(Modifier.width(6.dp))
+                DrawerActionChip("Keep", Icons.AutoMirrored.Filled.ArrowBack, palette) { confirmClear = false }
+            }
+        }
+
+        (saved.note.takeIf { state.optInEnabled } ?: state.statusBanner)?.let { msg ->
             Text(
                 text = msg,
                 color = palette.bypassBadgeTint,
@@ -194,16 +229,13 @@ fun NexusClipboardDrawer(
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
-                            text = "Turn on Governed Clipboard?",
+                            text = "Save what you copy?",
                             color = palette.keyLabelPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
                         Text(
-                            text = "OSIRIS never listens to your clipboard in the background. " +
-                                "Clips are captured only when you tap Capture, sensitive password " +
-                                "clips are dropped automatically, and pinned snippets are encrypted " +
-                                "with Android Keystore AES-256-GCM.",
+                            text = ClipDrawerText.OPT_IN,
                             color = palette.keyLabelSecondary,
                             fontSize = 11.sp
                         )
@@ -214,7 +246,7 @@ fun NexusClipboardDrawer(
                             )
                         ) {
                             Text(
-                                text = "Enable Sovereign Clipboard",
+                                text = "Turn on",
                                 color = palette.actionKeyLabel,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -234,11 +266,14 @@ fun NexusClipboardDrawer(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            if (state.ephemeralItems.isNotEmpty()) {
+            // What the drawer read on opening but the history did not keep (paused, for example).
+            val savedTexts = saved.clips.take(ClipDrawerText.LISTED).mapTo(HashSet()) { it.text }
+            val unsaved = state.ephemeralItems.filterNot { it.text in savedTexts }
+            if (unsaved.isNotEmpty()) {
                 item(span = { GridItemSpan(columns) }) {
-                    SectionHeaderLabel("RECENT • RAM-ONLY (15m TTL)", palette)
+                    SectionHeaderLabel("NOT SAVED • GONE IN 15 MINUTES", palette)
                 }
-                items(state.ephemeralItems, key = { it.id }) { item ->
+                items(unsaved, key = { it.id }) { item ->
                     ClipboardCard(
                         item = item,
                         palette = palette,
@@ -254,8 +289,8 @@ fun NexusClipboardDrawer(
                 }
             }
 
-            item(span = { GridItemSpan(columns) }) {
-                SectionHeaderLabel("PINNED • KEYSTORE ENCRYPTED", palette)
+            if (state.pinnedSnippets.isNotEmpty()) item(span = { GridItemSpan(columns) }) {
+                SectionHeaderLabel("PINNED", palette)
             }
 
             items(state.pinnedSnippets, key = { it.id }) { pin ->
@@ -272,7 +307,138 @@ fun NexusClipboardDrawer(
                     }
                 )
             }
+
+            item(span = { GridItemSpan(columns) }) {
+                SectionHeaderLabel(
+                    if (saved.clips.isEmpty()) "SAVED • NOTHING YET" else "SAVED • NEWEST FIRST", palette
+                )
+            }
+            items(saved.clips.take(ClipDrawerText.LISTED), key = { "saved-${it.id}" }) { clip ->
+                ClipboardCard(
+                    item = ClipboardItem(
+                        id = "saved-${clip.id}",
+                        text = clip.text.take(ClipDrawerText.CARD_CHARS),
+                        label = ClipDrawerText.label(clip, System.currentTimeMillis()),
+                        createdAtEpochMs = clip.lastAtMs,
+                        pinned = false
+                    ),
+                    palette = palette,
+                    onTapInsert = { onInsertSnippet(clip.text) },
+                    onInsertExtract = onInsertSnippet,
+                    onPinToggle = { scope.launch { repository.addOrPinSnippet(clip.text) } },
+                    onDelete = { history.delete(clip.id) }
+                )
+            }
+            if (saved.clips.size > ClipDrawerText.LISTED) {
+                item(span = { GridItemSpan(columns) }) {
+                    SectionHeaderLabel(
+                        "${saved.clips.size - ClipDrawerText.LISTED} OLDER CLIPS • USE SEARCH", palette
+                    )
+                }
+            }
         }
+    }
+}
+
+/** The drawer's words. Pure Kotlin. */
+object ClipDrawerText {
+    /** Cards drawn at once; search covers every clip. */
+    const val LISTED = 200
+    const val CARD_CHARS = 600
+
+    const val OPT_IN =
+        "HORUS will save the text you copy and count what you paste, for as long as HORUS is your keyboard. " +
+            "It stays on this phone, encrypted. Passwords, codes and access keys it recognises are skipped, " +
+            "and so is anything an app marks private. You can pause, search and delete at any time."
+
+    fun status(paused: Boolean, count: Int): String = when {
+        paused -> "Paused. New copies aren't saved."
+        count == 1 -> "Saving what you copy • 1 clip, encrypted on this phone"
+        else -> "Saving what you copy • $count clips, encrypted on this phone"
+    }
+
+    /** "Link • 5 minutes ago • copied 2×, pasted 3×" */
+    fun label(clip: SavedClip, nowMs: Long): String = listOfNotNull(
+        ClipKinds.kindOf(clip.text).label,
+        EnhanceContext.ago((nowMs - clip.lastAtMs).coerceAtLeast(0)),
+        listOfNotNull(
+            "copied ${clip.copies}×".takeIf { clip.copies > 1 },
+            "pasted ${clip.pastes}×".takeIf { clip.pastes > 0 }
+        ).joinToString(", ").ifEmpty { null }
+    ).joinToString(" • ")
+}
+
+/**
+ * Search over every saved clip. The keys stay on screen and type into this line instead of the
+ * app; tapping a result inserts it and goes back to normal typing.
+ */
+@Composable
+fun ClipSearchStrip(
+    history: ClipHistoryRepository,
+    query: String,
+    palette: ImeThemePalette,
+    onInsertClip: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val saved by history.state.collectAsState()
+    val found = remember(saved.clips, query) { ClipHistory.search(saved.clips, query) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.ribbonBackground)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Search clips: $query▏",
+                color = palette.keyLabelPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${found.size} found",
+                color = palette.keyLabelSecondary,
+                fontSize = 11.sp
+            )
+            Spacer(Modifier.width(10.dp))
+            DrawerActionChip("Done", Icons.AutoMirrored.Filled.ArrowBack, palette, onClose)
+        }
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp)) {
+            items(found.take(50), key = { it.id }) { clip ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onInsertClip(clip.text) }
+                        .padding(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = ClipSnippet.around(clip.text, query),
+                        color = palette.keyLabelPrimary,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = ClipDrawerText.label(clip, System.currentTimeMillis()),
+                        color = palette.keyLabelSecondary,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The part of a long clip around the first word searched for. */
+object ClipSnippet {
+    fun around(text: String, query: String, chars: Int = 160): String {
+        val flat = text.replace(Regex("\\s+"), " ").trim()
+        val word = query.trim().substringBefore(' ')
+        val at = if (word.isEmpty()) 0 else flat.indexOf(word, ignoreCase = true).coerceAtLeast(0)
+        val from = if (at < chars / 2) 0 else at - chars / 4
+        return (if (from > 0) "…" else "") + flat.drop(from).take(chars) + if (from + chars < flat.length) "…" else ""
     }
 }
 

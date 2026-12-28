@@ -34,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -84,7 +86,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.osiris.android.execution.BetaClientRequestSigner
 import org.osiris.android.ime.ai.BrokerAiRuntime
+import org.osiris.android.ime.bridge.betaRequestSigner
 import org.osiris.android.ime.cloud.CloudProvider
 import org.osiris.android.ime.cloud.SovereignApiKeyVault
 import org.osiris.android.ime.prefs.AiBackendMode
@@ -498,6 +502,32 @@ fun OsirisImeSettingsScreen(
                         scope.launch { repository.setBackspaceSwipeDeleteEnabled(it) }
                     }
                 )
+            }
+
+            SettingsSectionCard(
+                title = "Clipboard and Enhance",
+                icon = Icons.Default.ContentPaste
+            ) {
+                PreferenceSwitchRow(
+                    title = "Use recent clips in Enhance",
+                    subtitle = "Up to 5 clips from the last 30 minutes help with prompts, posts and code. " +
+                        "Before anything goes to your PC or a cloud model, the keyboard lists them.",
+                    checked = config.enhanceUsesClips,
+                    onCheckedChange = { scope.launch { repository.setEnhanceUsesClips(it) } }
+                )
+                Text(
+                    text = "Turning saved clips on or off, pausing, searching and deleting are in the keyboard's " +
+                        "clipboard drawer.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp
+                )
+            }
+
+            SettingsSectionCard(
+                title = "Let this phone use your PC",
+                icon = Icons.Default.Computer
+            ) {
+                PcApprovalRows(signer = remember { betaRequestSigner(context) })
             }
 
             SettingsSectionCard(
@@ -970,6 +1000,38 @@ private fun SettingsSectionCard(
             content()
         }
     }
+}
+
+/** What to compare and run on the PC so its worker (β:8790) accepts this phone. */
+@Composable
+private fun PcApprovalRows(signer: BetaClientRequestSigner) {
+    val context = LocalContext.current
+    val copy = { text: String ->
+        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)
+            ?.setPrimaryClip(android.content.ClipData.newPlainText("HORUS", text))
+        Unit
+    }
+    val command = "horus worker allow ${signer.shortCode.replace(" ", "")}"
+    Text("This phone's code: ${signer.shortCode}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    Text(
+        text = "1. Tap Enhance once with β:8790 selected.\n" +
+            "2. On the PC, run horus worker clients and check that it lists this code.\n" +
+            "3. On the PC, run $command.",
+        color = Color(0xFFCBD5E1),
+        fontSize = 13.sp
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AssistChip(onClick = { copy(command) }, label = { Text("Copy the command") })
+        AssistChip(
+            onClick = { copy("$command --pubkey ${signer.publicKeyB64}") },
+            label = { Text("Copy with public key") }
+        )
+    }
+    Text(
+        text = "The second one works without step 1. The public key is not a secret; the private key never leaves the phone.",
+        color = Color(0xFF94A3B8),
+        fontSize = 12.sp
+    )
 }
 
 @Composable

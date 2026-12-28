@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.osiris.android.ime.cloud.CloudProvider
+import org.osiris.android.ime.context.EnhanceSurface
+import org.osiris.android.ime.context.EnhanceSurfaceClassifier
 
 /**
  * Single canonical SharedPreferences file (MODE_PRIVATE) for the whole
@@ -213,7 +215,11 @@ data class ImeConfig(
     val pinnedTermuxCertSha256: String = "",
     val activeCloudProvider: CloudProvider = CloudProvider.GEMINI,
     val aiBackendMode: AiBackendMode = AiBackendMode.LITERT_LM_ON_DEVICE,
-    val allowLocalLoopbackFallback: Boolean = true
+    val allowLocalLoopbackFallback: Boolean = true,
+    /** Offer recent clips to Enhance as reference (listed before anything leaves the phone). */
+    val enhanceUsesClips: Boolean = true,
+    /** Apps the operator labelled by hand, by package name. */
+    val surfaceChoices: Map<String, EnhanceSurface> = emptyMap()
 ) {
     /** Effective row key height in dp, derived from [keyHeightScale]. */
     val keyHeightDp: Int get() =
@@ -282,6 +288,8 @@ object ImeConfigCodec {
         const val ACTIVE_CLOUD_PROVIDER = "active_cloud_provider"
         const val AI_BACKEND_MODE = "ai_backend_mode"
         const val ALLOW_LOCAL_LOOPBACK_FALLBACK = "allow_local_loopback_fallback"
+        const val ENHANCE_USES_CLIPS = "enhance_uses_clips"
+        const val SURFACE_CHOICES = "enhance_surface_choices"
     }
 
     fun decode(get: (String) -> Any?): ImeConfig {
@@ -332,7 +340,9 @@ object ImeConfigCodec {
             pinnedTermuxCertSha256 = str(Keys.PINNED_TERMUX_CERT).orEmpty(),
             activeCloudProvider = CloudProvider.fromName(str(Keys.ACTIVE_CLOUD_PROVIDER)),
             aiBackendMode = AiBackendMode.fromName(str(Keys.AI_BACKEND_MODE)),
-            allowLocalLoopbackFallback = bool(Keys.ALLOW_LOCAL_LOOPBACK_FALLBACK, true)
+            allowLocalLoopbackFallback = bool(Keys.ALLOW_LOCAL_LOOPBACK_FALLBACK, true),
+            enhanceUsesClips = bool(Keys.ENHANCE_USES_CLIPS, true),
+            surfaceChoices = EnhanceSurfaceClassifier.decodeChoices(str(Keys.SURFACE_CHOICES))
         )
     }
 
@@ -370,6 +380,8 @@ object ImeConfigCodec {
         put(Keys.ACTIVE_CLOUD_PROVIDER, config.activeCloudProvider.name)
         put(Keys.AI_BACKEND_MODE, config.aiBackendMode.name)
         put(Keys.ALLOW_LOCAL_LOOPBACK_FALLBACK, config.allowLocalLoopbackFallback)
+        put(Keys.ENHANCE_USES_CLIPS, config.enhanceUsesClips)
+        put(Keys.SURFACE_CHOICES, EnhanceSurfaceClassifier.encodeChoices(config.surfaceChoices))
     }
 }
 
@@ -409,6 +421,17 @@ class ImePreferencesRepository(context: Context) {
 
     fun setFoldedLayoutMode(mode: ImeLayoutMode) =
         write { putString(ImeConfigCodec.Keys.FOLDED_MODE, mode.name) }
+
+    fun setEnhanceUsesClips(enabled: Boolean) =
+        write { putBoolean(ImeConfigCodec.Keys.ENHANCE_USES_CLIPS, enabled) }
+
+    /** Null goes back to working it out automatically. */
+    fun setSurfaceChoice(packageName: String, surface: EnhanceSurface?) {
+        if (packageName.isBlank()) return
+        val now = _config.value.surfaceChoices
+        val next = if (surface == null) now - packageName else now + (packageName to surface)
+        write { putString(ImeConfigCodec.Keys.SURFACE_CHOICES, EnhanceSurfaceClassifier.encodeChoices(next)) }
+    }
 
     fun setSplitLayoutMode(mode: SplitLayoutMode) =
         write { putString(ImeConfigCodec.Keys.SPLIT_LAYOUT_MODE, mode.name) }

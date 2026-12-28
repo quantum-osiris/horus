@@ -33,6 +33,7 @@ def phone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(remote, "config", "user.email", "test@example.invalid")
     tool(remote / "android/gradlew", """
 [[ "$*" == *"-Phorus.envFile=/dev/null"* && "$*" == *":app:assembleDebug"* ]]
+[[ "$*" != *":app:testDebugUnitTest"* ]] || touch "$HOME/tested"
 [[ "$*" == *"-Pandroid.aapt2FromMavenOverride=$PREFIX/bin/aapt2"* ]]
 echo 'private diagnostics'
 echo '> Task :app:preBuild UP-TO-DATE'
@@ -107,6 +108,33 @@ def test_updates_to_latest_main_and_preserves_edits(phone: Path) -> None:
     assert run_build().returncode != 0
     assert local.read_text() == "local edits"
     assert opened.read_text().splitlines() == [first, second]
+
+
+def test_a_branch_is_tested_then_built_and_the_next_update_is_main_again(phone: Path) -> None:
+    main = git(phone, "rev-parse", "HEAD")
+    git(phone, "checkout", "-qb", "feat/try-it")
+    git(phone, "commit", "--allow-empty", "-qm", "on the branch")
+    branch = git(phone, "rev-parse", "HEAD")
+    git(phone, "checkout", "-q", "main")
+    tested = phone.parent / "tested"
+
+    result = run_build(HORUS_BRANCH="feat/try-it")
+    assert result.returncode == 0, result.stderr
+    assert f"feat/try-it at {branch}" in result.stdout
+    assert tested.exists()
+    assert not (phone.parent / "cli-updates").exists()
+    tested.unlink()
+    assert run_build().returncode == 0
+    assert not tested.exists()
+    assert (phone.parent / "opened").read_text().splitlines() == [branch, main]
+
+
+@pytest.mark.parametrize("env", [{"HORUS_BRANCH": "../x"}, {"HORUS_BRANCH": "-x"}, {"HORUS_BRANCH": "a b"},
+                                 {"HORUS_BRANCH": "missing"},
+                                 {"HORUS_BRANCH": "feat/x", "HORUS_ANDROID_UPDATE_ID": "a" * 32}])
+def test_a_branch_that_cannot_be_built_installs_nothing(phone: Path, env: dict[str, str]) -> None:
+    assert run_build(**env).returncode != 0
+    assert not (phone.parent / "opened").exists()
 
 
 def test_first_run_installs_missing_jdk_and_keeps_installer_interactive(phone: Path) -> None:

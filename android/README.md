@@ -91,6 +91,17 @@ To run the installer without installing the Python CLI, use the standalone comma
 script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/main/android/build-horus-termux.sh) && bash -c "$script"
 ```
 
+### Try a branch before it is merged
+
+```bash
+script=$(curl -fsSL https://raw.githubusercontent.com/quantum-osiris/horus/BRANCH/android/build-horus-termux.sh) && HORUS_BRANCH=BRANCH bash -c "$script"
+```
+
+Replace both `BRANCH`es. This runs the app's unit tests, builds only if they pass, and leaves the
+Termux command line alone. The next ordinary update goes back to `main`. If Android says the app
+conflicts with the installed one, the installed copy was signed on another machine: don't uninstall
+it (that deletes its data), build the branch on that machine instead.
+
 ## Update from HORUS
 
 These instructions apply to locally built APKs. For the GitHub release, use

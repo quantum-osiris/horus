@@ -1,12 +1,14 @@
 package org.osiris.android.ime
 
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -38,14 +40,21 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.osiris.android.ime.ai.LiteRtAutoEnhanceEngine
 import org.osiris.android.ime.bridge.LoopbackSubstrateDispatcher
+import org.osiris.android.ime.bridge.betaRequestSigner
 import org.osiris.android.ime.bridge.signedBetaPoster
+import org.osiris.android.ime.clipboard.ClipHistoryRepository
 import org.osiris.android.ime.clipboard.EncryptedClipboardRepository
+import org.osiris.android.ime.clipboard.PasteDetector
 import org.osiris.android.ime.clipboard.osirisClipboardDataStore
 import org.osiris.android.ime.cloud.CloudFrontierClient
 import org.osiris.android.ime.cloud.SovereignApiKeyVault
+import org.osiris.android.ime.context.EnhanceSurface
+import org.osiris.android.ime.context.EnhanceSurfaceClassifier
 import org.osiris.android.ime.governance.SovereignEd25519Vault
 import org.osiris.android.ime.governance.Sys021ReceiptLedger
 import org.osiris.android.ime.hud.DualSubstrateHudController
@@ -78,10 +87,16 @@ import kotlin.math.abs
  *
  * SYS-021 invariants held:
  * - `telemetryEvents` is permanently empty — no keystroke/input-event logging exists.
- * - No ClipboardManager.OnPrimaryClipChangedListener; clipboard reads only on explicit taps.
- * - No passive polling of the editor; extraction happens only on explicit user gestures.
+ * - The clipboard is read in the background only while the operator has the clipboard turned on and
+ *   not paused: [ClipHistoryRepository] saves copies, encrypted, on this phone only, and skips
+ *   private fields, clips marked sensitive and text that looks like a secret. Turned off, the
+ *   clipboard is not read at all.
+ * - No passive polling of the editor; extraction happens on explicit user gestures. The one other
+ *   look is [PasteDetector]'s: when the cursor jumps by exactly the length of the last saved copy,
+ *   the text just before it is compared with that copy, to count the paste.
  * - Selection / diff / swipe-delete / volatile clipboard RAM buffers are zeroed in
- *   onFinishInput() and on Intent.ACTION_SCREEN_OFF.
+ *   onFinishInput() and on Intent.ACTION_SCREEN_OFF, which also drops the decrypted clip history
+ *   and its key from memory.
  * - Off-device traffic is HTTPS-only ([org.osiris.android.ime.cloud.CloudFrontierClient.assertHttpsOnly])
  *   and opens only on an explicit ✨ Enhance tap with CLOUD_FRONTIER_HTTPS selected and
  *   privacyDecision.bypass == false. Cleartext is permitted only to 127.0.0.1/localhost
@@ -119,6 +134,12 @@ class OsirisSmartKeyboardService :
     private lateinit var cloudClient: CloudFrontierClient
     private lateinit var hudController: DualSubstrateHudController
     private lateinit var clipboardRepository: EncryptedClipboardRepository
+    private lateinit var clipHistory: ClipHistoryRepository
+    private var clipboardManager: ClipboardManager? = null
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip(justCopied = true) }
+    /** The next cursor jump comes from a paste the keyboard already counted. */
+    private var ownPasteUntilMs = 0L
+    private val surfaceFlow = MutableStateFlow(EnhanceSurface.OTHER)
 
     private val latestConfigFlow = MutableStateFlow(ImeConfig())
     private val isWideUnfoldedFlow = MutableStateFlow(true)
@@ -154,6 +175,7 @@ class OsirisSmartKeyboardService :
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                 clipboardRepository.purgeVolatileEphemeral(null)
+                clipHistory.lock()
                 hudController.clearEphemeralBuffers()
                 ed25519Vault.zeroMemoryCache()
             }
@@ -175,7 +197,11 @@ class OsirisSmartKeyboardService :
         // Phase-4: the LiteRT-LM engine lives inside the broker process, not the IME view tree
         liteRtEngine = BrokerAiRuntime.getOrCreate(applicationContext)
         // ACT-03: β:8790 worker requires SEC-010 signed client auth.
-        loopbackDispatcher = LoopbackSubstrateDispatcher(betaPoster = signedBetaPoster(applicationContext))
+        val betaSigner = betaRequestSigner(applicationContext)
+        loopbackDispatcher = LoopbackSubstrateDispatcher(
+            betaPoster = signedBetaPoster(betaSigner),
+            clientShortCode = betaSigner.shortCode
+        )
         apiKeyVault = SovereignApiKeyVault(applicationContext)
         cloudClient = CloudFrontierClient(apiKeyVault)
         hudController = DualSubstrateHudController(
@@ -187,13 +213,27 @@ class OsirisSmartKeyboardService :
             apiKeyVault = apiKeyVault,
             activeProviderSupplier = { latestConfigFlow.value.activeCloudProvider },
             backendModeSupplier = { latestConfigFlow.value.aiBackendMode },
-            allowLocalFallbackSupplier = { latestConfigFlow.value.allowLocalLoopbackFallback }
+            allowLocalFallbackSupplier = { latestConfigFlow.value.allowLocalLoopbackFallback },
+            surfaceSupplier = { surfaceFlow.value },
+            clipsSupplier = { clipHistory.state.value.clips },
+            useClipsSupplier = {
+                latestConfigFlow.value.enhanceUsesClips && clipboardRepository.state.value.optInEnabled
+            }
         )
         clipboardRepository = EncryptedClipboardRepository(
             appContext = applicationContext,
             dataStore = applicationContext.osirisClipboardDataStore,
             scope = serviceScope
         )
+        clipHistory = ClipHistoryRepository(applicationContext, serviceScope)
+        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
+        serviceScope.launch {
+            // Also runs once at the start, when the saved setting has been read.
+            clipboardRepository.state.map { it.optInEnabled }.distinctUntilChanged().collect { on ->
+                if (on) captureClip() else clipHistory.lock()
+            }
+        }
 
         spellFixer = SpellFixer(this)
         voiceInput = VoiceInput(this) { commitDictation(it) }
@@ -213,6 +253,7 @@ class OsirisSmartKeyboardService :
                 hostVerifier.operatorPinnedCertDigests =
                     setOfNotNull(SovereignHostVerifier.normalizeCertDigest(cfg.pinnedTermuxCertSha256))
                 reEvaluatePrivacy(currentEditorInfo, cfg)
+                refreshSurface(currentEditorInfo, cfg)
             }
         }
     }
@@ -247,12 +288,14 @@ class OsirisSmartKeyboardService :
                     privacyDecision = privacy,
                     hudController = hudController,
                     clipboardRepository = clipboardRepository,
+                    clipHistory = clipHistory,
                     listener = this@OsirisSmartKeyboardService,
                     inputConnectionProvider = { currentInputConnection },
                     autoShiftFlow = autoShiftFlow,
                     voiceState = voiceInput.state,
                     fieldChangeFlow = fieldChangeFlow,
-                    selectionFlow = selectionFlow
+                    selectionFlow = selectionFlow,
+                    surfaceFlow = surfaceFlow
                 )
             }
         }
@@ -283,7 +326,9 @@ class OsirisSmartKeyboardService :
         lastCorrection = null
         voiceInput.cancel()
         reEvaluatePrivacy(editorInfo, latestConfigFlow.value)
+        refreshSurface(editorInfo, latestConfigFlow.value)
         refreshAutoShift()
+        captureClip()
 
         if (!privacyDecisionFlow.value.bypass) {
             hudController.refreshLoopbackAndModelHealth()
@@ -296,7 +341,65 @@ class OsirisSmartKeyboardService :
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         selectionFlow.value = SelectionSpan(newSelStart, newSelEnd)
+        countAppPaste(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
         refreshAutoShift()
+    }
+
+    /** Saves the current clipboard if the operator wants copies saved. Safe to call often. */
+    private fun captureClip(justCopied: Boolean = false) {
+        if (!clipboardRepository.state.value.optInEnabled) return
+        val field = currentEditorInfo
+        clipHistory.captureSystemClip(
+            privateField = latestConfigFlow.value.forceManualBypassMask ||
+                (field != null && privacyDecisionFlow.value.bypass),
+            app = field?.packageName.orEmpty(),
+            justCopied = justCopied
+        )
+        // Enhance reads the clips from memory; screen-off drops them.
+        if (field != null && !privacyDecisionFlow.value.bypass && clipHistory.state.value.clips.isEmpty()) {
+            clipHistory.load()
+        }
+    }
+
+    private fun inTerminal(decision: PrivacyDecision): Boolean =
+        decision.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL || decision.targetPackage == "com.termux"
+
+    /** Count a paste made from the app's own menu. See [PasteDetector]. */
+    private fun countAppPaste(oldStart: Int, oldEnd: Int, newStart: Int, newEnd: Int) {
+        // After the screen was off only the history knows the last copy; the text check below decides.
+        val clip = clipHistory.currentClip ?: clipHistory.state.value.clips.firstOrNull()?.text ?: return
+        val decision = privacyDecisionFlow.value
+        if (decision.bypass || inTerminal(decision) || !clipboardRepository.state.value.optInEnabled) return
+        if (SystemClock.uptimeMillis() < ownPasteUntilMs) return
+        if (!PasteDetector.lengthMatches(oldStart, oldEnd, newStart, newEnd, clip.length)) return
+        val before = currentInputConnection
+            ?.getTextBeforeCursor(clip.length.coerceAtMost(PasteDetector.MAX_LOOK_CHARS), 0)
+        if (PasteDetector.textMatches(before, clip)) clipHistory.recordPaste(clip, decision.targetPackage)
+    }
+
+    private fun countOwnPaste(text: String) {
+        ownPasteUntilMs = SystemClock.uptimeMillis() + 1_500L
+        clipHistory.recordPaste(text, privacyDecisionFlow.value.targetPackage)
+    }
+
+    private fun refreshSurface(editorInfo: EditorInfo?, cfg: ImeConfig) {
+        surfaceFlow.value = EnhanceSurfaceClassifier.classify(
+            targetPackage = editorInfo?.packageName.orEmpty(),
+            fieldHints = listOf(editorInfo?.hintText?.toString(), editorInfo?.label?.toString()),
+            choices = cfg.surfaceChoices
+        )
+    }
+
+    override fun onNextSurface() {
+        val pkg = privacyDecisionFlow.value.targetPackage
+        val now = latestConfigFlow.value.surfaceChoices[pkg]
+        prefsRepository.setSurfaceChoice(pkg, EnhanceSurfaceClassifier.nextChoice(now))
+    }
+
+    override fun onInsertClip(text: String) {
+        if (privacyDecisionFlow.value.bypass) return
+        countOwnPaste(text)
+        onCommitText(text)
     }
 
     override fun onWindowHidden() {
@@ -325,7 +428,9 @@ class OsirisSmartKeyboardService :
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenOffReceiver) }
         postureObserverJob?.cancel()
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
         clipboardRepository.purgeVolatileEphemeral(null)
+        clipHistory.close()
         hudController.clearEphemeralBuffers()
         BrokerAiRuntime.release(liteRtEngine)
         spellFixer.close()
@@ -721,7 +826,10 @@ class OsirisSmartKeyboardService :
             DeckTool.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
             DeckTool.COPY -> ic.performContextMenuAction(android.R.id.copy)
             DeckTool.CUT -> ic.performContextMenuAction(android.R.id.cut)
-            DeckTool.PASTE -> ic.performContextMenuAction(android.R.id.paste)
+            DeckTool.PASTE -> {
+                val clip = clipHistory.currentClip
+                if (ic.performContextMenuAction(android.R.id.paste) && clip != null) countOwnPaste(clip)
+            }
             DeckTool.UNDO -> onSendSpecialKey(KeyEvent.KEYCODE_Z, ctrl = true)
         }
         refreshAutoShift()

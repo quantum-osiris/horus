@@ -10,7 +10,8 @@ import org.osiris.android.ime.bridge.SubstrateTarget
  * would go. A second tap of the same chip, for the same destination, app and
  * editor session, within [windowMs], lets the dispatch proceed. Anything else
  * (another chip, another destination, another field, a timeout, a dismiss)
- * starts over. Text that stays on the handset never needs a confirmation.
+ * starts over. When recent clips go along, they are listed first, the tap
+ * confirms exactly that list, and there is a minute to read it. Text that stays on the handset never needs a confirmation.
  */
 class OffHandsetConfirmGate(
     private val windowMs: Long = DEFAULT_WINDOW_MS,
@@ -20,36 +21,54 @@ class OffHandsetConfirmGate(
         val mode: String,
         val destination: SubstrateTarget,
         val targetPackage: String,
-        val sessionId: Long
+        val sessionId: Long,
+        /** [org.osiris.android.ime.context.PendingSend.digest] of what was listed; "" for plain text. */
+        val contextDigest: String = ""
     )
 
     enum class Outcome { PROCEED, NEEDS_CONFIRMATION }
 
     private var armedKey: Key? = null
     private var armedAtMs: Long = 0L
+    private var armedWindowMs: Long = windowMs
 
     /** Where a tap of [mode] actually sends text. Advance always runs on β:8790. */
     fun destinationFor(mode: String, selected: SubstrateTarget): SubstrateTarget =
         if (mode == MODE_ADVANCE) SubstrateTarget.BETA_WORKSTATION_8790 else selected
 
     @Synchronized
-    fun check(mode: String, selected: SubstrateTarget, targetPackage: String, sessionId: Long): Outcome {
+    fun check(
+        mode: String,
+        selected: SubstrateTarget,
+        targetPackage: String,
+        sessionId: Long,
+        contextDigest: String = ""
+    ): Outcome {
         val destination = destinationFor(mode, selected)
         if (!HudChipLabels.leavesHandset(destination)) {
             reset()
             return Outcome.PROCEED
         }
-        val key = Key(mode, destination, targetPackage, sessionId)
+        val key = Key(mode, destination, targetPackage, sessionId, contextDigest)
         val now = clock()
-        val confirmed = armedKey == key && now - armedAtMs in 0..windowMs
+        val confirmed = armedKey == key && now - armedAtMs in 0..armedWindowMs
         return if (confirmed) {
             reset()
             Outcome.PROCEED
         } else {
             armedKey = key
             armedAtMs = now
+            // Reading a list of clips takes longer than reading one line.
+            armedWindowMs = if (contextDigest.isEmpty()) windowMs else PREVIEW_WINDOW_MS
             Outcome.NEEDS_CONFIRMATION
         }
+    }
+
+    /** The operator changed what goes along; the next tap must confirm that selection instead. */
+    @Synchronized
+    fun rearm(contextDigest: String) {
+        armedKey = armedKey?.copy(contextDigest = contextDigest)
+        armedAtMs = clock()
     }
 
     @Synchronized
@@ -63,6 +82,7 @@ class OffHandsetConfirmGate(
 
     companion object {
         const val DEFAULT_WINDOW_MS = 5_000L
+        const val PREVIEW_WINDOW_MS = 60_000L
         const val MODE_ENHANCE = "enhance"
         const val MODE_ADVANCE = "advance"
 

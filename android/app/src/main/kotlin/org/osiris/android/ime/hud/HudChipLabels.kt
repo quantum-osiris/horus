@@ -2,6 +2,8 @@ package org.osiris.android.ime.hud
 
 import org.osiris.android.ime.bridge.SubstrateHealthSnapshot
 import org.osiris.android.ime.bridge.SubstrateTarget
+import org.osiris.android.ime.ai.EnhanceIntent
+import org.osiris.android.ime.context.EnhanceSurface
 
 /**
  * Pure text for the HUD chips (JVM unit-testable).
@@ -64,6 +66,17 @@ object HudChipLabels {
             SubstrateTarget.CLOUD_FRONTIER_HTTPS -> "$verb → ☁"
             else -> "✨ Enhance"
         }
+    }
+
+    /** The mode chip: what Enhance will do here. */
+    fun modeChip(auto: Boolean, intent: EnhanceIntent, surface: EnhanceSurface): String =
+        if (auto) "Mode: Auto (${surface.label})" else "Mode: ${intent.label}"
+
+    /** Where a send goes, in words. */
+    fun destinationName(target: SubstrateTarget, cloudLabel: String): String = when (target) {
+        SubstrateTarget.BETA_WORKSTATION_8790 -> "your PC"
+        SubstrateTarget.CLOUD_FRONTIER_HTTPS -> "${cloudLabel.removeSuffix(" HTTPS")} (cloud)"
+        else -> "this phone"
     }
 
     /** Advance always runs on β:8790, whatever substrate chip is selected. */

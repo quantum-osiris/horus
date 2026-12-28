@@ -19,7 +19,9 @@ enum class AiAction(
     val shortLabel: String = label,
     val glyph: String = shortLabel.take(4),
     val group: AiActionGroup = AiActionGroup.WRITE,
-    val output: AiOutputKind = AiOutputKind.PROSE
+    val output: AiOutputKind = AiOutputKind.PROSE,
+    /** May take recent clips as reference. Edits that must not add anything (Fix, Shorter) never do. */
+    val usesContext: Boolean = false
 ) {
     FIX(
         "Fix grammar", "grounded_sys024",
@@ -52,21 +54,22 @@ enum class AiAction(
         "Improve this prompt for an AI model. Keep the author's goal. State the task, the relevant " +
             "context, the constraints and the expected output format explicitly. " +
             "Do not answer the prompt; return only the improved prompt.",
-        shortLabel = "Prompt+", glyph = "P+"
+        shortLabel = "Prompt+", glyph = "P+", usesContext = true
     ),
     LINKEDIN(
         "LinkedIn post", "grounded_sys024",
         "Rewrite it as a LinkedIn post in the author's own voice: a clear first line, short paragraphs, " +
             "and the concrete details already in the text. Do not invent facts, numbers, names, results " +
             "or claims. End with at most three relevant hashtags. Return only the post.",
-        shortLabel = "LinkedIn", glyph = "in"
+        shortLabel = "LinkedIn", glyph = "in", usesContext = true
     ),
     GENERATE_CODE(
         "Generate code", "grounded_sys024",
         "Write the code this text asks for. If the text is already code, complete or fix it. " +
             "Use the language the text names; if it names none, use Python. " +
             "Return only the code, with brief comments where needed.",
-        shortLabel = "Code", glyph = "</>", group = AiActionGroup.BUILD, output = AiOutputKind.CODE
+        shortLabel = "Code", glyph = "</>", group = AiActionGroup.BUILD, output = AiOutputKind.CODE,
+        usesContext = true
     ),
     QUANTUM_CIRCUIT(
         "Quantum circuit", "grounded_sys024",
