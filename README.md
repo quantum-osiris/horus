@@ -97,6 +97,32 @@ Confirm installation in Android and restart any open CLI sessions. Running
 | `Esc` | Stop the work that is running |
 | `?` | All keys |
 
+### Console help and banner
+
+Ask **What can you do?** for commands that match the current session. Type
+**Create enhanced ASCII art banner for HORUS** or run `horus run "show HORUS banner"`
+to print the wordmark. Both answers are built in. They use no model tokens and run
+no project tools. A pasted startup card alone shows how to check the current
+project and context. Mention a target file explicitly if you want it changed.
+
+When a read-only investigation keeps repeating unchanged results, HORUS stops
+requesting tools and tries one final answer within the remaining budget.
+If the context is already full, check `/context` and use `/compact` or narrow
+the question.
+
+### Quantum Agent Lab terminal
+
+In the hosted Linux terminal, run `horus` in the workspace. For model help, use
+`/assist <question>`, then review the exact prompt in Quantum Agent Lab. Only this
+turn goes to the free OSIRIS CPU model. File references stay literal and prior
+turns remain in the session journal. Replies carry `[ASSERTED]` and cannot invoke
+tools. Use `/repo` to inspect the active project, Esc to stop waiting, and `/exit`
+to return to the shell.
+
+The sandbox sets `HORUS_QAL_TERMINAL=1` and provides a root-owned Linux socket
+at `/tmp/horus-assist.sock`. A missing socket, denial or timeout ends the request.
+Standalone clients keep their configured local provider.
+
 ### Paste a terminal command
 
 In either HORUS console, paste a single line beginning with `/` or `!`. Press **Enter** to

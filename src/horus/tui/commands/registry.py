@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from horus.engines.registry import discover_all_engines
+from horus.inference import terminal
 from horus.memory.experience_ledger import retrieve_verified_experience
 from horus.quality.procedures import (
     discover_dependencies,
@@ -99,6 +100,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/exit", "Runtime", "", "Save session state, restore terminal, and exit cleanly", "tui.runtime.exit"),
 )
 
+_QAL_FIXED = {"/provider", "/model", "/engine", "/mode"}
+_QAL_DISABLED = {"/work", "/dispatch", "/plan"}
+QAL_COMMAND_SPECS = (
+    CommandSpec("/assist", "Intelligence", "<message>", "Ask OSIRIS through Quantum Agent Lab", "qal.chat"),
+    *(s for s in COMMAND_SPECS if s.name not in _QAL_FIXED | _QAL_DISABLED),
+)
 _SPEC_BY_NAME: dict[str, CommandSpec] = {s.name: s for s in COMMAND_SPECS}
 
 
@@ -108,6 +115,8 @@ def list_command_names() -> list[str]:
 
 def command_arguments(command: str, controller: HorusRuntimeController) -> list[str]:
     """What can follow `command`, for Tab completion."""
+    if getattr(controller, "provider", None) == "qal" and command in _QAL_FIXED | {"/models", "/thoth"}:
+        return []
     if command in ("/model", "/models", "/thoth"):
         return sorted(controller.client.probe_tags_detailed()[0]) if controller.chat_fn is None else [controller.model]
     if command == "/engine":
@@ -469,12 +478,27 @@ def execute_slash_command(
     if cmd == "/commands":  # search the registry: `/commands diff`
         cmd = "/help"
 
+    hosted = getattr(controller, "provider", None) == "qal"
+    commands = QAL_COMMAND_SPECS if hosted else COMMAND_SPECS
+    if hosted:
+        if cmd == "/assist":
+            if not arg:
+                return CommandResult(cmd, True, text=terminal.NOTICE)
+            reply = controller.run_conversational_objective(arg, explicit_assist=True)
+            # Textual already displays stream.completed and error.structured events.
+            shown = controller.mode == "workspace" and reply.get("assignment_id")
+            return CommandResult(cmd, reply["ok"], code=reply.get("code", "OK"),
+                                 text="" if shown else reply.get("content") or reply.get("error", ""))
+        if cmd in _QAL_FIXED | _QAL_DISABLED:
+            inspect = not arg and cmd in _QAL_FIXED
+            return CommandResult(cmd, inspect, code="OK" if inspect else "UNAVAILABLE",
+                                 text=f"{terminal.MODEL} · {terminal.NOTICE}")
     if cmd not in _SPEC_BY_NAME:
         return CommandResult(
             command=cmd,
             ok=False,
             code="INVALID_ARGS",
-            text=f"Unknown command `{cmd}`. Type `/help` to inspect all {len(COMMAND_SPECS)} registered commands.",
+            text=f"Unknown command `{cmd}`. Type `/help` to inspect all {len(commands)} registered commands.",
         )
 
     # Security gate: `/approve` MUST NEVER execute from a pasted block!
@@ -514,7 +538,7 @@ def execute_slash_command(
         lines = ["HORUS S10 Command Registry (type `/command` or press Ctrl+P):"]
         for grp in ("Engineering", "Intelligence", "Governance", "Runtime"):
             g_specs = [
-                s for s in COMMAND_SPECS
+                s for s in commands
                 if s.group == grp and (not flt or flt in s.name.lower() or flt in grp.lower() or flt in s.summary.lower())
             ]
             if not g_specs:
@@ -524,7 +548,7 @@ def execute_slash_command(
                 usage = f"{sp.name} {sp.arg_schema}".strip()
                 lines.append(f"    {usage:<28} {sp.summary}")
         lines.append("  [Keybindings] Ctrl+P Palette · Ctrl+O Details · Ctrl+R History · Ctrl+C Interrupt · Ctrl+D Leave · Tab Complete · Shift/Alt+Enter Newline · Ctrl+A/E/U/K/W Edit · F2..F5 Panels · PgUp/PgDn Scroll dashboard")
-        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"count": len(COMMAND_SPECS)})
+        return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"count": len(commands)})
 
     if cmd == "/plan":
         obj, eng_ov, pol_ov = _parse_dispatch_flags(arg)

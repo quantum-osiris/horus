@@ -63,6 +63,7 @@ from .tools import (
     Toolbox,
     _is_test_runner_invocation,
     _split_shell_segments,
+    command_reads_only,
     safe_json,
     tool_result_message,
 )
@@ -776,6 +777,8 @@ def run_loop(
     recovery = ToolRecoveryController()
     loop_detector = LoopDetector(k1_threshold=3, cycle_threshold=5, max_period=5)
     recent_read_calls: list[tuple[str, str]] = []
+    read_digests: dict[str, str] = {}
+    repeated_reads = 0
     failed_mutation_digests: dict[tuple[str, tuple[str, ...], str, str], str] = {}
     resumed_applied_actions = dict(session.applied_action_keys())
     edits_at_last_test = 0
@@ -1026,6 +1029,12 @@ def run_loop(
                 hard_max_chars=limit_chars - schema_chars,
             )
         except ContextBudgetExceeded as exc:
+            if read_only and read_digests and tool_schemas and not reason and stats.llm_errors < 3:
+                # The newest evidence may still fit without schemas. Preserve the original
+                # messages for the bounded final turn, never dispatch a pinned-only checkpoint.
+                stats.failure_class = "read_context_limit"
+                session.event("read_tools_withdrawn", reason=exc.reason)
+                return False
             messages = exc.messages
             stats.failure_class = "context_exhausted"
             stats.terminal_failure = exc.reason
@@ -1053,10 +1062,10 @@ def run_loop(
         if deadline_s is not None and (time.monotonic() - started) >= deadline_s:
             stats.failure_class = "timeout"
             break
-        stats.turns += 1
         phase, active_tools = _select_phase_tools(stats.edits_applied, tests_run_after_last_edit, last_test_passed)
         if not _apply_context_budget(hard_context_chars, tool_schemas=active_tools):
             break
+        stats.turns += 1
         if not stats.phase_transitions or stats.phase_transitions[-1] != phase:
             stats.phase_transitions.append(phase)
             session.event("phase_transition", phase=phase, turn=stats.turns, tool_count=len(active_tools))
@@ -1260,6 +1269,7 @@ def run_loop(
         turn_run_state = ""
         tool_cycle = None
         recovery_terminal = False
+        unchanged = 0
         for call in tool_calls:
             if _cancelled():
                 break
@@ -1342,6 +1352,8 @@ def run_loop(
                     is_consec = bool(recent_read_calls and recent_read_calls[-1] == sig)
                     repeat_count = sum(1 for item in recent_read_calls if item == sig)
                     if is_consec or repeat_count >= 2:
+                        if fingerprint in read_digests:
+                            unchanged += 1
                         stats.noop_calls_blocked += 1
                         raise ValueError(
                             "NO-OP BLOCKED: identical read call already executed; act on the "
@@ -1529,6 +1541,14 @@ def run_loop(
                     }
                 )
             _record_tool_result(name, call_id, ok, output, fingerprint)
+            if read_only and ok and (
+                name in _READ_ONLY_TOOLS
+                or (name == "run_command" and output.startswith("exit=0\n") and command_reads_only(args["command"]))
+            ):
+                digest = messages[-1]["content_sha256"]
+                if read_digests.get(fingerprint) == digest:
+                    unchanged += 1
+                read_digests[fingerprint] = digest
             # One call repeated over and over gets a warning first (below); a cycle of several stops.
             cycle = loop_detector.record_tool_call(name, args)
             if cycle.detected and cycle.period > 1:
@@ -1545,6 +1565,12 @@ def run_loop(
         if turn_ran_test:
             edits_at_last_test = stats.edits_applied
 
+        # A question can oscillate between the same two reads until the next
+        # tool schema no longer fits. A round with any new evidence resets this.
+        repeated_reads = repeated_reads + unchanged if unchanged == len(tool_calls) else 0
+        if repeated_reads >= 2:
+            stats.failure_class = "repeated_identical_calls"
+            break
         if tool_cycle is not None:
             stats.failure_class = tool_cycle.loop_type
             stats.errors.append(tool_cycle.detail)
@@ -1606,6 +1632,9 @@ def run_loop(
         if turn_run_state:
             edits_at_last_test = stats.edits_applied
         if stats.turns >= max_turns - 1:
+            if read_only and read_digests and stats.turns < max_turns:
+                stats.failure_class = "read_turn_limit"
+                break
             gap = _completion_gap()
             nudge = ("This is your final turn. " + gap) if gap else (
                 "This is your final turn. Summarize the changes and the verification result.")
@@ -1631,7 +1660,6 @@ def run_loop(
             session.event("user_message", content=nudge)
             messages.append({"role": "user", "content": nudge})
 
-    stats.wall_s = round(time.monotonic() - started, 1)
     stats.sandbox_mode = box.last_sandbox_mode
     if not stats.failure_class:
         stats.failure_class = "completed" if stats.turns < max_turns else "max_turns"
@@ -1639,16 +1667,21 @@ def run_loop(
         stats.failure_class = "incomplete_work"
     last = messages[-1] if messages else {}
     answered = last.get("role") == "assistant" and not last.get("tool_calls") and str(last.get("content") or "").strip()
-    if read_only and not answered and stats.llm_errors < 3 and stats.failure_class not in (
+    if read_only and not answered and stats.turns < max_turns and stats.llm_errors < 3 and stats.failure_class not in (
         "timeout", "inference_error", "recovery_exhausted", "context_exhausted", "no_answer", "cancelled",
     ):
         # A question that ran out of useful tool calls still gets an answer from what was read,
         # instead of nothing (a repeated read or a turn limit is not a reason to stay silent).
-        ask = ("Stop using tools. Answer the operator's question now, in plain text, from what you have "
+        ask = ("Stop using tools. Answer the question now, in plain text, from what you have "
                "already read above. If that does not settle it, say what is missing.")
         session.event("user_message", content=ask)
         messages.append({"role": "user", "content": ask})
-        if _apply_context_budget(hard_context_chars, reason="final read-only answer"):
+        if _cancelled():
+            stats.failure_class = "cancelled"
+        elif deadline_s is not None and time.monotonic() - started >= deadline_s:
+            stats.failure_class = "timeout"
+        elif _apply_context_budget(hard_context_chars, reason="final read-only answer"):
+            stats.turns += 1
             if gate:
                 gate.drop()
             try:
@@ -1658,16 +1691,21 @@ def run_loop(
                 stats.llm_errors += 1
                 stats.errors.append(f"llm_error: {exc}")
             else:
+                stats.prompt_tokens += resp.get("prompt_eval_count") or 0
+                stats.completion_tokens += resp.get("eval_count") or 0
                 text = str(resp.get("content") or "").strip()
                 names = {str(((t.get("function") or {}).get("name")) or "") for t in box.schemas()}
-                if (text and not _defers_inspection(text) and not resp.get("tool_calls")
-                        and not parse_text_tool_calls(text, names)):
+                if _cancelled():
+                    stats.failure_class = "cancelled"
+                elif (text and not is_truncated_turn(resp) and not _defers_inspection(text)
+                      and not resp.get("tool_calls") and not parse_text_tool_calls(text, names)):
                     if gate:
                         gate.release()
                     session.event("llm_turn", content=text, tool_calls=[], final_without_tools=True)
                     messages.append({"role": "assistant", "content": text})
                     stats.errors.append(f"answered without tools after the loop stopped ({stats.failure_class})")
                     stats.failure_class = "answered_after_tool_stop"
+    stats.wall_s = round(time.monotonic() - started, 1)
     # A dead inference socket is not a completed run: if every LLM call errored
     # (or the transport timed out) and no tool turn ever succeeded, reclassify and
     # never report attested=true for a run that produced no model output.

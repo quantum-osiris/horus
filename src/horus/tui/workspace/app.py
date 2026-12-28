@@ -27,12 +27,14 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.filter import LineFilter, Monochrome, NoColor
+from textual.geometry import Size
 from textual.screen import ModalScreen
 from textual.widgets import TextArea
 
 from horus.protocol.events import ProtocolEvent
 from horus.tui.commands.registry import (
     COMMAND_SPECS,
+    QAL_COMMAND_SPECS,
     CommandResult,
     command_arguments,
     execute_slash_command,
@@ -40,6 +42,7 @@ from horus.tui.commands.registry import (
 )
 from horus.tui.input.completion import complete_at_reference, complete_slash_command, rank
 from horus.tui.input.composer import REVIEW_HINT, control_input_refusal
+from horus.tui.rendering.banner import horus_banner
 from horus.tui.rendering.theme import RenderProfile, _appearance_settings
 from horus.tui.runtime import INTERACTION_MODES, HorusRuntimeController
 from horus.tui.workspace import transcript as tr
@@ -56,7 +59,7 @@ STOP_AGAIN_S = 0.25
 NARROW = 100  # below this the inspector takes the whole width
 APPROVAL_GUARD_S = 0.5  # a key pressed as the bar appears was meant for something else
 
-_SPECS = {s.name: s for s in COMMAND_SPECS}
+_SPECS = {s.name: s for s in (*COMMAND_SPECS, *QAL_COMMAND_SPECS)}
 # Commands whose argument is worth picking from a list, although they also run without one.
 _PICKS = frozenset({"/model", "/engine", "/repo", "/mode", "/provider", "/route", "/theme", "/resume"})
 # What a bare `/` offers first.
@@ -98,6 +101,7 @@ class HorusWorkspaceApp(App[None]):
         self.engine = WorkspaceEngine(factory)
         self.transcript = tr.Transcript()
         self.snap = Snapshot()
+        self._menu_for = ""
         self.show_details = False
         self.mode = "agent"
         self.turns = 0
@@ -182,6 +186,7 @@ class HorusWorkspaceApp(App[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         self.screen_stack[0].set_class(event.size.width < NARROW, "narrow")
+        self._welcome(event.size)
 
     def _main(self, kind: Any) -> Any:
         """A widget of the workspace itself, also while a card lies over it."""
@@ -201,15 +206,33 @@ class HorusWorkspaceApp(App[None]):
             # As exact as it is shown, so that the header is drawn again only when it reads differently.
             self._main(HorusHeaderWidget).memory = (round(memory[0], 1), round(memory[1])) if memory else None
 
-    def _welcome(self) -> None:
+    def _welcome(self, size: Size | None = None) -> None:
         look = self.look
-        text = Text.assemble((f"{look.glyph('brand')} HORUS\n", f"bold {look.gold}"))
+        welcome = self._main(Welcome)
+        # React before reflow. The previous widget width can wrap the mark
+        # into an anchored scrollback and push the welcome off-screen.
+        width, height = size or self.size
+        width -= welcome.styles.margin.width + self._main(HorusStreamCanvas).styles.padding.width + 1
+        inspector = self._main(Inspector)
+        if inspector.has_class("open") and inspector.styles.width:
+            width -= int(inspector.styles.width.value)
+        # A standard 80x24 workspace keeps three lines of introductory text.
+        # Reserve the multi-line artwork for taller terminals.
+        mark_width = width if height >= 26 else min(width, 24)
+        mark = horus_banner(mark_width) if height >= 22 and width >= 40 else ""
+        title = mark + "\n" if mark else f"{look.glyph('brand')} HORUS"
+        text = Text.assemble((title + "\n", f"bold {look.gold}"))
+        if self.snap.hosted_chat:
+            text.append("Ask OSIRIS or type /assist and a question. Review the prompt in your browser.\n", style=look.fg)
+            text.append(look.plain("Text only · No files or history attached · /repo shows the project"), style=look.muted)
+            welcome.update(text)
+            return
         if self.snap.chat_only:
             text.append("No project attached. You can chat, or attach one with /repo <path>.\n", style=look.fg)
         else:
             text.append("Ask about this project or describe a change.\n", style=look.fg)
         text.append(look.plain("Shift+Tab changes the mode · Ctrl+P finds everything · ? lists the keys"), style=look.muted)
-        self._main(Welcome).update(text)
+        welcome.update(text)
 
     def hint(self, text: str, for_s: float = 5.0) -> None:
         """A line on the composer's frame that goes away by itself."""
@@ -245,7 +268,8 @@ class HorusWorkspaceApp(App[None]):
         if self._hint and now > self._hint_until:
             self._hint = ""
         self._main(HorusPromptBox).show(mode=self._mode_wanted or self.mode, doing=doing, spent=seconds(now - self._since),
-                                        now=now, stopping=self._stopping, hint=self._hint)
+                                        now=now, stopping=self._stopping, hint=self._hint,
+                                        hosted_chat=self.snap.hosted_chat)
         footer = self._main(HorusFooterBar)
         footer.agents = crew.running if crew is not None else 0
         footer.busy = self.work is not None
@@ -420,8 +444,12 @@ class HorusWorkspaceApp(App[None]):
         what, menu = message.what, self._main(ChoiceList)
         if what in ("up", "down"):
             menu.move(-1 if what == "up" else 1)
-        elif what == "accept":
-            self._accept(menu.picked)
+        elif what in ("enter", "accept"):
+            # Rapid PTY input may queue Enter before a stale slash menu closes.
+            # Honor the actual line, never a command suggested for an earlier prefix.
+            stale = not self.composer.menu_open or self._menu_for != self.composer.text
+            exact = what == "enter" and self.composer.text.lower() in _SPECS
+            self._accept(None if self.snap.hosted_chat and (stale or exact) else menu.picked)
         elif what == "close":
             self._close_menu()
         elif what == "leave":
@@ -447,14 +475,16 @@ class HorusWorkspaceApp(App[None]):
             command, space, typed = before.partition(" ")
             if not space:
                 names = [n for n in _FIRST] + [n for n in list_command_names() if n not in _FIRST]
+                if self.snap.hosted_chat:
+                    names = [s.name for s in QAL_COMMAND_SPECS]
                 found = names if before == "/" else complete_slash_command(before, names, limit=20)
                 self._open_menu([Choice(n, n, _SPECS[n].summary) for n in found])
                 return
-            if command in _SPECS:
+            if command in _SPECS and command != "/assist":
                 self._offer_arguments(command, typed)
                 return
         reference = re.search(r"(?:^|\s)(@\S*)$", before)
-        if reference and composer.mode == "prompt" and not self.snap.chat_only and self.snap.repo:
+        if reference and composer.mode == "prompt" and not self.snap.chat_only and not self.snap.hosted_chat and self.snap.repo:
             self._find_references(reference.group(1), self.snap.repo)
             return
         self._close_menu()
@@ -487,6 +517,7 @@ class HorusWorkspaceApp(App[None]):
         menu = self._main(ChoiceList)
         menu.show(choices, index=index)
         menu.add_class("open")
+        self._menu_for = self.composer.text
         self.composer.menu_open = True
 
     def _close_menu(self) -> None:
@@ -630,6 +661,9 @@ class HorusWorkspaceApp(App[None]):
         self._set_mode(INTERACTION_MODES[(INTERACTION_MODES.index(here) + 1) % len(INTERACTION_MODES)])
 
     def _set_mode(self, mode: str) -> None:
+        if self.snap.hosted_chat:
+            self.hint("Quantum Agent Lab uses reviewed OSIRIS chat.")
+            return
         if self.snap.chat_only:
             self.hint("Only chat works without a project. Attach one with /repo <path>.")
             return
@@ -647,6 +681,7 @@ class HorusWorkspaceApp(App[None]):
         inspector = self._main(Inspector)
         inspector.toggle_class("open")
         self.screen_stack[0].set_class(inspector.has_class("open"), "inspecting")
+        self._welcome()
         if inspector.has_class("open"):
             self._show_inspector()
             self._look_around()

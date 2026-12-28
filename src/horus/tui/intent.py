@@ -142,3 +142,40 @@ def is_planning_request(text: str) -> bool:
     if _EXPLICIT_MUTATION.search(cleaned):
         return False
     return bool(_PLANNING_PHRASE.search(body))
+
+
+# Only complete console questions qualify. A filename, a second instruction or
+# a project-specific question must still follow normal authorization and routing.
+_INTRO = r"(?:(?:ok|okay|alright|hey|hi|hello|please|horus)\b[\s,.!?:-]+){0,3}"
+_CAPABILITIES = re.compile(
+    _INTRO + r"(?:what can (?:you|horus) do(?: for me)?|how can you help(?: me)?|"
+    r"what are your capabilities|who are you)(?:[, ]+horus)?[\s.!?]*", re.I,
+)
+_BANNER = re.compile(
+    _INTRO + r"(?:(?:can you |could you )?(?:create|make|draw|generate|show|print|design) (?:me )?)?"
+    r"(?:(?:a|an|the) )?(?:(?:enhanced|new|better) )?"
+    r"(?:horus (?:ascii(?: art)? )?banner|(?:ascii(?: art)? )?banner for horus|ascii art for horus)[\s.!?]*",
+    re.I,
+)
+
+
+def console_intent(text: str) -> str:
+    """Recognize built-in help, printable branding or a pasted HORUS startup card."""
+    body = text.strip()
+    if len(body) <= 256:
+        line = " ".join(body.removeprefix("?").split())
+        if _CAPABILITIES.fullmatch(line):
+            return "capabilities"
+        if _BANNER.fullmatch(line):
+            return "banner"
+    # A copied status card is evidence about another session. Never expand
+    # its @files hint, replay shortcuts or assume its model is installed here.
+    if len(body) <= 8192 and body.lstrip("❯ ").startswith("╭─") and "H O R U S" in body.split("\n", 1)[0]:
+        frame, bottom, tail = body.partition("╯")
+        if (bottom and "Independent Agentic Workforce" in frame and "│ repo" in frame
+                and "│ model" in frame and "│ engine" in frame
+                and all(s.strip() in ("", "❯") or s.strip().startswith(
+                    ("ℹ ", "─ ", "/ commands ·", "[Stopped without a final answer:", "✖ ERROR  [NO_ANSWER]")
+                ) for s in tail.splitlines())):
+            return "startup"
+    return ""

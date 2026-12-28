@@ -201,7 +201,7 @@ class HorusComposer(TextArea):
         key = event.key
         ask = ""
         if key == "enter":
-            ask = "accept" if self.menu_open else "submit"
+            ask = "enter" if self.menu_open else "submit"
         elif key in ("shift+enter", "alt+enter", "ctrl+j"):
             self.insert("\n")
             ask = "done"
@@ -298,7 +298,8 @@ class HorusPromptBox(Vertical):
     def composer(self) -> HorusComposer:
         return self.query_one(HorusComposer)
 
-    def show(self, *, mode: str, doing: str, spent: str, now: float, stopping: bool, hint: str = "") -> None:
+    def show(self, *, mode: str, doing: str, spent: str, now: float,
+             stopping: bool, hint: str = "", hosted_chat: bool = False) -> None:
         """`doing` is empty when nothing runs. `hint` is something to tell the operator for a moment."""
         look = look_of(self)
         self.set_class(bool(doing), "busy")
@@ -311,13 +312,16 @@ class HorusPromptBox(Vertical):
             title.append(f" {look.spinner(now)} {doing} {dot} {spent} ", style=look.cyan)
             title.append("Stopping" + look.glyph("more") if stopping else "[Esc Stop]", style=f"bold {look.amber}")
         keys = "Enter send" if self.size.width < 70 else f"Enter send {dot} Shift+Enter new line {dot} / commands {dot} @ files"
+        if hosted_chat:
+            keys = "Enter to request review" if self.size.width < 70 else f"Enter to request review {dot} Shift+Enter new line {dot} / commands"
         below = Text(look.plain(hint), style=look.amber) if hint else Text("" if doing else keys, style=look.muted)
-        shown = (glyph, title, below, self.size.width >= 70)
+        shown = (glyph, title, below, self.size.width >= 70, hosted_chat)
         if shown == self._shown and [t.style for t in shown[:3]] == [t.style for t in self._shown[:3]]:
             return  # a screen where nothing happens must not cost a phone its battery
         self._shown = shown
         self.query_one(".glyph", Static).update(glyph)
-        self.composer.placeholder = PLACEHOLDER if self.size.width >= 70 else SHORT_PLACEHOLDER
+        placeholder = PLACEHOLDER if self.size.width >= 70 else SHORT_PLACEHOLDER
+        self.composer.placeholder = "Ask OSIRIS or type /assist…" if hosted_chat else placeholder
         self.border_title = title  # type: ignore[assignment]
         self.border_subtitle = below  # type: ignore[assignment]
 
