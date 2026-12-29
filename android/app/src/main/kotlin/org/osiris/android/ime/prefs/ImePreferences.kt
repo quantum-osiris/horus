@@ -82,7 +82,8 @@ enum class ImeThemePreset(val label: String, val subtitle: String) {
     AMOLED_PITCH_BLACK("AMOLED Pitch Black", "True #000000 background for zero OLED bleed"),
     SAMSUNG_HIGH_CONTRAST("Samsung High-Contrast", "Olive alpha keys + amber number row"),
     MATERIAL_YOU_DYNAMIC("Material You", "Follows Android dynamic system wallpaper accents"),
-    OSIRIS_CYAN_SLATE("OSIRIS Sovereign", "Deep tactical slate with cyan action accents");
+    OSIRIS_CYAN_SLATE("OSIRIS Sovereign", "Deep tactical slate with cyan action accents"),
+    NEON_GREEN("Neon Green", "Neon green letters on OSIRIS Sovereign's dark keys");
 
     companion object {
         fun fromName(raw: String?): ImeThemePreset =
@@ -103,6 +104,29 @@ data class ImeThemePalette(
     val actionKeyLabel: Color,
     val bypassBadgeTint: Color
 )
+
+/** Palettes that need no Android context, so their contrast can be unit tested. */
+internal object ImeFixedPalettes {
+    val OSIRIS_CYAN_SLATE = ImeThemePalette(
+        keyboardBackground = Color(0xFF090E14),
+        ribbonBackground = Color(0xFF0D151F),
+        alphaKeyContainer = Color(0xFF15202D),
+        numberKeyContainer = Color(0xFF111A25),
+        modifierKeyContainer = Color(0xFF1A2838),
+        actionKeyContainer = Color(0xFF0891B2),
+        keyBorder = Color(0xFF24364B),
+        keyLabelPrimary = Color(0xFFEBF4FA),
+        keyLabelSecondary = Color(0xFF7D97B2),
+        actionKeyLabel = Color(0xFFFFFFFF),
+        bypassBadgeTint = Color(0xFFF59E0B)
+    )
+
+    /** The default theme's keys and accents; only the letters and the small symbols change. */
+    val NEON_GREEN = OSIRIS_CYAN_SLATE.copy(
+        keyLabelPrimary = Color(0xFF39FF14),
+        keyLabelSecondary = Color(0xFF5CB85C)
+    )
+}
 
 @Composable
 fun resolveImeThemePalette(preset: ImeThemePreset): ImeThemePalette {
@@ -157,19 +181,8 @@ fun resolveImeThemePalette(preset: ImeThemePreset): ImeThemePalette {
             )
         }
 
-        ImeThemePreset.OSIRIS_CYAN_SLATE -> ImeThemePalette(
-            keyboardBackground = Color(0xFF090E14),
-            ribbonBackground = Color(0xFF0D151F),
-            alphaKeyContainer = Color(0xFF15202D),
-            numberKeyContainer = Color(0xFF111A25),
-            modifierKeyContainer = Color(0xFF1A2838),
-            actionKeyContainer = Color(0xFF0891B2),
-            keyBorder = Color(0xFF24364B),
-            keyLabelPrimary = Color(0xFFEBF4FA),
-            keyLabelSecondary = Color(0xFF7D97B2),
-            actionKeyLabel = Color(0xFFFFFFFF),
-            bypassBadgeTint = Color(0xFFF59E0B)
-        )
+        ImeThemePreset.OSIRIS_CYAN_SLATE -> ImeFixedPalettes.OSIRIS_CYAN_SLATE
+        ImeThemePreset.NEON_GREEN -> ImeFixedPalettes.NEON_GREEN
     }
 }
 

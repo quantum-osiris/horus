@@ -965,6 +965,7 @@ private fun ThemePresetOptionRow(
                     SwatchDot(swatchPalette.alphaKeyContainer)
                     SwatchDot(swatchPalette.numberKeyContainer)
                     SwatchDot(swatchPalette.actionKeyContainer)
+                    SwatchDot(swatchPalette.keyLabelPrimary)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {
