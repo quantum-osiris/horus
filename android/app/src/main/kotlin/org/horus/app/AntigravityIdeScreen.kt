@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -265,6 +266,12 @@ fun AntigravityIdeScreen(
                         modifier = Modifier.testTag("ide_quantum_agent_lab"),
                         onClick = { QuantumLabActivity.open(context) },
                     ) { Text("Quantum Agent Lab") }
+                    if (activePane == IdeWorkspacePane.WORKBENCH) {
+                        // A new draft invalidates the old quote and cancels its pending UI updates.
+                        key(state.current?.compiled, state.loaded) {
+                            OpenQuantumButton(coordinator, state.current?.compiled, state.form.shots)
+                        }
+                    }
                     // One bar for every choice the screen used to stack as chip rows: the pane, and in
                     // the IDE the example circuit and, with the analysis open, the execution tier and the backend target.
                     for (picker in QuantumBarModel.pickersFor(activePane, analysisOpen)) {

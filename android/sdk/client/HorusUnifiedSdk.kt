@@ -618,6 +618,33 @@ class HorusRuntimeSdk(
 
     // -- Research & DNA-Lang Quantum Simulation --
 
+    // The phone can prepare a quote, never authorize or submit a job. Only the
+    // pinned workstation or authenticated local HORUS may receive the QASM.
+    private fun labPath(): String {
+        val node = endpoint
+        require(node.token.isNotBlank() && (node.paired || node.host == LOOPBACK_IPV4))
+        return "/api/research/open-quantum"
+    }
+
+    fun openQuantumCatalog(): JsonObject = request("GET", labPath())
+
+    fun openQuantumPreview(backend: String, shots: Int, qasm: String, sourceSha256: String): JsonObject {
+        require(UUID.fromString(backend).toString() == backend && shots in 1..4096)
+        require(qasm.toByteArray().size in 1..65536 && sourceSha256.matches(Regex("[a-f0-9]{64}")))
+        return request("POST", labPath(), buildJsonObject {
+            put("backend", backend)
+            put("shots", shots)
+            put("qasm", qasm)
+            put("sourceSha256", sourceSha256)
+            put("upload", true)
+        }, readTimeoutMs = 90_000)
+    }
+
+    fun openQuantumStatus(requestId: String): JsonObject {
+        require(UUID.fromString(requestId).toString() == requestId)
+        return request("GET", "${labPath()}/$requestId")
+    }
+
     fun researchExperiments(id: String = ""): JsonObject {
         val q = if (id.isNotBlank()) "?id=${enc(id)}" else ""
         return request("GET", "/api/research/experiments$q")
