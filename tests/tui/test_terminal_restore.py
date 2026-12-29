@@ -23,8 +23,8 @@ import pytest
 MODES = termios.ECHO | termios.ICANON
 
 
-def _drain(fd: int, quiet_s: float = 0.6, limit_s: float = 15.0) -> bytes:
-    """Read until the console has been silent for `quiet_s` (it redraws its prompt on every key)."""
+def _drain(fd: int, quiet_s: float = 0.6, limit_s: float = 15.0, *, wait_for_raw: int | None = None) -> bytes:
+    """Drain redraws and optionally wait for the console to take control of the slave PTY."""
     out, last, start = b"", time.monotonic(), time.monotonic()
     while time.monotonic() - start < limit_s:
         ready, _, _ = select.select([fd], [], [], 0.05)
@@ -37,6 +37,10 @@ def _drain(fd: int, quiet_s: float = 0.6, limit_s: float = 15.0) -> bytes:
                 break
             out, last = out + chunk, time.monotonic()
         elif out and time.monotonic() - last >= quiet_s:
+            # Startup output can go quiet while the workspace is still loading.
+            # Keep the same deadline and require raw mode before sending input.
+            if wait_for_raw is not None and termios.tcgetattr(wait_for_raw)[3] & MODES:
+                continue
             break
     return out
 
@@ -60,7 +64,7 @@ def test_the_terminal_is_restored_however_the_console_ends(repo: Path, ending: s
     proc = subprocess.Popen([sys.executable, "-m", "horus", "--mode", console, "--repo", str(repo)], stdin=slave, stdout=slave,
                             stderr=slave, env=env, start_new_session=True, close_fds=True)
     try:
-        _drain(master)
+        _drain(master, wait_for_raw=slave)
         during = termios.tcgetattr(slave)
         assert during[3] & MODES == 0, "the console did not take the terminal into raw mode"
         if ending == "ctrl_c":
