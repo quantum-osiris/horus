@@ -47,7 +47,7 @@ horus = "horus.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-horus = ["studio_core.js"]
+horus = ["studio_core.js", "logrecords/*.json", "logrecords/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

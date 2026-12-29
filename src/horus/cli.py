@@ -41,6 +41,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.android",
     "horus.capture",
     "horus.devlog",
+    "horus.logrecords.cli",
     "horus.research.backends",
     "horus.link.cli",
     "horus.thoth.cli",
