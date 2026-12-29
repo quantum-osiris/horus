@@ -28,14 +28,14 @@ node release-agent.cjs --check
 
 To verify and attach an existing current signed mirror only, run `node release-agent.cjs --promote`. Requires authenticated gh, Android build tools and a JDK. This path does not touch the signing key and refuses to build an unreleased main. If GitHub won't accept uploads, the verified mirror remains the update source for clients from 0.3.305.
 
-To enable unattended publication, run `node release-agent.cjs --install`. It checks prerequisites, copies this reviewed file into ~/.local/share/horus-android-release/publisher.cjs, refuses to overwrite different local files, installs two systemd user units, enables the timer and requests the first run immediately. The timer checks every 15 minutes after the previous run ends. For a single cycle without a timer use `node release-agent.cjs --once`.
+To enable unattended publication, run `node release-agent.cjs --install`. It checks persistent GitHub CLI authentication, exercises the build sandbox with the JDK, SDK paths and Python venv, copies this reviewed file into ~/.local/share/horus-android-release/publisher.cjs, refuses to overwrite different local files, installs two systemd user units, enables the timer and requests the first run immediately. The timer checks every 15 minutes after the previous run ends. For a single cycle without a timer use `node release-agent.cjs --once`.
 
 ```bash
 systemctl --user status horus-android-release.timer
 journalctl --user -u horus-android-release.service -n 40 --no-pager
 ```
 
-A working timer is not evidence of a published build. Verify the signed version, Git ref, published digest and in-place install separately. Check the first run for missing dependencies or a restricted account.
+The preflight does not compile the app or verify GitHub write access. Verify the signed version, Git ref, published digest and in-place install separately. Check the first run for missing dependencies or a restricted account.
 
 ## Publication behavior
 

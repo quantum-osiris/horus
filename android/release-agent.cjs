@@ -130,6 +130,32 @@ function jdk() {
     '/usr/lib/jvm/java-17-openjdk-arm64'].find(p=>fs.existsSync(join(p,'bin','javac'))) ||
     dirname(dirname(fs.realpathSync(run('which',['javac']).trim())));
 }
+function sandbox(src, commands) {
+  // Limit project code to a clean, disposable build, with no signing directory or GH credentials.
+  const args=['--die-with-parent','--new-session','--unshare-all','--share-net','--clearenv',
+    '--ro-bind','/usr','/usr','--proc','/proc','--dev','/dev','--tmpfs','/tmp','--dir','/home/build',
+    '--ro-bind',fs.realpathSync(sdk),'/sdk','--ro-bind',fs.realpathSync(jdk()),'/jdk',
+    '--bind',src,'/src','--chdir','/src','--setenv','HOME','/home/build',
+    '--setenv','PATH','/jdk/bin:/usr/local/bin:/usr/bin:/bin','--setenv','ANDROID_HOME','/sdk',
+    '--setenv','JAVA_HOME','/jdk','--setenv','JAVA_TOOL_OPTIONS','-Duser.home=/home/build',
+    '--setenv','ANDROID_USER_HOME','/home/build/.android','--setenv','LANG','C.UTF-8','--setenv','GRADLE_USER_HOME','/home/build/.gradle'];
+  for (const p of ['/bin','/sbin','/lib','/lib64','/etc/alternatives','/etc/java-17-openjdk','/etc/ssl/certs',
+      '/etc/resolv.conf','/etc/hosts','/etc/nsswitch.conf','/etc/passwd','/etc/group','/etc/ld.so.cache'])
+    if(fs.existsSync(p)) args.push('--ro-bind',fs.realpathSync(p),p);
+  args.push('/bin/bash','-euc',[
+    'test -w "$HOME" && test -w /src || exit 1',
+    'test -r /sdk/platforms/android-37/android.jar',
+    'test -x /sdk/build-tools/36.0.0/aapt2',
+    'mkdir -p "$GRADLE_USER_HOME" "$ANDROID_USER_HOME"',
+    'javac -version',
+    'git --version',
+    'python3 -c "import sys; assert sys.version_info >= (3,12)"',
+    'python3 -m venv /tmp/venv',
+    '/tmp/venv/bin/python -m pip --version',
+    ...commands
+  ].join('\n'));
+  run('bwrap',args,{timeout:3600000,stdio:'inherit',env:{PATH:'/usr/bin:/bin'}});
+}
 function build(dir,inv) {
   signer();
   const src=join(dir,'source');
@@ -150,19 +176,7 @@ function build(dir,inv) {
   ]) check(source(kotlin+file).includes(line),'Settings store changed. Review migration before release.');
   check(source('app/src/main/AndroidManifest.xml').includes('org.osiris.android.ime.OsirisSmartKeyboardService'),
     'Keyboard service identity changed');
-  // Limit project code to a clean, disposable build, with no signing directory or GH credentials.
-  const args=['--die-with-parent','--new-session','--unshare-all','--share-net','--clearenv',
-    '--ro-bind','/usr','/usr','--proc','/proc','--dev','/dev','--tmpfs','/tmp','--dir','/home/build',
-    '--ro-bind',fs.realpathSync(sdk),'/sdk','--ro-bind',fs.realpathSync(jdk()),'/jdk',
-    '--bind',src,'/src','--chdir','/src','--setenv','HOME','/home/build',
-    '--setenv','PATH','/jdk/bin:/usr/local/bin:/usr/bin:/bin','--setenv','ANDROID_HOME','/sdk',
-    '--setenv','JAVA_HOME','/jdk','--setenv','LANG','C.UTF-8','--setenv','GRADLE_USER_HOME','/home/build/.gradle'];
-  for (const p of ['/bin','/sbin','/lib','/lib64','/etc/alternatives','/etc/java-17-openjdk','/etc/ssl/certs',
-      '/etc/resolv.conf','/etc/hosts','/etc/nsswitch.conf','/etc/passwd','/etc/group','/etc/ld.so.cache'])
-    if(fs.existsSync(p)) args.push('--ro-bind',fs.realpathSync(p),p);
-  args.push('/bin/bash','-euc',[
-    'python3 -c "import sys; assert sys.version_info >= (3,12)"',
-    'python3 -m venv /tmp/venv',
+  sandbox(src,[
     '/tmp/venv/bin/python -m pip install -q pytest==8.4.2',
     '/tmp/venv/bin/python -m pytest -o addopts="" --noconftest -p no:cacheprovider -q tests/test_github_android_release.py tests/test_termux_cli_update.py',
     'cd android',
@@ -171,8 +185,7 @@ function build(dir,inv) {
     './gradlew "${common[@]}" -Phorus.releaseCode='+code+' :app:assembleRelease',
     'test "$(git rev-parse HEAD)" = '+revision,
     'test -z "$(git status --porcelain --untracked-files=no)"'
-  ].join('\n'));
-  run('bwrap',args,{timeout:3600000,stdio:'inherit',env:{PATH:'/usr/bin:/bin'}});
+  ]);
   const product = path => {
     const file=join(src,'android/app/build',path);
     check(fs.realpathSync(file)===file && fs.statSync(file).isFile(),'Invalid build output path');
@@ -294,14 +307,20 @@ function install() {
   fs.accessSync(join(sdk,'platforms','android-37','android.jar'));
   const java=jdk();
   check(run(join(java,'bin','javac'),['-version']).trim().startsWith('javac 17.'),'Set JAVA_HOME to JDK 17');
-  run('bwrap',['--unshare-all','--ro-bind','/','/','/bin/true']);
-  run('gh',['auth','status','--hostname','github.com'],{stdio:'ignore'});
+  const probe=fs.mkdtempSync(join(tmpdir(),'horus-sandbox-check-'));
+  try { sandbox(probe,[]); }
+  finally { fs.rmSync(probe,{recursive:true,force:true}); }
   run('systemctl',['--user','show','--property=Version'],{stdio:'ignore'});
   const bin=join(state,'publisher.cjs');
   const units=join(homedir(),'.config','systemd','user');
   const paths=[process.execPath,bin,keyDir,sdk,java];
   check(paths.every(p=>/^\/[a-zA-Z0-9._/+-]+$/.test(p)),'Use absolute paths without shell metacharacters or spaces');
   const sysPath=[dirname(process.execPath),join(java,'bin'),join(homedir(),'.local','bin'),'/usr/local/bin','/usr/bin','/bin'].join(delimiter);
+  // Exercise the same executable search path as the timer, without shell-only access tokens.
+  const env={...process.env,PATH:sysPath};
+  for (const name of ['GH_TOKEN','GITHUB_TOKEN','GH_CONFIG_DIR','XDG_CONFIG_HOME']) delete env[name];
+  for (const exe of ['bwrap','curl','flock','gh','git','openssl','unzip']) run('which',[exe],{env});
+  run('gh',['auth','status','--hostname','github.com'],{env,stdio:'ignore'});
   const service=[
     '[Unit]','Description=HORUS verified Android publisher','After=network-online.target',
     '[Service]','Type=oneshot','UMask=0077','TimeoutStartSec=100min',
