@@ -423,6 +423,12 @@ class HorusWorkspaceApp(App[None]):
             return
         composer.reset()
         self._close_menu()
+        from horus.devlog import review_submission
+
+        review = review_submission(text, ())
+        if review:
+            self._say("warning", review)
+            return
         refusal = control_input_refusal(text, message.mode, message.provenance)
         if refusal:
             self._say("danger", refusal)

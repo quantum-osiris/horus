@@ -359,6 +359,10 @@ def control_file_refusal(root: str | Path, path: Path, restrictions: Restriction
     from horus.configuration.settings import profiles_dir, user_config_path
     from horus.missions.enforcement import mission_binding
 
+    from horus.devlog import protected_log
+
+    if protected_log(path.resolve()):
+        return "saved conversation is read-only evidence"
     active = active_restrictions() if restrictions is None else restrictions
     _, mission_db = mission_binding()
     if not active.active and not any(mission_binding()):

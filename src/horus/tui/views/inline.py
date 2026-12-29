@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from horus.devlog import review_submission
 from horus.protocol.events import ProtocolEvent
 from horus.tui.commands.registry import execute_slash_command, palette_text
 from horus.tui.components.approval import render_approval_dialog
@@ -478,6 +479,11 @@ def run_interactive_session(
                         if not text:
                             continue
                         turns_executed += 1
+
+                        review = review_submission(text, ev.pasted, proposal_allowed=ev.mode == "prompt")
+                        if review:
+                            say(review)
+                            continue
 
                         # Security invariant: pasted content is NEVER auto-executed as `/command` or `!shell`!
                         if ev.mode == "slash" and ev.transport_provenance in ("typed", "mixed", "reviewed_paste"):

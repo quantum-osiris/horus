@@ -40,6 +40,7 @@ _OPTIONAL_CLI_MODULES: tuple[str, ...] = (
     "horus.agile.cli",
     "horus.android",
     "horus.capture",
+    "horus.devlog",
     "horus.research.backends",
     "horus.link.cli",
     "horus.thoth.cli",

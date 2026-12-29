@@ -454,6 +454,10 @@ class Toolbox:
 
     def _protected(self, rel: str, *, allow_create_new: bool = False, from_shell: bool = False) -> None:
         p = self._resolve(rel, allow_nonexistent=True)
+        from horus.devlog import protected_log
+
+        if protected_log(p):
+            raise ToolError_("saved conversation is read-only evidence")
         rel_posix = p.relative_to(self.root).as_posix()
         if not self.protect_tests:
             return
@@ -1061,7 +1065,21 @@ class Toolbox:
             self._protected(redir_target, allow_create_new=False, from_shell=True)
             self._resolve(redir_target, allow_nonexistent=True)
 
+        cwd = self.root
         for seg_str in _split_shell_segments(command):
+            # Catch attached redirects and quoted paths with spaces before starting the shell.
+            if ">" in seg_str:
+                lexer = shlex.shlex(seg_str, posix=True, punctuation_chars="><;|&")
+                lexer.whitespace_split = True
+                lexer.commenters = ""
+                try:
+                    for token in lexer:
+                        if token in (">", ">>", ">|", "&>", "&>>"):
+                            target = next(lexer, "")
+                            if target and target != "/dev/null":
+                                self._protected(str(cwd / target), from_shell=True)
+                except ValueError as exc:
+                    raise ToolError_("invalid command quoting") from exc
             try:
                 tokens = shlex.split(seg_str)
             except ValueError:
@@ -1091,10 +1109,16 @@ class Toolbox:
                     self._refuse_if_restricted("bash", cand_path, command=command, restrictions=restrictions)
                 if cand_path in {".", ".."} or cand_path.startswith("-"):
                     continue
-                if not ro_cmd and not test_runner:
+                if not ro_cmd and not test_runner and cmd_name != "cd":
                     self._protected(cand_path, allow_create_new=False, from_shell=True)
+                    if cwd != self.root:
+                        self._protected(str(cwd / cand_path), from_shell=True)
                 if "/" in cand_path or Path(cand_path).is_absolute():
                     self._resolve(cand_path, allow_nonexistent=True)
+            if cmd_name == "cd" and len(argv) >= 2:
+                dest = cwd / argv[-1]
+                if dest.is_dir():
+                    cwd = self._resolve(str(dest), allow_nonexistent=False)
         env = self._sanitized_env()
         # main's pre-resolution (kept); equivalent to sprint's _resolve_interpreters
         resolved_cmd = command

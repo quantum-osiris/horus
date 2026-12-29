@@ -51,6 +51,7 @@ from horus.quality.verifier import run_deterministic_quality_checks
 from horus.repository import TraversalLimits, walk_repository
 from horus.resources.discovery import discover_resources
 from horus.sandbox_os import SandboxUnavailableError, probe_bwrap_sandbox, run_in_os_sandbox, stop_active_processes
+from horus.devlog import is_transcript, review
 from horus.security import is_forbidden_secret_name
 from horus.thoth.competencies import HORUS_INTERNAL_DESIGNATIONS, inspect_pairing_qualifications
 from horus.tui.workspace_context import prompt_block, remember_shell
@@ -1332,7 +1333,9 @@ class HorusRuntimeController:
             # Keep request de-duplication, the mission binding and the completion
             # event, but don't create a checkpoint, inspect files or spend context.
             intent = "" if resumes or explicit_assist else console_intent(raw_objective)
-            if intent:
+            if is_transcript(raw_objective):
+                res = self._console_reply("devlog", raw_objective, request_id, binding)
+            elif intent:
                 res = self._console_reply(intent, raw_objective, request_id, binding)
             else:
                 res = self._run_conversational_objective(
@@ -1346,8 +1349,9 @@ class HorusRuntimeController:
     def _console_reply(self, intent: str, prompt: str, request_id: str, binding: Assignment) -> dict[str, Any]:
         binding.route(self.conn, {"engine_id": "horus.console", "model": None, "policy": "read_only", "competencies": {}})
         # Don't persist pasted paths, session IDs or other terminal metadata.
-        self._submitted("[HORUS startup screen]" if intent == "startup" else prompt, "chat", request_id, **binding.public())
-        answer = console_answer(intent, self)
+        label = {"startup": "[HORUS startup screen]", "devlog": "[saved conversation]"}.get(intent, prompt)
+        self._submitted(label, "chat", request_id, **binding.public())
+        answer = review(prompt) if intent == "devlog" else console_answer(intent, self)
         self.journal.emit(
             "stream.completed", producer="horus.runtime", correlation_id=request_id,
             payload={"content": answer, "provider": "builtin", "untrusted_proposal": True,
@@ -1818,6 +1822,9 @@ class HorusRuntimeController:
         from horus.quality.originals import discard_request_original, record_request_original
 
         request_id = request_id or f"req_{uuid.uuid4().hex[:12]}"
+        if is_transcript(objective or ""):
+            return {"ok": False, "accepted": False, "code": "READ_ONLY_OBJECTIVE",
+                    "outcome": "READ_ONLY_OBJECTIVE", "error": "Saved conversation is read-only evidence."}
         if str(objective or "").lstrip().startswith("?"):
             return {
                 "ok": False,
