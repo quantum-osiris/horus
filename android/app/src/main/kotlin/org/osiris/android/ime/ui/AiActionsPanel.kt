@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.osiris.android.ime.ai.AiAction
+import org.osiris.android.ime.ai.AutoRefinement
 import org.osiris.android.ime.ai.AiOutputKind
 import org.osiris.android.ime.ai.GeneratedResultTools
 import org.osiris.android.ime.context.ContextSources
@@ -86,19 +87,31 @@ fun AiActionsPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PanelButton(
-                label = "This app: ${surface.label}${if (surfaceChosen) "" else " (auto)"} ▸",
-                palette = palette,
-                onClick = onNextSurface
-            )
-            CenterDeckModel.actionsFor(KeyboardContextKind.PROSE, surface).forEach { action ->
+            @Composable
+            fun ActionButton(action: AiAction) {
                 PanelButton(
-                    label = action.label,
+                    label = AutoRefinement.label(action) ?: action.label,
                     palette = palette,
                     highlighted = state.pendingOffHandsetConfirm == "ai:${action.name}"
                 ) {
-                    controller.submitAiAction(inputConnectionProvider(), privacyDecision, action)
+                    controller.submitAiAction(
+                        inputConnectionProvider(), privacyDecision, action,
+                        reviewed = proposal?.takeIf { action == AiAction.ADVANCE && !it.isStreaming }
+                    )
                 }
+            }
+            ActionButton(AiAction.ENHANCE_PROMPT)
+            ActionButton(AiAction.ADVANCE)
+            PanelButton(
+                label = "This app: ${surface.label}${if (surfaceChosen) "" else " (auto)"} ▸",
+                palette = palette,
+                onClick = {
+                    controller.discardProposal()
+                    onNextSurface()
+                }
+            )
+            CenterDeckModel.actionsFor(KeyboardContextKind.PROSE, surface).forEach { action ->
+                if (AutoRefinement.label(action) == null) ActionButton(action)
             }
             PanelButton(label = "→ Task", palette = palette) {
                 val payload = proposal?.proposedText?.takeIf { it.isNotBlank() }
@@ -143,7 +156,7 @@ fun AiActionsPanel(
                 privacyDecision = privacyDecision,
                 palette = palette,
                 inputConnectionProvider = inputConnectionProvider,
-                terminalContext = false
+                terminalContext = surface == EnhanceSurface.TERMINAL
             )
         }
     }
@@ -210,12 +223,12 @@ fun AiReviewCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "${action?.label} • ${proposal.sourceBadge}" +
+                text = "${action?.let(AutoRefinement::label) ?: action?.label} • ${proposal.sourceBadge}" +
                     if (proposal.isStreaming) " • working…" else "",
                 color = palette.keyLabelSecondary,
                 fontSize = 11.sp
             )
-            listOfNotNull(note, proposal.contextNote.ifEmpty { null }).forEach {
+            listOfNotNull(proposal.refinementNote.ifEmpty { null }, note, proposal.contextNote.ifEmpty { null }).forEach {
                 Text(text = it, color = palette.keyLabelSecondary, fontSize = 11.sp)
             }
             Text(
@@ -249,7 +262,7 @@ fun AiReviewCard(
                                 terminalContext = terminalContext
                             )
                         }
-                        if (!proposal.insertAtCursor) PanelButton(label = "Insert below", palette = palette) {
+                        if (!terminalContext && !proposal.insertAtCursor) PanelButton(label = "Insert below", palette = palette) {
                             controller.insertProposalBelow(
                                 ic = inputConnectionProvider(),
                                 currentPackage = privacyDecision.targetPackage,
@@ -257,12 +270,12 @@ fun AiReviewCard(
                             )
                         }
                     }
-                    PanelButton(label = "Advance ↻", palette = palette) {
+                    PanelButton(label = "Auto Advance", palette = palette) {
                         controller.submitAiAction(
                             ic = inputConnectionProvider(),
                             privacyDecision = privacyDecision,
                             action = AiAction.ADVANCE,
-                            overrideSourceText = proposal.proposedText
+                            reviewed = proposal
                         )
                     }
                     PanelButton(label = "→ Mission", palette = palette) {

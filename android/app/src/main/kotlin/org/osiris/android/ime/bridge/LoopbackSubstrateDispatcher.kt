@@ -13,6 +13,7 @@ import org.osiris.android.execution.DefaultFixedLengthLoopbackPoster
 import org.osiris.android.execution.FixedLengthLoopbackPoster
 import org.osiris.android.execution.LoopbackHttpResult
 import org.osiris.android.execution.SignedBetaLoopbackPoster
+import org.osiris.android.ime.ai.AiAction
 import org.osiris.android.ime.context.EnhanceContext
 import org.osiris.android.ime.governance.GovernancePolicyException
 import org.osiris.android.ime.governance.Rfc8785Jcs
@@ -296,7 +297,9 @@ class LoopbackSubstrateDispatcher(
         receipt: Sys021EvidenceReceipt,
         preset: String = "grounded_sys024",
         instruction: String = "",
-        context: EnhanceContext = EnhanceContext.NONE
+        context: EnhanceContext = EnhanceContext.NONE,
+        advanceIteration: Int? = null,
+        advanceLimit: Int = MAX_ADVANCE_ITERATIONS
     ): EnhanceReply = withContext(Dispatchers.IO) {
         val text = Sys021TextSanitizer.sanitize(cleanPrompt).cleanText
         Sys025StaticFirewall.assertSafePayload(text)
@@ -315,6 +318,13 @@ class LoopbackSubstrateDispatcher(
                 "monotonic_nonce" to receipt.monotonicNonce,
                 "preset" to preset
         )
+        if (advanceIteration != null) {
+            require(advanceLimit in 1..MAX_ADVANCE_ITERATIONS && advanceIteration in 1..advanceLimit)
+            fields["mode"] = "advance"
+            fields["task_id"] = "ime-advance-${receipt.monotonicNonce}"
+            fields["iteration"] = advanceIteration
+            fields["max_iterations"] = advanceLimit
+        }
         if (instruction.isNotBlank()) fields["instruction"] = instruction
         if (context.items.isNotEmpty()) {
             fields["context"] = context.items.map { item ->
@@ -355,64 +365,20 @@ class LoopbackSubstrateDispatcher(
                 }
 
                 val stepReceipt = mintStepReceipt(currentText)
-                val payload = Rfc8785Jcs.canonicalize(
-                    mapOf(
-                        "schema" to "osiris.ndjson-worker-req.v1",
-                        "mode" to "advance",
-                        "iteration" to k,
-                        "max_iterations" to boundedSteps,
-                        "draft" to currentText,
-                        "prompt" to currentText,
-                        "task_id" to "ime-advance-${stepReceipt.monotonicNonce}",
-                        "intent_digest_sha256" to stepReceipt.eventHash,
-                        "action_fingerprint" to stepReceipt.eventHash,
-                        "signature_ed25519" to stepReceipt.signatureEd25519Hex,
-                        "signer_pubkey_ed25519" to stepReceipt.signerPubKeyHex,
-                        "timestamp_ns" to stepReceipt.timestampNs,
-                        "monotonic_nonce" to stepReceipt.monotonicNonce,
-                        "preset" to "grounded_sys024"
-                    )
+                val reply = dispatchBeta8790Enhance(
+                    cleanPrompt = currentText,
+                    intentName = "AI_ADVANCE",
+                    receipt = stepReceipt,
+                    instruction = AiAction.ADVANCE.instruction,
+                    advanceIteration = k,
+                    advanceLimit = boundedSteps
                 )
-                val payloadBytes = payload.toByteArray(StandardCharsets.UTF_8)
-                if (payloadBytes.size > MAX_HUD_PAYLOAD_BYTES) {
-                    throw GovernancePolicyException(413, "capsule exceeds 64 KiB cap")
-                }
-
-                val result = postBeta8790EnhanceBytes(payloadBytes)
-                val resp = runCatching { BETA_JSON.decodeFromString<BetaWorkerResponse>(result.body) }.getOrNull()
-                    ?: throw GovernancePolicyException(502, "Non-JSON reply from β:8790 (HTTP ${result.statusCode})")
-                val remoteOk = resp.ok
-                val remoteError = resp.error.orEmpty()
-                val nextProposed = Sys021TextSanitizer.sanitize(
-                    resp.output_text ?: currentText
-                ).cleanText
-
-                val remoteDisp = if (result.statusCode == 200 && remoteOk) {
-                    GapDisposition.READY
-                } else {
-                    GapDisposition.BLOCKED
-                }
-
-                results += AdvanceStepResult(
-                    iteration = k,
-                    disposition = remoteDisp,
-                    proposedText = if (remoteDisp == GapDisposition.READY) nextProposed else currentText,
-                    actionFingerprint = stepReceipt.eventHash
-                )
-                if (remoteDisp != GapDisposition.READY) {
-                    if (remoteError.isNotBlank()) {
-                        throw GovernancePolicyException(
-                            result.statusCode.coerceIn(400, 599),
-                            if (remoteError == BetaRefusal.UNPINNED) {
-                                BetaRefusal.explain(result.statusCode, result.body, clientShortCode)
-                            } else {
-                                "β:8790 refused advance: $remoteError"
-                            }
-                        )
-                    }
-                    break
-                }
-                currentText = nextProposed
+                val next = reply.text.trim()
+                Sys025StaticFirewall.assertSafePayload(next)
+                val outcome = CapabilityGapAnalyzer.analyzeCandidate(next, k, boundedSteps)
+                results += AdvanceStepResult(k, outcome, next, stepReceipt.eventHash)
+                if (outcome != GapDisposition.READY || next == currentText) break
+                currentText = next
             }
         }
         results
@@ -420,6 +386,9 @@ class LoopbackSubstrateDispatcher(
 
     private fun postBeta8790Enhance(payloadJson: String): EnhanceReply {
         val bytes = payloadJson.toByteArray(StandardCharsets.UTF_8)
+        if (bytes.size > MAX_HUD_PAYLOAD_BYTES) {
+            throw GovernancePolicyException(413, "capsule exceeds 64 KiB cap")
+        }
         val result = postBeta8790EnhanceBytes(bytes)
         if (result.statusCode !in 200..299) {
             throw GovernancePolicyException(

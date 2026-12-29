@@ -41,8 +41,11 @@ enum class AiAction(
     ),
     ADVANCE(
         "Advance", "grounded_sys024",
-        "Iteratively advance and tighten this technical objective into an executable HORUS engineering specification with: Objective, Constraints, Scoped Targets, and Testable Acceptance Criteria.",
-        glyph = "Adv", group = AiActionGroup.BUILD
+        "Turn the request into a testable specification. Do not answer the prompt. Identify exactly one " +
+            "smallest verifiable next action, the evidence needed and any human approval. If evidence is " +
+            "missing ask for it. Return only these plain text fields in order, each with a value: " +
+            "Objective: ... Constraints: ... Acceptance Criteria: ... Next check: ...",
+        glyph = "Adv", group = AiActionGroup.BUILD, usesContext = true
     ),
     RESEARCH(
         "Research", "grounded_sys024",
@@ -53,7 +56,8 @@ enum class AiAction(
         "Enhance prompt", "grounded_sys024",
         "Improve this prompt for an AI model. Keep the author's goal. State the task, the relevant " +
             "context, the constraints and the expected output format explicitly. " +
-            "Do not answer the prompt; return only the improved prompt.",
+            "Do not answer the prompt. Return only the improved prompt as these plain text fields " +
+            "in order, each with a value: Objective: ... Constraints: ... Acceptance Criteria: ...",
         shortLabel = "Prompt+", glyph = "P+", usesContext = true
     ),
     LINKEDIN(

@@ -1,5 +1,6 @@
 # HORUS task list (one line each: owner · files · status · next step)
 
+- PENDING_DEVICE · Codex · Android app IME Auto Enhance and Auto Advance, context approval and bounded refinement tests · Follow-up to #69. Verify both Fold postures, draft review and cancellation before any merge.
 - VERIFIED_LOCAL · Codex · Sprint 08 baseline · [08_baseline_reconciliation.md](reports/08_baseline_reconciliation.md) · HORUS merge `dbf2b9d` contains main `3d967df` and keyboard `1323ba7`. Quantum Agent Lab main `9d2f07d` includes the equivalent MCMR tree from PR #113. Track qualification separately.
 - BLOCKED · Codex · Sprint 07 carryover and Node Alpha · recover the original `07_workforce_qualification_and_product_integration.md` and consolidation revision from the authoring checkout. Fold 8 unavailable. Verify a fresh, revision-matched archive and device identity before any promotion.
 - VERIFIED_LOCAL · Codex · [Saved-log review](reports/08_devlog_qualification.md) · offline evidence-only CLI, console and edit checks, plus a disposable QAL proxy test. Compare against the missing HORUS-BIRE-001 v1.1.0 bundle and DL-03, DL-04 and DL-06 before closing conformance.
