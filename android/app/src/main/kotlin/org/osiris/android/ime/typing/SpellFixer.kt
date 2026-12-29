@@ -19,8 +19,11 @@ class SpellFixer(context: Context) : SpellCheckerSession.SpellCheckerSessionList
             ?.newSpellCheckerSession(null, Locale.getDefault(), this, true)
 
     private val asked = LinkedHashMap<Int, String>()
-    private val answers = object : LinkedHashMap<String, String?>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String?>?) = size > 32
+    /** [wrong] is the checker's verdict; [suggestion] its replacement, when it recommends one. */
+    private class Answer(val wrong: Boolean, val suggestion: String?)
+
+    private val answers = object : LinkedHashMap<String, Answer>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Answer>?) = size > 32
     }
     private var nextCookie = 0
 
@@ -34,7 +37,10 @@ class SpellFixer(context: Context) : SpellCheckerSession.SpellCheckerSessionList
     }
 
     /** The recommended replacement for [word], if the checker calls it a typo. */
-    fun suggestionFor(word: String): String? = answers[word]
+    fun suggestionFor(word: String): String? = answers[word]?.suggestion
+
+    /** Whether the checker calls [word] a typo; null when it has not answered. */
+    fun saysWrong(word: String): Boolean? = answers[word]?.wrong
 
     fun clear() {
         asked.clear()
@@ -54,9 +60,10 @@ class SpellFixer(context: Context) : SpellCheckerSession.SpellCheckerSessionList
                 val info = sentence.getSuggestionsInfoAt(i) ?: continue
                 val word = asked.remove(info.cookie) ?: continue
                 val attrs = info.suggestionsAttributes
-                val typo = attrs and SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO != 0 &&
+                val wrong = attrs and SuggestionsInfo.RESULT_ATTR_LOOKS_LIKE_TYPO != 0
+                val recommends = wrong && info.suggestionsCount > 0 &&
                     attrs and SuggestionsInfo.RESULT_ATTR_HAS_RECOMMENDED_SUGGESTIONS != 0
-                answers[word] = if (typo && info.suggestionsCount > 0) info.getSuggestionAt(0) else null
+                answers[word] = Answer(wrong, if (recommends) info.getSuggestionAt(0) else null)
             }
         }
     }

@@ -34,6 +34,12 @@ class AospLexicon private constructor(
         return bigrams[p].orEmpty().take(limit)
     }
 
+    /** Every word, most common first. */
+    val wordsByRank: List<String> get() = unigrams.map { it.first }
+
+    /** For each word, the ones that often come next. */
+    val followers: Map<String, List<String>> get() = bigrams
+
     val unigramCount: Int get() = unigrams.size
     val bigramCount: Int get() = bigrams.size
 

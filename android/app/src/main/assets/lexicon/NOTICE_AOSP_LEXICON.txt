@@ -6,3 +6,4 @@ Derived offline from:
    (Copyright (C) The Android Open Source Project, Apache License 2.0).
 2. OSIRIS / DNA-Lang Apache-2.0 repository documentation vocabulary and curated
    conversational English core word/bigram lists.
+3. Everyday English words the first two sources lacked (weight 930), listed by hand for HORUS.

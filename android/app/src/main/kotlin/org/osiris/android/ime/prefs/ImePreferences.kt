@@ -215,6 +215,8 @@ data class ImeConfig(
     val backspaceSwipeDeleteEnabled: Boolean = true,
     /** Fix clear typos when a word is finished (never in secret, address or terminal fields). */
     val autoCorrectEnabled: Boolean = true,
+    /** Work out which key a slightly-off tap was meant for, and learn where this person's taps land. */
+    val smartTouchEnabled: Boolean = true,
     /** Capitalize the first letter of a sentence when the field asks for it. */
     val autoCapsEnabled: Boolean = true,
     /** Two spaces after a word type a period. */
@@ -294,6 +296,7 @@ object ImeConfigCodec {
         const val SPACEBAR_TRACKPAD = "spacebar_trackpad_enabled"
         const val BACKSPACE_SWIPE_DELETE = "backspace_swipe_delete_enabled"
         const val AUTO_CORRECT = "auto_correct_enabled"
+        const val SMART_TOUCH = "smart_touch_enabled"
         const val AUTO_CAPS = "auto_caps_enabled"
         const val DOUBLE_SPACE_PERIOD = "double_space_period_enabled"
         const val THEME_PRESET = "theme_preset"
@@ -349,6 +352,7 @@ object ImeConfigCodec {
             spacebarTrackpadEnabled = bool(Keys.SPACEBAR_TRACKPAD, true),
             backspaceSwipeDeleteEnabled = bool(Keys.BACKSPACE_SWIPE_DELETE, true),
             autoCorrectEnabled = bool(Keys.AUTO_CORRECT, true),
+            smartTouchEnabled = bool(Keys.SMART_TOUCH, true),
             autoCapsEnabled = bool(Keys.AUTO_CAPS, true),
             doubleSpacePeriodEnabled = bool(Keys.DOUBLE_SPACE_PERIOD, true),
             themePreset = ImeThemePreset.fromName(str(Keys.THEME_PRESET)),
@@ -390,6 +394,7 @@ object ImeConfigCodec {
         put(Keys.SPACEBAR_TRACKPAD, config.spacebarTrackpadEnabled)
         put(Keys.BACKSPACE_SWIPE_DELETE, config.backspaceSwipeDeleteEnabled)
         put(Keys.AUTO_CORRECT, config.autoCorrectEnabled)
+        put(Keys.SMART_TOUCH, config.smartTouchEnabled)
         put(Keys.AUTO_CAPS, config.autoCapsEnabled)
         put(Keys.DOUBLE_SPACE_PERIOD, config.doubleSpacePeriodEnabled)
         put(Keys.THEME_PRESET, config.themePreset.name)
@@ -546,6 +551,9 @@ class ImePreferencesRepository(context: Context) {
 
     fun setBackspaceSwipeDeleteEnabled(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.BACKSPACE_SWIPE_DELETE, enabled) }
+
+    fun setSmartTouchEnabled(enabled: Boolean) =
+        write { putBoolean(ImeConfigCodec.Keys.SMART_TOUCH, enabled) }
 
     fun setAutoCorrectEnabled(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.AUTO_CORRECT, enabled) }

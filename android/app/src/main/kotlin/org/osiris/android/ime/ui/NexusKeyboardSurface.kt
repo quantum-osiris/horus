@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -103,6 +105,9 @@ import org.osiris.android.ime.prefs.ImeThemePalette
 import org.osiris.android.ime.prefs.resolveImeThemePalette
 import org.osiris.android.ime.privacy.PrivacyDecision
 import org.osiris.android.ime.privacy.SurfaceTrust
+import org.osiris.android.ime.typing.KeyTouch
+import org.osiris.android.ime.typing.TouchBoard
+import org.osiris.android.ime.typing.TouchZone
 import org.osiris.android.ime.voice.VoiceInput
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -168,6 +173,13 @@ interface KeyboardActionListener {
     fun onInsertClip(text: String) = onCommitText(text)
     /** "This app is…": step to the next label for the app being typed in. */
     fun onNextSurface() {}
+    /** The key a tap was meant for, called just before that key is typed. */
+    fun onAimedKey(touch: KeyTouch): KeySpec = touch.key.spec
+}
+
+/** Every tap types the key it hits: used while Ctrl is armed, when keys are commands and not words. */
+private class ExactKeys(behind: KeyboardActionListener) : KeyboardActionListener by behind {
+    override fun onAimedKey(touch: KeyTouch): KeySpec = touch.key.spec
 }
 
 /** While the clip search is open, keys type into the search line and never into the app. */
@@ -188,6 +200,7 @@ private class ClipSearchKeys(
     override fun onPickSuggestion(prefix: String, word: String) = setQuery((query().removeSuffix(prefix) + word).take(80))
     override fun onSendSpecialKey(keyCode: Int, ctrl: Boolean) = Unit
     override fun onDeckTool(tool: DeckTool) = Unit
+    override fun onAimedKey(touch: KeyTouch): KeySpec = touch.key.spec
 }
 
 private object SamsungFoldKeyMaps {
@@ -369,6 +382,7 @@ fun NexusKeyboardSurface(
         setQuery = { clipQuery = it },
         close = { clipQuery = null }
     )
+    val matrixListener = if (ctrlArmed) ExactKeys(keyListener) else keyListener
 
     LaunchedEffect(privacyDecision.bypass) {
         if (privacyDecision.bypass) {
@@ -753,7 +767,7 @@ fun NexusKeyboardSurface(
                                 keyPage = keyPage,
                                 terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                                 onKeyTap = handleKeyTap,
-                                listener = keyListener
+                                listener = matrixListener
                             )
                         }
                         if (!dockedRight) {
@@ -776,7 +790,7 @@ fun NexusKeyboardSurface(
                         keyPage = keyPage,
                         terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                         onKeyTap = handleKeyTap,
-                        listener = keyListener,
+                        listener = matrixListener,
                         showCenterDeck = deckMode != CenterDeckMode.HIDDEN,
                         centerDeck = {
                             CenterDeck(
@@ -808,7 +822,7 @@ fun NexusKeyboardSurface(
                         keyPage = keyPage,
                         terminalContext = contextKind == KeyboardContextKind.TERMINAL,
                         onKeyTap = handleKeyTap,
-                        listener = keyListener
+                        listener = matrixListener
                     )
                 }
             }
@@ -1057,9 +1071,16 @@ private fun SamsungSplitKeyMatrix(
     val rowHeight = config.keyHeightDp.dp
     val gutterWidth = config.gutterDpFor(unfolded).dp
 
-    val (leftRows, rightRows) = if (keyPage == KeyPage.ALPHA) {
+    val letterPanes = remember(config.showNumberRow, terminalContext) {
         // Phase-2.3 exact split geometry from the pure layout model (5.0f per pane row)
         KeyboardLayoutModel.splitPanes(config.showNumberRow, terminalContext)
+    }
+    val boards = remember(letterPanes) {
+        TouchBoard(letterPanes.first, TouchZone.SPLIT_LEFT) to TouchBoard(letterPanes.second, TouchZone.SPLIT_RIGHT)
+    }
+    val onLetters = keyPage == KeyPage.ALPHA
+    val (leftRows, rightRows) = if (onLetters) {
+        letterPanes
     } else {
         // Symbol pages keep the legacy per-page maps, zipped into pane rows.
         val (r2L, r2R) = when (keyPage) {
@@ -1109,9 +1130,15 @@ private fun SamsungSplitKeyMatrix(
                 val isNumberRow = index == 0 && config.showNumberRow
                 val h = if (isNumberRow) (rowHeight * (config.numberRowHeightPercent / 100f)) else rowHeight
                 SplitRowContainer(gutterWidth = gutterWidth, leftContent = {
-                    RenderKeyGroup(lrow, h, config, palette, shiftState, keyPage, onKeyTap, listener)
+                    RenderKeyGroup(
+                        lrow, h, config, palette, shiftState, keyPage, onKeyTap, listener,
+                        board = boards.first.takeIf { onLetters }, rowIndex = index
+                    )
                 }, rightContent = {
-                    RenderKeyGroup(rightRows[index], h, config, palette, shiftState, keyPage, onKeyTap, listener)
+                    RenderKeyGroup(
+                        rightRows[index], h, config, palette, shiftState, keyPage, onKeyTap, listener,
+                        board = boards.second.takeIf { onLetters }, rowIndex = index
+                    )
                 })
             }
         }
@@ -1147,9 +1174,14 @@ private fun StandardStaggeredKeyMatrix(
 ) {
     val rowHeight = config.keyHeightDp.dp
 
-    val rows = if (keyPage == KeyPage.ALPHA) {
+    val letterRows = remember(config.showNumberRow, terminalContext) {
         // Phase-2.2 exact unified geometry from the pure layout model (10.0f per row)
         KeyboardLayoutModel.unifiedRows(config.showNumberRow, terminalContext)
+    }
+    val board = remember(letterRows) { TouchBoard(letterRows) }
+    val onLetters = keyPage == KeyPage.ALPHA
+    val rows = if (onLetters) {
+        letterRows
     } else {
         val r2 = when (keyPage) {
             KeyPage.ALPHA -> SamsungFoldKeyMaps.alphaRow2Left + SamsungFoldKeyMaps.alphaRow2Right
@@ -1190,7 +1222,10 @@ private fun StandardStaggeredKeyMatrix(
             val isNumberRow = index == 0 && config.showNumberRow
             val h = if (isNumberRow) (rowHeight * (config.numberRowHeightPercent / 100f)) else rowHeight
             Row(modifier = Modifier.fillMaxWidth()) {
-                RenderKeyGroup(row, h, config, palette, shiftState, keyPage, onKeyTap, listener)
+                RenderKeyGroup(
+                    row, h, config, palette, shiftState, keyPage, onKeyTap, listener,
+                    board = board.takeIf { onLetters }, rowIndex = index
+                )
             }
         }
     }
@@ -1229,10 +1264,20 @@ private fun RowScope.RenderKeyGroup(
     shiftState: ShiftState,
     keyPage: KeyPage,
     onKeyTap: (KeySpec, Boolean) -> Unit,
-    listener: KeyboardActionListener
+    listener: KeyboardActionListener,
+    /** The letter keys' geometry; null on the symbol pages, where every tap types what it hits. */
+    board: TouchBoard? = null,
+    rowIndex: Int = 0
 ) {
-    KeyboardLayoutModel.keySlots(keys).forEach { slot ->
+    KeyboardLayoutModel.keySlots(keys).forEachIndexed { slotIndex, slot ->
         val spec = slot.spec
+        val aim: (Offset, IntSize) -> KeySpec = { at, size ->
+            if (board == null || size.width == 0 || size.height == 0) {
+                spec
+            } else {
+                listener.onAimedKey(board.touch(rowIndex, slotIndex, at.x / size.width, at.y / size.height))
+            }
+        }
         val modifier = Modifier
             .weight(slot.touchWeight)
             .height(rowHeight + KEY_GAP_V * 2)
@@ -1244,7 +1289,7 @@ private fun RowScope.RenderKeyGroup(
                 config = config,
                 palette = palette,
                 extendSelection = shiftState != ShiftState.LOWER,
-                onTapSpace = { onKeyTap(spec, false) },
+                onTapSpace = { at, size -> onKeyTap(aim(at, size), false) },
                 onMoveCursor = { delta, extend -> listener.onMoveCursor(delta, extend) },
                 onHapticTick = { listener.onHapticTick() }
             )
@@ -1272,7 +1317,8 @@ private fun RowScope.RenderKeyGroup(
                 palette = palette,
                 shiftState = shiftState,
                 keyPage = keyPage,
-                onKeyTap = onKeyTap
+                onKeyTap = onKeyTap,
+                aim = aim
             )
         }
     }
@@ -1335,10 +1381,13 @@ private fun StandardTactileKey(
     palette: ImeThemePalette,
     shiftState: ShiftState,
     keyPage: KeyPage,
-    onKeyTap: (KeySpec, Boolean) -> Unit
+    onKeyTap: (KeySpec, Boolean) -> Unit,
+    /** The key a tap here was meant for; a long press always means the key it is on. */
+    aim: (Offset, IntSize) -> KeySpec
 ) {
     val spec = slot.spec
     val currentOnKeyTap by rememberUpdatedState(onKeyTap)
+    val currentAim by rememberUpdatedState(aim)
     var isPressed by remember { mutableStateOf(false) }
 
     val baseContainer = when (spec.role) {
@@ -1369,7 +1418,7 @@ private fun StandardTactileKey(
                         currentOnKeyTap(spec, true)
                         awaitKeyRelease(down, cancelPx)
                     } else if (released) {
-                        currentOnKeyTap(spec, false)
+                        currentOnKeyTap(currentAim(down.position, size), false)
                     }
                 } finally {
                     isPressed = false
@@ -1446,7 +1495,7 @@ private fun SpacebarTrackpadKey(
     config: ImeConfig,
     palette: ImeThemePalette,
     extendSelection: Boolean,
-    onTapSpace: () -> Unit,
+    onTapSpace: (Offset, IntSize) -> Unit,
     onMoveCursor: (Int, Boolean) -> Unit,
     onHapticTick: () -> Unit
 ) {
@@ -1477,7 +1526,7 @@ private fun SpacebarTrackpadKey(
                             .firstOrNull { it.id == down.id } ?: break
                         if (change.changedToUpIgnoreConsumed()) {
                             change.consume()
-                            if (!dragging) currentOnTap()
+                            if (!dragging) currentOnTap(down.position, size)
                             break
                         }
                         if (!change.pressed) break

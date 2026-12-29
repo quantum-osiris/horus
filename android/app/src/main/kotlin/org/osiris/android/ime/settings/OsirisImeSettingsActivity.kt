@@ -61,6 +61,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
@@ -103,6 +104,7 @@ import org.osiris.android.ime.prefs.SplitLayoutMode
 import org.osiris.android.ime.prefs.resolveImeThemePalette
 import org.osiris.android.ime.privacy.HostVerificationSnapshot
 import org.osiris.android.ime.privacy.SovereignHostVerifier
+import org.osiris.android.ime.typing.TouchFitStore
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -403,6 +405,23 @@ fun OsirisImeSettingsScreen(
                     checked = config.autoCorrectEnabled,
                     onCheckedChange = { scope.launch { repository.setAutoCorrectEnabled(it) } }
                 )
+                PreferenceSwitchRow(
+                    title = "Smart touch",
+                    subtitle = "Types the key you were aiming for when a tap lands a little off, and learns where " +
+                        "your taps land. It keeps averages on this phone, never what you type, and is off in " +
+                        "password, address and terminal fields.",
+                    checked = config.smartTouchEnabled,
+                    onCheckedChange = { scope.launch { repository.setSmartTouchEnabled(it) } }
+                )
+                if (config.smartTouchEnabled) {
+                    var forgotten by remember { mutableStateOf(false) }
+                    TextButton(onClick = {
+                        TouchFitStore.forget(context)
+                        forgotten = true
+                    }) {
+                        Text(if (forgotten) "Learned taps cleared" else "Clear what it learned about my taps")
+                    }
+                }
                 PreferenceSwitchRow(
                     title = "Auto-capitalize",
                     subtitle = "Capital letter at the start of a sentence",
