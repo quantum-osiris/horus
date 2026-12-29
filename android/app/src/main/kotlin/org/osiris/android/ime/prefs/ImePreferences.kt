@@ -85,6 +85,9 @@ enum class ImeThemePreset(val label: String, val subtitle: String) {
     OSIRIS_CYAN_SLATE("OSIRIS Sovereign", "Deep tactical slate with cyan action accents"),
     NEON_GREEN("Neon Green", "Neon green letters on OSIRIS Sovereign's dark keys");
 
+    // Keep small green hints legible during a press, including on the number row.
+    val pressedAlpha: Float get() = if (this == NEON_GREEN) 0.35f else 0.55f
+
     companion object {
         fun fromName(raw: String?): ImeThemePreset =
             entries.firstOrNull { it.name == raw } ?: OSIRIS_CYAN_SLATE
@@ -121,7 +124,7 @@ internal object ImeFixedPalettes {
         bypassBadgeTint = Color(0xFFF59E0B)
     )
 
-    /** The default theme's keys and accents; only the letters and the small symbols change. */
+    /** Sovereign's keys and accents; only the letters and the small symbols change. */
     val NEON_GREEN = OSIRIS_CYAN_SLATE.copy(
         keyLabelPrimary = Color(0xFF39FF14),
         keyLabelSecondary = Color(0xFF5CB85C)
@@ -221,7 +224,7 @@ data class ImeConfig(
     val autoCapsEnabled: Boolean = true,
     /** Two spaces after a word type a period. */
     val doubleSpacePeriodEnabled: Boolean = true,
-    val themePreset: ImeThemePreset = ImeThemePreset.OSIRIS_CYAN_SLATE,
+    val themePreset: ImeThemePreset = ImeThemePreset.NEON_GREEN,
     val allowVerifiedTermuxRawInput: Boolean = true,
     val allowTermuxNoPersonalizedFlag: Boolean = true,
     val showTerminalHudInTermux: Boolean = true,
@@ -355,7 +358,9 @@ object ImeConfigCodec {
             smartTouchEnabled = bool(Keys.SMART_TOUCH, true),
             autoCapsEnabled = bool(Keys.AUTO_CAPS, true),
             doubleSpacePeriodEnabled = bool(Keys.DOUBLE_SPACE_PERIOD, true),
-            themePreset = ImeThemePreset.fromName(str(Keys.THEME_PRESET)),
+            // Only an unset preference gets the new default. Preserve explicit choices and legacy fallback.
+            themePreset = str(Keys.THEME_PRESET)?.let { ImeThemePreset.fromName(it) }
+                ?: ImeThemePreset.NEON_GREEN,
             allowVerifiedTermuxRawInput = bool(Keys.ALLOW_TERMUX_RAW, true),
             allowTermuxNoPersonalizedFlag = bool(Keys.ALLOW_TERMUX_NO_PERSONALIZED, true),
             showTerminalHudInTermux = bool(Keys.SHOW_TERMINAL_HUD, true),

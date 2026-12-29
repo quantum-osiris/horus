@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -81,7 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
@@ -102,6 +103,10 @@ import org.osiris.android.ime.prefs.ImeThemePreset
 import org.osiris.android.ime.prefs.KeyHeightScale
 import org.osiris.android.ime.prefs.SplitLayoutMode
 import org.osiris.android.ime.prefs.resolveImeThemePalette
+import org.osiris.android.ime.prefs.ImeThemePalette
+import org.osiris.android.ime.ui.KeySpec
+import org.osiris.android.ime.ui.KeyRole
+import org.osiris.android.ime.ui.KeyboardLayoutModel
 import org.osiris.android.ime.privacy.HostVerificationSnapshot
 import org.osiris.android.ime.privacy.SovereignHostVerifier
 import org.osiris.android.ime.typing.TouchFitStore
@@ -348,6 +353,8 @@ fun OsirisImeSettingsScreen(
                     },
                     valueRange = ImeConfig.MIN_GUTTER_DP.toFloat()..ImeConfig.MAX_GUTTER_DP.toFloat()
                 )
+
+                Text("The gap narrows automatically to keep the letter keys wide enough for your thumbs.")
 
                 PreferenceSwitchRow(
                     title = "Tools in the split gap",
@@ -803,8 +810,15 @@ fun OsirisImeSettingsScreen(
 @Composable
 private fun LiveSplitPreviewCard(config: ImeConfig) {
     val palette = resolveImeThemePalette(config.themePreset)
-    val gutterFraction = (config.splitGutterWidthDp.toFloat() / 821f).coerceIn(0f, 0.45f)
-    val halfFraction = (1f - gutterFraction) / 2f
+    // On the cover screen, show a scaled example of the unfolded keyboard.
+    val width = LocalConfiguration.current.screenWidthDp.takeIf {
+        it >= KeyboardLayoutModel.WIDE_POSTURE_MIN_WIDTH_DP
+    } ?: 821
+    val gap = KeyboardLayoutModel.splitGapDp(width, config.splitGutterWidthDp)
+    val pane = (width - 2 * KeyboardLayoutModel.SPLIT_EDGE_DP - gap) / 2f
+    val (left, right) = remember(config.showNumberRow) {
+        KeyboardLayoutModel.splitPanes(config.showNumberRow, terminalContext = false)
+    }
     val previewKeyHeight = (config.keyHeightDp * 0.58f).dp
 
     Card(
@@ -833,123 +847,56 @@ private fun LiveSplitPreviewCard(config: ImeConfig) {
 
             Spacer(Modifier.height(8.dp))
 
-            if (config.showNumberRow) {
-                SplitPreviewRow(
-                    leftKeys = listOf("1", "2", "3", "4", "5"),
-                    rightKeys = listOf("6", "7", "8", "9", "0"),
-                    halfFraction = halfFraction,
-                    gutterFraction = gutterFraction,
-                    keyHeight = previewKeyHeight,
-                    containerColor = palette.numberKeyContainer,
-                    borderColor = if (config.showKeyBorders) palette.keyBorder else Color.Transparent,
-                    labelColor = palette.keyLabelPrimary,
-                    showHints = config.showSecondaryHints
-                )
-                Spacer(Modifier.height(4.dp))
+            left.indices.forEach { index ->
+                val height = if (config.showNumberRow && index == 0) {
+                    previewKeyHeight * (config.numberRowHeightPercent / 100f)
+                } else previewKeyHeight
+                Row(Modifier.fillMaxWidth()) {
+                    listOf(left[index], right[index]).forEachIndexed { side, keys ->
+                        if (side == 1 && gap > 0) Spacer(Modifier.weight(gap.toFloat()))
+                        PreviewPaneRow(keys, config, palette, Modifier.weight(pane).height(height))
+                    }
+                }
             }
-
-            SplitPreviewRow(
-                leftKeys = listOf("a", "s", "d", "f", "g"),
-                rightKeys = listOf("h", "j", "k", "l"),
-                halfFraction = halfFraction,
-                gutterFraction = gutterFraction,
-                keyHeight = previewKeyHeight,
-                containerColor = palette.alphaKeyContainer,
-                borderColor = if (config.showKeyBorders) palette.keyBorder else Color.Transparent,
-                labelColor = palette.keyLabelPrimary,
-                leftInsetFraction = 0.07f,
-                rightTrailingPadFraction = 0.12f,
-                showHints = config.showSecondaryHints
-            )
-            Spacer(Modifier.height(4.dp))
-
-            SplitPreviewRow(
-                leftKeys = listOf("⇧", "z", "x", "c", "v"),
-                rightKeys = listOf("b", "n", "m", "⌫"),
-                halfFraction = halfFraction,
-                gutterFraction = gutterFraction,
-                keyHeight = previewKeyHeight,
-                containerColor = palette.alphaKeyContainer,
-                modifierColor = palette.modifierKeyContainer,
-                borderColor = if (config.showKeyBorders) palette.keyBorder else Color.Transparent,
-                labelColor = palette.keyLabelPrimary,
-                showHints = false
-            )
         }
     }
 }
 
 @Composable
-private fun SplitPreviewRow(
-    leftKeys: List<String>,
-    rightKeys: List<String>,
-    halfFraction: Float,
-    gutterFraction: Float,
-    keyHeight: Dp,
-    containerColor: Color,
-    modifierColor: Color = containerColor,
-    borderColor: Color,
-    labelColor: Color,
-    leftInsetFraction: Float = 0f,
-    rightTrailingPadFraction: Float = 0f,
-    showHints: Boolean
+private fun PreviewPaneRow(
+    keys: List<KeySpec>,
+    config: ImeConfig,
+    palette: ImeThemePalette,
+    modifier: Modifier
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier = Modifier.weight(halfFraction),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            if (leftInsetFraction > 0f) {
-                Spacer(Modifier.weight(leftInsetFraction))
-            }
-            leftKeys.forEach { k ->
-                val isMod = k == "⇧" || k == "⌫"
-                Box(
-                    modifier = Modifier
-                        .weight(if (isMod) 1.25f else 1f)
-                        .height(keyHeight)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (isMod) modifierColor else containerColor)
-                        .border(1.dp, borderColor, RoundedCornerShape(5.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(k, color = labelColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    if (showHints && k.length == 1 && k[0].isLetter()) {
-                        Text(
-                            text = "•",
-                            color = labelColor.copy(alpha = 0.45f),
-                            fontSize = 8.sp,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 3.dp)
-                        )
-                    }
+    val shape = RoundedCornerShape(5.dp)
+    val border = if (config.showKeyBorders) palette.keyBorder else Color.Transparent
+    Row(modifier) {
+        for (key in keys) {
+            val cell = Modifier.weight(key.weight).fillMaxHeight().padding(1.dp)
+            val fill = when (key.role) {
+                KeyRole.SPACER -> {
+                    Spacer(cell)
+                    continue
                 }
+                KeyRole.NUMBER -> palette.numberKeyContainer
+                KeyRole.ALPHA, KeyRole.SPACE -> palette.alphaKeyContainer
+                KeyRole.ENTER -> palette.actionKeyContainer
+                else -> palette.modifierKeyContainer
             }
-        }
-
-        Spacer(Modifier.weight(gutterFraction))
-
-        Row(
-            modifier = Modifier.weight(halfFraction),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            rightKeys.forEach { k ->
-                val isMod = k == "⇧" || k == "⌫"
-                Box(
-                    modifier = Modifier
-                        .weight(if (isMod) 1.25f else 1f)
-                        .height(keyHeight)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (isMod) modifierColor else containerColor)
-                        .border(1.dp, borderColor, RoundedCornerShape(5.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(k, color = labelColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Box(cell.background(fill, shape).border(1.dp, border, shape), Alignment.Center) {
+                Text(
+                    if (key.role == KeyRole.SPACE) "Space" else key.primary,
+                    color = if (key.role == KeyRole.ENTER) palette.actionKeyLabel else palette.keyLabelPrimary,
+                    fontSize = if (key.primary.length > 1) 8.sp else 11.sp,
+                    maxLines = 1
+                )
+                if (config.showSecondaryHints && key.secondary != null) {
+                    Text(
+                        key.secondary, color = palette.keyLabelSecondary, fontSize = 7.sp,
+                        lineHeight = 8.sp, modifier = Modifier.align(Alignment.TopEnd).padding(end = 2.dp)
+                    )
                 }
-            }
-            if (rightTrailingPadFraction > 0f) {
-                Spacer(Modifier.weight(rightTrailingPadFraction))
             }
         }
     }
@@ -979,12 +926,16 @@ private fun ThemePresetOptionRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     SwatchDot(swatchPalette.keyboardBackground)
-                    SwatchDot(swatchPalette.alphaKeyContainer)
+                    Box(
+                        modifier = Modifier.size(28.dp).background(swatchPalette.alphaKeyContainer, RoundedCornerShape(6.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("A", color = swatchPalette.keyLabelPrimary, fontWeight = FontWeight.Bold)
+                    }
                     SwatchDot(swatchPalette.numberKeyContainer)
                     SwatchDot(swatchPalette.actionKeyContainer)
-                    SwatchDot(swatchPalette.keyLabelPrimary)
                 }
                 Spacer(Modifier.width(12.dp))
                 Column {

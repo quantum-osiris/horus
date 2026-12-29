@@ -53,9 +53,10 @@ class ImeThemePaletteTest {
     @Test
     fun neonLettersStayVisibleOnPressedAndShiftedKeys() {
         // The same alphas as StandardTactileKey in NexusKeyboardSurface.
-        val pressed = neon.actionKeyContainer.copy(alpha = 0.55f).compositeOver(neon.keyboardBackground)
+        val pressed = neon.actionKeyContainer.copy(alpha = ImeThemePreset.NEON_GREEN.pressedAlpha).compositeOver(neon.keyboardBackground)
         val shifted = neon.actionKeyContainer.copy(alpha = 0.78f).compositeOver(neon.keyboardBackground)
-        assertContrast("letters on a pressed key", neon.keyLabelPrimary, pressed, 4.5f)
+        assertContrast("letters on a pressed key", neon.keyLabelPrimary, pressed, 7f)
+        assertContrast("pressed hints", neon.keyLabelSecondary, pressed, 4.5f)
         assertContrast("the arrow on an active shift key", neon.keyLabelPrimary, shifted, 3f)
     }
 

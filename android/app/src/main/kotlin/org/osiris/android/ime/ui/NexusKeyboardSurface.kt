@@ -17,7 +17,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -72,7 +74,6 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -328,16 +329,7 @@ fun NexusKeyboardSurface(
         config.foldedLayoutMode
     }
 
-    // Phase-2.1: floating window or narrow screen (<600dp) always forces UNIFIED.
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val contextKind = KeyboardContextClassifier.classify(privacyDecision.targetPackage)
-    val effectiveLayout = KeyboardLayoutModel.effectiveLayout(
-        splitMode = config.splitLayoutMode,
-        isWidePosture = isUnfoldedWidePosture,
-        isFloating = activeMode == ImeLayoutMode.FLOATING,
-        screenWidthDp = screenWidthDp
-    )
-
     val context = LocalContext.current
     val lexicon = remember { AospLexicon.loadFromAssets(context) }
     var composingPrefix by remember { mutableStateOf("") }
@@ -485,17 +477,6 @@ fun NexusKeyboardSurface(
         }
     }
 
-    // The split gap: AI actions, editing keys and HORUS hand-offs between the two halves.
-    val gutterDp = config.gutterDpFor(isUnfoldedWidePosture)
-    val deckMode = CenterDeckModel.modeFor(
-        enabled = config.centerDeckEnabled,
-        isSplit = effectiveLayout == EffectiveLayout.SPLIT,
-        gutterDp = gutterDp,
-        oneHandedOrFloating = activeMode == ImeLayoutMode.ONE_HANDED_LEFT ||
-            activeMode == ImeLayoutMode.ONE_HANDED_RIGHT ||
-            activeMode == ImeLayoutMode.FLOATING,
-        clipboardOpen = showClipboardDrawer
-    )
     // The gap starts as a short strip; Decks opens the tabbed deck (CenterDeckModel.showsStrip).
     var decksOpen by remember { mutableStateOf(false) }
 
@@ -531,7 +512,28 @@ fun NexusKeyboardSurface(
             .windowInsetsPadding(WindowInsets.navigationBars)
     }
 
-    Column(modifier = rootModifier) {
+    KeyboardColumn(rootModifier) { screenWidthDp ->
+        val effectiveLayout = KeyboardLayoutModel.effectiveLayout(
+            splitMode = config.splitLayoutMode,
+            isWidePosture = isUnfoldedWidePosture,
+            isFloating = activeMode == ImeLayoutMode.FLOATING,
+            screenWidthDp = screenWidthDp
+        )
+
+        // The split gap: AI actions, editing keys and HORUS hand-offs between the two halves.
+        val gutterDp = KeyboardLayoutModel.splitGapDp(
+            screenWidthDp, config.gutterDpFor(isUnfoldedWidePosture)
+        )
+        val deckMode = CenterDeckModel.modeFor(
+            enabled = config.centerDeckEnabled,
+            isSplit = effectiveLayout == EffectiveLayout.SPLIT,
+            gutterDp = gutterDp,
+            oneHandedOrFloating = activeMode == ImeLayoutMode.ONE_HANDED_LEFT ||
+                activeMode == ImeLayoutMode.ONE_HANDED_RIGHT ||
+                activeMode == ImeLayoutMode.FLOATING,
+            clipboardOpen = showClipboardDrawer
+        )
+
         if (activeMode == ImeLayoutMode.FLOATING) {
             Box(
                 modifier = Modifier
@@ -784,7 +786,7 @@ fun NexusKeyboardSurface(
                 effectiveLayout == EffectiveLayout.SPLIT -> {
                     SamsungSplitKeyMatrix(
                         config = config,
-                        unfolded = isUnfoldedWidePosture,
+                        gutterDp = gutterDp,
                         palette = palette,
                         shiftState = shiftState,
                         keyPage = keyPage,
@@ -827,6 +829,15 @@ fun NexusKeyboardSurface(
                 }
             }
         }
+    }
+}
+
+/** Measure after navigation insets so the deck and both key panes use the same usable width. */
+@Composable
+private fun KeyboardColumn(modifier: Modifier, content: @Composable ColumnScope.(Int) -> Unit) {
+    BoxWithConstraints(modifier) {
+        val widthDp = maxWidth.value.toInt()
+        Column(Modifier.fillMaxWidth()) { content(widthDp) }
     }
 }
 
@@ -1057,7 +1068,7 @@ private fun RibbonChip(
 @Composable
 private fun SamsungSplitKeyMatrix(
     config: ImeConfig,
-    unfolded: Boolean,
+    gutterDp: Int,
     palette: ImeThemePalette,
     shiftState: ShiftState,
     keyPage: KeyPage,
@@ -1069,7 +1080,7 @@ private fun SamsungSplitKeyMatrix(
     centerDeck: @Composable () -> Unit = {}
 ) {
     val rowHeight = config.keyHeightDp.dp
-    val gutterWidth = config.gutterDpFor(unfolded).dp
+    val gutterWidth = gutterDp.dp
 
     val letterPanes = remember(config.showNumberRow, terminalContext) {
         // Phase-2.3 exact split geometry from the pure layout model (5.0f per pane row)
@@ -1124,7 +1135,7 @@ private fun SamsungSplitKeyMatrix(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.5.dp)
+                .padding(horizontal = KeyboardLayoutModel.SPLIT_EDGE_DP.dp, vertical = 2.5.dp)
         ) {
             leftRows.forEachIndexed { index, lrow ->
                 val isNumberRow = index == 0 && config.showNumberRow
@@ -1401,7 +1412,7 @@ private fun StandardTactileKey(
         KeyRole.PAGE_SWITCH, KeyRole.PUNCTUATION -> palette.modifierKeyContainer
         else -> palette.alphaKeyContainer
     }
-    val bgColor = if (isPressed) palette.actionKeyContainer.copy(alpha = 0.55f) else baseContainer
+    val bgColor = if (isPressed) palette.actionKeyContainer.copy(alpha = config.themePreset.pressedAlpha) else baseContainer
 
     Box(
         modifier = modifier.pointerInput(spec, config.longPressDelayMs) {
@@ -1562,9 +1573,10 @@ private fun SpacebarTrackpadKey(
             palette.keyBorder
         ) {
             Text(
-                text = if (isTracking) "◄  Trackpad  ►" else slot.spec.primary,
-                color = palette.keyLabelSecondary,
-                fontSize = 11.sp,
+                text = if (isTracking) "◄  Trackpad  ►" else "Space",
+                color = palette.keyLabelPrimary,
+                maxLines = 1,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
         }
