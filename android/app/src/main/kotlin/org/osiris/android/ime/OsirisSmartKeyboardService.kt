@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.osiris.android.ime.ai.LiteRtAutoEnhanceEngine
 import org.osiris.android.ime.bridge.LoopbackSubstrateDispatcher
 import org.osiris.android.ime.bridge.betaRequestSigner
@@ -72,10 +73,16 @@ import org.osiris.android.ime.privacy.PrivacyInputFilter
 import org.osiris.android.ime.privacy.SovereignHostVerifier
 import org.osiris.android.ime.privacy.SurfaceTrust
 import org.osiris.android.ime.settings.OsirisImeSettingsActivity
+import org.osiris.android.ime.ai.AospLexicon
+import org.osiris.android.ime.ui.KeySpec
 import org.osiris.android.ime.ui.KeyboardActionListener
 import org.osiris.android.ime.governance.Sys021TextSanitizer
+import org.osiris.android.ime.typing.KeyTouch
 import org.osiris.android.ime.typing.SpellFixer
+import org.osiris.android.ime.typing.TouchFitStore
+import org.osiris.android.ime.typing.TouchTyping
 import org.osiris.android.ime.typing.TypingRules
+import org.osiris.android.ime.typing.WordModel
 import org.osiris.android.ime.ui.AutoShift
 import org.osiris.android.ime.ui.DeckTool
 import org.osiris.android.ime.ui.SelectionSpan
@@ -164,6 +171,8 @@ class OsirisSmartKeyboardService :
     private var currentEditorInfo: EditorInfo? = null
 
     private lateinit var spellFixer: SpellFixer
+    private val touchTyping = TouchTyping()
+    private lateinit var touchFitStore: TouchFitStore
     private lateinit var voiceInput: VoiceInput
     private val autoShiftFlow = MutableStateFlow(AutoShift())
     private val fieldChangeFlow = MutableStateFlow(0)
@@ -245,6 +254,12 @@ class OsirisSmartKeyboardService :
         }
 
         spellFixer = SpellFixer(this)
+        touchFitStore = TouchFitStore(applicationContext, touchTyping.fit)
+        serviceScope.launch {
+            touchTyping.words = withContext(Dispatchers.Default) {
+                AospLexicon.loadFromAssets(applicationContext)?.let { WordModel(it.wordsByRank, it.followers) }
+            }
+        }
         voiceInput = VoiceInput(this) { commitDictation(it) }
 
         ContextCompat.registerReceiver(
@@ -422,6 +437,8 @@ class OsirisSmartKeyboardService :
         swipeDeleteAnchorEnd = -1
         lastCorrection = null
         spellFixer.clear()
+        touchTyping.reset()
+        touchFitStore.save()
         voiceInput.cancel()
         currentEditorInfo = null
         hudController.invalidateSession()
@@ -443,6 +460,7 @@ class OsirisSmartKeyboardService :
         hudController.clearEphemeralBuffers()
         BrokerAiRuntime.release(liteRtEngine)
         spellFixer.close()
+        touchFitStore.close()
         voiceInput.destroy()
         ed25519Vault.zeroMemoryCache()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -525,6 +543,21 @@ class OsirisSmartKeyboardService :
             TypingRules.fieldAllowsCorrection(currentEditorInfo?.inputType ?: 0)
     }
 
+    /** Slightly-off taps count for the key they were aimed at, in the same fields as autocorrect. */
+    override fun onAimedKey(touch: KeyTouch): KeySpec {
+        val ic = currentInputConnection
+        if (ic == null || !latestConfigFlow.value.smartTouchEnabled || !typingHelpAllowed()) {
+            touchTyping.reset()
+            return touch.key.spec
+        }
+        val openWord = if (touch.key.isLetter) {
+            TypingRules.openWord(ic.getTextBeforeCursor(48, 0)?.toString().orEmpty())
+        } else {
+            null
+        }
+        return touchTyping.resolve(touch, openWord)
+    }
+
     override fun onCommitText(text: String) {
         val ic = currentInputConnection ?: return
         lastCorrection = null
@@ -534,9 +567,14 @@ class OsirisSmartKeyboardService :
             commitSeparator(ic, text)
         } else {
             ic.commitText(text, 1)
-            if (latestConfigFlow.value.autoCorrectEnabled && text.length == 1 && text[0].isLetter()) {
+            if (text.length == 1 && text[0].isLetter()) {
                 val word = TypingRules.finishedWord(ic.getTextBeforeCursor(48, 0)?.toString().orEmpty())
-                if (TypingRules.correctable(word)) spellFixer.consider(word)
+                touchTyping.onLetter(word)
+                if (latestConfigFlow.value.autoCorrectEnabled && TypingRules.correctable(word)) {
+                    spellFixer.consider(word)
+                }
+            } else {
+                touchTyping.reset()
             }
         }
         refreshAutoShift()
@@ -544,16 +582,22 @@ class OsirisSmartKeyboardService :
 
     private fun commitSeparator(ic: InputConnection, separator: String) {
         val config = latestConfigFlow.value
-        val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(LOOK_BACK, 0)?.toString().orEmpty()
         if (separator == " " && config.doubleSpacePeriodEnabled && TypingRules.spaceBecomesPeriod(before)) {
             ic.beginBatchEdit()
             ic.deleteSurroundingText(1, 0)
             ic.commitText(". ", 1)
             ic.endBatchEdit()
+            touchTyping.reset()
             return
         }
-        val word = if (config.autoCorrectEnabled) TypingRules.finishedWord(before) else ""
-        val fixed = correctionFor(word, separator)
+        // Spaces guessed on the way here are read again, with their words, now that this one is certain.
+        val run = touchTyping.takeIf { config.autoCorrectEnabled && config.smartTouchEnabled && !it.guessing }
+            ?.openRun()?.takeIf { before.endsWith(it) && it.lowercase() !in rejectedWords }
+        val rerun = run?.let { touchTyping.correctRun(TypingRules.wordBefore(before, it)) }
+        val word = if (rerun != null) run else TypingRules.finishedWord(before)
+        val fixed = rerun ?: if (config.autoCorrectEnabled) correctionFor(word, separator, before) else null
+        touchTyping.onWordFinished(word, fixed)
         if (fixed == null) {
             ic.commitText(separator, 1)
             return
@@ -565,9 +609,18 @@ class OsirisSmartKeyboardService :
         lastCorrection = Correction(original = word + separator, applied = fixed + separator)
     }
 
-    private fun correctionFor(word: String, separator: String): String? {
+    private fun correctionFor(word: String, separator: String, before: String): String? {
         if (word.isEmpty() || word.lowercase() in rejectedWords) return null
         TypingRules.tableFix(word, separator)?.let { return it }
+        // Where the taps landed says more than the letters alone, so it goes before the spell checker.
+        if (latestConfigFlow.value.smartTouchEnabled && TypingRules.correctable(word)) {
+            touchTyping.correct(
+                typed = word,
+                previous = TypingRules.wordBefore(before, word),
+                suggestion = spellFixer.suggestionFor(word),
+                checkerSaysWrong = spellFixer.saysWrong(word)
+            )?.let { return it }
+        }
         val suggestion = spellFixer.suggestionFor(word) ?: return null
         return if (TypingRules.closeEnough(word, suggestion)) {
             TypingRules.matchCase(word, suggestion)
@@ -587,6 +640,7 @@ class OsirisSmartKeyboardService :
         ic.commitText(correction.original, 1)
         ic.endBatchEdit()
         rejectedWords += correction.original.dropLast(1).lowercase()
+        touchTyping.onUndo()
         return true
     }
 
@@ -602,6 +656,7 @@ class OsirisSmartKeyboardService :
         val decision = privacyDecisionFlow.value
         if (decision.bypass) return
         lastCorrection = null
+        touchTyping.reset()
         val terminal = decision.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL ||
             decision.targetPackage == "com.termux"
         val clean = Sys021TextSanitizer.sanitizeForCommit(spoken, terminal)
@@ -617,6 +672,7 @@ class OsirisSmartKeyboardService :
             refreshAutoShift()
             return
         }
+        touchTyping.onBackspace()
         if (privacyDecisionFlow.value.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             return
@@ -636,6 +692,7 @@ class OsirisSmartKeyboardService :
     override fun onSwipeDeleteWords(wordCount: Int, finalized: Boolean) {
         val ic = currentInputConnection ?: return
         lastCorrection = null
+        touchTyping.reset()
         if (privacyDecisionFlow.value.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL) {
             if (finalized) {
                 repeat(wordCount.coerceAtMost(12)) {
@@ -684,6 +741,7 @@ class OsirisSmartKeyboardService :
     override fun onMoveCursor(deltaChars: Int, extendSelection: Boolean) {
         val ic = currentInputConnection ?: return
         lastCorrection = null
+        touchTyping.reset()
         if (privacyDecisionFlow.value.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL) {
             val code = if (deltaChars < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
             repeat(abs(deltaChars).coerceAtMost(8)) { sendDownUpKeyEvents(code) }
@@ -706,6 +764,7 @@ class OsirisSmartKeyboardService :
     override fun onEnterAction() {
         val ic = currentInputConnection ?: return
         lastCorrection = null
+        touchTyping.reset()
         val info = currentEditorInfo
         if (privacyDecisionFlow.value.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
@@ -745,6 +804,7 @@ class OsirisSmartKeyboardService :
     override fun onPickSuggestion(prefix: String, word: String) {
         val ic = currentInputConnection ?: return
         lastCorrection = null
+        touchTyping.reset()
         val cased = if (prefix.isNotEmpty()) {
             TypingRules.matchCase(prefix, word)
         } else if (autoShiftFlow.value.on) {
@@ -869,5 +929,10 @@ class OsirisSmartKeyboardService :
             remaining--
         }
         return idx
+    }
+
+    private companion object {
+        /** Text before the cursor that a finished word may need: a few words run together. */
+        const val LOOK_BACK = 96
     }
 }

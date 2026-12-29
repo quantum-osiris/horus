@@ -38,6 +38,9 @@ object TypingRules {
         "ollama", "qasm", "qubit", "qubits", "repo", "repos", "adb", "vercel", "github"
     )
 
+    /** Not in the bundled word list, but words all the same: contractions without their mark, and names. */
+    val KNOWN_WORDS: Collection<String> = FIXES.filterValues { '\'' in it }.keys + PROTECTED
+
     private const val WORD_CHARS = "'"
 
     /** Separators after which a finished word may be corrected. */
@@ -51,6 +54,23 @@ object TypingRules {
         if (word.isEmpty()) return ""
         val preceding = beforeCursor.dropLast(word.length).lastOrNull()
         return if (preceding == null || preceding.isWhitespace() || preceding in "(\"“‘-—") word else ""
+    }
+
+    /**
+     * The part of an ordinary word before the cursor: "" where a new one starts, or null where the
+     * text is something else (a path, a number, a name like iPhone).
+     */
+    fun openWord(beforeCursor: String): String? {
+        val last = beforeCursor.lastOrNull()
+        if (last == null || last.isWhitespace() || last in "(\"“‘") return ""
+        return finishedWord(beforeCursor).takeIf { word -> word.isNotEmpty() && word.drop(1).none { it.isUpperCase() } }
+    }
+
+    /** The ordinary word before [word], in lower case, when only a space separates them. */
+    fun wordBefore(beforeCursor: String, word: String): String? {
+        val rest = beforeCursor.dropLast(word.length)
+        if (rest.lastOrNull() != ' ') return null
+        return finishedWord(rest.dropLast(1)).lowercase().takeIf { it.isNotEmpty() }
     }
 
     /** Words worth correcting: ordinary lower-case or Capitalized words, not acronyms or names like iPhone. */

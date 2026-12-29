@@ -82,7 +82,11 @@ enum class ImeThemePreset(val label: String, val subtitle: String) {
     AMOLED_PITCH_BLACK("AMOLED Pitch Black", "True #000000 background for zero OLED bleed"),
     SAMSUNG_HIGH_CONTRAST("Samsung High-Contrast", "Olive alpha keys + amber number row"),
     MATERIAL_YOU_DYNAMIC("Material You", "Follows Android dynamic system wallpaper accents"),
-    OSIRIS_CYAN_SLATE("OSIRIS Sovereign", "Deep tactical slate with cyan action accents");
+    OSIRIS_CYAN_SLATE("OSIRIS Sovereign", "Deep tactical slate with cyan action accents"),
+    NEON_GREEN("Neon Green", "Neon green letters on OSIRIS Sovereign's dark keys");
+
+    // Keep small green hints legible during a press, including on the number row.
+    val pressedAlpha: Float get() = if (this == NEON_GREEN) 0.35f else 0.55f
 
     companion object {
         fun fromName(raw: String?): ImeThemePreset =
@@ -103,6 +107,29 @@ data class ImeThemePalette(
     val actionKeyLabel: Color,
     val bypassBadgeTint: Color
 )
+
+/** Palettes that need no Android context, so their contrast can be unit tested. */
+internal object ImeFixedPalettes {
+    val OSIRIS_CYAN_SLATE = ImeThemePalette(
+        keyboardBackground = Color(0xFF090E14),
+        ribbonBackground = Color(0xFF0D151F),
+        alphaKeyContainer = Color(0xFF15202D),
+        numberKeyContainer = Color(0xFF111A25),
+        modifierKeyContainer = Color(0xFF1A2838),
+        actionKeyContainer = Color(0xFF0891B2),
+        keyBorder = Color(0xFF24364B),
+        keyLabelPrimary = Color(0xFFEBF4FA),
+        keyLabelSecondary = Color(0xFF7D97B2),
+        actionKeyLabel = Color(0xFFFFFFFF),
+        bypassBadgeTint = Color(0xFFF59E0B)
+    )
+
+    /** Sovereign's keys and accents; only the letters and the small symbols change. */
+    val NEON_GREEN = OSIRIS_CYAN_SLATE.copy(
+        keyLabelPrimary = Color(0xFF39FF14),
+        keyLabelSecondary = Color(0xFF5CB85C)
+    )
+}
 
 @Composable
 fun resolveImeThemePalette(preset: ImeThemePreset): ImeThemePalette {
@@ -157,19 +184,8 @@ fun resolveImeThemePalette(preset: ImeThemePreset): ImeThemePalette {
             )
         }
 
-        ImeThemePreset.OSIRIS_CYAN_SLATE -> ImeThemePalette(
-            keyboardBackground = Color(0xFF090E14),
-            ribbonBackground = Color(0xFF0D151F),
-            alphaKeyContainer = Color(0xFF15202D),
-            numberKeyContainer = Color(0xFF111A25),
-            modifierKeyContainer = Color(0xFF1A2838),
-            actionKeyContainer = Color(0xFF0891B2),
-            keyBorder = Color(0xFF24364B),
-            keyLabelPrimary = Color(0xFFEBF4FA),
-            keyLabelSecondary = Color(0xFF7D97B2),
-            actionKeyLabel = Color(0xFFFFFFFF),
-            bypassBadgeTint = Color(0xFFF59E0B)
-        )
+        ImeThemePreset.OSIRIS_CYAN_SLATE -> ImeFixedPalettes.OSIRIS_CYAN_SLATE
+        ImeThemePreset.NEON_GREEN -> ImeFixedPalettes.NEON_GREEN
     }
 }
 
@@ -202,11 +218,13 @@ data class ImeConfig(
     val backspaceSwipeDeleteEnabled: Boolean = true,
     /** Fix clear typos when a word is finished (never in secret, address or terminal fields). */
     val autoCorrectEnabled: Boolean = true,
+    /** Work out which key a slightly-off tap was meant for, and learn where this person's taps land. */
+    val smartTouchEnabled: Boolean = true,
     /** Capitalize the first letter of a sentence when the field asks for it. */
     val autoCapsEnabled: Boolean = true,
     /** Two spaces after a word type a period. */
     val doubleSpacePeriodEnabled: Boolean = true,
-    val themePreset: ImeThemePreset = ImeThemePreset.OSIRIS_CYAN_SLATE,
+    val themePreset: ImeThemePreset = ImeThemePreset.NEON_GREEN,
     val allowVerifiedTermuxRawInput: Boolean = true,
     val allowTermuxNoPersonalizedFlag: Boolean = true,
     val showTerminalHudInTermux: Boolean = true,
@@ -281,6 +299,7 @@ object ImeConfigCodec {
         const val SPACEBAR_TRACKPAD = "spacebar_trackpad_enabled"
         const val BACKSPACE_SWIPE_DELETE = "backspace_swipe_delete_enabled"
         const val AUTO_CORRECT = "auto_correct_enabled"
+        const val SMART_TOUCH = "smart_touch_enabled"
         const val AUTO_CAPS = "auto_caps_enabled"
         const val DOUBLE_SPACE_PERIOD = "double_space_period_enabled"
         const val THEME_PRESET = "theme_preset"
@@ -336,9 +355,12 @@ object ImeConfigCodec {
             spacebarTrackpadEnabled = bool(Keys.SPACEBAR_TRACKPAD, true),
             backspaceSwipeDeleteEnabled = bool(Keys.BACKSPACE_SWIPE_DELETE, true),
             autoCorrectEnabled = bool(Keys.AUTO_CORRECT, true),
+            smartTouchEnabled = bool(Keys.SMART_TOUCH, true),
             autoCapsEnabled = bool(Keys.AUTO_CAPS, true),
             doubleSpacePeriodEnabled = bool(Keys.DOUBLE_SPACE_PERIOD, true),
-            themePreset = ImeThemePreset.fromName(str(Keys.THEME_PRESET)),
+            // Only an unset preference gets the new default. Preserve explicit choices and legacy fallback.
+            themePreset = str(Keys.THEME_PRESET)?.let { ImeThemePreset.fromName(it) }
+                ?: ImeThemePreset.NEON_GREEN,
             allowVerifiedTermuxRawInput = bool(Keys.ALLOW_TERMUX_RAW, true),
             allowTermuxNoPersonalizedFlag = bool(Keys.ALLOW_TERMUX_NO_PERSONALIZED, true),
             showTerminalHudInTermux = bool(Keys.SHOW_TERMINAL_HUD, true),
@@ -377,6 +399,7 @@ object ImeConfigCodec {
         put(Keys.SPACEBAR_TRACKPAD, config.spacebarTrackpadEnabled)
         put(Keys.BACKSPACE_SWIPE_DELETE, config.backspaceSwipeDeleteEnabled)
         put(Keys.AUTO_CORRECT, config.autoCorrectEnabled)
+        put(Keys.SMART_TOUCH, config.smartTouchEnabled)
         put(Keys.AUTO_CAPS, config.autoCapsEnabled)
         put(Keys.DOUBLE_SPACE_PERIOD, config.doubleSpacePeriodEnabled)
         put(Keys.THEME_PRESET, config.themePreset.name)
@@ -533,6 +556,9 @@ class ImePreferencesRepository(context: Context) {
 
     fun setBackspaceSwipeDeleteEnabled(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.BACKSPACE_SWIPE_DELETE, enabled) }
+
+    fun setSmartTouchEnabled(enabled: Boolean) =
+        write { putBoolean(ImeConfigCodec.Keys.SMART_TOUCH, enabled) }
 
     fun setAutoCorrectEnabled(enabled: Boolean) =
         write { putBoolean(ImeConfigCodec.Keys.AUTO_CORRECT, enabled) }

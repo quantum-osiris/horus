@@ -398,7 +398,8 @@ class KeyboardLayoutModelTest {
             keypressSoundEnabled = true,
             longPressDelayMs = 350,
             aiBackendMode = AiBackendMode.BETA_WORKER_8790,
-            allowLocalLoopbackFallback = false
+            allowLocalLoopbackFallback = false,
+            smartTouchEnabled = false
         )
         ImeConfigCodec.encode(original) { k, v -> store[k] = v }
         val decoded = ImeConfigCodec.decode { k -> store[k] }
@@ -414,6 +415,7 @@ class KeyboardLayoutModelTest {
         assertEquals(46, empty.keyHeightDp)
         assertEquals(AiBackendMode.LITERT_LM_ON_DEVICE, empty.aiBackendMode)
         assertTrue(empty.allowLocalLoopbackFallback)
+        assertTrue(empty.smartTouchEnabled)
         assertTrue(empty.showNumberRow)
         assertTrue(empty.showTerminalSnippetBar)
         assertEquals(200, empty.longPressDelayMs)

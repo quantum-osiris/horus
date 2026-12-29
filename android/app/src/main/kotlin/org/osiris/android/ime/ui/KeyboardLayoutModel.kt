@@ -49,6 +49,13 @@ object KeyboardLayoutModel {
     const val UNIFIED_ROW_UNITS = 10.0f
     const val SPLIT_PANE_UNITS = 5.0f
     const val WIDE_POSTURE_MIN_WIDTH_DP = 600
+    const val SPLIT_EDGE_DP = 4
+
+    /** Reserve 48 dp per QWERTY column before allocating space to the center deck. */
+    fun splitGapDp(widthDp: Int, requestedDp: Int): Int {
+        val keySpace = (2 * SPLIT_PANE_UNITS * 48).toInt()
+        return requestedDp.coerceIn(0, (widthDp - 2 * SPLIT_EDGE_DP - keySpace).coerceAtLeast(0))
+    }
 
     /**
      * Phase-2.1: floating mode or a narrow screen (< 600dp) ALWAYS forces the
