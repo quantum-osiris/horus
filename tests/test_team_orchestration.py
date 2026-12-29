@@ -22,7 +22,7 @@ from horus.engines.base import EngineCapabilities, EngineOutcome, EngineProvider
 from horus.quality.orchestrator import orchestrate_engineering_task
 from horus.quality.team_orchestrator import preview_team_plan
 from horus.sessions import SessionService
-from horus.tui.commands.registry import COMMAND_SPECS, execute_slash_command
+from horus.tui.commands.registry import COMMAND_SPECS, QAL_COMMAND_SPECS, execute_slash_command
 from horus.tui.input.composer import ComposerState, parse_input_chunk
 from horus.tui.rendering.theme import detect_render_profile
 from horus.tui.runtime import HorusRuntimeController
@@ -187,7 +187,19 @@ def test_unified_policy_engine_f3_f4_and_scan_incomplete(tmp_path: Path, monkeyp
     monkeypatch.setenv("HORUS_HOME", str(tmp_path / "hhome"))
     repo, _ = _make_case_repo(tmp_path)
 
-    assert len(COMMAND_SPECS) == 46  # + /execute
+    # Keep the original 46 entries intact. The local gateway added in dd2de17
+    # must never become an alternate provider in the fixed-provider QAL terminal.
+    original = set("""
+        /plan /work /tasks /dispatch /diff /test /execute /verify /checkpoint /undo
+        /model /provider /engine /agents /workforce /skills /thoth /qualifications
+        /quantum /circuit /simulate /experiments /research /memory /permissions
+        /approve /deny /proposal /audit /evidence /repo /mode /clear /mcp /status
+        /nodes /route /context /compact /sessions /resume /settings /theme /help /pair /exit
+    """.split())
+    names = {spec.name for spec in COMMAND_SPECS}
+    assert len(COMMAND_SPECS) == len(names) == 47
+    assert names == original | {"/gateway"}
+    assert "/gateway" not in {spec.name for spec in QAL_COMMAND_SPECS}
     assert _console_policy(None) == "single"
     assert _console_policy(None, team=True) == "team"
     with pytest.raises(ValueError, match="conflicts|cannot be combined"):
