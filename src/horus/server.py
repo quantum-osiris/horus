@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import asdict
 from functools import partial
@@ -173,6 +174,55 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             raise SessionError(403, "BAD_HOST", "Use a loopback address.")
         return []
 
+    def _handle_open_quantum(self, method: str) -> bool:
+        """Clients may list, prepare and inspect their own requests. No dispatch route."""
+        url = urlsplit(self.path)
+        if not url.path.startswith("/api/research/open-quantum"):
+            return False
+        from horus.research import backends, oq_lab
+
+        self.close_connection = True
+        try:
+            service = self._horus_server.sessions
+            if service is None:
+                raise SessionError(404, "SESSIONS_OFF", "Start HORUS with --repo.")
+            self._check_caller(service)
+            # The TLS link authenticates each paired phone before calling this handler.
+            owner = hashlib.sha256(self.headers["Authorization"].encode()).hexdigest()
+            if method == "POST":
+                length = int(self.headers.get("Content-Length", "0"))
+                if (not 0 < length <= 2 * oq_lab.MAX_QASM + 1024
+                        or len(self.headers.get_all("Content-Length")) != 1
+                        or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                        or self.headers.get_content_type() != "application/json"):
+                    raise ValueError
+                raw = self.rfile.read(length)
+            if url.query or url.fragment or self.headers.get("Origin"):
+                raise ValueError
+            if method == "GET" and url.path == oq_lab.API:
+                payload = oq_lab.catalog()
+            elif method == "GET" and url.path.startswith(oq_lab.API + "/"):
+                key = url.path[len(oq_lab.API) + 1:]
+                if not backends._UUID.fullmatch(key):
+                    raise ValueError
+                payload = oq_lab.status(key, owner)
+            elif method == "POST" and url.path == oq_lab.API:
+                data = json.loads(raw.decode(), object_pairs_hook=backends._unique)
+                if len(raw) != length or not isinstance(data, dict):
+                    raise ValueError
+                payload = oq_lab.preview(data, owner)
+            else:
+                raise SessionError(404, "UNKNOWN_ENDPOINT", "No such Open Quantum route.")
+        except (SessionError, oq_lab.LabError) as exc:
+            self._send_json(exc.status, {"code": exc.code, "error": str(exc)})
+        except (ValueError, RecursionError):
+            self._send_json(400, {"code": "INVALID_REQUEST", "error": "Invalid Open Quantum request."})
+        except (OSError, sqlite3.Error):
+            self._send_json(503, {"code": "OQ_STORAGE", "error": "Workstation journal unavailable."})
+        else:
+            self._send_json(200, payload)
+        return True
+
     def _handle_backends(self, method: str) -> bool:
         url = urlsplit(self.path)
         if url.path != "/api/research/backends":
@@ -210,7 +260,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
         return True
 
     def do_GET(self) -> None:  # noqa: N802
-        if self._handle_sessions("GET") or self._handle_backends("GET"):
+        if self._handle_sessions("GET") or self._handle_backends("GET") or self._handle_open_quantum("GET"):
             return
         path = urlsplit(self.path).path
         srv = self._horus_server
@@ -501,7 +551,7 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
             conn.close()
 
     def do_POST(self) -> None:  # noqa: N802
-        if self._handle_sessions("POST") or self._handle_backends("POST"):
+        if self._handle_sessions("POST") or self._handle_backends("POST") or self._handle_open_quantum("POST"):
             return
         path = urlsplit(self.path).path
         srv = self._horus_server

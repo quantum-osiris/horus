@@ -182,8 +182,9 @@ class LinkHandler(HorusRequestHandler):
             "/api/repos/tree",
             "/api/repos/file",
             "/api/research/experiments",
+            "/api/research/open-quantum",
             "/api/workforce/overview",
-        ) or path.startswith("/api/sessions/")
+        ) or path.startswith(("/api/sessions/", "/api/research/open-quantum/"))
         allowed_post = (
             path in (
                 "/api/sessions",
@@ -196,6 +197,7 @@ class LinkHandler(HorusRequestHandler):
                 "/api/missions/promote",
                 "/api/missions/action",
                 "/api/research/circuit",
+                "/api/research/open-quantum",
                 "/api/research/simulate",
                 "/api/research/rerun",
                 "/api/workforce/action",
