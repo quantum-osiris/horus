@@ -48,6 +48,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +63,8 @@ import org.osiris.android.ime.ai.EnhanceIntent
 import org.osiris.android.ime.ai.GeneratedResultTools
 import org.osiris.android.ime.ai.LiteRtAutoEnhanceEngine
 import org.osiris.android.ime.ai.LocalModelStatus
-import org.osiris.android.ime.bridge.GapDisposition
+import org.osiris.android.ime.ai.AutoRefinement
+import org.osiris.android.ime.clipboard.ClipSecretFilter
 import org.osiris.android.ime.bridge.LoopbackSubstrateDispatcher
 import org.osiris.android.ime.bridge.SubstrateHealthSnapshot
 import org.osiris.android.ime.bridge.SubstrateTarget
@@ -120,7 +125,9 @@ data class ReviewedDiffProposal(
     /** What was used besides the text, e.g. "Used 2 recent clips". */
     val contextNote: String = "",
     /** The result isn't a new version of the field's text, so it goes in at the cursor and replaces nothing. */
-    val insertAtCursor: Boolean = false
+    val insertAtCursor: Boolean = false,
+    val editorDigest: String = "",
+    val refinementNote: String = ""
 )
 
 /** ACT-08: pure staleness check (unit-testable, no Android deps). */
@@ -170,6 +177,7 @@ class DualSubstrateHudController(
     private val useClipsSupplier: () -> Boolean = { true },
     /** Screenshots, files, the open repository and HORUS memory; null leaves only clips. */
     val sources: ContextSources? = null,
+    private val privacySupplier: (() -> PrivacyDecision)? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
     /** ACT-10: HORUS task lifecycle controller (governed 8790 submission). */
@@ -182,7 +190,7 @@ class DualSubstrateHudController(
     private val sessionCounter = java.util.concurrent.atomic.AtomicLong(0)
 
     /** Two-tap confirmation before text leaves the handset (β:8790 or cloud). */
-    private val offHandsetGate = OffHandsetConfirmGate()
+    private val offHandsetGate = OffHandsetConfirmGate(clock = clock)
 
     /** Clips the operator took out of a preview stay out until another field is opened. */
     private val leftOut = mutableSetOf<String>()
@@ -233,6 +241,7 @@ class DualSubstrateHudController(
         }
         activeJob = scope.launch {
             from.refresh(surfaceSupplier(), repoAsked)
+            currentCoroutineContext().ensureActive()
             _state.update { it.copy(notice = null) }
             if (session == sessionCounter.get()) again()
         }
@@ -244,14 +253,16 @@ class DualSubstrateHudController(
      * copied, if that was in the last ten minutes. It is named before it is sent.
      */
     private fun lastCopyForTerminal(): String? =
-        clipsSupplier().firstOrNull()?.takeIf {
+        if (!useClipsSupplier()) null else clipsSupplier().firstOrNull()?.takeIf {
             surfaceSupplier() == EnhanceSurface.TERMINAL && it.copies > 0 &&
                 clock() - it.lastAtMs in 0..TERMINAL_CLIP_MAX_AGE_MS
-        }?.text
+        }?.text?.takeIf { ClipSecretFilter.reason(it) == null }
+            ?.let { Sys021TextSanitizer.sanitize(it).cleanText.trim() }
 
     private fun emptySourceMessage(): String =
         when {
             surfaceSupplier() != EnhanceSurface.TERMINAL -> "Select or type some text first."
+            !useClipsSupplier() -> "Clipboard context is off. Select text or enable clips for Enhance."
             clipsSupplier().isEmpty() -> TERMINAL_NO_CLIPS_NOTE
             else -> TERMINAL_EMPTY_NOTE
         }
@@ -269,14 +280,26 @@ class DualSubstrateHudController(
         textChars: Int,
         textFromClip: String?,
         plainMessage: String,
+        binding: String,
+        autoLabel: String? = null,
         repeat: (InputConnection?, PrivacyDecision) -> Unit
     ): Boolean {
-        val send = shown ?: PendingSend(
+        val send = PendingSend(
             mode, HudChipLabels.destinationName(target, activeProviderSupplier().label), textChars, textFromClip,
-            offered, leftOut.filterTo(mutableSetOf()) { id -> offered.items.any { it.id == id } }
+            offered, leftOut.filterTo(mutableSetOf()) { id -> offered.items.any { it.id == id } },
+            binding, autoLabel, if (autoLabel == null) 1 else AutoRefinement.LIMIT
         )
+        if (shown != null && shown != send) {
+            offHandsetGate.reset()
+            if (!HudChipLabels.leavesHandset(target)) {
+                discardProposal()
+                _state.update { it.copy(errorBanner = "Destination changed. Start again on the phone.") }
+                return false
+            }
+        }
+        val needsList = send.offered.items.isNotEmpty() || textFromClip != null || autoLabel != null
         val outcome = offHandsetGate.check(
-            mode, target, privacyDecision.targetPackage, sessionCounter.get(), send.digest
+            mode, target, privacyDecision.targetPackage, sessionCounter.get(), send.digest, previewShown = needsList
         )
         if (outcome == OffHandsetConfirmGate.Outcome.PROCEED) {
             resend = null
@@ -284,7 +307,6 @@ class DualSubstrateHudController(
             return true
         }
         resend = repeat
-        val needsList = send.offered.items.isNotEmpty() || textFromClip != null
         _state.update {
             it.copy(
                 activeDiff = null,
@@ -315,78 +337,143 @@ class DualSubstrateHudController(
         ic: InputConnection?,
         privacyDecision: PrivacyDecision,
         action: AiAction,
-        overrideSourceText: String? = null,
+        reviewed: ReviewedDiffProposal? = null,
+        hudMode: String? = null
     ) {
-        if (privacyDecision.bypass || !privacyDecision.aiAndLoopbackAllowed) {
+        // A second tap confirms the previewed draft, including Advance from a result.
+        val mode = hudMode ?: "ai:${action.name}"
+        if (_state.value.pendingOffHandsetConfirm == mode && resend != null) {
+            return confirmPendingSend(ic, privacyDecision)
+        }
+        startAiAction(ic, privacyDecision, action, reviewed, hudMode)
+    }
+
+    private fun startAiAction(
+        ic: InputConnection?,
+        privacyDecision: PrivacyDecision,
+        action: AiAction,
+        reviewed: ReviewedDiffProposal?,
+        hudMode: String?
+    ) {
+        if (privacyDecision.bypass || !privacyDecision.aiAndLoopbackAllowed ||
+            (privacySupplier != null && privacySupplier.invoke() != privacyDecision)
+        ) {
+            discardProposal()
             _state.update { it.copy(errorBanner = "Blocked: zero-telemetry privacy shield active.") }
             return
         }
         // The repo check has its own request; the field's text stays out of it.
         val repoCheck = action == AiAction.ANALYZE_REPO
-        if (ic == null && overrideSourceText == null && !repoCheck) return
-        val extracted = ic?.getExtractedText(ExtractedTextRequest(), 0)
-        val selection = ic?.getSelectedText(0)?.toString().orEmpty()
-        val hasSelection = selection.isNotBlank()
-        val rawFieldSource = if (hasSelection) selection else extracted?.text?.toString().orEmpty()
-        val mode = "ai:${action.name}"
-        // On the second tap, what was listed is what goes, even if something was copied since.
+        if (ic == null && !repoCheck) return discardProposal()
+        val editor = EditorSnapshot.read(ic)
+        val mode = hudMode ?: "ai:${action.name}"
+        val autoLabel = AutoRefinement.label(action)
+        val surface = surfaceSupplier()
+        val session = currentSession()
+        val provider = activeProviderSupplier()
         val shown = _state.value.pendingSend?.takeIf { it.mode == mode }
-        val given = if (repoCheck) AiAction.ANALYZE_REQUEST else overrideSourceText
-        val typed = Sys021TextSanitizer.sanitize(given ?: rawFieldSource).cleanText.trim()
-        val fromClip = if (typed.isNotEmpty()) null else if (shown != null) shown.textFromClip else lastCopyForTerminal()
-        val sanitized = fromClip ?: typed
-        if (sanitized.isEmpty()) {
-            _state.update { it.copy(errorBanner = emptySourceMessage()) }
-            return
+        fun stop(message: String) {
+            discardProposal()
+            _state.update { it.copy(errorBanner = message) }
         }
-        if (sanitized.length > MAX_AI_SOURCE_CHARS) {
-            _state.update { it.copy(errorBanner = "That's a lot of text. Select a shorter passage.") }
-            return
-        }
+        fun sameEditor(): Boolean = session == currentSession() && surface == surfaceSupplier() &&
+            (privacySupplier == null || privacySupplier.invoke() == privacyDecision) &&
+            EditorSnapshot.read(ic).digest == editor.digest
 
+        if (reviewed != null && (reviewed.isStreaming || reviewed.editorDigest != editor.digest ||
+                reviewed.sessionId != session || reviewed.targetPackage != privacyDecision.targetPackage)
+        ) return stop("The editor changed. Review the text again before advancing.")
+
+        val given = if (repoCheck) AiAction.ANALYZE_REQUEST else reviewed?.proposedText
+        val typed = Sys021TextSanitizer.sanitize(given ?: editor.source).cleanText.trim()
+        if (editor.selected && typed.isEmpty()) return stop("Select readable text first.")
+        val fromClip = if (typed.isEmpty() && editor.source.isEmpty()) lastCopyForTerminal() else null
+        val sanitized = fromClip ?: typed
+        if (sanitized.isBlank()) return stop(emptySourceMessage())
+        if (autoLabel != null && ClipSecretFilter.reason(sanitized) != null) {
+            return stop("Remove sensitive values before refining this text.")
+        }
+        if (sanitized.length > MAX_AI_SOURCE_CHARS) return stop("That's a lot of text. Select a shorter passage.")
+
+        activeJob?.cancel()
+        if (_state.value.pendingOffHandsetConfirm != mode) {
+            offHandsetGate.reset()
+            resend = null
+            _state.update { it.copy(pendingSend = null, pendingOffHandsetConfirm = null, notice = null) }
+        }
         if (readFirst(action.usesContext, repoCheck, shown != null) {
-                submitAiAction(ic, privacyDecision, action, overrideSourceText)
+                if (sameEditor()) startAiAction(ic, privacyDecision, action, reviewed, hudMode)
+                else stop("The field changed while reading context. Start again.")
             }
         ) return
 
-        val onDevice = _state.value.modelStatus.ready
-        val destination =
-            if (onDevice) SubstrateTarget.ALPHA_ON_DEVICE else SubstrateTarget.BETA_WORKSTATION_8790
-        val offered = offeredContext(action.usesContext, sanitized, destination)
-            .let { if (repoCheck) it.withoutClips() else it }
-        if (repoCheck && shown == null && offered.items.none { it.source == ContextSource.REPO }) {
-            _state.update { it.copy(errorBanner = sources?.shelf?.value?.message ?: NO_REPO_NOTE) }
-            return
+        // The panel uses the installed model or asks to use the PC. The HUD respects its route.
+        val ui = _state.value
+        val destination = when {
+            hudMode == null -> if (ui.modelStatus.ready) SubstrateTarget.ALPHA_ON_DEVICE
+                else SubstrateTarget.BETA_WORKSTATION_8790
+            mode == OffHandsetConfirmGate.MODE_ADVANCE -> SubstrateTarget.BETA_WORKSTATION_8790
+            ui.selectedSubstrate == SubstrateTarget.ALPHA_ON_DEVICE && !ui.modelStatus.ready &&
+                ui.health.alphaHud8765Listening && allowLocalFallbackSupplier() -> SubstrateTarget.ALPHA_TERMUX_8765
+            else -> ui.selectedSubstrate
         }
+        val onDevice = destination == SubstrateTarget.ALPHA_ON_DEVICE
+        fun offer() = offeredContext(action.usesContext, sanitized, destination)
+            .let { if (repoCheck) it.withoutClips() else it }
+        val offered = offer()
+        if (repoCheck && offered.items.none { it.source == ContextSource.REPO }) {
+            return stop(sources?.shelf?.value?.message ?: NO_REPO_NOTE)
+        }
+        val binding = PendingSend.binding(
+            editor.digest, sanitized, action.name, surface.name, destination.name, provider.name,
+            (reviewed != null).toString()
+        )
         val mayRun = confirmed(
             mode, destination, privacyDecision, shown, offered, sanitized.length, fromClip,
-            plainMessage = "This sends your text to your PC (β:8790). Tap ${action.label} again to send it."
-        ) { nextIc, decision -> submitAiAction(nextIc, decision, action, overrideSourceText) }
+            plainMessage = "This sends your text to your PC (β:8790). Tap ${action.label} again to send it.",
+            binding = binding, autoLabel = autoLabel
+        ) { nextIc, decision -> startAiAction(nextIc, decision, action, reviewed, hudMode) }
         if (!mayRun) return
-        val context = shown?.context ?: offered
-
-        val selStart = extracted?.selectionStart?.coerceAtLeast(0) ?: 0
-        val selEnd = extracted?.selectionEnd?.coerceAtLeast(0) ?: 0
+        val context = shown?.context ?: EnhanceContext(offered.items.filterNot { it.id in leftOut })
+        // Keep the approved bytes fixed. A removed or expired source must stop further passes.
+        fun current(): Boolean {
+            if (!sameEditor() || (fromClip != null && fromClip != lastCopyForTerminal())) return false
+            if (destination == SubstrateTarget.CLOUD_FRONTIER_HTTPS && activeProviderSupplier() != provider) return false
+            if (hudMode != null && ui.selectedSubstrate != _state.value.selectedSubstrate) return false
+            if (destination == SubstrateTarget.ALPHA_TERMUX_8765 &&
+                ui.selectedSubstrate != destination && !allowLocalFallbackSupplier()) return false
+            val available = offer().items.associateBy { it.id }
+            return context.items.all { item ->
+                val now = available[item.id]
+                now != null && item.source == now.source && item.text == now.text &&
+                    (item.source == ContextSource.CLIP || item.label == now.label)
+            }
+        }
         val proposal = ReviewedDiffProposal(
             originalText = sanitized,
             proposedText = "",
-            selectionStart = minOf(selStart, selEnd),
-            selectionEnd = maxOf(selStart, selEnd),
-            hadExplicitSelection = hasSelection,
+            selectionStart = editor.start,
+            selectionEnd = editor.end,
+            hadExplicitSelection = editor.selected,
             sessionId = sessionCounter.get(),
             targetPackage = privacyDecision.targetPackage,
             isStreaming = true,
-            sourceBadge = if (onDevice) "On this phone" else "On your PC",
+            sourceBadge = when (destination) {
+                SubstrateTarget.ALPHA_ON_DEVICE -> "On this phone"
+                SubstrateTarget.ALPHA_TERMUX_8765 -> "Termux :8765"
+                SubstrateTarget.BETA_WORKSTATION_8790 -> "On your PC"
+                SubstrateTarget.CLOUD_FRONTIER_HTTPS -> provider.label
+            },
             receiptHashPrefix = "",
-            sourceAtDispatch = rawFieldSource,
-            startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
-            action = action,
-            contextNote = contextNote(context, fromClip != null),
-            insertAtCursor = repoCheck
+            sourceAtDispatch = editor.source,
+            startOffset = editor.offset,
+            editorDigest = editor.digest,
+            action = action.takeIf { hudMode == null },
+            contextNote = if (context.items.isEmpty()) "" else "Context · ${context.summary}",
+            insertAtCursor = repoCheck || reviewed?.insertAtCursor == true
         )
-        _state.update { it.copy(errorBanner = null, pendingOffHandsetConfirm = null, activeDiff = proposal) }
+        _state.update { it.copy(errorBanner = null, pendingOffHandsetConfirm = null, activeDiff = proposal, notice = null) }
 
-        activeJob?.cancel()
         activeJob = scope.launch {
             try {
                 fun mint(text: String) = receiptLedger.mintReceipt(
@@ -394,12 +481,48 @@ class DualSubstrateHudController(
                     targetPackage = privacyDecision.targetPackage,
                     selectionStart = proposal.selectionStart,
                     selectionEnd = proposal.selectionEnd,
-                    mode = mode,
+                    mode = if (action == AiAction.ADVANCE) OffHandsetConfirmGate.MODE_ADVANCE else mode,
                     sanitizedPayloadText = text
                 )
                 var hashPrefix = ""
                 var used: Int? = context.items.size
-                val result = if (onDevice) {
+                var refinementNote = ""
+                val result = if (autoLabel != null) {
+                    val refinement = AutoRefinement.run(action, sanitized, surface, ::current) { pass ->
+                        val progress = "$autoLabel · pass ${pass.number}/${AutoRefinement.LIMIT}"
+                        _state.update { it.copy(activeDiff = proposal.copy(refinementNote = progress)) }
+                        val system = context.systemWith(pass.instruction)
+                        val payload = context.promptWith(pass.draft)
+                        // The legacy local endpoint has no separate instruction or context fields.
+                        val input = if (destination == SubstrateTarget.ALPHA_TERMUX_8765) {
+                            "$system\n\n$payload"
+                        } else pass.draft
+                        val receipt = mint(input)
+                        hashPrefix = receipt.eventHash.take(12)
+                        when (destination) {
+                            SubstrateTarget.ALPHA_ON_DEVICE ->
+                                liteRtEngine.streamWithSystemPrompt(payload, system).last()
+                            SubstrateTarget.ALPHA_TERMUX_8765 ->
+                                dispatcher.dispatchAlpha8765Enhance(input, "POLISH_PROMPT", receipt)
+                            SubstrateTarget.BETA_WORKSTATION_8790 ->
+                                dispatcher.dispatchBeta8790Enhance(
+                                    cleanPrompt = input,
+                                    intentName = "AI_${action.name}",
+                                    receipt = receipt,
+                                    preset = action.preset,
+                                    instruction = pass.instruction,
+                                    context = context,
+                                    advanceIteration = pass.number.takeIf { action == AiAction.ADVANCE }
+                                ).also { used = it.contextItemsUsed }.text
+                            SubstrateTarget.CLOUD_FRONTIER_HTTPS ->
+                                cloudClient.enhanceOverHttps(
+                                    provider, payload, EnhanceIntent.POLISH_PROMPT, receipt, systemPrompt = system
+                                )
+                        }
+                    }
+                    refinementNote = "$autoLabel · ${refinement.passes}/${AutoRefinement.LIMIT} · ${refinement.stop.label}"
+                    refinement.text
+                } else if (onDevice) {
                     hashPrefix = mint(sanitized).eventHash.take(12)
                     var last = ""
                     liteRtEngine.streamWithSystemPrompt(
@@ -434,13 +557,18 @@ class DualSubstrateHudController(
                             proposedText = GeneratedResultTools.cleanForReview(action, result),
                             isStreaming = false,
                             receiptHashPrefix = hashPrefix,
+                            refinementNote = refinementNote,
                             contextNote = contextNote(context, fromClip != null, used)
                         )
                     )
                 }
+            } catch (timeout: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                _state.update { it.copy(activeDiff = null, errorBanner = "Refinement timed out. No text changed.") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
+                currentCoroutineContext().ensureActive()
                 _state.update {
                     it.copy(
                         activeDiff = null,
@@ -478,7 +606,7 @@ class DualSubstrateHudController(
     }
 
     fun cycleSubstrateTarget() {
-        offHandsetGate.reset()
+        clearEphemeralBuffers()
         _state.update { cur ->
             val next = when (cur.selectedSubstrate) {
                 SubstrateTarget.ALPHA_ON_DEVICE -> SubstrateTarget.ALPHA_TERMUX_8765
@@ -497,6 +625,7 @@ class DualSubstrateHudController(
     }
 
     fun cycleEnhanceIntent() {
+        clearEphemeralBuffers()
         _state.update { cur ->
             val all = EnhanceIntent.entries
             when {
@@ -513,41 +642,44 @@ class DualSubstrateHudController(
         mode: String
     ) {
         if (privacyDecision.bypass || !privacyDecision.aiAndLoopbackAllowed) {
+            discardProposal()
             _state.update {
                 it.copy(errorBanner = "Blocked: zero-telemetry privacy shield active.")
             }
             return
         }
-        if (ic == null) return
+        if (ic == null) return discardProposal()
 
-        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
-        val selStart = extracted?.selectionStart?.coerceAtLeast(0) ?: 0
-        val selEnd = extracted?.selectionEnd?.coerceAtLeast(0) ?: 0
-        val minSel = minOf(selStart, selEnd)
-        val maxSel = maxOf(selStart, selEnd)
-
-        val explicitSelection = ic.getSelectedText(0)?.toString().orEmpty()
-        val hasSelection = explicitSelection.isNotBlank()
-        val sourceDraft = if (hasSelection) {
-            explicitSelection
-        } else {
-            extracted?.text?.toString().orEmpty()
+        if (mode == OffHandsetConfirmGate.MODE_ADVANCE) {
+            return submitAiAction(ic, privacyDecision, AiAction.ADVANCE, hudMode = mode)
+        }
+        if (mode != OffHandsetConfirmGate.MODE_ENHANCE) return
+        if (_state.value.autoIntent && surfaceSupplier().action == AiAction.ENHANCE_PROMPT) {
+            return submitAiAction(ic, privacyDecision, AiAction.ENHANCE_PROMPT, hudMode = mode)
         }
 
+        val editor = EditorSnapshot.read(ic)
+        val minSel = editor.start
+        val maxSel = editor.end
+        val hasSelection = editor.selected
+        val sourceDraft = editor.source
         val shown = _state.value.pendingSend?.takeIf { it.mode == mode }
         val typed = Sys021TextSanitizer.sanitize(sourceDraft).cleanText.trim()
-        val fromClip = if (typed.isNotEmpty()) null else if (shown != null) shown.textFromClip else lastCopyForTerminal()
+        val fromClip = if (!hasSelection && sourceDraft.isEmpty()) lastCopyForTerminal() else null
         val sanitized = fromClip ?: typed
         if (sanitized.isEmpty()) {
+            discardProposal()
             _state.update { it.copy(errorBanner = emptySourceMessage()) }
             return
         }
         if (sanitized.length > MAX_AI_SOURCE_CHARS) {
+            discardProposal()
             _state.update { it.copy(errorBanner = "That's a lot of text. Select a shorter passage.") }
             return
         }
 
-        val follows = _state.value.autoIntent && mode == OffHandsetConfirmGate.MODE_ENHANCE &&
+        activeJob?.cancel()
+        val follows = _state.value.autoIntent &&
             _state.value.selectedSubstrate != SubstrateTarget.ALPHA_TERMUX_8765
         if (readFirst(follows && surfaceSupplier().action.usesContext, repoAsked = false, shown != null) {
                 submitSelectedTextForProcessing(ic, privacyDecision, mode)
@@ -558,22 +690,21 @@ class DualSubstrateHudController(
         val selectedNow = _state.value.selectedSubstrate
         val destination = offHandsetGate.destinationFor(mode, selectedNow)
         // Automatic mode does what the ✨ action for this app does; the other modes are fixed.
-        val auto = if (_state.value.autoIntent && mode == OffHandsetConfirmGate.MODE_ENHANCE) {
-            surfaceSupplier().action
-        } else {
-            null
-        }
+        val auto = if (_state.value.autoIntent) surfaceSupplier().action else null
         val offered = offeredContext(auto?.usesContext == true && destination != SubstrateTarget.ALPHA_TERMUX_8765, sanitized, destination)
         val mayRun = confirmed(
             mode, destination, privacyDecision, shown, offered, sanitized.length, fromClip,
-            plainMessage = OffHandsetConfirmGate.confirmPrompt(mode, destination)
+            plainMessage = OffHandsetConfirmGate.confirmPrompt(mode, destination),
+            binding = PendingSend.binding(
+                editor.digest, sanitized, _state.value.selectedIntent.name, auto?.name.orEmpty(),
+                destination.name, activeProviderSupplier().name
+            )
         ) { nextIc, decision -> submitSelectedTextForProcessing(nextIc, decision, mode) }
         if (!mayRun) return
-        val context = shown?.context ?: offered
+        val context = shown?.context ?: EnhanceContext(offered.items.filterNot { it.id in leftOut })
         val note = contextNote(context, fromClip != null)
         _state.update { it.copy(pendingOffHandsetConfirm = null, errorBanner = null) }
 
-        activeJob?.cancel()
         val dispatchSession = sessionCounter.get()
         val dispatchPackage = privacyDecision.targetPackage
         activeJob = scope.launch {
@@ -590,66 +721,6 @@ class DualSubstrateHudController(
                 val target = _state.value.selectedSubstrate
                 val intent = _state.value.selectedIntent
                 val systemPrompt = context.systemWith(auto?.systemPrompt ?: intent.systemPrompt)
-
-                if (mode == "advance") {
-                    _state.update {
-                        it.copy(
-                            errorBanner = null,
-                            activeDiff = ReviewedDiffProposal(
-                                originalText = sanitized,
-                                proposedText = "Running CapabilityGapAnalyzer & β:8790 (k<=3)…",
-                                selectionStart = minSel,
-                                selectionEnd = maxSel,
-                                hadExplicitSelection = hasSelection,
-                                sourceAtDispatch = sourceDraft,
-                                startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
-                                    sessionId = dispatchSession,
-                                    targetPackage = dispatchPackage,                                isStreaming = true,
-                                sourceBadge = "β:8790 ADVANCE",
-                                receiptHashPrefix = receipt.eventHash.take(12),
-                                dispositionLabel = "CAPABILITY_PREFLIGHT"
-                            )
-                        )
-                    }
-                    val steps = dispatcher.dispatchBeta8790BoundedAdvance(
-                        seedPrompt = sanitized,
-                        requestedSteps = 3
-                    ) { stepText ->
-                        receiptLedger.mintReceipt(
-                            surfaceTrust = privacyDecision.surfaceTrust,
-                            targetPackage = privacyDecision.targetPackage,
-                            selectionStart = minSel,
-                            selectionEnd = maxSel,
-                            mode = "advance",
-                            sanitizedPayloadText = stepText
-                        )
-                    }
-                    val finalStep = steps.last()
-                    _state.update {
-                        it.copy(
-                            activeDiff = ReviewedDiffProposal(
-                                originalText = sanitized,
-                                proposedText = finalStep.proposedText,
-                                selectionStart = minSel,
-                                selectionEnd = maxSel,
-                                hadExplicitSelection = hasSelection,
-                                sourceAtDispatch = sourceDraft,
-                                startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
-                                    sessionId = dispatchSession,
-                                    targetPackage = dispatchPackage,                                isStreaming = false,
-                                sourceBadge = "β:8790 (k=${finalStep.iteration}/3)",
-                                receiptHashPrefix = finalStep.actionFingerprint
-                                    .ifEmpty { receipt.eventHash }.take(12),
-                                dispositionLabel = if (finalStep.disposition == GapDisposition.READY) {
-                                    "INSERT_REVIEWED_PROMPT"
-                                } else {
-                                    "HALTED: ${finalStep.disposition.name}"
-                                }
-                            )
-                        )
-                    }
-                    return@launch
-                }
 
                 when (target) {
                     SubstrateTarget.ALPHA_ON_DEVICE -> {
@@ -674,7 +745,7 @@ class DualSubstrateHudController(
                                         selectionEnd = maxSel,
                                         hadExplicitSelection = hasSelection,
                                         sourceAtDispatch = sourceDraft,
-                                        startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
+                                        startOffset = editor.offset, editorDigest = editor.digest,
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,
                                         isStreaming = true,
@@ -718,7 +789,7 @@ class DualSubstrateHudController(
                                         selectionEnd = maxSel,
                                         hadExplicitSelection = hasSelection,
                                         sourceAtDispatch = sourceDraft,
-                                        startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
+                                        startOffset = editor.offset, editorDigest = editor.digest,
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,
                                         isStreaming = false,
@@ -746,7 +817,7 @@ class DualSubstrateHudController(
                                     selectionEnd = maxSel,
                                     hadExplicitSelection = hasSelection,
                                     sourceAtDispatch = sourceDraft,
-                                    startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
+                                    startOffset = editor.offset, editorDigest = editor.digest,
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,                                    isStreaming = false,
                                     sourceBadge = "α:8765 LOOPBACK",
@@ -757,42 +828,30 @@ class DualSubstrateHudController(
                     }
 
                     SubstrateTarget.BETA_WORKSTATION_8790 -> {
-                        // ACT-03: "enhance" is a single signed /v1/enhance round-trip;
-                        // "advance" runs the bounded k<=3 governed loop. Both return
-                        // text for REVIEW ONLY (INSERT_REVIEWED_PROMPT, never executed).
-                        var used: Int? = null
-                        val proposed = if (mode == "enhance") {
-                            // The worker reads the instruction, not the intent's name.
-                            dispatcher.dispatchBeta8790Enhance(
-                                cleanPrompt = sanitized,
-                                intentName = auto?.let { "AI_${it.name}" } ?: intent.name,
-                                receipt = receipt,
-                                preset = auto?.preset ?: "grounded_sys024",
-                                instruction = auto?.instruction ?: intent.systemPrompt,
-                                context = context
-                            ).also { used = it.contextItemsUsed }.text
-                        } else {
-                            dispatcher.dispatchBeta8790BoundedAdvance(
-                                seedPrompt = sanitized,
-                                requestedSteps = 1
-                            ) { receipt }.last().proposedText
-                        }
+                        val reply = dispatcher.dispatchBeta8790Enhance(
+                            cleanPrompt = sanitized,
+                            intentName = auto?.let { "AI_${it.name}" } ?: intent.name,
+                            receipt = receipt,
+                            preset = auto?.preset ?: "grounded_sys024",
+                            instruction = auto?.instruction ?: intent.systemPrompt,
+                            context = context
+                        )
                         _state.update {
                             it.copy(
                                 errorBanner = null,
                                 activeDiff = ReviewedDiffProposal(
                                     originalText = sanitized,
-                                    proposedText = proposed,
+                                    proposedText = reply.text,
                                     selectionStart = minSel,
                                     selectionEnd = maxSel,
                                     hadExplicitSelection = hasSelection,
                                     sourceAtDispatch = sourceDraft,
-                                    startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
+                                    startOffset = editor.offset, editorDigest = editor.digest,
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,                                    isStreaming = false,
                                     sourceBadge = "β:8790 RTX-5070Ti",
                                     receiptHashPrefix = receipt.eventHash.take(12),
-                                    contextNote = contextNote(context, fromClip != null, used)
+                                    contextNote = contextNote(context, fromClip != null, reply.contextItemsUsed)
                                 )
                             )
                         }
@@ -817,7 +876,7 @@ class DualSubstrateHudController(
                                     selectionEnd = maxSel,
                                     hadExplicitSelection = hasSelection,
                                     sourceAtDispatch = sourceDraft,
-                                    startOffset = extracted?.startOffset?.coerceAtLeast(0) ?: 0,
+                                    startOffset = editor.offset, editorDigest = editor.digest,
                                         sessionId = dispatchSession,
                                         targetPackage = dispatchPackage,                                    isStreaming = false,
                                     sourceBadge = "☁ ${provider.name}",
@@ -852,7 +911,12 @@ class DualSubstrateHudController(
         terminalContext: Boolean
     ) {
         val proposal = _state.value.activeDiff ?: return
-        if (proposal.isStreaming || proposal.proposedText.isBlank()) return
+        if (proposal.isStreaming || proposal.dispositionLabel != "INSERT_REVIEWED_PROMPT") return
+        val terminal = terminalContext || surfaceSupplier() == EnhanceSurface.TERMINAL
+        if (!ProposalInsertion.mayCommit(terminal, proposal.proposedText)) {
+            if (terminal) _state.update { it.copy(errorBanner = TERMINAL_MULTILINE_NOTE) }
+            return
+        }
         if (!StaleResponseGuard.isFresh(
                 proposal.sessionId, proposal.targetPackage, sessionCounter.get(), currentPackage
             )
@@ -865,8 +929,8 @@ class DualSubstrateHudController(
             }
             return
         }
-        val commitText = Sys021TextSanitizer.sanitizeForCommit(proposal.proposedText, terminalContext)
-        if (ic != null && proposal.sourceAtDispatch.isNotEmpty() && !sourceUnchanged(ic, proposal)) {
+        val commitText = Sys021TextSanitizer.sanitizeForCommit(proposal.proposedText, terminal)
+        if (ic != null && !sourceUnchanged(ic, proposal)) {
             // Never overwrite text typed or changed after it was sent.
             _state.update {
                 it.copy(errorBanner = "The text changed after it was sent, so nothing was replaced.")
@@ -879,16 +943,16 @@ class DualSubstrateHudController(
                 if (proposal.insertAtCursor) {
                     // Collapse a selection first, so committing can't replace it.
                     val end = proposal.startOffset + proposal.selectionEnd
-                    if (proposal.selectionEnd > proposal.selectionStart) ic.setSelection(end, end)
-                } else if (proposal.hadExplicitSelection && proposal.selectionEnd > proposal.selectionStart) {
-                    ic.setSelection(
-                        proposal.startOffset + proposal.selectionStart,
-                        proposal.startOffset + proposal.selectionEnd
-                    )
-                } else if (proposal.originalText.isNotEmpty()) {
-                    val cur = ic.getExtractedText(ExtractedTextRequest(), 0)
-                    val len = cur?.text?.length ?: 0
-                    if (len > 0) ic.setSelection(0, len)
+                    if (proposal.selectionEnd > proposal.selectionStart && !ic.setSelection(end, end)) return
+                } else if (proposal.hadExplicitSelection) {
+                    if (proposal.selectionEnd <= proposal.selectionStart || !ic.setSelection(
+                            proposal.startOffset + proposal.selectionStart,
+                            proposal.startOffset + proposal.selectionEnd
+                        )
+                    ) return
+                } else if (proposal.sourceAtDispatch.isNotEmpty()) {
+                    val start = proposal.startOffset
+                    if (!ic.setSelection(start, start + proposal.sourceAtDispatch.length)) return
                 }
                 ic.commitText(commitText, 1)
             } finally {
@@ -901,15 +965,19 @@ class DualSubstrateHudController(
     /**
      * Insert below: keep the source and put the reviewed result on a new line after it (after
      * the selection, or at the end of the field). Same staleness and changed-text checks as
-     * Replace; in a terminal only a single-line result may go in.
+     * Replace. Insert below is never available in a terminal.
      */
     fun insertProposalBelow(
         ic: InputConnection?,
         currentPackage: String,
         terminalContext: Boolean
     ) {
+        // Insert below deliberately adds a newline. It is never an operation on a shell.
+        if (terminalContext || surfaceSupplier() == EnhanceSurface.TERMINAL) return
         val proposal = _state.value.activeDiff ?: return
-        if (proposal.isStreaming || proposal.proposedText.isBlank()) return
+        if (proposal.isStreaming || proposal.proposedText.isBlank() ||
+            proposal.dispositionLabel != "INSERT_REVIEWED_PROMPT"
+        ) return
         if (!StaleResponseGuard.isFresh(
                 proposal.sessionId, proposal.targetPackage, sessionCounter.get(), currentPackage
             )
@@ -922,12 +990,8 @@ class DualSubstrateHudController(
             }
             return
         }
-        if (!ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
-            _state.update { it.copy(errorBanner = TERMINAL_MULTILINE_NOTE) }
-            return
-        }
         if (ic == null) return
-        if (proposal.sourceAtDispatch.isNotEmpty() && !sourceUnchanged(ic, proposal)) {
+        if (!sourceUnchanged(ic, proposal)) {
             _state.update {
                 it.copy(errorBanner = "The text changed after it was sent, so nothing was inserted.")
             }
@@ -946,7 +1010,7 @@ class DualSubstrateHudController(
         val charBefore = if (beforeIndex in current.indices) current[beforeIndex] else null
         ic.beginBatchEdit()
         try {
-            ic.setSelection(cursor, cursor)
+            if (!ic.setSelection(cursor, cursor)) return
             ic.commitText(ProposalInsertion.insertBelowText(commitText, charBefore), 1)
         } finally {
             ic.endBatchEdit()
@@ -955,13 +1019,8 @@ class DualSubstrateHudController(
     }
 
     private fun sourceUnchanged(ic: InputConnection, proposal: ReviewedDiffProposal): Boolean {
-        val now = ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString() ?: return false
-        return if (proposal.hadExplicitSelection) {
-            proposal.selectionEnd <= now.length &&
-                now.substring(proposal.selectionStart, proposal.selectionEnd) == proposal.sourceAtDispatch
-        } else {
-            now == proposal.sourceAtDispatch
-        }
+        val snapshot = EditorSnapshot.read(ic)
+        return snapshot.digest == proposal.editorDigest && snapshot.source == proposal.sourceAtDispatch
     }
 
     fun clearEphemeralBuffers() {
@@ -1002,6 +1061,12 @@ fun DualSubstrateTerminalHudStrip(
                     proposal = diff,
                     palette = palette,
                     terminalContext = terminalContext,
+                    onAdvance = {
+                        controller.submitAiAction(
+                            inputConnectionProvider(), privacyDecision, AiAction.ADVANCE,
+                            reviewed = diff, hudMode = OffHandsetConfirmGate.MODE_ADVANCE
+                        )
+                    },
                     onAcceptInsert = {
                         controller.insertExplicitlySelectedResult(
                             ic = inputConnectionProvider(),
@@ -1262,6 +1327,7 @@ private fun ReviewedPromptDiffCard(
     proposal: ReviewedDiffProposal,
     palette: ImeThemePalette,
     terminalContext: Boolean,
+    onAdvance: () -> Unit,
     onAcceptInsert: () -> Unit,
     onRevertDiscard: () -> Unit
 ) {
@@ -1294,6 +1360,9 @@ private fun ReviewedPromptDiffCard(
                 )
             }
 
+            if (proposal.refinementNote.isNotEmpty()) {
+                Text(proposal.refinementNote, color = palette.keyLabelPrimary, fontSize = 12.sp)
+            }
             if (proposal.contextNote.isNotEmpty()) {
                 Text(text = proposal.contextNote, color = palette.keyLabelSecondary, fontSize = 11.sp)
             }
@@ -1321,7 +1390,7 @@ private fun ReviewedPromptDiffCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1332,6 +1401,10 @@ private fun ReviewedPromptDiffCard(
                     Text("Revert", color = palette.keyLabelSecondary, fontSize = 12.sp)
                 }
                 if (!proposal.isStreaming && proposal.proposedText.isNotBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = onAdvance, border = BorderStroke(1.dp, palette.keyBorder)) {
+                        Text("Auto Advance → PC", color = palette.keyLabelPrimary, fontSize = 12.sp)
+                    }
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = {
@@ -1344,7 +1417,7 @@ private fun ReviewedPromptDiffCard(
                     }
                 }
                 // A several-line repo check is for reading and copying; on a prompt line it would run together.
-                if (!proposal.insertAtCursor || ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
+                if (ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onAcceptInsert,

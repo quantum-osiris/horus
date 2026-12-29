@@ -128,7 +128,12 @@ object SendPreviewText {
             p.mode == "ai:${AiAction.ANALYZE_REPO.name}" -> "a request to look over your repo"
             else -> "your text (${p.textChars} characters)"
         }
-        return "Send ${EnhanceContext.inWords(listOf(what) + p.context.parts)} to ${p.destination}?"
+        val materials = EnhanceContext.inWords(listOf(what) + p.context.parts)
+        val label = p.autoLabel?.let { "$it · " }.orEmpty()
+        val passes = if (p.passLimit > 1) {
+            " Up to ${p.passLimit} passes. Later passes include the original and previous draft."
+        } else ""
+        return "${label}Send $materials to ${p.destination}?$passes"
     }
 
     const val PREVIEW_CHARS = 160

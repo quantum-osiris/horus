@@ -22,7 +22,7 @@ class OffHandsetConfirmGate(
         val destination: SubstrateTarget,
         val targetPackage: String,
         val sessionId: Long,
-        /** [org.osiris.android.ime.context.PendingSend.digest] of what was listed; "" for plain text. */
+        /** [org.osiris.android.ime.context.PendingSend.digest] of the approved source and items. */
         val contextDigest: String = ""
     )
 
@@ -42,7 +42,8 @@ class OffHandsetConfirmGate(
         selected: SubstrateTarget,
         targetPackage: String,
         sessionId: Long,
-        contextDigest: String = ""
+        contextDigest: String = "",
+        previewShown: Boolean = contextDigest.isNotEmpty()
     ): Outcome {
         val destination = destinationFor(mode, selected)
         if (!HudChipLabels.leavesHandset(destination)) {
@@ -59,7 +60,7 @@ class OffHandsetConfirmGate(
             armedKey = key
             armedAtMs = now
             // Reading a list of clips takes longer than reading one line.
-            armedWindowMs = if (contextDigest.isEmpty()) windowMs else PREVIEW_WINDOW_MS
+            armedWindowMs = if (previewShown) PREVIEW_WINDOW_MS else windowMs
             Outcome.NEEDS_CONFIRMATION
         }
     }

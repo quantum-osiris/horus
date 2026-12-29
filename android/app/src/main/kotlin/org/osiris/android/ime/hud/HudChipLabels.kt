@@ -80,7 +80,7 @@ object HudChipLabels {
     }
 
     /** Advance always runs on β:8790, whatever substrate chip is selected. */
-    const val ADVANCE_CHIP = "⚡ Advance → β:8790 (k<=3)"
+    const val ADVANCE_CHIP = "Auto Advance → β:8790 (≤3)"
 
     fun advanceChip(awaitingConfirm: Boolean = false): String =
         if (awaitingConfirm) "⚡ Confirm → β:8790 (k<=3)" else ADVANCE_CHIP

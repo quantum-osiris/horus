@@ -167,11 +167,28 @@ data class PendingSend(
     /** The first words of the text, when it was taken from the last copy instead of the field. */
     val textFromClip: String?,
     val offered: EnhanceContext,
-    val leftOut: Set<String> = emptySet()
+    val leftOut: Set<String> = emptySet(),
+    /** Digest of the editor snapshot and draft, including any reviewed text being advanced. */
+    val binding: String = "",
+    val autoLabel: String? = null,
+    val passLimit: Int = 1
 ) {
     /** What actually goes with the text. */
     val context: EnhanceContext get() = EnhanceContext(offered.items.filterNot { it.id in leftOut })
 
-    /** What a confirmation covers: these clips and, when the text is itself a copy, that copy. */
-    val digest: String get() = context.digest + textFromClip?.let { "|" + EnhanceContext.sha256(it) }.orEmpty()
+    /** Recompute on each toggle. A changed draft or pass budget needs a new confirmation. */
+    val digest: String
+        get() {
+            val references = context.digest + textFromClip?.let { "|" + EnhanceContext.sha256(it) }.orEmpty()
+            if (binding.isBlank()) return references
+            return PendingSend.binding(
+                binding, mode, destination, autoLabel.orEmpty(), passLimit.toString(), references
+            )
+        }
+
+    companion object {
+        /** Length prefixes preserve field boundaries even when a draft contains separators. */
+        fun binding(vararg parts: String): String =
+            EnhanceContext.sha256(parts.joinToString("") { "${it.length}:$it" })
+    }
 }
