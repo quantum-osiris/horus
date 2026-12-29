@@ -46,6 +46,8 @@ require(labCode == null || (releaseCode == null && labCode in 1..2_100_000_000))
 val releaseKey = if (releaseCode != null) {
     require(releaseCode > 2 && horusRevision?.length == 40)
     rootProject.file("horus-release.pub").readLines().filterNot { it.startsWith("-") }.joinToString("")
+} else if (labCode != null) {
+    rootProject.file("horus-lab-release.pub").readLines().filterNot { it.startsWith("-") }.joinToString("")
 } else ""
 
 android {

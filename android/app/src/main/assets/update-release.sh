@@ -3,14 +3,20 @@
 # Runs from the installed APK. Arguments come only from the verified release manifest.
 set -euo pipefail
 umask 077
-[[ $# == 4 && $1 =~ ^[a-f0-9]{32}$ && $2 =~ ^[a-f0-9]{40}$ && $3 =~ ^[a-f0-9]{64}$ ]] || exit 72
+[[ ( $# == 4 || $# == 5 ) && $1 =~ ^[a-f0-9]{32}$ && $2 =~ ^[a-f0-9]{40}$ && $3 =~ ^[a-f0-9]{64}$ ]] || exit 72
 [[ $4 == upgrade || $4 == sync ]] || exit 72
 update_id=$1
 revision=$2
 digest=$3
 mode=$4
+package=org.horus.app
+if [[ $# == 5 ]]; then
+    [[ $5 =~ ^[1-9][0-9]{0,9}$ ]] && (( $5 <= 2100000000 )) || exit 72
+    package=org.horus.app.lab
+    lab_code=$5
+fi
 report_update() {
-    timeout 5 am broadcast --user "${TERMUX__USER_ID:-0}" -p org.horus.app \
+    timeout 5 am broadcast --user "${TERMUX__USER_ID:-0}" -p "$package" \
         -a "org.horus.app.BUILD.$update_id" --es event "$1" </dev/null >/dev/null 2>&1 || true
 }
 
@@ -50,10 +56,14 @@ if [[ "$mode" == upgrade ]]; then
         curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 \
             --output "$stage/HORUS.apk" "$1"
     }
-    # Both origins use the same signed digest and are pinned to the CLI source revision.
-    download_apk "$repo/releases/download/android-$revision/HORUS.apk" ||
-        download_apk "https://raw.githubusercontent.com/quantum-osiris/horus/android-file-$revision/HORUS.apk" ||
-        exit 73
+    if [[ $package == org.horus.app.lab ]]; then
+        # The Lab signer authenticates the version, CLI revision and APK digest together.
+        download_apk "$repo/releases/download/horus-lab-0.3.$lab_code/HORUS-Lab-Preview-$lab_code.apk" || exit 73
+    else
+        download_apk "$repo/releases/download/android-$revision/HORUS.apk" ||
+            download_apk "https://raw.githubusercontent.com/quantum-osiris/horus/android-file-$revision/HORUS.apk" ||
+            exit 73
+    fi
     report_update verify
     printf '%s  %s\n' "$digest" "$stage/HORUS.apk" | sha256sum -c - || exit 72
     mv -f "$stage/HORUS.apk" "$root/HORUS.apk"

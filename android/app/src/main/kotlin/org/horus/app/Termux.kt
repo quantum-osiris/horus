@@ -64,7 +64,8 @@ internal fun launchTermuxUpdate(
         } catch (_: java.io.IOException) {
             return "Missing release updater. Reinstall the GitHub APK."
         }
-        val args = "set -- $id ${release.revision} ${release.digest} $mode\n"
+        val channel = if (labPreviewBuild) " ${release.code}" else ""
+        val args = "set -- $id ${release.revision} ${release.digest} $mode$channel\n"
         return launchTermuxScript(context, args + script, background = false, result = result)
     }
     val script = """

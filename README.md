@@ -67,6 +67,11 @@ The offline install above uses `--no-deps`, so the full-screen workspace also ne
 
 ### Install HORUS on Android
 
+For the integrated Quantum Agent Lab and Nexus sign-in, use the
+[signed Lab Preview](https://github.com/quantum-osiris/horus/releases?q=Lab+Preview).
+It installs alongside stable HORUS. Follow the [Lab Preview update steps](android/README.md#update-both-on-a-fold-8)
+to sync the Termux CLI and get future signed updates.
+
 [Download the latest signed HORUS.apk](https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/HORUS.apk)
 on Android 13 or newer. Follow [one-time Termux setup](android/README.md#install-the-github-apk)
 to install the CLI. **Update both** uses the same signed release for the CLI and the app.

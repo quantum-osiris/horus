@@ -63,7 +63,6 @@ internal fun rememberAndroidUpdateLauncher(): AndroidUpdateLauncher {
 
 @Composable
 internal fun AndroidUpdateBanner(visible: Boolean, onDetails: () -> Unit, onUpdate: () -> Unit) {
-    if (labPreviewBuild) return
     val revision = AndroidUpdates.main.state
     val running = AndroidUpdates.state.running
     var dismissed by remember(revision.latest, revision.release, running) { mutableStateOf(false) }
@@ -108,23 +107,6 @@ internal fun AndroidUpdateBanner(visible: Boolean, onDetails: () -> Unit, onUpda
 @Composable
 internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
     val context = LocalContext.current
-    if (labPreviewBuild) {
-        SectionCard(
-            title = "App updates",
-            subtitle = "Install the next HORUS Lab Preview APK from GitHub. Termux updates are separate.",
-            badge = BuildConfig.VERSION_NAME,
-        ) {
-            var failed by remember { mutableStateOf(false) }
-            val releases = "https://github.com/quantum-osiris/horus/releases?q=Lab+Preview"
-            Button(onClick = {
-                failed = runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, releases.toUri()))
-                }.isFailure
-            }) { Text("View Lab Preview releases") }
-            if (failed) Text(releases, color = HorusPalette.WarningAmber)
-        }
-        return
-    }
     val scope = rememberCoroutineScope()
     val state = AndroidUpdates.state
     val revision = AndroidUpdates.main.state
@@ -138,7 +120,7 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
     }
     SectionCard(
         title = "App updates",
-        badge = if (githubBuild) "GitHub" else if (state.revision.isEmpty()) "main" else "Build · ${state.revision.take(10)}",
+        badge = if (labPreviewBuild) BuildConfig.VERSION_NAME else if (githubBuild) "GitHub" else if (state.revision.isEmpty()) "main" else "Build · ${state.revision.take(10)}",
         badgeColor = color,
     ) {
         Text("Android app  ${revision.installedLabel}\nLatest main  ${revision.latestLabel}",
@@ -208,6 +190,7 @@ internal fun AndroidUpdateCard(launcher: AndroidUpdateLauncher) {
                 Text(when {
                     githubBuild && revision.current -> "Install or sync Termux CLI"
                     failed -> "Retry update"
+                    githubBuild -> "Update both"
                     revision.current -> "Reinstall CLI and app"
                     else -> "Update CLI and app"
                 })

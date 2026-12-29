@@ -47,8 +47,8 @@ internal object AndroidUpdates {
     }
 
     fun start(context: Context) {
-        // The Termux build and the publisher's signed APK both target the stable package.
-        if (labPreviewBuild) return
+        // A Lab installation must never fall back to a phone build of the stable package.
+        if (labPreviewBuild && !githubBuild) return
         restore(context)
         if (state.running) return
         val app = context.applicationContext

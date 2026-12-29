@@ -9,8 +9,27 @@ tasks, stop, changes, "HORUS" on selected text, and a button that starts the ser
 The preview builds the main HORUS app with a separate Android package ID
 (`org.horus.app.lab`) and signing certificate. You only need this APK for the lab.
 It can coexist with stable HORUS and Google AI Edge Gallery. Android keeps each
-app's settings separate. No data migration or uninstall is required. Update the
-preview through GitHub. The stable app retains its signed joint updater for Termux.
+app's settings separate. No data migration or uninstall is required.
+
+### Update both on a Fold 8
+
+1. Install the new Lab Preview APK over Preview 306 once. If you use stable
+   HORUS, keep it installed and open **HORUS (Lab Preview)** for this channel.
+2. Open Termux once. Follow the [one-time Termux setup](#install-the-github-apk)
+   below if external commands are disabled. Skip the stable APK download.
+3. In Lab Preview, open **Workstation Setup → App updates**. Tap
+   **Install or sync Termux CLI** to match the APK you just installed. Grant
+   the Termux command permission when prompted. Restart open HORUS sessions.
+4. When the next signed Lab build is available, tap **Update both** and
+   confirm the Android installer. Allow installation from Termux if prompted.
+
+Both apps can manage the same Termux CLI. Use the channel you want the CLI to
+follow. Syncing from an older app can select an older CLI. The signed update
+checks the APK digest before changing the CLI and stops before opening the
+installer if CLI verification fails. An Android installation that you cancel
+can leave the CLI ahead of the app. Use **Reopen installer** to finish.
+
+### Quantum Agent Lab features
 
 - **Quantum → Lab → Open Quantum Agent Lab** opens the local two-qubit simulator.
   Compare four preparations across XX, YY and ZZ. Counts stay on the phone.
@@ -38,11 +57,20 @@ Its 12 circuit sources match the repository's Bell fixtures in
 The device approval service and circuit catalog are versioned in the
 [build 62 server source](https://github.com/quantum-osiris/horus/releases/download/edge-lab-1.0.25-62/HORUS-Edge-Lab-62-source.zip).
 
-To build an unsigned preview from `android/`, use
-`./gradlew -Phorus.labCode=306 -Phorus.envFile=/dev/null :app:testDebugUnitTest :app:assembleRelease`.
-Increment the preview version code for subsequent updates. Preview signing is separate from
-`publish-release.sh`. Run `python check-quantum-lab.py [path-to-apk]` with Playwright
-and Chromium installed to test the bundled UI and mocked sign-in flow offline.
+### Lab Preview publishing
+
+From `android/` in a clean, full-history checkout, set `HORUS_LAB_SIGNING_DIR`
+to the private directory containing the existing Lab keystore and password file.
+Keep them outside the repository. Run `./publish-lab-release.sh --build`, then
+`python check-quantum-lab.py [path-to-apk]` with Playwright and Chromium installed.
+Use `./publish-lab-release.sh --publish` on the verified main revision. This
+creates a GitHub prerelease and preserves the stable release and mirror.
+
+Lab Preview checks the 20 most recent GitHub releases. It accepts a non-draft
+Lab prerelease only when the Lab signature binds the version, CLI commit and
+APK digest, the tag and file name match that version, and GitHub reports
+the same digest. The stable signing key and feed remain separate. Preview 306
+predates this updater and needs a manual APK installation once.
 
 ## Install the GitHub APK
 

@@ -15,6 +15,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 private const val MAIN_REF = "https://api.github.com/repos/quantum-osiris/horus/git/ref/heads/main"
+private const val LAB_RELEASES = "https://api.github.com/repos/quantum-osiris/horus/releases?per_page=20"
 private const val RELEASE = "https://api.github.com/repos/quantum-osiris/horus/releases/latest"
 private const val DOWNLOADS = "https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/update.txt"
 private const val MAX_RESPONSE = 16_384
@@ -115,10 +116,13 @@ private fun readMain(installed: String): MainRevision {
         ?: if (limited) unavailable.copy(error = rateError) else unavailable
     val key = BuildConfig.HORUS_RELEASE_KEY
     val code = BuildConfig.VERSION_CODE
-    val mirror = read(DOWNLOADS, 2048)?.let { parseSignedNote(it, installed, code, key) }
-    val release = read(RELEASE, 65_536)?.let { parseRelease(it, installed, code, key) }
-    val target = newestSigned(release, mirror)
-        ?: return MainRevision(installed, latest, error = if (limited) rateError
+    val target = if (labPreviewBuild) {
+        read(LAB_RELEASES, LAB_RESPONSE_LIMIT)?.let { parseLabReleases(it, installed, code, key) }
+    } else {
+        val mirror = read(DOWNLOADS, 2048)?.let { parseSignedNote(it, installed, code, key) }
+        val release = read(RELEASE, 65_536)?.let { parseRelease(it, installed, code, key) }
+        newestSigned(release, mirror)
+    } ?: return MainRevision(installed, latest, error = if (limited) rateError
             else "Couldn’t verify the GitHub APK. Check again later.")
     return MainRevision(installed, latest, release = target)
 }
