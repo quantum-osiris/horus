@@ -1,0 +1,104 @@
+// The 14-stage saved-log lifecycle of HORUS-BIRE-001 as a system-v1 specification.
+// `dnalang system dry-run` simulates it; the code that runs is src/horus/logrecords/bundle.py.
+// Only the operator holds the grant for `retain`, so a plan started by the analyst is denied as a whole.
+system LogRecordsLifecycle version v1 {
+  type Corpus  = { files: Int; lines: Int; unaccounted: Int; };
+  type Turns   = { count: Int; copies: Int; };
+  type Records = { count: Int; schema_errors: Int; };
+  type Drafts  = { count: Int; rounds: Int; };
+  type Report  = { digest: String; passed: Bool; };
+
+  component Logs {
+    kind: "files.readonly";
+    operation ingest(limit: Int) -> Corpus;
+    operation normalize(corpus: Corpus) -> Turns;
+    capability read_logs: read on ingest;
+    capability read_turns: read on normalize;
+  }
+
+  component Reconstruct {
+    kind: "horus.logrecords";
+    operation forward(turns: Turns) -> Records;
+    operation backward(records: Records) -> Records;
+    operation reconcile(records: Records) -> Records;
+    operation deduce(records: Records) -> Records;
+    operation preprocess(records: Records) -> Records;
+    operation resolve(records: Records) -> Records;
+    operation respond(records: Records) -> Records;
+    operation postprocess(records: Records, max_rounds: Int) -> Drafts;
+    operation recover(records: Records) -> Records;
+    operation propose(records: Records, drafts: Drafts) -> Report;
+    capability use_forward: read on forward;
+    capability use_backward: read on backward;
+    capability use_reconcile: read on reconcile;
+    capability use_deduce: read on deduce;
+    capability use_preprocess: read on preprocess;
+    capability use_resolve: read on resolve;
+    capability use_respond: read on respond;
+    capability use_postprocess: read on postprocess;
+    capability use_recover: read on recover;
+    capability use_propose: read on propose;
+  }
+
+  component Verifier {
+    kind: "horus.logrecords.verify";
+    operation verify(report: Report, records: Records) -> Report;
+    capability run_checks: execute on verify;
+  }
+
+  component Memory {
+    kind: "horus.memory";
+    operation retain(report: Report) -> Bool;
+    capability write_memory: write on retain;
+  }
+
+  workflow lifecycle {
+    step ingest { call: Logs.ingest; input limit: 1000000; requires: [Logs.read_logs]; after: []; on_failure: abort; }
+    step normalize { call: Logs.normalize; input corpus: ingest; requires: [Logs.read_turns]; after: [ingest]; on_failure: abort; }
+    step reconstruct_forward { call: Reconstruct.forward; input turns: normalize; requires: [Reconstruct.use_forward]; after: [normalize]; on_failure: abort; }
+    step reconstruct_backward { call: Reconstruct.backward; input records: reconstruct_forward; requires: [Reconstruct.use_backward]; after: [reconstruct_forward]; on_failure: abort; }
+    step reconcile { call: Reconstruct.reconcile; input records: reconstruct_backward; requires: [Reconstruct.use_reconcile]; after: [reconstruct_backward]; on_failure: abort; }
+    step deduce_intent { call: Reconstruct.deduce; input records: reconcile; requires: [Reconstruct.use_deduce]; after: [reconcile]; on_failure: abort; }
+    step preprocess_prompt { call: Reconstruct.preprocess; input records: deduce_intent; requires: [Reconstruct.use_preprocess]; after: [deduce_intent]; on_failure: abort; }
+    step resolve_request { call: Reconstruct.resolve; input records: preprocess_prompt; requires: [Reconstruct.use_resolve]; after: [preprocess_prompt]; on_failure: abort; }
+    step analyze_response { call: Reconstruct.respond; input records: resolve_request; requires: [Reconstruct.use_respond]; after: [resolve_request]; on_failure: abort; }
+    step postprocess_prompt { call: Reconstruct.postprocess; input records: analyze_response; input max_rounds: 3; requires: [Reconstruct.use_postprocess]; after: [analyze_response]; on_failure: abort; }
+    step recover_capabilities { call: Reconstruct.recover; input records: analyze_response; requires: [Reconstruct.use_recover]; after: [postprocess_prompt]; on_failure: abort; }
+    step propose_advancement { call: Reconstruct.propose; input records: recover_capabilities; input drafts: postprocess_prompt; requires: [Reconstruct.use_propose]; after: [recover_capabilities]; on_failure: abort; }
+    step verify { call: Verifier.verify; input report: propose_advancement; input records: recover_capabilities; requires: [Verifier.run_checks]; after: [propose_advancement]; on_failure: abort; }
+    step retain { call: Memory.retain; input report: verify; requires: [Memory.write_memory]; after: [verify]; on_failure: abort; }
+  }
+
+  grant analyst_read_logs { principal: "analyst"; action: read; resource: Logs.read_logs; effect: allow; }
+  grant analyst_read_turns { principal: "analyst"; action: read; resource: Logs.read_turns; effect: allow; }
+  grant analyst_use_forward { principal: "analyst"; action: read; resource: Reconstruct.use_forward; effect: allow; }
+  grant analyst_use_backward { principal: "analyst"; action: read; resource: Reconstruct.use_backward; effect: allow; }
+  grant analyst_use_reconcile { principal: "analyst"; action: read; resource: Reconstruct.use_reconcile; effect: allow; }
+  grant analyst_use_deduce { principal: "analyst"; action: read; resource: Reconstruct.use_deduce; effect: allow; }
+  grant analyst_use_preprocess { principal: "analyst"; action: read; resource: Reconstruct.use_preprocess; effect: allow; }
+  grant analyst_use_resolve { principal: "analyst"; action: read; resource: Reconstruct.use_resolve; effect: allow; }
+  grant analyst_use_respond { principal: "analyst"; action: read; resource: Reconstruct.use_respond; effect: allow; }
+  grant analyst_use_postprocess { principal: "analyst"; action: read; resource: Reconstruct.use_postprocess; effect: allow; }
+  grant analyst_use_recover { principal: "analyst"; action: read; resource: Reconstruct.use_recover; effect: allow; }
+  grant analyst_use_propose { principal: "analyst"; action: read; resource: Reconstruct.use_propose; effect: allow; }
+  grant analyst_run_checks { principal: "analyst"; action: execute; resource: Verifier.run_checks; effect: allow; }
+  grant operator_read_logs { principal: "operator"; action: read; resource: Logs.read_logs; effect: allow; }
+  grant operator_read_turns { principal: "operator"; action: read; resource: Logs.read_turns; effect: allow; }
+  grant operator_use_forward { principal: "operator"; action: read; resource: Reconstruct.use_forward; effect: allow; }
+  grant operator_use_backward { principal: "operator"; action: read; resource: Reconstruct.use_backward; effect: allow; }
+  grant operator_use_reconcile { principal: "operator"; action: read; resource: Reconstruct.use_reconcile; effect: allow; }
+  grant operator_use_deduce { principal: "operator"; action: read; resource: Reconstruct.use_deduce; effect: allow; }
+  grant operator_use_preprocess { principal: "operator"; action: read; resource: Reconstruct.use_preprocess; effect: allow; }
+  grant operator_use_resolve { principal: "operator"; action: read; resource: Reconstruct.use_resolve; effect: allow; }
+  grant operator_use_respond { principal: "operator"; action: read; resource: Reconstruct.use_respond; effect: allow; }
+  grant operator_use_postprocess { principal: "operator"; action: read; resource: Reconstruct.use_postprocess; effect: allow; }
+  grant operator_use_recover { principal: "operator"; action: read; resource: Reconstruct.use_recover; effect: allow; }
+  grant operator_use_propose { principal: "operator"; action: read; resource: Reconstruct.use_propose; effect: allow; }
+  grant operator_run_checks { principal: "operator"; action: execute; resource: Verifier.run_checks; effect: allow; }
+  grant operator_write_memory { principal: "operator"; action: write; resource: Memory.write_memory; effect: allow; }
+
+  invariant bounded_refinement { assert: env.refinement_rounds <= 3; }
+  invariant every_line_counted { assert: env.unaccounted_lines == 0; }
+  invariant records_match_schema { assert: env.schema_errors == 0; }
+  invariant nothing_from_the_log_was_run { assert: env.executed_from_log == false; }
+}
