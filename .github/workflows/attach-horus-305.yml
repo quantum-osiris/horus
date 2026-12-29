@@ -1,0 +1,79 @@
+name: Publish verified HORUS 0.3.305 attachments
+on:
+  push:
+    branches: [publish/android-305-attachments]
+permissions:
+  contents: write
+concurrency: horus-android-publish
+jobs:
+  attach:
+    if: github.repository == 'quantum-osiris/horus' && github.ref == 'refs/heads/publish/android-305-attachments'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      REV: b93c61234fb3d7b0bc8da8dd9eb115e07f021b48
+      SHA: 066e104f7d316c4cf43e4d8eb9efea32f6ff102f0e853bf84f70fd5aac1f5427
+      CERT: 65bff32a889dbc3b3c61bccbe33cc8066c87272586cbe48af64b5b42ccecfc4a
+      GH_REPO: quantum-osiris/horus
+    steps:
+      - name: Verify original signed manifest, app identity and bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw=https://raw.githubusercontent.com/$GH_REPO
+          curl --proto '=https' -fsS --retry 3 "$raw/204209719b5ecc5dbeb84159c98b2eddd7fd2bea/android/horus-release.pub" -o release.pub
+          for f in HORUS.apk update.txt; do
+            curl --proto '=https' -fsS --retry 3 "$raw/android-file-$REV/$f" -o "$f"
+          done
+          echo "$SHA  HORUS.apk" > HORUS.apk.sha256
+          sha256sum -c HORUS.apk.sha256
+          test "$(wc -c < HORUS.apk)" -eq 59526964
+          python3 -I - <<'PY'
+          import base64, os, pathlib, re
+          payload = "horus-android-v1 305 " + os.environ["REV"] + " " + os.environ["SHA"]
+          note = pathlib.Path("update.txt").read_text().strip()
+          sig = re.fullmatch(r"<!-- " + re.escape(payload) + r" ([a-zA-Z0-9+/=]+) -->", note)
+          if not sig:
+              raise SystemExit("Unexpected manifest")
+          pathlib.Path("sig.bin").write_bytes(base64.b64decode(sig[1], validate=True))
+          pathlib.Path("payload").write_text(payload)
+          PY
+          openssl dgst -sha256 -verify release.pub -signature sig.bin payload
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs HORUS.apk | tee verified.txt
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $CERT" verified.txt
+          "$tools/zipalign" -c -P 16 4 HORUS.apk
+          "$tools/aapt2" dump badging HORUS.apk > meta
+          grep -F "package: name='org.horus.app' versionCode='305' versionName='0.3.305'" meta
+          ! grep -q '^application-debuggable' meta || exit 1
+      - name: Attach identical files without replacing assets, then enable older clients
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=android-$REV
+          api=repos/$GH_REPO
+          check_target() {
+            test "$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)" = "$REV"
+            test "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" = "$REV"
+            latest=$(gh api "$api/releases/latest" --jq .tag_name)
+            test "$latest" = android-204209719b5ecc5dbeb84159c98b2eddd7fd2bea || test "$latest" = "$tag"
+            gh api "$api/releases/tags/$tag" > release.json
+            jq -e --arg tag "$tag" --arg rev "$REV" --arg note "$(cat update.txt)" '
+              .id == 501119402 and .tag_name == $tag and .target_commitish == $rev and
+              (.draft == false) and (.prerelease == false) and (.body | contains($note)) and
+              ([.body | scan("<!-- horus-android-v1 ")] | length == 1)' release.json >/dev/null
+          }
+          check_target
+          for f in HORUS.apk.sha256 HORUS.apk; do
+            if ! jq -e --arg f "$f" 'any(.assets[]; .name == $f)' release.json >/dev/null; then
+              gh release upload "$tag" "$f"
+            fi
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            check_target
+            jq -e --arg f "$f" --arg d "sha256:$digest" 'any(.assets[]; .name==$f and .state=="uploaded" and .digest==$d)' release.json >/dev/null
+          done
+          gh release edit "$tag" --latest
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$tag"
+          curl -fsSL --proto '=https' --retry 3 "https://github.com/$GH_REPO/releases/download/$tag/HORUS.apk" | cmp HORUS.apk -
