@@ -45,7 +45,11 @@ jobs:
           "$tools/zipalign" -c -P 16 4 HORUS.apk
           "$tools/aapt2" dump badging HORUS.apk > meta
           grep -F "package: name='org.horus.app' versionCode='305' versionName='0.3.305'" meta
-          ! grep -q '^application-debuggable' meta || exit 1
+          if grep -q '^application-debuggable' meta; then exit 1; fi
+          for f in keyboard_context.py update-release.sh; do
+            curl --proto '=https' -fsS --retry 3 "$raw/$REV/android/app/src/main/assets/$f" -o "expected-$f"
+            unzip -p HORUS.apk "assets/$f" | cmp "expected-$f" -
+          done
       - name: Attach identical files without replacing assets, then enable older clients
         shell: bash
         env:
