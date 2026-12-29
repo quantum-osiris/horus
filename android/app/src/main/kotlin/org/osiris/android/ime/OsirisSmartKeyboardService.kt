@@ -582,7 +582,7 @@ class OsirisSmartKeyboardService :
 
     private fun commitSeparator(ic: InputConnection, separator: String) {
         val config = latestConfigFlow.value
-        val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+        val before = ic.getTextBeforeCursor(LOOK_BACK, 0)?.toString().orEmpty()
         if (separator == " " && config.doubleSpacePeriodEnabled && TypingRules.spaceBecomesPeriod(before)) {
             ic.beginBatchEdit()
             ic.deleteSurroundingText(1, 0)
@@ -591,8 +591,12 @@ class OsirisSmartKeyboardService :
             touchTyping.reset()
             return
         }
-        val word = TypingRules.finishedWord(before)
-        val fixed = if (config.autoCorrectEnabled) correctionFor(word, separator, before) else null
+        // Spaces guessed on the way here are read again, with their words, now that this one is certain.
+        val run = touchTyping.takeIf { config.autoCorrectEnabled && config.smartTouchEnabled && !it.guessing }
+            ?.openRun()?.takeIf { before.endsWith(it) && it.lowercase() !in rejectedWords }
+        val rerun = run?.let { touchTyping.correctRun(TypingRules.wordBefore(before, it)) }
+        val word = if (rerun != null) run else TypingRules.finishedWord(before)
+        val fixed = rerun ?: if (config.autoCorrectEnabled) correctionFor(word, separator, before) else null
         touchTyping.onWordFinished(word, fixed)
         if (fixed == null) {
             ic.commitText(separator, 1)
@@ -925,5 +929,10 @@ class OsirisSmartKeyboardService :
             remaining--
         }
         return idx
+    }
+
+    private companion object {
+        /** Text before the cursor that a finished word may need: a few words run together. */
+        const val LOOK_BACK = 96
     }
 }
