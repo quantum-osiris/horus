@@ -232,6 +232,7 @@ class OsirisSmartKeyboardService :
             backendModeSupplier = { latestConfigFlow.value.aiBackendMode },
             allowLocalFallbackSupplier = { latestConfigFlow.value.allowLocalLoopbackFallback },
             surfaceSupplier = { surfaceFlow.value },
+            privacySupplier = { privacyDecisionFlow.value },
             clipsSupplier = { clipHistory.state.value.clips },
             useClipsSupplier = {
                 latestConfigFlow.value.enhanceUsesClips && clipboardRepository.state.value.optInEnabled
@@ -335,9 +336,10 @@ class OsirisSmartKeyboardService :
         // ACT-08: a changed host app / input type invalidates every in-flight
         // inference proposal (stale-response rejection).
         val prev = currentEditorInfo
-        if (prev == null ||
-            prev.packageName != editorInfo?.packageName ||
-            prev.inputType != editorInfo?.inputType
+        if (!restarting || prev == null ||
+            prev.fieldId != editorInfo?.fieldId ||
+            prev.packageName != editorInfo.packageName ||
+            prev.inputType != editorInfo.inputType
         ) {
             hudController.invalidateSession()
         }
