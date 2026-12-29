@@ -1145,6 +1145,12 @@ fun ResearchScreen(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "quantum-agent-lab") {
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { QuantumLabActivity.open(context) },
+            ) { Text("Open Quantum Agent Lab") }
+        }
         item {
             SectionCard(
                 title = "Scientific Research & DNA-Lang Quantum Lab",

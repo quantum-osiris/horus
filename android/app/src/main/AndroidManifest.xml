@@ -26,7 +26,7 @@
         </intent>
     </queries>
 
-    <permission android:name="org.horus.permission.ASK" android:protectionLevel="signature" />
+    <permission android:name="${askPermission}" android:protectionLevel="signature" />
 
     <application
         android:allowBackup="false"
@@ -43,9 +43,15 @@
         <!-- Signature-gated bridge so org.horus.keyboard stays 100% network-free. -->
         <provider
             android:name=".AskProvider"
-            android:authorities="org.horus.app.ask"
+            android:authorities="${applicationId}.ask"
             android:exported="true"
-            android:permission="org.horus.permission.ASK" />
+            android:permission="${askPermission}" />
+
+        <activity
+            android:name=".QuantumLabActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".MainActivity"

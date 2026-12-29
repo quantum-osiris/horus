@@ -171,7 +171,6 @@ object NexusLocalStore {
 }
 
 object HorusAppHandoff {
-    const val HORUS_PACKAGE = "org.horus.app"
     const val HORUS_ACTIVITY = "org.horus.app.MainActivity"
     const val ACTION_INGEST = "org.horus.app.ACTION_INGEST"
     const val EXTRA_TARGET_TAB = "horus_target_tab"
@@ -192,7 +191,7 @@ object HorusAppHandoff {
     ): Boolean {
         if (privacyDecision.bypass) return false
         val intent = Intent(ACTION_INGEST).apply {
-            component = ComponentName(HORUS_PACKAGE, HORUS_ACTIVITY)
+            component = ComponentName(context.packageName, HORUS_ACTIVITY)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(Intent.EXTRA_TEXT, payloadText.take(12_000))
             putExtra(EXTRA_TARGET_TAB, targetTab)
@@ -202,7 +201,7 @@ object HorusAppHandoff {
             context.startActivity(intent)
             true
         }.getOrElse {
-            val fallback = context.packageManager.getLaunchIntentForPackage(HORUS_PACKAGE)?.apply {
+            val fallback = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 putExtra(Intent.EXTRA_TEXT, payloadText.take(12_000))
                 putExtra(EXTRA_TARGET_TAB, targetTab)

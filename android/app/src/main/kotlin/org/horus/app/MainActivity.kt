@@ -126,8 +126,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        AndroidUpdates.restore(applicationContext)
-        lifecycleScope.launch { AndroidUpdates.main.check() }
+        if (!labPreviewBuild) {
+            AndroidUpdates.restore(applicationContext)
+            lifecycleScope.launch { AndroidUpdates.main.check() }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

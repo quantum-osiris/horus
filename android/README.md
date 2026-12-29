@@ -3,6 +3,47 @@
 A client of `horus serve --repo <folder>`: sessions, live replies and tool results, engineering
 tasks, stop, changes, "HORUS" on selected text, and a button that starts the server in Termux.
 
+## Quantum Agent Lab and Quantinuum Nexus
+
+[Download the latest Lab Preview from GitHub](https://github.com/quantum-osiris/horus/releases?q=Lab+Preview).
+The preview builds the main HORUS app with a separate Android package ID
+(`org.horus.app.lab`) and signing certificate. You only need this APK for the lab.
+It can coexist with stable HORUS and Google AI Edge Gallery. Android keeps each
+app's settings separate. No data migration or uninstall is required. Update the
+preview through GitHub. The stable app retains its signed joint updater for Termux.
+
+- **Quantum → Lab → Open Quantum Agent Lab** opens the local two-qubit simulator.
+  Compare four preparations across XX, YY and ZZ. Counts stay on the phone.
+  The simulation gives ideal probabilities. A match in one basis cannot certify entanglement.
+- **Source → Open in IDE** opens a draft in this same app. Choose `dna::}{::lang`
+  or OpenQASM 3. Review before running. No cloud connection is needed for the editor or simulation.
+- **Workstation Setup → Quantum Agent Lab · Sign in to Nexus** opens the Nexus tab.
+  Enter the private lab pairing key and tap **Connect and save**. This saves the
+  selected fixture to Neon through Vercel and enables sync for this session.
+  The pairing key grants access to the shared lab, including its linked project.
+  It is supplied separately by the operator. Never paste it into chat or a GitHub issue.
+- Tap **Sign in to Quantinuum Nexus**, then **Open Quantinuum in browser**.
+  Match the device code before approving. Return to HORUS, pick a US Nexus project,
+  and tap **Use this project**. If you already paired this service in the previous
+  lab, the linked project should appear after connecting. The service encrypts the
+  refresh token and resolves the project at request time. No manual Nexus environment variables are needed.
+- **Upload circuit to Nexus** asks for confirmation. It uploads a circuit, with
+  no job submission. Check Nexus before retrying an unconfirmed upload.
+  **End pairing session** clears local access. **Disconnect Nexus** removes the
+  saved server connection for the lab. Revoke access separately at Quantinuum if needed.
+
+The app ships a single local document in `app/src/main/assets/quantum-lab/`.
+Its 12 circuit sources match the repository's Bell fixtures in
+`quantum-research/dna_research_library_v1/dna_research_library/expert/`.
+The device approval service and circuit catalog are versioned in the
+[build 62 server source](https://github.com/quantum-osiris/horus/releases/download/edge-lab-1.0.25-62/HORUS-Edge-Lab-62-source.zip).
+
+To build an unsigned preview from `android/`, use
+`./gradlew -Phorus.labCode=306 -Phorus.envFile=/dev/null :app:testDebugUnitTest :app:assembleRelease`.
+Increment the preview version code for subsequent updates. Preview signing is separate from
+`publish-release.sh`. Run `python check-quantum-lab.py [path-to-apk]` with Playwright
+and Chromium installed to test the bundled UI and mocked sign-in flow offline.
+
 ## Install the GitHub APK
 
 1. On Android 13 or newer, [download HORUS.apk](https://raw.githubusercontent.com/quantum-osiris/horus/android-downloads/HORUS.apk).

@@ -17,6 +17,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 internal const val TERMUX_PERMISSION = "com.termux.permission.RUN_COMMAND"
+internal val labPreviewBuild get() = BuildConfig.APPLICATION_ID == "org.horus.app.lab"
 
 /** One phone build at a time, independent of the lifetime of the Settings composable. */
 internal object AndroidUpdates {
@@ -46,6 +47,8 @@ internal object AndroidUpdates {
     }
 
     fun start(context: Context) {
+        // The Termux build and the publisher's signed APK both target the stable package.
+        if (labPreviewBuild) return
         restore(context)
         if (state.running) return
         val app = context.applicationContext

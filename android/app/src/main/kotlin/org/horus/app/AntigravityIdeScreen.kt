@@ -167,7 +167,9 @@ fun AntigravityIdeScreen(
 
     LaunchedEffect(incomingDraft) {
         if (incomingDraft.isNotBlank()) {
-            val cleaned = incomingDraft.removePrefix("__COMPILE_DNA__:").trim()
+            // Keep the archived lab source byte-for-byte, including the trailing LF used by its SHA-256.
+            val cleaned = if (QuantumLabPolicy.draft(incomingDraft)) incomingDraft
+                else incomingDraft.removePrefix("__COMPILE_DNA__:").trim()
             val lower = cleaned.lowercase(Locale.US)
             if ("openqasm" in lower || "organism " in lower || "qubit[" in lower || "helix " in lower) {
                 session.load(cleaned, if ("openqasm" in lower) "shared.qasm" else "shared.dna")
@@ -259,6 +261,10 @@ fun AntigravityIdeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    FilledTonalButton(
+                        modifier = Modifier.testTag("ide_quantum_agent_lab"),
+                        onClick = { QuantumLabActivity.open(context) },
+                    ) { Text("Quantum Agent Lab") }
                     // One bar for every choice the screen used to stack as chip rows: the pane, and in
                     // the IDE the example circuit and, with the analysis open, the execution tier and the backend target.
                     for (picker in QuantumBarModel.pickersFor(activePane, analysisOpen)) {

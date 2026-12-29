@@ -687,6 +687,12 @@ internal fun SettingsScreen(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "quantum-agent-lab") {
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { QuantumLabActivity.open(context, account = true) },
+            ) { Text("Quantum Agent Lab · Sign in to Nexus") }
+        }
         item(key = "app-updates") { AndroidUpdateCard(updateLauncher) }
         item(key = "neon-gateway") { NeonSetupCard() }
         item {
