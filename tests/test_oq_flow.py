@@ -209,3 +209,29 @@ def test_paid_reconciliation_and_stale_balance(approved, stage, digest, code):
         with pytest.raises(lab.LabError) as exc:
             lab._check_budget(db, {"organization": ORG, "credits": 24}, 100)
         assert exc.value.code == code
+
+
+def test_lost_job_response_reconciles_only_matching_provider_job(approved, oq_postgres):
+    replies, calls = approved
+    job = replies[JOBS]
+    replies[JOBS] = TimeoutError()
+    key = lab.preview(DRAFT, "client")["requestId"]
+    unknown = lab.approve(key)
+    assert unknown["stage"] == "UNKNOWN"
+    lookup = JOBS + "/" + JOB
+    replies[lookup] = job | {"job_preparation_id": ORG}
+    with pytest.raises(lab.LabError, match="No verified match"):
+        lab.reconcile(key, JOB)
+    assert lab.status(key) == unknown
+    replies[lookup] = job
+    linked = lab.reconcile(key, JOB)
+    assert linked["stage"] == "SUBMITTED" and linked["jobId"] == JOB
+    assert calls.count(("POST", JOBS)) == 1 and calls.count(("GET", lookup)) == 2
+    records = oq_postgres.execute(
+        "SELECT event, receipt_sha256 FROM horus_oq.receipts ORDER BY recorded_at"
+    ).fetchall()
+    assert [event["stage"] for event, _ in records] == ["APPROVED", "UNKNOWN", "RECONCILED"]
+    assert records[2][0]["parentSha256"] == unknown["receiptSha256"] == records[1][1]
+    assert records[2][1] == linked["receiptSha256"]
+    with pytest.raises(lab.LabError, match="unresolved"):
+        lab.reconcile(key, JOB)

@@ -137,6 +137,7 @@ def test_postgres_approval_chain_and_duplicate_dispatch_race(oq_postgres):
         {"requestId": str(uuid4())},
     ]:
         assert not attempt(last | patch)
+    assert not attempt(last | {"stage": "RECONCILED"})  # requires an UNKNOWN parent
     unknown = last | {"stage": "UNKNOWN", "jobId": None}
     with ThreadPoolExecutor(max_workers=2) as pool:
         result = list(pool.map(attempt, [last, unknown]))

@@ -224,6 +224,14 @@ On a loopback server started with `horus serve --repo <path>`, authenticated
 `qasmSha256` and `shots` (1–4,096) as JSON. It returns a local review record.
 Neither endpoint can run a circuit or charge a provider account.
 
+### Open Quantum jobs from Quantum Agent Lab
+
+Follow the [Open Quantum setup and recovery guide](docs/open-quantum-lab.md) to enable
+the separate Lab workflow. Select a backend and inspect the compiled circuit before
+uploading it for a private quote. Only an interactive operator confirmation can dispatch
+a job. The workstation records approval in Neon first. The existing offline review,
+simulation and metadata check remain available independently.
+
 ---
 
 ## Quickstart

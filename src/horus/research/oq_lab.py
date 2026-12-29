@@ -246,7 +246,10 @@ def sync(key: str) -> dict:
         except (ValueError, RuntimeError):
             return status(key)
         with _journal() as db:
-            db.execute("UPDATE requests SET receipt=? WHERE id=?", (digest, key))
+            # An overlapping reconciliation may already have replaced this outcome.
+            db.execute(
+                "UPDATE requests SET receipt=? WHERE id=? AND outcome=?", (digest, key, row["outcome"])
+            )
     return status(key)
 
 
@@ -332,7 +335,47 @@ def approve(key: str) -> dict:
     }
     with _journal() as db:
         db.execute(
-            "UPDATE requests SET stage=?,outcome=? WHERE id=?", (outcome["stage"], json.dumps(outcome), key)
+            "UPDATE requests SET stage=?,outcome=? WHERE id=? AND stage='APPROVED'",
+            (outcome["stage"], json.dumps(outcome), key),
+        )
+    return sync(key)
+
+
+def reconcile(key: str, job_id: str) -> dict:
+    """Link a verified existing job after a lost response. No create or cancellation."""
+    _enabled()
+    from horus.research import oq_provider
+
+    with _journal() as db:
+        row = _lookup(db, key)
+    if row["stage"] not in ("UNKNOWN", "APPROVED"):
+        raise LabError("OQ_STATE", "Only an unresolved submission can be reconciled.")
+    prior = json.loads(row["outcome"] or row["approval"])
+    parent = receipt_event_hash(prior)
+    if prior["stage"] == "UNKNOWN" and parent != row["receipt"]:
+        raise LabError("OQ_UNSYNCED", "Sync the unknown outcome before reconciliation.")
+    quote = json.loads(row["quote"])
+    if receipt_event_hash(quote) != prior["quoteSha256"]:
+        raise LabError("OQ_CHANGED", "Stored quote changed.")
+    try:
+        oq_provider.confirm_existing(quote, job_id)
+    except ValueError:
+        raise LabError(
+            "OQ_UNMATCHED", "No verified match. Check the preparation in the provider portal."
+        ) from None
+    event = {
+        **prior,
+        "stage": "RECONCILED" if prior["stage"] == "UNKNOWN" else "SUBMITTED",
+        "parentSha256": parent,
+        "jobId": job_id,
+        "createdAt": max(_now(), prior["createdAt"]),
+    }
+    with _journal() as db:
+        if _lookup(db, key) != row:
+            raise LabError("OQ_STALE", "Outcome changed. Check status.")
+        db.execute(
+            "UPDATE requests SET stage='SUBMITTED',outcome=?,receipt=NULL WHERE id=?",
+            (json.dumps(event), key),
         )
     return sync(key)
 
@@ -346,6 +389,8 @@ def _run(args) -> int:
             from horus.research import oq_provider
 
             result = {"candidateHost": oq_provider.upload_host()}
+        elif args.action == "reconcile":
+            result = reconcile(args.request_id, args.job_id)
         elif args.action == "preview":
             with args.file.open("rb") as stream:
                 program = stream.read(MAX_QASM + 1).decode()
@@ -388,6 +433,11 @@ def register_cli(subparsers: Any) -> None:
     upload.add_argument("--backend", required=True)
     upload.add_argument("--shots", type=int, required=True)
     upload.add_argument("--upload", action="store_true", required=True, help="Consent to circuit upload")
+    recover = actions.add_parser(
+        "reconcile", help="Match a known job to an unresolved request without resubmitting"
+    )
+    recover.add_argument("request_id")
+    recover.add_argument("job_id")
     for name in ("approve", "status", "sync"):
         actions.add_parser(name).add_argument("request_id")
     parser.set_defaults(func=_run)

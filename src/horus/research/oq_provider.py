@@ -72,7 +72,7 @@ def _scheduler():
                     method == "GET"
                     and (
                         url == _MANAGEMENT + "/backends/classes"
-                        or re.fullmatch(re.escape(_JOBS) + "/prepare/" + _UUID.pattern, url)
+                        or re.fullmatch(re.escape(_JOBS) + r"/(?:prepare/)?" + _UUID.pattern, url)
                         or url == f"{_MANAGEMENT}/organizations/{_organization()}/transactions/balance"
                     )
                 )
@@ -313,38 +313,58 @@ def quote(backend: str, shots: int, qasm: str) -> dict[str, Any]:
         raise ValueError("Open Quantum quote unavailable") from None
 
 
-def submit(quote: dict[str, Any], shots: int, qasm: str, *, before_dispatch: Callable[[], None]) -> str:
-    """Recheck the approved preparation, commit the application's gate, attempt creation once."""
+def _selection(quote):
     from openquantum_sdk.enums import ExecutionPlanType, QueuePriorityType
     from openquantum_sdk.models import JobCreate
 
+    return JobCreate(
+        _id(quote["preparation"]),
+        ExecutionPlanType.PRIVATE.value,
+        QueuePriorityType.STANDARD.value,
+        organization_id=quote["organization"],
+    )
+
+
+def _checked_job(response, job, quote):
+    if (
+        response.job_preparation_id != job.job_preparation_id
+        or response.execution_plan_id != job.execution_plan_id
+        or response.queue_priority_id != job.queue_priority_id
+        or not isinstance(response.status, str)
+        or not response.status.strip()
+        or response.extra.get("organization_id", quote["organization"]) != quote["organization"]
+        or response.extra.get("backend_class_id", quote["backend"]) != quote["backend"]
+    ):
+        raise ValueError("Invalid job")
+    return _id(response.id)
+
+
+def confirm_existing(quote: dict, job_id: str) -> None:
+    """Positive lookup only. A missing job cannot establish that submission failed."""
+    try:
+        with _scheduler() as client:
+            if quote["organization"] != _organization():
+                raise ValueError
+            response = client.get_job(_id(job_id))
+            if _checked_job(response, _selection(quote), quote) != job_id:
+                raise ValueError
+    except Exception:  # noqa: BLE001 - never disclose provider response fields
+        raise ValueError("Open Quantum job could not be matched") from None
+
+
+def submit(quote: dict[str, Any], shots: int, qasm: str, *, before_dispatch: Callable[[], None]) -> str:
+    """Recheck the approved preparation, commit the application's gate, attempt creation once."""
     with _scheduler() as client:
         try:
             preparation = _id(quote["preparation"])
             current = _review(client, quote["backend"], shots, qasm, preparation)
             if current != quote or type(quote["credits"]) is not int or type(quote["shots"]) is not int:
                 raise ValueError("Quote changed")
-            job = JobCreate(
-                preparation,
-                ExecutionPlanType.PRIVATE.value,
-                QueuePriorityType.STANDARD.value,
-                organization_id=current["organization"],
-            )
+            job = _selection(current)
         except Exception:  # noqa: BLE001 - SDK diagnostics may include credentials or signed URLs
             raise QuoteChanged("Open Quantum quote changed or unavailable") from None
         before_dispatch()
         try:
-            response = client.create_job(job)
-            if (
-                response.job_preparation_id != preparation
-                or response.execution_plan_id != job.execution_plan_id
-                or response.queue_priority_id != job.queue_priority_id
-                or not isinstance(response.status, str)
-                or not response.status.strip()
-                or response.extra.get("organization_id", current["organization"]) != current["organization"]
-                or response.extra.get("backend_class_id", current["backend"]) != current["backend"]
-            ):
-                raise ValueError("Invalid job")
-            return _id(response.id)
+            return _checked_job(client.create_job(job), job, current)
         except Exception:  # noqa: BLE001 - SDK diagnostics may include credentials or signed URLs
             raise RuntimeError("Open Quantum submission outcome unknown") from None

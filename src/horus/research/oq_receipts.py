@@ -40,7 +40,7 @@ def _valid(event: dict) -> bool:
         return False
     if stage == "UNKNOWN":
         return job is None
-    return stage == "SUBMITTED" and isinstance(job, str) and bool(_UUID.fullmatch(job))
+    return stage in ("SUBMITTED", "RECONCILED") and isinstance(job, str) and bool(_UUID.fullmatch(job))
 
 
 def _connect():

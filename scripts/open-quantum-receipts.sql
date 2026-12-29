@@ -14,9 +14,10 @@ CREATE TABLE horus_oq.receipts (
 );
 REVOKE ALL ON horus_oq.receipts FROM PUBLIC, horus_oq_writer;
 
--- At most one approval and one terminal outcome per request, including races.
+-- One approval and one initial outcome. Only UNKNOWN may gain one linked reconciliation.
 CREATE UNIQUE INDEX receipt_once ON horus_oq.receipts
-    ((event->>'requestId'), ((event->>'stage') = 'APPROVED'));
+    ((event->>'requestId'), (CASE WHEN event->>'stage' = 'APPROVED' THEN 0
+        WHEN event->>'stage' = 'RECONCILED' THEN 2 ELSE 1 END));
 
 CREATE FUNCTION horus_oq.append_receipt(e jsonb) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -49,13 +50,14 @@ BEGIN
             RAISE EXCEPTION 'Invalid approval';
         END IF;
     ELSE
-        IF ((e->>'stage' = 'SUBMITTED' AND jsonb_typeof(e->'jobId') = 'string'
+        IF ((e->>'stage' IN ('SUBMITTED','RECONCILED') AND jsonb_typeof(e->'jobId') = 'string'
                 AND e->>'jobId' ~ uuid_pattern)
             OR (e->>'stage' = 'UNKNOWN' AND e->'jobId' = 'null')) IS NOT TRUE
             OR jsonb_typeof(e->'parentSha256') <> 'string'
             OR NOT EXISTS (
                 SELECT FROM horus_oq.receipts
-                WHERE receipt_sha256 = e->>'parentSha256' AND event->>'stage' = 'APPROVED'
+                WHERE receipt_sha256 = e->>'parentSha256' AND event->>'stage' =
+                    CASE WHEN e->>'stage' = 'RECONCILED' THEN 'UNKNOWN' ELSE 'APPROVED' END
                     AND event - outcome_keys = e - outcome_keys
                     AND (event->>'createdAt')::bigint <= (e->>'createdAt')::bigint
             ) THEN

@@ -36,6 +36,9 @@ can leave the CLI ahead of the app. Use **Reopen installer** to finish.
   The simulation gives ideal probabilities. A match in one basis cannot certify entanglement.
 - **Source → Open in IDE** opens a draft in this same app. Choose `dna::}{::lang`
   or OpenQASM 3. Review before running. No cloud connection is needed for the editor or simulation.
+- **Open Quantum** in the workbench lists eligible targets from your [configured HORUS node](../docs/open-quantum-lab.md).
+  **Upload and preview cost** sends the compiled circuit to Open Quantum. Compare the quote hash in the
+  operator terminal, decide there, then tap **Refresh status** for the job ID and Neon receipt hash.
 - **Workstation Setup → Quantum Agent Lab · Sign in to Nexus** opens the Nexus tab.
   Enter the private lab pairing key and tap **Connect and save**. This saves the
   selected fixture to Neon through Vercel and enables sync for this session.
