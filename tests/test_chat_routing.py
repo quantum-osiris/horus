@@ -32,6 +32,8 @@ def test_talk_stays_chat(text):
 
 def test_chat_change_request_runs_one_native_worker(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True)
+    # Chat hands work to this worker once the project has tests; before that it uses the tool loop.
+    (tmp_path / "repo" / "test_a.py").write_text("def test_a():\n    assert True\n")
     seen = {}
 
     def fake(**kw):

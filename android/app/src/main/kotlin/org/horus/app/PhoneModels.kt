@@ -119,6 +119,8 @@ internal object PhoneModels {
     fun chatDefault(context: Context): String? =
         if (prefs(context).getBoolean(CHAT, true)) BrokerAiRuntime.loadOrder(context).firstOrNull()?.name else null
 
+    // Locked together, so a status check that started earlier cannot cancel a download that has just begun.
+    @Synchronized
     fun download(context: Context, model: PhoneModel) {
         cancel(context, model)
         val request = DownloadManager.Request(Uri.parse(model.url))
@@ -130,6 +132,7 @@ internal object PhoneModels {
         prefs(context).edit().putLong(model.file, manager(context).enqueue(request)).apply()
     }
 
+    @Synchronized
     fun cancel(context: Context, model: PhoneModel) {
         val id = prefs(context).getLong(model.file, -1)
         if (id >= 0) manager(context).remove(id)
@@ -138,6 +141,7 @@ internal object PhoneModels {
     }
 
     /** Android runs the download, so it continues with HORUS closed. This reports it and finishes it. */
+    @Synchronized
     fun poll(context: Context, model: PhoneModel, onChecking: () -> Unit): DownloadState {
         val id = prefs(context).getLong(model.file, -1)
         if (id < 0) return DownloadState.None
