@@ -458,7 +458,7 @@ class OsirisSmartKeyboardService :
         clipboardRepository.purgeVolatileEphemeral(null)
         clipHistory.close()
         hudController.clearEphemeralBuffers()
-        BrokerAiRuntime.release(liteRtEngine)
+        liteRtEngine.releaseMemory()
         spellFixer.close()
         touchFitStore.close()
         voiceInput.destroy()

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.DeveloperBoard
 import androidx.compose.material.icons.filled.DevicesFold
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -552,6 +553,11 @@ private fun HorusWorkstationShell(
                                 onActiveSessionChanged = { activeSessionId = it },
                                 onPromoteSeed = { promoteSeed = it },
                             )
+                            HorusModeTab.PHONE -> HorusChatScreen(
+                                coordinator = coordinator,
+                                onOpenSettings = { activeTab = HorusModeTab.SETTINGS },
+                                onOpenPalette = { showCommandPalette = true },
+                            )
                             HorusModeTab.RESEARCH -> ResearchScreen(
                                 coordinator = coordinator,
                                 incomingDraft = effectiveDraft,
@@ -664,6 +670,7 @@ private fun HorusWorkstationShell(
                     "nexus_dnalang" -> { activeNexusProfile = WorkstationNexusProfile.DNALANG; activeTab = HorusModeTab.WORKSTATION }
                     // DEVELOPER is the "HORUS Chat" screen and the first screen of Missions.
                     "tab_chat" -> activeTab = HorusModeTab.DEVELOPER
+                    "tab_phone" -> activeTab = HorusModeTab.PHONE
                     "tab_workstation" -> activeTab = HorusModeTab.WORKSTATION
                     "tab_ide" -> activeTab = HorusModeTab.IDE
                     "tab_terminal" -> activeTab = HorusModeTab.TERMINAL
@@ -721,6 +728,7 @@ private fun iconForTab(tab: HorusModeTab): ImageVector = when (tab) {
     HorusModeTab.BRIEF -> Icons.Default.Dashboard
     HorusModeTab.IDE -> Icons.Default.DeveloperBoard
     HorusModeTab.INTELLIGENCE -> Icons.Default.AutoAwesome
+    HorusModeTab.PHONE -> Icons.Default.PhoneAndroid
     HorusModeTab.DEVELOPER -> Icons.Default.Code
     HorusModeTab.RESEARCH -> Icons.Default.Science
     HorusModeTab.WORKFORCE -> Icons.Default.Groups

@@ -45,7 +45,12 @@ from horus.protocol.events import AcceptanceState, ProtocolEvent, SessionEventJo
 from horus.protocol.worklock import repo_work_lock
 from horus.quality.orchestrator import orchestrate_engineering_task, run_s10_independent_qca
 from horus.quality.pqe import compute_workspace_tree_sha256
-from horus.quality.procedures import extract_requirement_checklist, index_repository, not_a_project
+from horus.quality.procedures import (
+    extract_requirement_checklist,
+    index_repository,
+    not_a_project,
+    select_relevant_tests,
+)
 from horus.quality.test_engineer import register_test_engineering_tools
 from horus.quality.verifier import run_deterministic_quality_checks
 from horus.repository import TraversalLimits, walk_repository
@@ -1505,7 +1510,12 @@ class HorusRuntimeController:
         on_loop_event = self._loop_events(corr_id, read_only=read_only)
         if resume_note:
             expanded_obj = f"{resume_note}\n\n{expanded_obj}"
-        if not read_only and self.route_coding_chat and self.provider == "ollama" and is_coding_request(raw_objective):
+        # The procedure repairs code its tests describe. With no tests it stops before it asks the model
+        # anything, so a new or untested project gets the tool loop, which can create, run and fix files.
+        # An explicit mission always takes the procedure, because that is where its grant is checked.
+        if (not read_only and self.route_coding_chat and self.provider == "ollama"
+                and is_coding_request(raw_objective)
+                and ((os.environ.get("HORUS_MISSION_ID") or "").strip() or select_relevant_tests(self.repo))):
             return self._run_chat_task(raw_objective, expanded_obj, corr_id, on_loop_event, attached, blocked,
                                        original_files=original, binding=binding)
         if self._interaction == "plan" and not broad_workspace:

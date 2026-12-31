@@ -26,6 +26,7 @@ enum class HorusModeTab(
     BRIEF("brief", "Daily Brief", "Brief", "Brief", "Missions, backlog and node health"),
     INTELLIGENCE("intelligence", "Dual Intelligence", "Intel", "Compare", "Ask two local models and compare their answers"),
     DEVELOPER("developer", "HORUS Chat", "Chat", "Chat", "Chat with the HORUS session on your PC; missions, diffs and checkpoints"),
+    PHONE("phone", "HORUS on this phone", "Phone", "On phone", "Chat with a model that runs on this phone and works offline"),
     RESEARCH("research", "Research Lab", "Lab", "Lab", "Sandboxed experiments and QEC benchmarks"),
     ISIS("isis", "ISIS Voice", "ISIS", "Voice", "Speak a request and route it"),
     SETTINGS("settings", "Workstation Setup", "Setup", "Setup", "Pairing, local models and the HORUS Keyboard");
@@ -57,7 +58,7 @@ enum class HorusDestination(
     val tabs: List<HorusModeTab>,
     val inNavigation: Boolean = true,
 ) {
-    MISSIONS("missions", "Missions", listOf(HorusModeTab.DEVELOPER, HorusModeTab.INTELLIGENCE, HorusModeTab.ISIS)),
+    MISSIONS("missions", "Missions", listOf(HorusModeTab.DEVELOPER, HorusModeTab.PHONE, HorusModeTab.INTELLIGENCE, HorusModeTab.ISIS)),
     CODE("code", "Code", listOf(HorusModeTab.WORKSTATION, HorusModeTab.TERMINAL)),
     QUANTUM("quantum", "Quantum", listOf(HorusModeTab.IDE, HorusModeTab.RESEARCH)),
     EQD("eqd", "EQD", listOf(HorusModeTab.WORKFORCE)),

@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +46,16 @@ internal fun HorusChatScreen(
     val selectedModel = thread.chosenModel ?: defaultModel
     val neon = thread.neonModel
     val app = LocalContext.current.applicationContext
-    val preferred = neon?.let { "Neon · ${it.name}" } ?: selectedModel.ifBlank { "Automatic" }
+    val focus = LocalFocusManager.current
+    val phone = thread.phoneModel
+    LaunchedEffect(thread) {
+        // A new chat keeps using the phone once the operator has picked it.
+        if (thread.route == null && thread.chosenModel == null && thread.neonModel == null) {
+            thread.phoneModel = withContext(Dispatchers.IO) { PhoneModels.chatDefault(app) }
+        }
+    }
+    val preferred = phone?.let { "This phone · ${phoneModelName(it)}" }
+        ?: neon?.let { "Neon · ${it.name}" } ?: selectedModel.ifBlank { "Automatic" }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(color = HorusPalette.BgCard) {
             Row(
@@ -94,9 +104,11 @@ internal fun HorusChatScreen(
                             Text("What can I help with?", style = MaterialTheme.typography.headlineSmall,
                                 fontFamily = HorusFonts.Display)
                             Spacer(Modifier.height(10.dp))
-                            Text(if (neon == null) "No tools run here. HORUS nodes may retain messages in receipts."
+                            Text(if (phone != null) "Runs on this phone and works offline. Nothing is sent anywhere."
+                                else if (neon == null) "No tools run here. HORUS nodes may retain messages in receipts."
                                 else "Neon may retain prompts. Do not share secrets or private work.", color = HorusPalette.TextSecondary,
                                 style = MaterialTheme.typography.bodySmall)
+                            if (phone == null) TextButton(onClick = { picker = true }) { Text("Use a model on this phone") }
                         }
                     }
                 }
@@ -111,8 +123,11 @@ internal fun HorusChatScreen(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Question(question)
+                            if (thread.partial.isNotEmpty()) FormattedAiMessage(thread.partial)
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text("Waiting for HORUS…", color = HorusPalette.TextSecondary)
+                            if (thread.partial.isEmpty()) Text(
+                                if (phone != null) "Starting the model on this phone. The first answer takes longer."
+                                else "Waiting for HORUS…", color = HorusPalette.TextSecondary)
                         }
                     }
                 }
@@ -143,8 +158,10 @@ internal fun HorusChatScreen(
                     onClick = {
                         if (sending) model.stop(thread)
                         else if (thread === model.active) {
+                            focus.clearFocus() // the keyboard would cover the answer
                             model.send { prompt, route ->
-                                if (neon == null) inferChat(coordinator, prompt, route, selectedModel)
+                                if (phone != null) phoneReply(app, thread.turns, prompt, route, phone) { thread.partial = it }
+                                else if (neon == null) inferChat(coordinator, prompt, route, selectedModel)
                                 else gatewayReply(NeonGateway.request(app, gatewayPayload(prompt, route, neon)), neon)
                             }
                         }
@@ -206,10 +223,21 @@ internal fun HorusChatScreen(
             LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), contentPadding = PaddingValues(16.dp)) {
                 item {
                     Text("Model for this chat", style = MaterialTheme.typography.titleLarge)
-                    if (thread.route != null) Text("Start a new chat to switch between local and cloud.",
+                    if (thread.route != null) Text("Start a new chat to switch between this phone, your PC and the cloud.",
                         color = HorusPalette.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    TextButton(enabled = thread.route != NEON_ROUTE,
-                        onClick = { thread.neonModel = null; thread.chosenModel = null; picker = false }) {
+                    if (thread.route == null || thread.route == PHONE_ROUTE) {
+                        PhoneModelChoices(phone) { file ->
+                            thread.phoneModel = file
+                            thread.neonModel = null
+                            thread.chosenModel = null
+                            picker = false
+                        }
+                        HorizontalDivider()
+                    }
+                    TextButton(enabled = thread.route != NEON_ROUTE && thread.route != PHONE_ROUTE, onClick = {
+                        PhoneModels.setChatDefault(app, false)
+                        thread.phoneModel = null; thread.neonModel = null; thread.chosenModel = null; picker = false
+                    }) {
                         Text("Use default · " + defaultModel.ifBlank { "Automatic" })
                     }
                     if (options == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -218,15 +246,20 @@ internal fun HorusChatScreen(
                 if (thread.route == null || thread.route == NEON_ROUTE) {
                     item {
                         NeonChoices(neon, onSetup = { picker = false; onOpenSettings() }) { selection ->
+                            PhoneModels.setChatDefault(app, false)
+                            thread.phoneModel = null
                             thread.neonModel = selection
                             thread.chosenModel = null
                             picker = false
                         }
                     }
                 }
-                items(if (thread.route == NEON_ROUTE) emptyList() else options.orEmpty()) { tag ->
-                    Text(tag, color = if (neon == null && tag == selectedModel) HorusPalette.AccentCyan else HorusPalette.TextPrimary,
-                        modifier = Modifier.fillMaxWidth().clickable { thread.neonModel = null; thread.chosenModel = tag; picker = false }
+                items(if (thread.route == NEON_ROUTE || thread.route == PHONE_ROUTE) emptyList() else options.orEmpty()) { tag ->
+                    Text(tag, color = if (phone == null && neon == null && tag == selectedModel) HorusPalette.AccentCyan else HorusPalette.TextPrimary,
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            PhoneModels.setChatDefault(app, false)
+                            thread.phoneModel = null; thread.neonModel = null; thread.chosenModel = tag; picker = false
+                        }
                             .padding(vertical = 14.dp))
                 }
                 item {

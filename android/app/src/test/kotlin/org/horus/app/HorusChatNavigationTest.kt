@@ -33,12 +33,19 @@ class HorusChatNavigationTest {
 
     @Test fun existingRouteIdsStayStable() {
         for (id in listOf("workstation", "terminal", "ide", "workforce", "brief",
-                          "intelligence", "developer", "research", "isis", "settings")) {
+                          "intelligence", "developer", "phone", "research", "isis", "settings")) {
             assertEquals(id, HorusModeTab.fromId(id).id)
         }
         // A place id opens that place's first screen; "missions" is what the keyboard's "→ Task" sends.
         assertEquals(HorusModeTab.DEVELOPER, HorusModeTab.fromId("missions"))
         assertEquals(HorusModeTab.WORKSTATION, HorusModeTab.fromId("no-such-id"))
+    }
+
+    /** The phone's chat screen was once left in the app with nothing that opened it. */
+    @Test fun phoneChatIsBesideTheSessionChat() {
+        assertEquals(HorusDestination.MISSIONS, HorusDestination.of(HorusModeTab.PHONE))
+        assertEquals("On phone", HorusModeTab.PHONE.switchLabel)
+        assertEquals(1, HorusCommandPaletteCatalog.buildDefaultEntries().count { it.id == "tab_phone" })
     }
 
     @Test fun paletteOffersOpenChatOnce() {

@@ -29,6 +29,10 @@ internal class ChatThread {
     var issue by mutableStateOf<String?>(null)
     var chosenModel by mutableStateOf<String?>(null)
     internal var neonModel by mutableStateOf<NeonModel?>(null)
+    /** File name of a model that runs inside this app, with no server or network. */
+    internal var phoneModel by mutableStateOf<String?>(null)
+    /** The answer so far, for models that stream. */
+    var partial by mutableStateOf("")
     var route: String? = null
     var job: Job? = null
     val title get() = (turns.firstOrNull()?.question ?: pending ?: draft).trim()
@@ -135,6 +139,7 @@ class HorusChatModel : ViewModel() {
         thread.job?.cancel()
         thread.job = null
         thread.pending = null
+        thread.partial = ""
         // A blocking network call can finish on the server. Never append its late response.
     }
 
@@ -143,7 +148,7 @@ class HorusChatModel : ViewModel() {
         val question = thread.draft.trim()
         if (thread.pending != null || question.isBlank()) return
         val prompt = try {
-            if (thread.neonModel == null) chatPrompt(thread.turns, question) else question
+            if (thread.neonModel == null && thread.phoneModel == null) chatPrompt(thread.turns, question) else question
         } catch (_: IllegalArgumentException) {
             thread.issue = "Shorten this message to fit the local context window."
             return
@@ -151,6 +156,7 @@ class HorusChatModel : ViewModel() {
         val route = thread.route
         thread.issue = null
         thread.pending = question
+        thread.partial = ""
         threads = listOf(thread) + (threads - thread)
         thread.job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val owner = coroutineContext[Job]
@@ -172,6 +178,7 @@ class HorusChatModel : ViewModel() {
             } finally {
                 if (thread.job === owner) {
                     thread.pending = null
+                    thread.partial = ""
                     thread.job = null
                 }
             }
