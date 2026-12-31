@@ -49,7 +49,7 @@ class WorkstationCleanupTest {
 
     @Test
     fun `screen ids that intents and the command palette use are unchanged`() {
-        val ids = listOf("workstation", "terminal", "ide", "workforce", "brief", "intelligence", "developer", "research", "isis", "settings")
+        val ids = listOf("workstation", "terminal", "ide", "workforce", "brief", "intelligence", "developer", "phone", "research", "isis", "settings")
         assertEquals(ids, HorusModeTab.entries.map { it.id })
         for (id in ids) assertEquals(id, HorusModeTab.fromId(id.uppercase()).id)
         assertEquals(HorusModeTab.WORKSTATION, HorusModeTab.fromId("no-such-tab"))

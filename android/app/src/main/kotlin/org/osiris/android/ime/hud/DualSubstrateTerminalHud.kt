@@ -47,12 +47,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.osiris.android.ime.ai.AiAction
 import org.osiris.android.ime.ai.AiBackendRouter
 import org.osiris.android.ime.ai.EnhanceIntent
@@ -471,7 +473,7 @@ class DualSubstrateHudController(
     fun refreshLoopbackAndModelHealth() {
         scope.launch {
             val health = dispatcher.probeHealth()
-            val model = liteRtEngine.ensureLoaded()
+            val model = withContext(Dispatchers.IO) { liteRtEngine.peek() }
             val keySealed = apiKeyVault.hasKey(activeProviderSupplier())
             _state.update { it.copy(health = health, modelStatus = model, cloudKeyConfigured = keySealed) }
         }

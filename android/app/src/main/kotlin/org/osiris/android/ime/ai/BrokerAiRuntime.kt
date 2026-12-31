@@ -1,7 +1,6 @@
 package org.osiris.android.ime.ai
 
 import android.content.Context
-import org.osiris.android.ime.ai.LiteRtAutoEnhanceEngine
 import java.io.File
 
 /**
@@ -22,12 +21,27 @@ object BrokerAiRuntime {
         return LiteRtAutoEnhanceEngine(context.applicationContext ?: context).also { engine = it }
     }
 
-    /** Never hand a recreated IME the dispatcher that its predecessor just closed. */
-    @Synchronized
-    fun release(owner: LiteRtAutoEnhanceEngine) {
-        if (engine === owner) engine = null
-        owner.shutdown()
-    }
+    private const val PREFS = "phone_models"
+    private const val CHOSEN = "chosen"
+
+    /** The model the operator picked for this phone. The keyboard and the app's chat both use it. */
+    fun chosenModel(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(CHOSEN, null)
+
+    fun chooseModel(context: Context, filename: String) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(CHOSEN, filename).apply()
+
+    fun isNpuModel(name: String): Boolean = name.contains("npu", ignoreCase = true)
+
+    fun loadOrder(context: Context): List<File> =
+        loadOrder(discoverLitertLmModels(context), chosenModel(context))
+
+    /** The chosen model first, then an NPU build, then the first model that runs on GPU or CPU. */
+    internal fun loadOrder(installed: List<File>, chosen: String?): List<File> = listOfNotNull(
+        installed.firstOrNull { it.name == chosen },
+        installed.firstOrNull { isNpuModel(it.name) },
+        installed.firstOrNull { !isNpuModel(it.name) }
+    ).distinct()
 
     /** Phase-4.1 model discovery: both internal and app-specific external models dirs. */
     fun modelDiscoveryDirs(context: Context): List<File> {

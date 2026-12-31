@@ -185,6 +185,7 @@ data class CommandPaletteEntry(
 object HorusCommandPaletteCatalog {
     fun buildDefaultEntries(): List<CommandPaletteEntry> = listOf(
         CommandPaletteEntry("tab_chat", "Navigation", "Open Chat", "Start or continue a conversation with HORUS", keywords = listOf("chat", "ask", "conversation")),
+        CommandPaletteEntry("tab_phone", "Navigation", "Open Chat on this phone", "A model inside HORUS that works offline", keywords = listOf("offline", "local", "gemma", "model")),
         CommandPaletteEntry("tab_workstation", "Navigation", "Open Workspace", "Editor, verifier & evidence; layout follows the hinge", "⌘W", listOf("fold", "workspace")),
         CommandPaletteEntry("tab_ide", "Navigation", "Open Quantum Agent Lab (Antigravity IDE)", "3D quantum histograms, Heavy-Hex/QCCD topology & pass lab", "⌘I", listOf("quantum", "circuit", "3d")),
         CommandPaletteEntry("tab_terminal", "Navigation", "Open HORUS Live Terminal", "Interactive Node Alpha / Node Beta session terminal", "⌘J", listOf("cli", "shell")),

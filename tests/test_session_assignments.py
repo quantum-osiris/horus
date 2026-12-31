@@ -28,6 +28,12 @@ def session(tmp_path, monkeypatch):
     return repo, db, sid
 
 
+def _add_test(repo, db):
+    """A project with a test, and a session that starts after it, as chat needs to reach the procedure."""
+    (repo / "test_a.py").write_text("def test_a():\n    assert True\n")
+    return SessionService([repo], db_path=db).create_session({"model": "fixture:latest"})["session_id"]
+
+
 REQUEST = {"text": "Check the code", "kind": "task", "request_id": "same", "acceptance_tests": ["/t.py"]}
 
 
@@ -55,6 +61,7 @@ def test_changed_request_conflicts_even_before_journal(session, change):
 @pytest.mark.parametrize("kind", ["chat", "task"])
 def test_worker_uses_one_assignment_per_request_including_resume(session, monkeypatch, kind):
     repo, db, sid = session
+    sid = _add_test(repo, db)
     calls = []
 
     def dispatch(**kwargs):
@@ -99,6 +106,31 @@ def test_worker_uses_one_assignment_per_request_including_resume(session, monkey
         assert routing["engine_id"] == call["preferred_engine"]
         assert routing["model"] == call["preferred_model"]
         assert set(routing["competencies"].values()) == {"UNQUALIFIED"}
+
+
+@pytest.mark.parametrize("has_tests", [False, True])
+def test_chat_change_uses_the_tool_loop_until_the_project_has_tests(session, monkeypatch, has_tests):
+    """In an empty folder the procedure stopped before asking the model, so no file was ever written."""
+    repo, db, sid = session
+    if has_tests:
+        sid = _add_test(repo, db)
+    used = []
+    monkeypatch.setattr(runtime.HorusRuntimeController, "_run_chat_task",
+                        lambda self, *a, **k: used.append("procedure") or {"ok": True})
+
+    def loop(*_args, **_kwargs):
+        used.append("loop")
+        raise RuntimeError("stop here: only the route is under test")
+
+    monkeypatch.setattr(runtime, "run_loop", loop)
+    ctrl = runtime.HorusRuntimeController(repo=repo, db_path=db, session_id=sid)
+    try:
+        ctrl.run_conversational_objective("Create calculator.py with add and multiply", request_id="new")
+    except RuntimeError:
+        pass
+    finally:
+        ctrl.close()
+    assert used[:1] == (["procedure"] if has_tests else ["loop"])
 
 
 @pytest.mark.parametrize("kind", ["chat", "task"])
