@@ -52,9 +52,27 @@ _TELEMETRY_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _DIGIT_RE = re.compile(r"\d+")
+_EXPLICIT_LINE_REF_RE = re.compile(r"\b(?:lines?|L)\s*(\d{1,5})\b", re.IGNORECASE)
 _EARLIER_PLAN_RE = re.compile(
-    r"\b(?:first draft|earlier (?:draft|plan|suggestion|idea)|old (?:plan|draft|ticket)|previously|initially|"
-    r"suggested keeping|mentioned polling)\b",
+    r"\b(?:first draft|earlier (?:draft|plan|suggestion|idea|decision|version|note|proposal)|"
+    r"old (?:plan|draft|ticket|version|rule)|prior (?:draft|plan|ticket|decision|version)|"
+    r"initial(?:ly| draft| plan)?|original(?:ly| draft| plan)?|previously|at first|superseded|deprecated)\b",
+    re.IGNORECASE,
+)
+_NORMATIVE_REQUIREMENT_RE = re.compile(
+    r"(?:^\s*(?:#{1,6}\s|\d+[.)]\s|[-*]\s+\[[ xX]\]\s))|"
+    r"\b(?:must|shall|should|never|do\s+not|don't|require(?:d|s|ment|ments)?|ensure|preserve|verify|"
+    r"implement|enforce|forbid|prohibit|refuse|reject|mandatory|goal|non[-_ ]?goal|constraint|"
+    r"acceptance|rollback|correction|supersede[sd]?|target\s+node|node\s+(?:alpha|beta))\b",
+    re.IGNORECASE,
+)
+_DIAGNOSTIC_SIGNAL_RE = re.compile(
+    r"(?:\b(?:pid|tid|uid|rss|vram|lat|latency|elapsed|seq|tx|rx|retry|heartbeat|status|errno|rc)"
+    r"\s*[=:]\s*[\w./-]+)|"
+    r"(?:\b\d+(?:\.\d+)?\s*(?:ms|us|ns|mib|gib|kb|mb|gb|tok/s|fps|hz)\b)|"
+    r"(?:\b0x[0-9a-f]{4,}\b)|"
+    r"(?:\b(?:debug|trace|heartbeat|metric|telemetry|healthcheck|keepalive|ping|pong|"
+    r"observation|snapshot|reconnect|connected|disconnected)\b)",
     re.IGNORECASE,
 )
 _STOPWORDS = {
@@ -79,8 +97,9 @@ _STOPWORDS = {
     "correction",
     "replacing",
     "instead",
-    "suggested",
-    "mentioned",
+    "prior",
+    "initial",
+    "original",
     "per",
     "not",
     "use",
@@ -204,12 +223,16 @@ def nodes_named(text: str) -> set[str]:
     return {k for k in KNOWN_NODES if re.search(rf"\bnode[\s_-]*{k}\b|\b{k}\b", t)}
 
 
-def detect_telemetry_lines(lines: list[str]) -> set[int]:
-    """Identify repeated periodic diagnostic/log lines (1-based) so they cannot bloat extraction or leak as rules."""
+def detect_telemetry_provenance(lines: list[str]) -> tuple[set[int], list[dict[str, Any]]]:
+    """Identify repeated diagnostic/log lines (1-based) and emit ignored-region provenance without dropping requirements."""
     templates: dict[int, str] = {}
     counts: Counter[str] = Counter()
     for idx, ln in enumerate(lines, 1):
         if _TELEMETRY_PREFIX_RE.match(ln):
+            # Never collapse a timestamped chat/note line that explicitly states a normative correction/goal/requirement header.
+            body_after_prefix = _TELEMETRY_PREFIX_RE.sub("", ln, count=1).strip()
+            if re.match(r"^(?:goal|requirement|constraint|correction|acceptance|non[-_ ]?goal)\s*:", body_after_prefix, re.I):
+                continue
             skel = _DIGIT_RE.sub("#", ln.strip().lower())
             templates[idx] = skel
             counts[skel] += 1
@@ -218,6 +241,11 @@ def detect_telemetry_lines(lines: list[str]) -> set[int]:
     positions: dict[str, list[int]] = {}
     for idx, ln in enumerate(lines, 1):
         if idx in flagged or not ln.strip():
+            continue
+        # Never treat genuine repeated user requirements, headings, or checklist items as diagnostic telemetry.
+        if _NORMATIVE_REQUIREMENT_RE.search(ln):
+            continue
+        if not _DIAGNOSTIC_SIGNAL_RE.search(ln):
             continue
         skel = _DIGIT_RE.sub("#", ln.strip().lower())
         positions.setdefault(skel, []).append(idx)
@@ -233,6 +261,25 @@ def detect_telemetry_lines(lines: list[str]) -> set[int]:
     if len(periodic_templates) >= 3:
         for skel in periodic_templates:
             flagged.update(positions[skel])
+
+    regions: list[dict[str, Any]] = []
+    for a, b in _ranges(sorted(flagged)):
+        regions.append(
+            {
+                "start_line": a,
+                "end_line": b,
+                "count": b - a + 1,
+                "kind": "periodic_telemetry",
+                "reason": "repeated diagnostic telemetry/log lines collapsed as non-normative evidence noise",
+                "sample": lines[a - 1][:120] if 1 <= a <= len(lines) else "",
+            }
+        )
+    return flagged, regions
+
+
+def detect_telemetry_lines(lines: list[str]) -> set[int]:
+    """Identify repeated periodic diagnostic/log lines (1-based) so they cannot bloat extraction or leak as rules."""
+    flagged, _ = detect_telemetry_provenance(lines)
     return flagged
 
 
@@ -276,14 +323,20 @@ def _link_cross_chunk_supersedes(
     corr_text = item.get("text", "") + " " + " ".join(
         raw_lines[n - 1] for n in (item.get("lines") or []) if 1 <= n <= len(raw_lines)
     )
+    own_min = min(item.get("lines") or [len(raw_lines) + 1])
+    explicit_refs = [
+        int(m)
+        for m in _EXPLICIT_LINE_REF_RE.findall(corr_text)
+        if 1 <= int(m) < own_min and int(m) not in telemetry and int(m) not in (item.get("lines") or [])
+    ]
     corr_kw = _keywords(corr_text)
     mentions_earlier = bool(_EARLIER_PLAN_RE.search(corr_text))
     best_lines: list[int] = []
     best_score = 0
     for anc in anchors:
-        if anc.get("kind") not in ("assumption", "constraint", "goal"):
+        if anc.get("kind") not in ("assumption", "constraint", "goal", "non_goal", "action"):
             continue
-        anc_lines = [n for n in (anc.get("lines") or []) if n not in (item.get("lines") or [])]
+        anc_lines = [n for n in (anc.get("lines") or []) if n not in (item.get("lines") or []) and n < own_min]
         if not anc_lines:
             continue
         anc_raw = anc.get("text", "") + " " + " ".join(
@@ -295,7 +348,7 @@ def _link_cross_chunk_supersedes(
         if score > best_score and (overlap >= 1 or (mentions_earlier and is_prior_draft)):
             best_score = score
             best_lines = anc_lines
-    item["supersedes"] = sorted(set(cur_sup) | set(best_lines))[:12]
+    item["supersedes"] = sorted(set(cur_sup) | set(explicit_refs) | set(best_lines))[:12]
 
 
 def _chat_accepts_num_ctx(fn: Callable[..., str]) -> bool:
@@ -352,7 +405,7 @@ class Planner:
 
     # -- Auto Enhance -----------------------------------------------------------------------------
     def extract(self, intake: Intake) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        telemetry = detect_telemetry_lines(intake.lines)
+        telemetry, telemetry_regions = detect_telemetry_provenance(intake.lines)
         chunks = intake.chunks(self.chunk_chars, overlap=OVERLAP_LINES)
         key = hashlib.sha256(f"v2\n{self.model}\n{OVERLAP_LINES}\n{_EXTRACT_SYS}\n{intake.typed}".encode()).hexdigest()[:12]
         cache = self.work_dir / intake.input_sha256[:24] / f"c{self.chunk_chars}-{key}"
@@ -408,6 +461,7 @@ class Planner:
             "num_ctx": self.num_ctx,
             "overlap_lines": OVERLAP_LINES,
             "collapsed_telemetry_lines": len(telemetry),
+            "ignored_regions": telemetry_regions,
             "chunks": [
                 {
                     "index": r["index"],
@@ -485,6 +539,7 @@ class Planner:
             return [], [], [f"L{start}-{end}: {str(exc)[:120]}"]
 
         items = []
+        chunk_anchors: list[dict[str, Any]] = list(anc)
         for it in _as_items((data or {}).get("items") if isinstance(data, dict) else data):
             kind = str(it.get("kind") or "evidence").lower()
             it["kind"] = kind if kind in KINDS else "evidence"
@@ -494,9 +549,11 @@ class Planner:
                 continue
             if "supersedes" in it:
                 it["supersedes"] = [n for n in it["supersedes"] if 1 <= n <= end and n not in telem]
-            _link_cross_chunk_supersedes(it, anc, intake.lines, telem)
+            _link_cross_chunk_supersedes(it, chunk_anchors, intake.lines, telem)
             it["source"] = "paste"
             items.append(it)
+            if kind in ANCHOR_KINDS and it["lines"]:
+                chunk_anchors.append({"kind": kind, "lines": list(it["lines"]), "text": it["text"][:120]})
         return items, [[start, end]], []
 
     def reduce(self, items: list[dict[str, Any]], depth: int = 0) -> list[dict[str, Any]]:
@@ -530,7 +587,7 @@ class Planner:
             red += [
                 x
                 for x in g
-                if x.get("kind") in ("correction", "constraint", "question", "non_goal", "acceptance")
+                if x.get("kind") in ("correction", "conflict", "constraint", "question", "non_goal", "acceptance", "goal")
                 and _norm(x["text"]) not in kept
             ]
             out += red

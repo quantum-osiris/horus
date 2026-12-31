@@ -18,9 +18,19 @@ from horus.protocol.events import ProtocolEvent
 _THINK_TAG_RE = re.compile(r"</?(?:think|thinking|reasoning)>", re.IGNORECASE)
 _TEST_FILE_RE = re.compile(r"(?:^|/)(?:tests?/|test_[^/]*$|[^/]*(?:_test|\.test|\.spec|Test)\.[^/]+$)")
 
-WAITING, PLANNING, RUNNING, TOOL, RISK, DONE, STOPPED = (
-    "Waiting", "Planning...", "Running", "Running Tool", "Risk Found", "Completed", "Stopped")
-ACTIVE_STATES = frozenset({PLANNING, RUNNING, TOOL})
+WAITING, PLANNING, ANALYZING, RUNNING, TOOL, GENERATING, WRITING_CODE, RISK, DONE, STOPPED = (
+    "Waiting",
+    "Planning...",
+    "Analyzing...",
+    "Running",
+    "Running Tool",
+    "Generating..",
+    "Writing Code",
+    "Risk Found",
+    "Completed",
+    "Stopped",
+)
+ACTIVE_STATES = frozenset({PLANNING, ANALYZING, RUNNING, TOOL, GENERATING, WRITING_CODE})
 
 
 @dataclass(eq=False)
@@ -88,6 +98,16 @@ class Patch(Block):
 
 
 @dataclass
+class AgentToolEntry:
+    call_id: str
+    name: str
+    target: str = ""
+    seconds: float | None = None
+    lines: list[str] = field(default_factory=list)
+    warning: str = ""
+
+
+@dataclass
 class Agent:
     key: str
     role: str
@@ -96,6 +116,8 @@ class Agent:
     state: str = WAITING
     task: str = ""
     activity: str = ""
+    tools: list[AgentToolEntry] = field(default_factory=list)
+    collapsed: bool = False
     started: float | None = None
     seconds: float | None = None
 
@@ -195,10 +217,14 @@ class Transcript:
             self._progress(str(p.get("engine_id") or "engine"), str(p.get("detail") or ""), now)
         elif et == "task.updated" and (ev.task_id or p.get("task_id")) and p.get("status") == "EXECUTING":
             self._runner(str(p.get("engine_id") or "engine"), now, model=str(p.get("model") or ""))
+        elif et == "team.planning":
+            self._planning(p, now)
         elif et == "team.planned":
             self._plan(p, now)
         elif et == "team.part.updated":
             self._part(p, now)
+        elif et == "team.tool.updated":
+            self._agent_tool(p, now)
         elif et == "team.review.completed":
             self._review(p, now)
         elif et == "verification.completed":
@@ -329,19 +355,88 @@ class Transcript:
             agent.activity = detail
             crew.revision += 1
 
+    def _planning(self, p: dict[str, Any], now: float) -> None:
+        """Phase 1: Lead ARCHITECT spin-up before sub-agent delegation."""
+        self._close_text(now)
+        crew = self.agents or self.add(Agents())
+        arch = crew.find("planner")
+        if arch is None:
+            arch = Agent(
+                key="planner",
+                role="ARCHITECT",
+                engine=str(p.get("planner") or "native_horus"),
+                model=str(p.get("model") or ""),
+            )
+            crew.agents.insert(0, arch)
+        self._set(crew, arch, PLANNING, now)
+        arch.task = str(p.get("task") or "Decomposing target endpoints and test suite...")
+        arch.activity = str(p.get("activity") or "")
+        crew.revision += 1
+
     def _plan(self, p: dict[str, Any], now: float) -> None:
         self._close_text(now)
         crew = self.agents or self.add(Agents())
+        prev_arch = crew.find("planner")
+        arch_elapsed = (
+            float(p["wall_s"])
+            if p.get("wall_s") is not None
+            else (now - prev_arch.started if prev_arch and prev_arch.started is not None else None)
+        )
         crew.agents = []
         parts = [part for part in p.get("parts") or [] if isinstance(part, dict)]
-        crew.agents.append(Agent(key="planner", role="ARCHITECT", engine=str(p.get("planner") or ""), state=DONE,
-                                 task=f"planned {len(parts)} part{'s' * (len(parts) != 1)}"))
+        arch = Agent(
+            key="planner",
+            role="ARCHITECT",
+            engine=str(p.get("planner") or ""),
+            state=DONE,
+            task=str(p.get("summary") or f"planned {len(parts)} part{'s' * (len(parts) != 1)}"),
+            seconds=arch_elapsed,
+        )
+        crew.agents.append(arch)
         for part in parts:
             files = [str(f) for f in part.get("files") or []]
-            crew.agents.append(Agent(key=str(part.get("id") or ""), role=role_for(files), engine=str(part.get("engine") or ""),
+            role = str(part.get("role") or role_for(files))
+            crew.agents.append(Agent(key=str(part.get("id") or ""), role=role, engine=str(part.get("engine") or ""),
                                      model=str(part.get("model") or ""), task=", ".join(files)))
         crew.agents.append(Agent(key="reviewer", role="AUDITOR", engine=str(p.get("reviewer") or ""),
                                  task="independent review of the combined change"))
+        crew.revision += 1
+
+    def _agent_tool(self, p: dict[str, Any], now: float) -> None:
+        """Phase 3: Attach live tool invocation, stdout/diff lines, and warnings to a sub-agent card."""
+        crew = self.agents or self.add(Agents())
+        key = str(p.get("agent_key") or p.get("part_id") or "")
+        agent = crew.find(key)
+        if agent is None:
+            return
+        call_id = str(p.get("call_id") or f"t_{len(agent.tools) + 1}")
+        entry = next((t for t in agent.tools if t.call_id == call_id), None)
+        if entry is None:
+            entry = AgentToolEntry(
+                call_id=call_id,
+                name=str(p.get("tool_name") or "tool"),
+                target=str(p.get("target") or ""),
+            )
+            agent.tools.append(entry)
+        if p.get("duration_ms") is not None:
+            entry.seconds = float(p["duration_ms"]) / 1000.0
+        elif p.get("seconds") is not None:
+            entry.seconds = float(p["seconds"])
+        if p.get("lines"):
+            entry.lines = [str(ln) for ln in p["lines"]][:8]
+        if p.get("warning"):
+            entry.warning = str(p["warning"])
+        badge = str(p.get("state") or "")
+        state_map = {
+            "ANALYZING": ANALYZING,
+            "TOOL": TOOL,
+            "GENERATING": GENERATING,
+            "WRITING_CODE": WRITING_CODE,
+            "RISK": RISK,
+            "DONE": DONE,
+        }
+        if badge in state_map:
+            self._set(crew, agent, state_map[badge], now)
         crew.revision += 1
 
     def _part(self, p: dict[str, Any], now: float) -> None:
@@ -350,13 +445,24 @@ class Transcript:
         files = [str(f) for f in p.get("files") or []]
         agent = crew.find(key)
         if agent is None:
-            agent = Agent(key=key, role=role_for(files), engine=str(p.get("engine") or ""), task=", ".join(files))
+            agent = Agent(key=key, role=str(p.get("role") or role_for(files)), engine=str(p.get("engine") or ""), task=", ".join(files))
             crew.agents.append(agent)
         agent.engine = str(p.get("engine") or agent.engine)
         agent.model = str(p.get("model") or agent.model)
         status = str(p.get("status") or "")
-        state = {"RUNNING": RUNNING, "INTEGRATED": DONE, "PLANNED": WAITING, "CANCELLED": STOPPED}.get(status, RISK)
+        state = {
+            "RUNNING": RUNNING,
+            "ANALYZING": ANALYZING,
+            "TOOL": TOOL,
+            "GENERATING": GENERATING,
+            "WRITING_CODE": WRITING_CODE,
+            "INTEGRATED": DONE,
+            "PLANNED": WAITING,
+            "CANCELLED": STOPPED,
+        }.get(status, RISK)
         self._set(crew, agent, state, now)
+        if p.get("activity"):
+            agent.activity = str(p["activity"]).strip()[:200]
         if p.get("wall_s") is not None:
             agent.seconds = float(p["wall_s"])
         if state == RISK:

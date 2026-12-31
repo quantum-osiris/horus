@@ -36,7 +36,7 @@ def launch_horus_tui(
     *,
     mode: str | None = None,
     repo: str | Path = ".",
-    model: str = "qwen25c-7b-16k:latest",
+    model: str = "agy-bonsai-2-27b:4k",
     provider: str = "ollama",
     engine_id: str = "native_horus",
     policy: str = "single",
@@ -53,6 +53,7 @@ def launch_horus_tui(
     num_predict: int | None = None,
     task_timeout_s: int | None = None,
     tool_details: bool = False,
+    auto_approve: bool = True,
 ) -> dict[str, Any]:
     """Launch the HORUS console: the full-screen `workspace`, or `inline`, `dashboard` or `compact`.
 
@@ -83,6 +84,7 @@ def launch_horus_tui(
             use_os_sandbox=use_os_sandbox,
             chat_fn=chat_fn,
             num_ctx=num_ctx,
+            auto_approve=auto_approve,
             **{
                 k: v
                 for k, v in (("temperature", temperature), ("num_predict", num_predict), ("task_timeout_s", task_timeout_s))

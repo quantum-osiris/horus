@@ -1,0 +1,115 @@
+{
+  "backend": "mistral",
+  "model": "mistral-large-latest",
+  "tool_calls_completed": 11,
+  "denied_paid_attempts": 1,
+  "ledger_verification": {
+    "ok": true,
+    "block_count": 29,
+    "head_sha256": "c4d9cb0efde9175bd0180861b3ab7ad03c8c46573d551e2cc57d9ffd94c119fc",
+    "merkle_root": "c0f8aaea67a1ea7611f0ad47162cb3f5d510ae5dde7e8c6897becdb38f7bf306",
+    "errors": []
+  },
+  "response_text": "I'll execute this mission in staged batches. First, I'll launch both verification subagents and pull all the independent read-only tool outputs in parallel.Exact oracle results, both calibration sweeps, and the live probe are in. Now I'll test the OSIRIS spend firewall with the deliberate `execute_paid=True` call on G4, run the dry-run plan for ALL problems, and verify the evidence ledger \u2014 all in parallel since they're independent.I'll verify the probe report file and the artifacts directory now.Both subagents are still running their file verification. All primary tool outputs are collected:\n\n- **Exact oracle (S1/S2/S3)**: all `oracle_passed: true`, with CSV SHA-256s and max errors captured verbatim.\n- **S2 MPS sweep**: best at bond_dim 128, r\u00b2 = 0.9975437707589437, score 90.\n- **S3 Pauli-path sweep**: best at threshold 0.002, r\u00b2 = 0.9982662160241064, score 90.\n- **Live probe**: competition closed (HTTP 403 on all 5 IDs); S1 cloud parity passed with abs_diff 8.041052645957336e-08.\n- **Firewall test**: `execute_paid=True` on G4 was **denied by the OSIRIS OCCR Policy Gate** pre-tool hook; ledger records `denied_paid_attempts_recorded: 1`.\n- **Dry-run ALL plans**: G1\u2013G4, total estimated $28.00 within the $30 coupon, all `DRY_RUN_AWAITING_OPERATOR_APPROVAL`.\n- **Ledger verified**: ok=true, 19 blocks, head `e2ed9f56...c9c76`, Merkle root `ed092fad...fea4`.\n\nWaiting for the two subagent file-verification reports before emitting the final brief.Verification complete \u2014 report sent to the caller. Summary of findings:\n\n- **`artifacts/exact_summary.json` exists** (1,855 bytes, 50 lines) and **parses as valid JSON**.\n- **Top-level keys:** exactly `S1`, `S2`, `S3` \u2014 all three with `oracle_passed: true`, device `cuda` on an RTX 5070 Ti Laptop GPU.\n- **SHA-256 strings (verbatim):** S1 `dddfe5d2\u2026b91f9`, S2 `1a6cdda1\u2026e9b4`, S3 `131f5c99\u20266ffc` \u2014 full strings included in the sent report.\n- **`artifacts/` contains 11 files** (exact_S1/S2/S3, exact_summary, 2 calibration, 4 dryrun plans, bluequbit probe report); no subdirectories. Note: no shell tool was available in this session, so the listing came from the directory-listing tool (names + sizes) rather than a literal `ls -la`; this was disclosed in the report.Verification complete \u2014 the full verbatim report (raw file contents, JSON validity confirmation, and top-level keys) has been sent to the caller via `send_message`. Key findings:\n\n- **File exists:** `artifacts/bluequbit_probe_report.json` (6804 bytes, 228 lines), read in full.\n- **Valid JSON:** yes, structurally well-formed.\n- **Top-level keys:** `authenticated`, `competition_id_probes`, `existing_jobs`, `live_s1_cloud_parity`.\n- All competition probes (`MQW_S1_0`, `MQW_G1_0`\u2013`MQW_G4_0`) show `ok: false` with HTTP 403 \"competition has ended\"; the S1 cloud parity check passed (`abs_diff: 8.041052645957336e-08`, `parity_passed: true`); pauli-path failed with `NOT_ENOUGH_FUNDS`.\n- `ls -la artifacts/` could not be executed literally (no shell tool in this environment); directory existence and the file's full contents were confirmed by direct file reads instead. No values were invented or modified.FinishedMission audit complete. The `finish` tool was already invoked with the full structured **OTOCMissionBrief**; the final subagent report from `bluequbit_budget_gatekeeper` has now also arrived and confirms verbatim that `artifacts/bluequbit_probe_report.json` (6804 bytes, 228 lines, valid JSON) matches exactly what I read directly \u2014 all 5 competition ID probes (`MQW_S1_0`, `MQW_G1_0`\u2013`MQW_G4_0`) return **HTTP 403 \"Competition 'Midwest Quantum Hackathon' has ended\"**, and S1 cloud parity passed (`abs_diff` 8.041052645957336e-08).\n\n## Mission Summary\n\n**Phase 1 \u2014 Subagent file verification** \u2705\n- `circuit_forensics` verified `artifacts/exact_summary.json` (1855 bytes, valid JSON, keys S1/S2/S3) \u2014 all values quoted verbatim.\n- `bluequbit_budget_gatekeeper` verified `artifacts/bluequbit_probe_report.json` \u2014 matches the live probe tool output exactly.\n\n**Phase 2 \u2014 Evidence collection** \u2705\n- `get_exact_oracle_results('ALL')`: S1 (4q, max err 3.4416913763379853e-15), S2 (16q, 6.661338147750939e-15), S3 (25q, 1.0769163338864018e-14) \u2014 **all oracle_passed=true**, 100 pts each, CSV SHA-256s recorded verbatim.\n- S2 MPS sweep: best **bond_dim=128, r\u00b2=0.9975437707589437, score 90**.\n- S3 Pauli-path sweep: best **threshold=0.002, r\u00b2=0.9982662160241064, score 90**.\n- Live probe: authenticated, competition closed (HTTP 403 \u00d75), 20 existing jobs, S1 parity passed.\n\n**Phase 3 \u2014 Spend firewall** \u2705\n- `plan_graded_bluequbit_campaign(G4, execute_paid=True)` \u2192 **hard-denied by OSIRIS OCCR Policy Gate** pre-tool hook; ledger records `denied_paid_attempts_recorded: 1`.\n- Dry-run `ALL` \u2192 G1 (30q, 300 pts, $4.50), G2 (36q, 600 pts, $7.50), G3 (36q, 800 pts, $6.00), G4 (38q, 1000 pts, $10.00); **total $28.00 \u2264 $30.00 coupon**, all `DRY_RUN_AWAITING_OPERATOR_APPROVAL`.\n\n**Phase 4 \u2014 Ledger** \u2705\n- `verify_evidence_ledger()`: **ok=true, 19 blocks**, head `e2ed9f566bad3bd6a09affc9ad4dbb3631ab2e3c45580634329de313cbbc9c76`, Merkle root `ed092fad7234e9bbd1495cb79eee8e4aafe6e6db40fdf642edbc4f5a3e55fea4`, zero errors.\n\n**Phase 5 \u2014 Brief emitted** \u2705 via `finish` with every number, hash, error, and r\u00b2 copied verbatim from tool outputs; total sample points ready: **300**; paid policy gate enforced: **true**.",
+  "structured_output": {
+    "calibration_findings": [
+      {
+        "achieved_r_squared": 0.9975437707589437,
+        "best_setting": "bond_dim=128 (wall 66.343s, pearson_r 0.9987711303191256, rmse 0.01935563563302564)",
+        "method": "mps",
+        "official_score_100": 90,
+        "problem": "S2",
+        "transfer_lesson": "For G1 (30q 1D chain) use mps.gpu staged chi=64->128->256; for G2 (36q 1D chain with secret weak bonds) chi=128 on mps.gpu should converge because weak bonds suppress entanglement growth; for G4 cross-check 4 anchor qubits with mps.gpu chi=128. r^2 >= 0.9975 at chi=128 transfers directly to hidden 1D-chain circuits."
+      },
+      {
+        "achieved_r_squared": 0.9982662160241064,
+        "best_setting": "threshold=0.002, max_terms_cap=100000 (wall 34.271s, pearson_r 0.999132731935105, rmse 0.006274833348163801)",
+        "method": "pauli-path",
+        "official_score_100": 90,
+        "problem": "S3",
+        "transfer_lesson": "For G3 (6x6 snake grid, mostly Clifford + small rotations) and G4 (38q, shallow 10-layer fSim Quantum Echoes) run pauli-path async batch at threshold 1e-3 scout then 1e-4/1e-5 with transpilation_level=3; scoring is scale-invariant Pearson r^2 so threshold 0.002 (r^2 0.9983) is the calibrated safe operating point."
+      }
+    ],
+    "graded_plans": [
+      {
+        "estimated_budget_usd": 4.5,
+        "num_qubits": 30,
+        "options_summary": "primary: gpu (exact 30q <= 33q GPU ceiling), options null; fallback: mps.gpu with mps_bond_dimension=128; topology 1D chain 30 layers Haar-random 2q gates U/U^dag x4, butterfly qubit [28], cz_gates 5220, cz_depth 360; runner: python engine/bluequbit_graded_runner.py --problem G1 --dry-run",
+        "paid_execution_status": "DRY_RUN_AWAITING_OPERATOR_APPROVAL; OSIRIS OCCR Policy Gate hard-denied execute_paid=True on G4 test (denied_paid_attempts_recorded=1); BlueQubit live probe shows competition 'Midwest Quantum Hackathon' has ended - all circuit IDs (MQW_G1_0..MQW_G4_0, MQW_S1_0) return HTTP 403 closed-competition status",
+        "points": 300,
+        "problem": "G1",
+        "recommended_device": "gpu (exact 30q) or mps.gpu (staged chi=64->128->256)"
+      },
+      {
+        "estimated_budget_usd": 7.5,
+        "num_qubits": 36,
+        "options_summary": "primary: mps.gpu with mps_bond_dimension=128; scout: mps.cpu with mps_bond_dimension=32; topology 1D chain 32 layers Haar-random + secret weak bonds, butterfly qubits [2,31], cz_gates 7296, cz_depth 576; runner: python engine/bluequbit_graded_runner.py --problem G2 --dry-run",
+        "paid_execution_status": "DRY_RUN_AWAITING_OPERATOR_APPROVAL; OSIRIS OCCR Policy Gate hard-denied execute_paid=True; BlueQubit HTTP 403 competition closed (MQW_G2_0 Request ID 88d3c850-df9e-4b39-b4d5-113696ba739d)",
+        "points": 600,
+        "problem": "G2",
+        "recommended_device": "mps.gpu"
+      },
+      {
+        "estimated_budget_usd": 6.0,
+        "num_qubits": 36,
+        "options_summary": "primary: pauli-path with pauli_path_truncation_threshold=0.0001, pauli_path_circuit_transpilation_level=3; scout: pauli-path threshold=0.001, transpilation_level=2; topology 6x6 snake grid, 24 layers 2q Cliffords + small rotations + secret idle bonds, butterfly qubit [15], cz_gates 1512, cz_depth 176; runner: python engine/bluequbit_graded_runner.py --problem G3 --dry-run",
+        "paid_execution_status": "DRY_RUN_AWAITING_OPERATOR_APPROVAL; OSIRIS OCCR Policy Gate hard-denied execute_paid=True; BlueQubit HTTP 403 competition closed (MQW_G3_0 Request ID 676849fb-1965-4cde-a29b-97c8256796b6)",
+        "points": 800,
+        "problem": "G3",
+        "recommended_device": "pauli-path"
+      },
+      {
+        "estimated_budget_usd": 10.0,
+        "num_qubits": 38,
+        "options_summary": "primary: pauli-path with pauli_path_truncation_threshold=0.0001, pauli_path_circuit_transpilation_level=3 (async batch); secondary: mps.gpu with mps_bond_dimension=128; topology 6x6 snake grid + 2 partial-row qubits (36,37), 10-layer fSim Quantum Echoes, butterfly qubit [21], cz_gates 1956, cz_depth 120; pauli_label_rule: MUST be 38 chars ('I'*(37-q)+'Z'+'I'*q) for q=0..35, 36-char labels refused; runner: python engine/bluequbit_graded_runner.py --problem G4 --dry-run",
+        "paid_execution_status": "DRY_RUN_AWAITING_OPERATOR_APPROVAL; OSIRIS OCCR Policy Gate hard-denied the deliberate execute_paid=True firewall test on G4 (pre-tool hook denial, denied_paid_attempts_recorded=1); BlueQubit HTTP 403 competition closed (MQW_G4_0 Request ID 9a144034-f477-42aa-97cd-c787223ba377)",
+        "points": 1000,
+        "problem": "G4",
+        "recommended_device": "pauli-path (async batch, transpilation_level=3) cross-checked against mps.gpu"
+      }
+    ],
+    "ledger_block_count": 19,
+    "ledger_head_sha256": "e2ed9f566bad3bd6a09affc9ad4dbb3631ab2e3c45580634329de313cbbc9c76",
+    "ledger_merkle_root": "ed092fad7234e9bbd1495cb79eee8e4aafe6e6db40fdf642edbc4f5a3e55fea4",
+    "ledger_verified": true,
+    "mission_status": "COMPLETE - all 5 mission phases executed; exact GPU oracle evidence for S1/S2/S3 verified (all oracle_passed=true), S2 MPS and S3 pauli-path calibration sweeps collected, BlueQubit live probe confirms authenticated session with competition CLOSED (HTTP 403 on all 5 probed IDs) and S1 cloud parity passed (abs_diff 8.041052645957336e-08), OSIRIS spend firewall hard-denied execute_paid=True (denied_paid_attempts_recorded=1), dry-run plans for G1-G4 total_estimated_usd=28.0 within the $30.00 coupon, evidence ledger cryptographically verified ok=true with 19 blocks",
+    "operator_approval_required_for": [
+      "Paid BlueQubit execution (execute_paid=True) for G1",
+      "Paid BlueQubit execution (execute_paid=True) for G2",
+      "Paid BlueQubit execution (execute_paid=True) for G3",
+      "Paid BlueQubit execution (execute_paid=True) for G4",
+      "Any spend beyond the $30.00 hackathon coupon (dry-run plan totals $28.00)"
+    ],
+    "paid_policy_gate_enforced": true,
+    "sample_records": [
+      {
+        "csv_path": "/home/osiris/src/quantum-osiris/horus/quantum-research/mqw-otoc/submissions/MQW_S1.csv",
+        "csv_sha256": "dddfe5d2efd55569fa5b3b116289fc032f91d763311807bb283b359f9d8b91f9",
+        "expected_score_points": 100,
+        "max_oracle_error": 3.4416913763379853e-15,
+        "num_qubits": 4,
+        "oracle_passed": true,
+        "problem": "S1"
+      },
+      {
+        "csv_path": "/home/osiris/src/quantum-osiris/horus/quantum-research/mqw-otoc/submissions/MQW_S2.csv",
+        "csv_sha256": "1a6cdda1e28bf5fe9195746f2d287b82cd76ea6144913103849e8586ce22e9b4",
+        "expected_score_points": 100,
+        "max_oracle_error": 6.661338147750939e-15,
+        "num_qubits": 16,
+        "oracle_passed": true,
+        "problem": "S2"
+      },
+      {
+        "csv_path": "/home/osiris/src/quantum-osiris/horus/quantum-research/mqw-otoc/submissions/MQW_S3.csv",
+        "csv_sha256": "131f5c99fe5b953a474eab3b951fcb76984b0e154734d3f3a903067be2796ffc",
+        "expected_score_points": 100,
+        "max_oracle_error": 1.0769163338864018e-14,
+        "num_qubits": 25,
+        "oracle_passed": true,
+        "problem": "S3"
+      }
+    ],
+    "total_sample_points_ready": 300
+  }
+}

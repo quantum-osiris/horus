@@ -3,7 +3,11 @@
 
 import pytest
 
-from horus.engine.ollama_chat import OllamaChat, OllamaChatError
+from horus.engine.ollama_chat import (
+    OllamaChat,
+    OllamaChatError,
+    clear_adaptive_num_gpu_cache,
+)
 from horus.inference.base import InferenceRequest, ProviderUnavailableError
 from horus.inference.ollama import OllamaInferenceProvider
 
@@ -130,3 +134,49 @@ def test_show_can_identify_remote_alias_missing_from_tag_metadata(monkeypatch):
         provider.infer(InferenceRequest(prompt="never sent", model="alias"))
     with pytest.raises(OllamaChatError, match="remote"):
         chat.chat("alias", [])
+
+
+def test_chat_and_warm_preload_step_down_num_gpu_on_cuda_oom(monkeypatch):
+    clear_adaptive_num_gpu_cache()
+    try:
+        client = OllamaChat(cold_load_retry_delay_s=0.0)
+        seen_num_gpu: list[int | None] = []
+
+        def fake_request(method, path, payload=None, **kwargs):
+            if path == "/api/tags":
+                return {"models": [{"name": "agy-bonsai-2-27b:4k"}]}, {}
+            if path == "/api/version":
+                return {"version": "0.17.0"}, {}
+            assert path == "/api/chat"
+            opts = (payload or {}).get("options") or {}
+            num_gpu = opts.get("num_gpu")
+            seen_num_gpu.append(num_gpu)
+            if num_gpu is None or num_gpu > 48:
+                raise OllamaChatError(
+                    'Ollama HTTP 500 on /api/chat: Internal Server Error: {"error":"llama-server '
+                    "startup failed after projector CPU offload retry: cudaMalloc failed: out of "
+                    'memory\\nerror loading model: unable to allocate CUDA0 buffer"}'
+                )
+            return {
+                "model": "agy-bonsai-2-27b:4k",
+                "message": {"role": "assistant", "content": "ok"},
+                "done": True,
+            }, {}
+
+        monkeypatch.setattr(client, "_request_with_headers", fake_request)
+        reply = client.chat("agy-bonsai-2-27b:4k", [{"role": "user", "content": "explain policy=single"}])
+        assert reply["content"] == "ok"
+        assert seen_num_gpu == [None, 56, 48]
+
+        # Subsequent turn reuses cached num_gpu=48 immediately without hitting OOM again.
+        reply2 = client.chat("agy-bonsai-2-27b:4k", [{"role": "user", "content": "follow-up"}])
+        assert reply2["content"] == "ok"
+        assert seen_num_gpu == [None, 56, 48, 48]
+
+        # Reset cache and verify warm_preload also steps down num_gpu on CUDA OOM.
+        clear_adaptive_num_gpu_cache()
+        seen_num_gpu.clear()
+        assert client.warm_preload("agy-bonsai-2-27b:4k", num_ctx=4096) is True
+        assert seen_num_gpu == [None, 56, 48]
+    finally:
+        clear_adaptive_num_gpu_cache()

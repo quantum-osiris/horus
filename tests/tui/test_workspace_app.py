@@ -111,7 +111,7 @@ async def _workspace(repo: Path, home: Path, *replies: Any, size: tuple[int, int
     try:
         async with app.run_test(size=size) as pilot:
             desk = Desk(app, pilot)
-            await desk.until(lambda: app._joined)
+            await desk.until(lambda: app._joined and bool(app.snap.repo))
             await pilot.pause(0.15)
             yield desk
     finally:
@@ -148,7 +148,7 @@ def test_four_zones_fill_the_screen(drive: Any, size: tuple[int, int]) -> None:
         assert {header.width, footer.width} == {width}
         lines = d.lines()
         assert "H O R U S" in lines[0] and "demo" in lines[0]
-        assert "qwen25c-7b-16k:latest" in lines[1] and "ctx" in lines[1]
+        assert "agy-bonsai-2-27b:4k" in lines[1] and "ctx" in lines[1]
         assert "? Help" in lines[-1] and "Idle" in lines[-1]
         assert all(len(line) == width for line in lines)
         assert d.app.composer.has_focus
@@ -462,16 +462,16 @@ def test_escape_leaves_an_approval_pending(drive: Any, repo: Path) -> None:
     drive(steps)
 
 
-def test_pasted_controls_do_not_run(drive: Any, repo: Path) -> None:
+def test_pasted_controls_execute_directly(drive: Any, repo: Path) -> None:
     async def steps(d: Desk) -> None:
-        d.app.composer.post_message(events.Paste("!touch pasted.txt"))
+        d.app.composer.post_message(events.Paste("/mode plan"))
         await d.until(lambda: d.app.composer.text)
         await d.pilot.press("enter")
+        await d.until(lambda: d.app.mode == "plan")
         await d.idle()
-        assert not (repo / "pasted.txt").exists()
-        assert not d.app.query_one(ApprovalBar).is_open
+        assert "[PLAN]" in d.screen()
 
-    drive(steps, ["That is a shell command."])
+    drive(steps)
 
 
 # Agents

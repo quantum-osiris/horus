@@ -1,0 +1,60 @@
+# Default: normalize all detected text files to LF on checkout and checkin
+* text=auto eol=lf
+
+# Shell & UNIX scripts (critical: CRLF breaks shebang execution in WSL2/Termux)
+*.sh text eol=lf
+*.bash text eol=lf
+*.zsh text eol=lf
+.env* text eol=lf
+
+# Python (horus, QPU scripts)
+*.py text eol=lf
+*.pyi text eol=lf
+
+# TypeScript / JavaScript / Web (quantum-ide)
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+
+# Quantum / DSL / Native toolchains
+*.dna text eol=lf
+*.qasm text eol=lf
+*.stim text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+
+# Docs, schemas, & configs
+*.md text eol=lf
+*.mdx text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
+*.jsonc text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.sql text eol=lf
+
+# Windows-only scripts (keep CRLF if added)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary artifacts (never touch bytes)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+*.npy binary
+*.npz binary
+*.sqlite binary
+*.db binary
+*.zip binary
+*.tar.gz binary

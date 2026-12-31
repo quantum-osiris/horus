@@ -1714,3 +1714,389 @@ def quarantine_evaluation(
         "memory_ids": mem_ids,
         "experience_record_ids": exp_rec_ids,
     }
+
+
+HOST_OLLAMA_ENVELOPE: dict[str, Any] = {
+    "num_parallel": 1,
+    "max_loaded_models": 1,
+    "kv_cache_type": "q8_0",
+    "flash_attention": True,
+    "wsl_memory_ceiling_gib": 10,
+}
+
+CANONICAL_WORKFORCE_SPEC: tuple[dict[str, Any], ...] = (
+    {
+        "agent_id": "agent_horus_pi",
+        "role_key": "pi",
+        "name": "Pi",
+        "engine_id": "pi",
+        "qualified_role": "planning",
+        "role_specialization": "Autonomous Mission Decomposition & DAG Planning Engineer",
+        "kind": "engine",
+        "optional": False,
+    },
+    {
+        "agent_id": "agent_horus_opencode",
+        "role_key": "opencode",
+        "name": "OpenCode",
+        "engine_id": "opencode",
+        "qualified_role": "implementation",
+        "role_specialization": "Scoped Polyglot Implementation Engineer",
+        "kind": "engine",
+        "optional": False,
+    },
+    {
+        "agent_id": "agent_horus_aider",
+        "role_key": "aider",
+        "name": "Aider",
+        "engine_id": "aider",
+        "qualified_role": "implementation",
+        "role_specialization": "Scoped Repository Diff & Implementation Engineer",
+        "kind": "engine",
+        "optional": False,
+    },
+    {
+        "agent_id": "agent_horus_vibe",
+        "role_key": "vibe",
+        "name": "Mistral Vibe",
+        "engine_id": "vibe",
+        "qualified_role": "read_only_review",
+        "role_specialization": "Independent Read-Only Peer Review & Defect Audit Engineer",
+        "kind": "engine",
+        "optional": False,
+    },
+    {
+        "agent_id": "agent_horus_qca",
+        "role_key": "qca",
+        "name": "QCA",
+        "engine_id": "horus_qca",
+        "qualified_role": "deterministic_verification",
+        "role_specialization": "Independent Deterministic Quality Control & Verification Authority",
+        "kind": "authority",
+        "optional": False,
+    },
+    {
+        "agent_id": "agent_horus_thoth",
+        "role_key": "thoth",
+        "name": "THOTH",
+        "engine_id": "thoth",
+        "qualified_role": "competency_qualification",
+        "role_specialization": "Agentic Competency & Sealed Examination Qualification Service",
+        "kind": "authority",
+        "optional": False,
+    },
+    {
+        "agent_id": "agent_horus_goose",
+        "role_key": "goose",
+        "name": "Goose",
+        "engine_id": "goose",
+        "qualified_role": "implementation",
+        "role_specialization": "Optional External Implementation Worker (Unavailable Unless Discovered & Qualified)",
+        "kind": "engine",
+        "optional": True,
+    },
+)
+
+WORKFORCE_ROSTER_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS workforce_roster (
+    agent_id TEXT PRIMARY KEY,
+    role_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    engine_id TEXT NOT NULL,
+    qualified_role TEXT NOT NULL,
+    role_specialization TEXT NOT NULL,
+    base_model TEXT NOT NULL,
+    identity_sha256 TEXT NOT NULL,
+    available INTEGER NOT NULL DEFAULT 0 CHECK (available IN (0,1)),
+    availability_status TEXT NOT NULL,
+    qualification_status TEXT NOT NULL,
+    qualified_competencies INTEGER NOT NULL DEFAULT 0,
+    total_competencies INTEGER NOT NULL DEFAULT 0,
+    missions_participated INTEGER NOT NULL DEFAULT 0,
+    missions_verified INTEGER NOT NULL DEFAULT 0,
+    last_task_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def ensure_persistent_workforce_roster(
+    conn: sqlite3.Connection,
+    *,
+    available_engines: Sequence[dict[str, Any]] | None = None,
+    installed_tags: dict[str, Any] | None = None,
+    default_model: str = "qwen25c-7b-16k:latest",
+    sync_workforce_agents: bool = False,
+) -> list[dict[str, Any]]:
+    """Idempotently persist and reconcile the canonical HORUS engineering workforce roster."""
+    from horus.engines.registry import discover_all_engines
+    from horus.thoth.competencies import inspect_pairing_qualifications
+    from horus.thoth.team_qualification import recommended_model_for_engine
+
+    conn.executescript(WORKFORCE_ROSTER_SCHEMA_SQL)
+    engines_list = list(available_engines) if available_engines is not None else discover_all_engines()
+    by_engine = {str(e.get("engine_id")): e for e in engines_list}
+    now = utc_now_iso()
+
+    existing_rows = {
+        str(r["agent_id"]): dict(r)
+        for r in conn.execute("SELECT * FROM workforce_roster").fetchall()
+    }
+    out: list[dict[str, Any]] = []
+
+    for spec in CANONICAL_WORKFORCE_SPEC:
+        aid = str(spec["agent_id"])
+        eid = str(spec["engine_id"])
+        prev = existing_rows.get(aid)
+        created_at = str(prev["created_at"]) if prev else now
+        identity_payload = json.dumps(
+            {
+                "agent_id": aid,
+                "engine_id": eid,
+                "name": spec["name"],
+                "qualified_role": spec["qualified_role"],
+                "role_key": spec["role_key"],
+            },
+            sort_keys=True,
+        )
+        identity_sha = str(prev["identity_sha256"]) if prev else sha256_text(identity_payload)
+
+        if spec["kind"] == "authority":
+            base_model = "deterministic"
+            is_avail = True
+            avail_status = "READY"
+            qual_status = "AUTHORITY_ACTIVE"
+            qual_n = 0
+            total_n = 0
+        else:
+            meta = by_engine.get(eid) or {}
+            raw_avail = bool(meta.get("available"))
+            base_model = recommended_model_for_engine(
+                eid, installed_tags=installed_tags, default_model=default_model
+            )
+            digest = str(((installed_tags or {}).get(base_model) or {}).get("digest") or "") or None
+            qinfo = inspect_pairing_qualifications(
+                conn,
+                engine_id=eid,
+                model=base_model,
+                current_model_digest=digest,
+            )
+            comps = qinfo.get("competencies") or {}
+            qual_n = sum(
+                1 for v in comps.values() if isinstance(v, dict) and v.get("status") == "QUALIFIED"
+            )
+            total_n = len(comps)
+            if spec.get("optional") and (not raw_avail or qual_n == 0):
+                # Goose remains unavailable unless both discovered AND THOTH-qualified.
+                is_avail = False
+                avail_status = "UNAVAILABLE"
+                qual_status = (
+                    "DISCOVERED_UNQUALIFIED"
+                    if raw_avail
+                    else str(meta.get("unavailable_reason") or "NOT_DISCOVERED")
+                )[:120]
+            else:
+                is_avail = raw_avail
+                avail_status = (
+                    "READY"
+                    if raw_avail
+                    else str(meta.get("unavailable_reason") or meta.get("status") or "UNAVAILABLE")[:120]
+                )
+                qual_status = "QUALIFIED" if qual_n > 0 else ("UNPROBED" if raw_avail else "UNAVAILABLE")
+
+        participated = int(prev["missions_participated"]) if prev else 0
+        verified = int(prev["missions_verified"]) if prev else 0
+        last_tid = str(prev["last_task_id"]) if prev else ""
+
+        conn.execute(
+            """
+            INSERT INTO workforce_roster (
+                agent_id, role_key, name, engine_id, qualified_role, role_specialization,
+                base_model, identity_sha256, available, availability_status,
+                qualification_status, qualified_competencies, total_competencies,
+                missions_participated, missions_verified, last_task_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(agent_id) DO UPDATE SET
+                base_model = excluded.base_model,
+                available = excluded.available,
+                availability_status = excluded.availability_status,
+                qualification_status = excluded.qualification_status,
+                qualified_competencies = excluded.qualified_competencies,
+                total_competencies = excluded.total_competencies,
+                updated_at = excluded.updated_at
+            """,
+            (
+                aid,
+                spec["role_key"],
+                spec["name"],
+                eid,
+                spec["qualified_role"],
+                spec["role_specialization"],
+                base_model,
+                identity_sha,
+                1 if is_avail else 0,
+                avail_status,
+                qual_status,
+                qual_n,
+                total_n,
+                participated,
+                verified,
+                last_tid,
+                created_at,
+                now,
+            ),
+        )
+
+        if sync_workforce_agents and is_avail:
+            existing_ag = conn.execute(
+                "SELECT agent_id FROM workforce_agents WHERE agent_id = ? OR name = ?",
+                (aid, spec["name"]),
+            ).fetchone()
+            if existing_ag is None:
+                cfg_json = json.dumps(
+                    {
+                        "engine_id": eid,
+                        "qualified_role": spec["qualified_role"],
+                        "harness_agnostic": True,
+                    },
+                    sort_keys=True,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO workforce_agents (
+                        agent_id, name, role_specialization, base_model, provider_hint,
+                        synthesis_config_json, lifecycle_stage, identity_sha256,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'recruited', ?, ?, ?)
+                    """,
+                    (
+                        aid,
+                        spec["name"],
+                        spec["role_specialization"],
+                        base_model,
+                        "deterministic" if base_model == "deterministic" else "ollama",
+                        cfg_json,
+                        identity_sha,
+                        created_at,
+                        now,
+                    ),
+                )
+
+        out.append(
+            {
+                "agent_id": aid,
+                "role_key": spec["role_key"],
+                "name": spec["name"],
+                "engine_id": eid,
+                "qualified_role": spec["qualified_role"],
+                "role_specialization": spec["role_specialization"],
+                "base_model": base_model,
+                "identity_sha256": identity_sha,
+                "available": is_avail,
+                "availability_status": avail_status,
+                "qualification_status": qual_status,
+                "qualified_competencies": qual_n,
+                "total_competencies": total_n,
+                "missions_participated": participated,
+                "missions_verified": verified,
+                "last_task_id": last_tid,
+                "created_at": created_at,
+                "updated_at": now,
+            }
+        )
+
+    conn.commit()
+    return out
+
+
+def record_workforce_mission_completion(
+    conn: sqlite3.Connection | None,
+    *,
+    task_id: str,
+    participants: Sequence[dict[str, Any]],
+    accepted: bool,
+) -> None:
+    """Update persistent workforce roster participation & verified mission counters."""
+    if conn is None:
+        return
+    conn.executescript(WORKFORCE_ROSTER_SCHEMA_SQL)
+    now = utc_now_iso()
+    seen_engines = {
+        str(p.get("engine_id") or "").strip()
+        for p in participants
+        if isinstance(p, dict) and str(p.get("engine_id") or "").strip()
+    }
+    # Independent QCA and THOTH roster selection participate in every governed TEAM run.
+    seen_engines.update({"horus_qca", "thoth"})
+    for eid in seen_engines:
+        conn.execute(
+            """
+            UPDATE workforce_roster
+            SET missions_participated = missions_participated + 1,
+                missions_verified = missions_verified + ?,
+                last_task_id = ?,
+                updated_at = ?
+            WHERE engine_id = ?
+            """,
+            (1 if accepted else 0, task_id, now, eid),
+        )
+    conn.commit()
+
+
+def list_persistent_team_missions(
+    conn: sqlite3.Connection | None,
+    *,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """Load persisted TEAM mission history across runtime restarts."""
+    if conn is None:
+        return []
+    from horus.quality.team_orchestrator import ensure_team_tables
+
+    ensure_team_tables(conn)
+    rows = conn.execute(
+        """
+        SELECT m.task_id, m.plan_digest, m.objective, m.outcome, m.accepted,
+               m.capability_class, m.is_fixture, m.verification_receipt_id,
+               m.acceptance_receipt_id, m.participants_json, m.changed_files_json,
+               m.summary_text, m.wall_s, m.recorded_at,
+               p.planner, p.reviewer
+        FROM team_mission_runs m
+        LEFT JOIN team_plans p ON p.parent_task_id = m.task_id
+        ORDER BY m.recorded_at DESC
+        LIMIT ?
+        """,
+        (max(1, min(int(limit), 100)),),
+    ).fetchall()
+    missions: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            participants = json.loads(str(r["participants_json"] or "[]"))
+        except json.JSONDecodeError:
+            participants = []
+        try:
+            changed = json.loads(str(r["changed_files_json"] or "[]"))
+        except json.JSONDecodeError:
+            changed = []
+        missions.append(
+            {
+                "task_id": str(r["task_id"]),
+                "plan_digest": str(r["plan_digest"]),
+                "objective": str(r["objective"]),
+                "outcome": str(r["outcome"]),
+                "accepted": bool(int(r["accepted"])),
+                "capability_class": str(r["capability_class"]),
+                "is_fixture": bool(int(r["is_fixture"])),
+                "verification_receipt_id": r["verification_receipt_id"],
+                "acceptance_receipt_id": r["acceptance_receipt_id"],
+                "planner": r["planner"] or "",
+                "reviewer": r["reviewer"] or "",
+                "participants": participants if isinstance(participants, list) else [],
+                "changed_files": changed if isinstance(changed, list) else [],
+                "summary_text": str(r["summary_text"] or ""),
+                "wall_s": float(r["wall_s"] or 0.0),
+                "recorded_at": str(r["recorded_at"]),
+            }
+        )
+    return missions

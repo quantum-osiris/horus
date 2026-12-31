@@ -13,6 +13,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -58,6 +59,264 @@ _EXCLUDED_SUFFIXES: tuple[str, ...] = (
     ".age",
     ".p12",
 )
+
+RUNTIME_IDENTITY_CONTRACT_SCHEMA = "horus.runtime-identity.v1"
+_PROCESS_STARTED_WALL_NS: int = time.time_ns()
+_BOOT_PACKAGE_SOURCE_DIGEST: str | None = None
+
+
+def detect_node_identity() -> dict[str, str]:
+    """Identify whether this process runs on Node Alpha (Termux/ARM64) or Node Beta (WSL2/Linux)."""
+    is_termux = bool(os.environ.get("TERMUX_VERSION")) or "/com.termux/" in os.environ.get("PREFIX", "")
+    machine = platform.machine().lower()
+    if is_termux or machine in ("aarch64", "arm64"):
+        substrate = "Node Alpha · Termux ARM64" if is_termux else f"Node Alpha · {machine}"
+        node_id = "node_alpha"
+    else:
+        proc_ver = ""
+        if Path("/proc/version").is_file():
+            proc_ver = Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+        substrate = "Node Beta · WSL2" if ("microsoft" in proc_ver or "wsl" in proc_ver) else f"Node Beta · Linux {machine}"
+        node_id = "node_beta"
+    return {
+        "node_id": node_id,
+        "substrate": substrate,
+        "machine": platform.machine(),
+        "system": platform.system(),
+        "hostname": platform.node(),
+    }
+
+
+def compute_package_source_digest(repo_root: str | Path | None = None) -> dict[str, Any]:
+    """Compute canonical SHA-256 over `src/horus/**/*.py` and detect stale loaded modules."""
+    global _BOOT_PACKAGE_SOURCE_DIGEST
+    import horus
+
+    resolved_root = resolve_repo_root(repo_root)
+    candidate_pkg = (resolved_root / "src" / "horus").resolve()
+    pkg_dir = candidate_pkg if candidate_pkg.is_dir() else Path(horus.__file__).resolve().parent
+
+    file_hashes: dict[str, str] = {}
+    modified_since_start: list[str] = []
+    scan = WorkspaceScan(pkg_dir)
+    for fpath in scan.files(skip_dirs=frozenset({"__pycache__"})):
+        if fpath.suffix != ".py":
+            continue
+        rel = fpath.relative_to(pkg_dir).as_posix()
+        data = scan.read(fpath)
+        file_hashes[rel] = _sha256_bytes(data)
+        st = scan.info.get(fpath)
+        if st is not None and st.st_mtime_ns > _PROCESS_STARTED_WALL_NS + 1_000_000_000:
+            modified_since_start.append(rel)
+
+    ordered = dict(sorted(file_hashes.items()))
+    digest = _sha256_bytes(json.dumps(ordered, sort_keys=True).encode("utf-8"))
+    if _BOOT_PACKAGE_SOURCE_DIGEST is None:
+        _BOOT_PACKAGE_SOURCE_DIGEST = digest
+
+    stale = bool((_BOOT_PACKAGE_SOURCE_DIGEST != digest) or modified_since_start)
+    return {
+        "package_dir": str(pkg_dir),
+        "file_count": len(ordered),
+        "source_digest": digest,
+        "boot_source_digest": _BOOT_PACKAGE_SOURCE_DIGEST,
+        "stale_loaded_code": stale,
+        "modified_since_process_start": sorted(modified_since_start),
+        "file_hashes": ordered,
+    }
+
+
+def build_unified_runtime_identity(
+    repo_root: str | Path | None = None,
+    *,
+    conn: Any = None,
+    session_id: str | None = None,
+    active_model: str | None = None,
+    model_digest: str | None = None,
+    execution_policy: str = "single",
+    interaction_mode: str = "agent",
+    engine_id: str = "native_horus",
+    acceptance_state: str = "PROPOSED",
+    latest_receipt_id: str | None = None,
+    ollama_health: dict[str, Any] | None = None,
+    litert_available: bool | None = None,
+    phone_link_active: bool = False,
+    include_file_hashes: bool = False,
+) -> dict[str, Any]:
+    """Unified runtime identity contract across CLI, TUI, horus.service, horus-link, worker, Alpha, and IDE."""
+    from horus.db import utc_now_iso
+    from horus.engines.registry import discover_all_engines
+    from horus.research.toolchain import discover as discover_dnalang
+    from horus.sandbox_os import probe_bwrap_sandbox
+
+    resolved_root = resolve_repo_root(repo_root)
+    git_state = _detect_git_state(resolved_root) if resolved_root.is_dir() else {
+        "is_git_repo": False,
+        "source_revision": "NO_GIT",
+        "active_branch": "NO_GIT",
+        "tree_hash": "NO_GIT",
+        "remote_revision": None,
+        "dirty_files": [],
+    }
+    rt = detect_runtime_identity(resolved_root)
+    src_info = compute_package_source_digest(resolved_root)
+    node_info = detect_node_identity()
+
+    tracked_dirty = [ln for ln in git_state["dirty_files"] if not ln.startswith("??")]
+    untracked_dirty = [ln for ln in git_state["dirty_files"] if ln.startswith("??")]
+    rev_label = (
+        f"{git_state['source_revision']}{'+dirty' if tracked_dirty else ''}"
+        if git_state["is_git_repo"]
+        else f"horus-{__version__}"
+    )
+
+    resolved_model = (active_model or "").strip()
+    resolved_digest = (model_digest or "").strip()
+    ollama_ok = False
+    resident_models: list[str] = []
+    if isinstance(ollama_health, dict):
+        ollama_ok = bool(ollama_health.get("available"))
+        resident_models = list(ollama_health.get("resident_models") or [])
+        if not resolved_model and resident_models:
+            resolved_model = str(resident_models[0])
+        elif not resolved_model:
+            models_list = list(ollama_health.get("models") or [])
+            if models_list:
+                resolved_model = str(models_list[0])
+    else:
+        try:
+            from horus.engine.ollama_chat import OllamaChat
+
+            tags, err = OllamaChat(timeout_s=1.5).probe_tags_detailed()
+            ollama_ok = err is None
+            if not resolved_model and tags:
+                resolved_model = next(iter(tags))
+            if resolved_model and not resolved_digest and resolved_model in tags:
+                resolved_digest = str((tags.get(resolved_model) or {}).get("digest") or "")
+        except Exception:
+            ollama_ok = False
+
+    if resolved_model and not resolved_digest and ollama_ok:
+        try:
+            from horus.engine.ollama_chat import OllamaChat
+
+            tags, _ = OllamaChat(timeout_s=1.5).probe_tags_detailed()
+            if resolved_model in tags:
+                resolved_digest = str((tags.get(resolved_model) or {}).get("digest") or "")
+        except Exception:
+            pass
+
+    sessions_count = 0
+    verified_receipts_count = 0
+    db_latest_receipt = latest_receipt_id
+    if conn is not None:
+        try:
+            tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='tui_engineering_sessions'"
+            ).fetchone()
+            if tbl is not None:
+                sessions_count = int(conn.execute("SELECT COUNT(*) FROM tui_engineering_sessions").fetchone()[0])
+            vr_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='verification_receipts'"
+            ).fetchone()
+            if vr_tbl is not None:
+                verified_receipts_count = int(
+                    conn.execute("SELECT COUNT(*) FROM verification_receipts").fetchone()[0]
+                )
+                if not db_latest_receipt:
+                    rrow = conn.execute(
+                        "SELECT receipt_id FROM verification_receipts ORDER BY created_at DESC LIMIT 1"
+                    ).fetchone()
+                    if rrow is not None:
+                        db_latest_receipt = str(rrow[0])
+        except Exception:
+            pass
+
+    bwrap = probe_bwrap_sandbox()
+    try:
+        dna_info = discover_dnalang()
+        dnalang_ok = bool(dna_info.get("available"))
+    except Exception:
+        dnalang_ok = False
+
+    try:
+        engines = [
+            {"engine_id": str(e["engine_id"]), "available": bool(e.get("available")), "version": e.get("version")}
+            for e in discover_all_engines()
+        ]
+    except Exception:
+        engines = []
+
+    capabilities = {
+        "canonical_language": "dna::}{::lang",
+        "ollama": ollama_ok,
+        "resident_models": resident_models,
+        "litert_lm": bool(litert_available),
+        "os_sandbox_bwrap": bool(bwrap.get("available")),
+        "dnalang_toolchain": dnalang_ok,
+        "phone_link": bool(phone_link_active),
+        "engines": engines,
+    }
+
+    source_tree_meta: dict[str, Any] = {
+        "package_dir": src_info["package_dir"],
+        "file_count": src_info["file_count"],
+        "boot_source_digest": src_info["boot_source_digest"],
+        "stale_loaded_code": src_info["stale_loaded_code"],
+        "modified_since_process_start": src_info["modified_since_process_start"],
+    }
+    if include_file_hashes:
+        source_tree_meta["file_hashes"] = src_info["file_hashes"]
+
+    return {
+        "schema": RUNTIME_IDENTITY_CONTRACT_SCHEMA,
+        "recorded_at": utc_now_iso(),
+        "product_version": __version__,
+        "git_revision": {
+            "head": git_state["source_revision"],
+            "branch": git_state["active_branch"],
+            "tree_hash": git_state["tree_hash"],
+            "dirty": bool(tracked_dirty),
+            "dirty_tracked_count": len(tracked_dirty),
+            "untracked_count": len(untracked_dirty),
+            "label": rev_label,
+        },
+        "source_digest": src_info["source_digest"],
+        "source_tree": source_tree_meta,
+        "package_origin": {
+            "origin": rt["package_origin"],
+            "horus_file": rt["horus_file"],
+            "repo_root": str(resolved_root),
+            "loaded_from_repo": rt["loaded_from_repo"],
+            "deployed_revision": rt["deployed_revision"],
+            "installed_artifact_mismatch": rt["installed_artifact_mismatch"],
+        },
+        "python_executable": {
+            "executable": rt["executable"],
+            "python_version": rt["python_version"],
+            "pid": os.getpid(),
+        },
+        "node_identity": node_info,
+        "session_identity": {
+            "session_id": session_id,
+            "sessions_count": sessions_count,
+        },
+        "active_model": resolved_model,
+        "model_digest": resolved_digest,
+        "execution_policy": {
+            "policy": execution_policy,
+            "interaction_mode": interaction_mode,
+            "engine_id": engine_id,
+        },
+        "available_capabilities": capabilities,
+        "verification_state": {
+            "acceptance_state": acceptance_state,
+            "latest_verification_receipt_id": db_latest_receipt,
+            "verification_receipts_count": verified_receipts_count,
+            "installed_artifact_mismatch": bool(rt["installed_artifact_mismatch"]),
+            "stale_loaded_code": bool(src_info["stale_loaded_code"]),
+        },
+    }
 
 
 class SnapshotDivergenceError(RuntimeError):

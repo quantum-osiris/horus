@@ -58,7 +58,43 @@ from horus.thoth.team_qualification import (
     recommended_model_for_engine,
     select_team_roster,
 )
+from horus.workforce.service import (
+    HOST_OLLAMA_ENVELOPE,
+    ensure_persistent_workforce_roster,
+    record_workforce_mission_completion,
+)
 from horus.workspace_scan import WorkspaceScan, copy_workspace
+
+_HEAVY_LAYER_MODEL_TOKENS = ("70b", "34b", "32b", "27b", "22b", "14b")
+
+
+def order_layer_for_resident_model(
+    layer_pids: Sequence[str],
+    part_by_id: Mapping[str, Part],
+    engine_models: Mapping[str, str],
+    resident_model: str | None,
+) -> tuple[str, ...]:
+    """Order independent parts inside one DAG layer to preserve Ollama's 1-resident-model VRAM slot.
+
+    All parts in `layer_pids` have satisfied dependencies and disjoint file ownership, so any
+    within-layer permutation is dependency-valid. Parts sharing `resident_model` run first with
+    zero model unload/reload; remaining parts are grouped by model tag with <=10 GB models before
+    heavy models to avoid VRAM thrash.
+    """
+    if len(layer_pids) <= 1:
+        return tuple(layer_pids)
+    res_clean = (resident_model or "").strip()
+
+    def _key(idx_pid: tuple[int, str]) -> tuple[int, int, str, int]:
+        idx, pid = idx_pid
+        part = part_by_id[pid]
+        model = str(engine_models.get(part.engine) or "")
+        is_resident = 0 if (res_clean and model == res_clean) else 1
+        is_heavy = 1 if any(tok in model.lower() for tok in _HEAVY_LAYER_MODEL_TOKENS) else 0
+        return (is_resident, is_heavy, model.lower(), idx)
+
+    ordered = [pid for _idx, pid in sorted(enumerate(layer_pids), key=_key)]
+    return tuple(ordered)
 
 # Single inference slot for local Ollama so engines never contend for GPU VRAM.
 _OLLAMA_GPU_LOCK = threading.Lock()
@@ -933,6 +969,28 @@ def run_team_engineering_task(
     tags, _ = OllamaChat(timeout_s=5.0).probe_tags_detailed() if engine_factory is None else ({}, None)
 
     eff_model = preferred_model or (list(available_models)[0] if available_models else "qwen25c-7b-16k:latest")
+    if conn is not None:
+        ensure_persistent_workforce_roster(
+            conn,
+            available_engines=available_engines,
+            installed_tags=tags,
+            default_model=eff_model,
+        )
+    live_ps = OllamaChat(timeout_s=2.0).probe_ps_live() if engine_factory is None else None
+    active_resident_model: str | None = (
+        str(live_ps[0]["name"]) if (live_ps and live_ps[0].get("name")) else eff_model
+    )
+    model_switches = 0
+
+    def _note_model_use(model_name: str) -> None:
+        nonlocal active_resident_model, model_switches
+        clean_m = (model_name or "").strip()
+        if not clean_m:
+            return
+        if active_resident_model and active_resident_model != clean_m:
+            model_switches += 1
+        active_resident_model = clean_m
+
     roster = select_team_roster(
         conn,
         available_engines=available_engines,
@@ -1074,6 +1132,7 @@ def run_team_engineering_task(
             }
         total_ptok += p_pt
         total_ctok += p_ct
+        _note_model_use(str(plan_meta["model"]))
         check_map = dict(constraints["check_map"])
         plan_parent_id = task_id
         expected_hashes = dict(initial_hashes)
@@ -1360,11 +1419,21 @@ def run_team_engineering_task(
             )
         return False, last_err, last_outcome
 
-    # Execute DAG layers in topological order.
+    # Execute DAG layers in topological order, ordering independent parts per layer to minimize VRAM swaps.
+    scheduled_layers: list[list[str]] = []
     for layer in plan.layers:
-        for pid in layer:
+        ordered_layer = order_layer_for_resident_model(
+            layer,
+            part_by_id,
+            roster["engine_models"],
+            active_resident_model,
+        )
+        scheduled_layers.append(list(ordered_layer))
+        for pid in ordered_layer:
             part = part_by_id[pid]
             ok_part, p_err, p_out = _run_one_part(part)
+            if pid in team_part_results:
+                _note_model_use(str(team_part_results[pid].get("model") or ""))
             if not ok_part:
                 if cancel_event is not None and cancel_event.is_set():
                     outer_guard.rollback_all()
@@ -1445,6 +1514,7 @@ def run_team_engineering_task(
         )
         total_ptok += review_res["prompt_tokens"]
         total_ctok += review_res["completion_tokens"]
+        _note_model_use(str(review_res["model"]))
         _mark_participant(plan.reviewer, "reviewer", review_res["model"], review_res["verdict"])
         _emit(on_event, "team.review.completed", review_res)
         if review_res["verdict"] == "approved" or cycle == 2:
@@ -1751,6 +1821,12 @@ def run_team_engineering_task(
                 ),
             )
         conn.commit()
+        record_workforce_mission_completion(
+            conn,
+            task_id=task_id,
+            participants=list(participants.values()),
+            accepted=accepted,
+        )
 
     return {
         "task_id": task_id,
@@ -1777,4 +1853,10 @@ def run_team_engineering_task(
         "team_review": review_res,
         "participants": list(participants.values()),
         "roster": roster,
+        "schedule_envelope": {
+            **HOST_OLLAMA_ENVELOPE,
+            "scheduled_layers": scheduled_layers,
+            "model_switches": model_switches,
+            "final_resident_model": active_resident_model,
+        },
     }

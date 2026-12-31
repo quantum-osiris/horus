@@ -28,8 +28,16 @@ from horus.tui.workspace.look import Look, footer_line, header_lines, seconds, s
 
 DIFF_LINES = 400
 _STATE_LOOK = {  # agent state -> (glyph or "" for the spinner, colour)
-    tr.WAITING: ("off", "muted"), tr.PLANNING: ("", "cyan"), tr.RUNNING: ("", "cyan"), tr.TOOL: ("", "gold"),
-    tr.RISK: ("warn", "amber"), tr.DONE: ("ok", "green"), tr.STOPPED: ("bad", "muted"),
+    tr.WAITING: ("off", "muted"),
+    tr.PLANNING: ("", "cyan"),
+    tr.ANALYZING: ("", "cyan"),
+    tr.RUNNING: ("", "cyan"),
+    tr.TOOL: ("", "gold"),
+    tr.GENERATING: ("", "cyan"),
+    tr.WRITING_CODE: ("", "gold"),
+    tr.RISK: ("warn", "amber"),
+    tr.DONE: ("ok", "green"),
+    tr.STOPPED: ("bad", "muted"),
 }
 _GATES = {
     "VERIFIED_SUCCESS": ("ok", "VERIFIED", "green"),
@@ -362,14 +370,21 @@ def _counts(diff: str, look: Look) -> Text:
     return Text.assemble((f"  +{added}", look.green), (f" -{removed}", look.red))
 
 
-class AgentsView(BlockView):
-    """The crew of a request: one line of state per agent, then the gate that decides."""
+class AgentsView(BlockView, can_focus=True):
+    """The crew of a request: live 4-phase sub-agent cards, tool telemetry, Tab focus, and synthesis gate."""
 
     DEFAULT_CSS = """
     AgentsView { border-left: outer $cyan; padding: 0 1; }
     AgentsView.ascii { border-left: ascii $cyan; }
+    AgentsView:focus { border-left: thick $gold; background: $panel; }
+    AgentsView.ascii:focus { border-left: ascii $gold; }
     AgentsView Static { width: 1fr; height: auto; }
     """
+    BINDINGS: ClassVar[list[Any]] = [
+        Binding("tab", "focus_next_subagent", "Focus Sub", show=False),
+        Binding("enter,space", "toggle_subagent", "Toggle Sub", show=False),
+    ]
+    focused_idx: reactive[int] = reactive(-1, init=False)
 
     def compose(self) -> ComposeResult:
         yield Static()
@@ -378,16 +393,33 @@ class AgentsView(BlockView):
     def ticking(self) -> bool:
         return bool(self.block.running)
 
+    def action_focus_next_subagent(self) -> None:
+        n = len(self.block.agents)
+        if n <= 0:
+            return
+        self.focused_idx = (self.focused_idx + 1) % n
+        self.shown = -1
+        self.post_message(Redraw(self))
+
+    def action_toggle_subagent(self) -> None:
+        if 0 <= self.focused_idx < len(self.block.agents):
+            ag = self.block.agents[self.focused_idx]
+            ag.collapsed = not ag.collapsed
+            self.shown = -1
+            self.post_message(Redraw(self))
+
     async def draw(self, now: float) -> None:
         look, crew = look_of(self), self.block
         lines: list[Text] = []
         solo = len(crew.agents) == 1 and crew.agents[0].key == "runner"
-        for number, agent in enumerate(crew.agents, start=1):
-            lines += self._agent(agent, number, solo, look, now)
+        for idx, agent in enumerate(crew.agents):
+            selected = self.has_focus and self.focused_idx == idx
+            lines += self._agent(agent, idx + 1, solo, look, now, selected=selected)
         if crew.gate:
             glyph, label, colour = _GATES.get(crew.gate, ("bad", crew.gate.replace("_", " "), "red"))
             shade = getattr(look, colour)
-            gate = Text.assemble((f"{look.glyph('prompt')} SYNTHESIS ", f"bold {look.gold}"))
+            lead_tag = "" if solo else " (Lead Agent)"
+            gate = Text.assemble((f"{look.glyph('prompt')} SYNTHESIS{lead_tag} ", f"bold {look.gold}"))
             gate.append(f"{look.glyph('rule') * 3} ", style=look.rail)
             gate.append(f"[{look.glyph(glyph)} {label}]", style=f"bold {shade}")
             lines.append(gate)
@@ -395,12 +427,15 @@ class AgentsView(BlockView):
                 lines.append(Text(f"  {look.plain(crew.gate_text)}", style=look.fg))
         self.query_one(Static).update(Text("\n").join(lines))
 
-    def _agent(self, agent: tr.Agent, number: int, solo: bool, look: Look, now: float) -> list[Text]:
-        glyph, colour = _STATE_LOOK[agent.state]
+    def _agent(
+        self, agent: tr.Agent, number: int, solo: bool, look: Look, now: float, *, selected: bool = False
+    ) -> list[Text]:
+        glyph, colour = _STATE_LOOK.get(agent.state, ("dot", "muted"))
         shade = getattr(look, colour)
         mark = look.glyph(glyph) if glyph else look.spinner(now)
-        head = Text("RUNNER " if solo else f"AGENT {number:02d}: ", style=look.muted)
-        head.append(f"[{agent.engine if solo else agent.role}]", style=f"bold {look.cyan}")
+        prefix = f"{look.glyph('prompt')} " if selected else ""
+        head = Text(prefix + ("RUNNER " if solo else f"AGENT {number:02d}: "), style=f"bold {look.gold}" if selected else look.muted)
+        head.append(f"[{agent.engine if solo else agent.role}]", style=f"bold {look.gold if selected else look.cyan}")
         head.append(f" {look.glyph('rule') * 3} ", style=look.rail)
         head.append(f"[{mark} {look.plain(agent.state)}]", style=shade)
         spent = agent.seconds if agent.seconds is not None else (now - agent.started if agent.started is not None else None)
@@ -409,10 +444,27 @@ class AgentsView(BlockView):
         dot = f" {look.glyph('dot')} "
         facts = dot.join(p for p in (("" if solo else agent.engine), agent.model, agent.task) if p)
         found = [head]
+        if agent.collapsed:
+            return found
         if facts:
             found.append(Text(f"  {facts}", style=look.muted))
+        for tool in agent.tools:
+            t_line = Text(f"  Tool: {tool.name}", style=f"bold {look.fg}")
+            if tool.target:
+                t_line.append(f" ({tool.target})", style=look.muted)
+            if tool.seconds is not None:
+                t_line.append(f"  {seconds(tool.seconds)}", style=look.muted)
+            found.append(t_line)
+            for out_ln in tool.lines:
+                st_ln = (
+                    look.green if out_ln.lstrip().startswith("+")
+                    else (look.red if out_ln.lstrip().startswith("-") else look.muted)
+                )
+                found.append(Text(f"    {look.plain(out_ln)}", style=st_ln))
+            if tool.warning:
+                found.append(Text(f"    Warning: {look.plain(tool.warning)}", style=look.amber))
         if agent.activity:
-            found.append(Text(f"  {agent.activity}", style=look.amber if agent.state == tr.RISK else look.fg))
+            found.append(Text(f"  {look.plain(agent.activity)}", style=look.amber if agent.state == tr.RISK else look.fg))
         return found
 
 
@@ -498,10 +550,13 @@ class HorusStreamCanvas(VerticalScroll, can_focus=False):
         await message.view.show(self.app.now())  # type: ignore[attr-defined]
 
     def move_focus(self, step: int) -> None:
-        """Select the next or previous block that opens."""
-        stops = list(self.query(Disclosure))
+        """Select the next or previous block that opens or focuses sub-agents."""
+        stops = [w for w in self.children if isinstance(w, (Disclosure, AgentsView))]
         if not stops:
             return
         here = self.app.focused
         index = stops.index(here) + step if here in stops else (len(stops) - 1 if step < 0 else 0)
-        stops[max(0, min(len(stops) - 1, index))].focus()
+        target = stops[max(0, min(len(stops) - 1, index))]
+        if isinstance(target, AgentsView) and target.focused_idx < 0 and target.block.agents:
+            target.focused_idx = 0
+        target.focus()

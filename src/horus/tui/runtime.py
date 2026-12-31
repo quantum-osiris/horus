@@ -219,7 +219,7 @@ class HorusRuntimeController:
         self,
         *,
         repo: str | Path = ".",
-        model: str = "qwen25c-7b-16k:latest",
+        model: str = "agy-bonsai-2-27b:4k",
         provider: str = "ollama",
         engine_id: str = "native_horus",
         policy: str = "single",
@@ -232,11 +232,12 @@ class HorusRuntimeController:
         host: str | None = None,
         num_ctx: int | None = None,
         temperature: float = 0.1,
-        num_predict: int = 2048,
+        num_predict: int | None = None,
         use_os_sandbox: bool = True,
         client: OllamaChat | None = None,
         chat_fn: Callable[..., dict[str, Any]] | None = None,
         task_timeout_s: int = 180,
+        auto_approve: bool = False,
     ) -> None:
         ensure_horus_home()
         self.repo = Path(repo).expanduser().resolve()
@@ -263,7 +264,8 @@ class HorusRuntimeController:
         self.mode = mode
         self.num_ctx = int(num_ctx or 0)  # 0: resolve the measured profile once the session model is known
         self.temperature = float(temperature)
-        self.num_predict = int(num_predict)
+        self._explicit_num_predict = num_predict is not None and int(num_predict) > 0
+        self.num_predict = int(num_predict or 0)
         self.use_os_sandbox = bool(use_os_sandbox)
         self.host = host
         self.client = client or OllamaChat(base_url=host, timeout_s=120.0, guard_dispatch=True)
@@ -282,6 +284,7 @@ class HorusRuntimeController:
         self.listener: Callable[[ProtocolEvent], None] | None = None  # a view that shows events as they happen
         self._link: Any = None
         self.task_timeout_s = int(task_timeout_s)
+        self.auto_approve = bool(auto_approve)
         self._floor_owner = object()
         self._interaction = "agent"
         self._policy_before_swarm = "single"
@@ -363,8 +366,11 @@ class HorusRuntimeController:
         else:
             recorded_sha = cur_tree_sha
 
+        prof_init = get_profile(self.model)
         if not self.num_ctx:
-            self.num_ctx = int((get_profile(self.model).get("context") or {}).get("num_ctx") or 16384)
+            self.num_ctx = int((prof_init.get("context") or {}).get("num_ctx") or prof_init.get("num_ctx") or 16384)
+        if not self.num_predict:
+            self.num_predict = int(prof_init.get("num_predict") or (prof_init.get("generation") or {}).get("num_predict") or 2048)
         self.state = TuiState(
             session_id=sid,
             mode=self.mode,
@@ -945,7 +951,9 @@ class HorusRuntimeController:
             )
         self.model = clean
         prof = get_profile(clean)
-        self.num_ctx = int((prof.get("context") or {}).get("num_ctx") or self.num_ctx)
+        self.num_ctx = int((prof.get("context") or {}).get("num_ctx") or prof.get("num_ctx") or self.num_ctx)
+        if not self._explicit_num_predict:
+            self.num_predict = int(prof.get("num_predict") or (prof.get("generation") or {}).get("num_predict") or self.num_predict)
         self.state.model = clean
         self.state.num_ctx = self.num_ctx
         self._sync_session_row()
@@ -1715,6 +1723,8 @@ class HorusRuntimeController:
             **({} if delivered else {"error": content, "code": outcome or "DISPATCH_FAILED"}),
             "content": content,
             "stats": {"edits_applied": len(changed)},
+            "changed_files": changed,
+            "diff": str(res.get("diff") or ""),
             "outcome": outcome,
             "acceptance_state": self.state.acceptance_state.value,
             "attached_files": attached,
@@ -1923,8 +1933,20 @@ class HorusRuntimeController:
         }
 
     def workforce_snapshot(self, *, include_nodes: bool = False) -> dict[str, Any]:
+        from horus.workforce.service import (
+            HOST_OLLAMA_ENVELOPE,
+            ensure_persistent_workforce_roster,
+            list_persistent_team_missions,
+        )
+
         engines = discover_all_engines()
         qual = inspect_pairing_qualifications(self.conn, engine_id=self.engine_id, model=self.model)
+        persistent_roster = ensure_persistent_workforce_roster(
+            self.conn,
+            available_engines=engines,
+            default_model=self.model,
+        )
+        team_missions = list_persistent_team_missions(self.conn, limit=15)
         return {
             "services": [
                 {"id": "HORUS-EQD", "name": "Engineering Quality Dispatcher", "state": "READY", "role": "Orchestration & worker selection"},
@@ -1933,6 +1955,9 @@ class HorusRuntimeController:
                 {"id": "THOTH", "name": "THOTH Qualification Service", "state": "READY", "designations_defined": list(HORUS_INTERNAL_DESIGNATIONS.keys())},
                 {"id": "HORUS-MEM", "name": "Persistent Engineering Experience", "state": "READY", "partitions": ["diagnostic_fixture", "professional_experience", "sealed_evaluation"]},
             ],
+            "persistent_roster": persistent_roster,
+            "team_missions": team_missions,
+            "ollama_envelope": dict(HOST_OLLAMA_ENVELOPE),
             "active_pairing": {"engine_id": self.engine_id, "model": self.model, "qualifications": qual},
             "engines": engines,
             "nodes": self.nodes_snapshot() if include_nodes else {},
@@ -1973,3 +1998,27 @@ class HorusRuntimeController:
         }
         self._nodes_cache = (now, snap)
         return dict(snap)
+
+    def runtime_identity_contract(self, *, include_file_hashes: bool = False) -> dict[str, Any]:
+        """Return the unified runtime identity contract for this live controller session."""
+        from horus import link as link_mod
+        from horus.self_state.snapshot import build_unified_runtime_identity
+
+        latest_rcpt = (
+            str(self.state.evidence_receipts[-1]["receipt_id"])
+            if self.state.evidence_receipts
+            else None
+        )
+        return build_unified_runtime_identity(
+            self.repo if not self.chat_only else None,
+            conn=self.conn,
+            session_id=self.state.session_id,
+            active_model=self.model,
+            execution_policy=self.policy,
+            interaction_mode=self.interaction,
+            engine_id=self.engine_id,
+            acceptance_state=self.state.acceptance_state.value,
+            latest_receipt_id=latest_rcpt,
+            phone_link_active=self._link is not None or link_mod.serving(),
+            include_file_hashes=include_file_hashes,
+        )

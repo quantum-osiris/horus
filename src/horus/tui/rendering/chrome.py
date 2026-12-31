@@ -421,8 +421,16 @@ WORDMARK = (
 )
 WORDMARK_MIN_COLUMNS = 90
 WORDMARK_MIN_ROWS = 30
-TITLE_LINE = "Independent Agentic Workforce · Agile Defense Systems LLC"
-TAGLINE = "Educated by THOTH · Qualified by Evidence · Governed by Design"
+TITLE_LINE = "Autonomous Engineering Workforce · Agile Defense Systems LLC · CAGE 9HUP5"
+TAGLINE = "Educated by THOTH · Qualified by Evidence · Powered by dna::}{::lang · Governed by Design"
+WORDMARK_SIDE_LINES: tuple[tuple[str, str], ...] = (
+    ("fg_high", "Autonomous Engineering Workforce"),
+    ("fg_muted", "Educated by THOTH"),
+    ("fg_muted", "Qualified by Evidence"),
+    ("fg_muted", "Powered by dna::}{::lang"),
+    ("fg_high", "Agile Defense Systems LLC · CAGE 9HUP5"),
+    ("fg_muted", "Governed by Design"),
+)
 HEADER_MAX_WIDTH = 96
 
 
@@ -495,11 +503,8 @@ def render_header(profile: RenderProfile, facts: HeaderFacts) -> str:
     top += m(b.h * max(1, width - display_width(title) - 5) + b.tr)
     lines = [top]
     mark_w = display_width(WORDMARK[0])
-    if profile.unicode_ok and cols >= WORDMARK_MIN_COLUMNS and profile.rows >= WORDMARK_MIN_ROWS and inner >= mark_w + 33:
-        side = [
-            *(profile.style("fg_high", t) for t in TITLE_LINE.split(sep)),
-            *(profile.style("fg_muted", t) for t in TAGLINE.split(sep)),
-        ]
+    if profile.unicode_ok and cols >= WORDMARK_MIN_COLUMNS and profile.rows >= WORDMARK_MIN_ROWS and inner >= mark_w + 39:
+        side = [profile.style(tok, _ascii(profile, text)) for tok, text in WORDMARK_SIDE_LINES]
         for i, mark in enumerate(WORDMARK):
             text = side[i] if i < len(side) else ""
             lines.append(row(f"{profile.style('gold_accent', mark)}    {text}".rstrip()))

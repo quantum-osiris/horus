@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -39,6 +40,54 @@ logger = logging.getLogger("horus.link")
 
 PHONE_PORT = 8776  # what the phone dials; Windows forwards it
 LINK_PORT = 8777  # where HORUS listens inside WSL; the two cannot share a port
+_TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+
+
+def validate_link_bind_host(host: str) -> str:
+    """Allow only loopback or private WireGuard Tailscale CGNAT (100.64.0.0/10); refuse public/LAN/wildcard."""
+    clean = (host or "").strip()
+    low = clean.lower().strip("[]")
+    if low in ("127.0.0.1", "::1", "localhost"):
+        return clean
+    try:
+        addr = ipaddress.ip_address(low)
+    except ValueError as exc:
+        raise ValueError(f"Refusing non-loopback/non-Tailscale link bind host {host!r}") from exc
+    if isinstance(addr, ipaddress.IPv4Address) and addr in _TAILSCALE_CGNAT:
+        return str(addr)
+    raise ValueError(
+        f"Refusing unrestricted link bind host {host!r}; only loopback or private Tailscale 100.64.0.0/10 is allowed"
+    )
+
+
+def discover_tailscale_ipv4() -> list[str]:
+    """Return active local IPv4 addresses inside Tailscale 100.64.0.0/10 on this node."""
+    try:
+        out = subprocess.run(
+            ["ip", "-4", "-o", "addr", "show"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    addrs: list[str] = []
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if "inet" not in parts:
+            continue
+        idx = parts.index("inet")
+        if idx + 1 >= len(parts):
+            continue
+        ip_part = parts[idx + 1].split("/", 1)[0].strip()
+        try:
+            ip_obj = ipaddress.ip_address(ip_part)
+        except ValueError:
+            continue
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _TAILSCALE_CGNAT and ip_part not in addrs:
+            addrs.append(ip_part)
+    return addrs
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"  # nothing that reads as something else
 CODE_LENGTH = 12  # about 59 bits: too many to work through while a code lives
 CODE_LIFETIME_S = 300
@@ -174,6 +223,7 @@ class LinkHandler(HorusRequestHandler):
         path = urlsplit(self.path).path
         allowed_get = path in (
             "/api/sessions",
+            "/api/runtime/identity",
             "/api/brief",
             "/api/capture/list",
             "/api/inbox/captures",
@@ -240,13 +290,14 @@ class LinkHandler(HorusRequestHandler):
 class LinkServer(HorusHTTPServer):
     def __init__(self, repos: Sequence[str | Path], *, db_path: str | Path | None = None,
                  port: int = LINK_PORT, host: str = "127.0.0.1") -> None:
+        safe_host = validate_link_bind_host(host)
         cert, key, self.fingerprint = certificate()
         self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self._tls.minimum_version = ssl.TLSVersion.TLSv1_2
         self._tls.load_cert_chain(cert, key)
         db = resolve_db_path(db_path)
         init_db(db)
-        super().__init__((host, port), LinkHandler, db_path=db,
+        super().__init__((safe_host, port), LinkHandler, db_path=db,
                          sessions=SessionService(repos, db_path=db))
 
     def finish_request(self, request: Any, client_address: Any) -> None:

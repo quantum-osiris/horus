@@ -226,6 +226,11 @@ def header_lines(snap: Snapshot, look: Look, width: int, *, memory: tuple[float,
     qca = ("QCA: no project", look.muted) if snap.chat_only else (
         ("QCA: Armed", look.green) if snap.can_verify else ("QCA: no sandbox", look.amber))
     right: list[Item] = []
+    if snap.proposal_armed is not None:
+        _pid, prev, pdig = snap.proposal_armed
+        right.append((0, _pill(look.plain(f"F6 Approve rev {prev} · {pdig}"), look.amber)))
+    if snap.interaction == "swarm":
+        right.append((0, _pill("Swarm Active", look.cyan)))
     if not snap.chat_only:
         right.append((1, acceptance_pill(snap, look)))
     right.append((4, _pill(f"THOTH: {snap.thoth[0]}/{snap.thoth[1]} qualified" if snap.thoth else f"THOTH: {unknown}",
@@ -237,13 +242,19 @@ def header_lines(snap: Snapshot, look: Look, width: int, *, memory: tuple[float,
                 [(p, t) for p, t in right], width - 1, gap)
 
     speed, latency = snap.telemetry.get("gen_tok_s"), snap.telemetry.get("latency_ms")
+    vram_mib = snap.telemetry.get("vram_mib")
+    has_speed = speed is not None and not isinstance(speed, bool)
+    has_latency = latency is not None and not isinstance(latency, bool)
+    has_vram = vram_mib is not None and not isinstance(vram_mib, bool)
     engine = Text("   ")
     engine.append(snap.engine_id or unknown, style=look.cyan)
     model = Text(snap.model or unknown, style=look.fg)
     numbers: list[Item] = [
-        (3, Text(f"{speed:.1f} tok/s" if speed else f"{unknown} tok/s", style=look.muted)),
-        (4, Text(f"{latency} ms" if latency is not None else f"{unknown} ms", style=look.muted)),
+        (3, Text(f"{float(speed):.1f} tok/s" if has_speed else f"{unknown} tok/s", style=look.muted)),
+        (4, Text(f"{latency} ms" if has_latency else f"{unknown} ms", style=look.muted)),
     ]
+    if has_vram:
+        numbers.append((5, Text(f"VRAM {float(vram_mib):.0f} MiB", style=look.muted)))
     if memory:
         numbers.append((5, Text(f"RAM {memory[0]:.1f}/{memory[1]:.0f} GB", style=look.muted)))
     numbers.append((1, gauge(snap.ctx_used, snap.ctx_window, look, cells=GAUGE_CELLS if width >= 65 else 0)))

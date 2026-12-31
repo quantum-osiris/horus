@@ -1,0 +1,22 @@
+Hold the push and merge. Continue locally in /home/osiris/src/quantum-osiris/horus on horus/worker-8790. Do not run /approve, push, open a PR, merge, deploy to production, or publish any APK.
+
+Verify that local 4ef487c is on this branch. Check HEAD, status, worktrees and the diff against 064cb84. Preserve unrelated changes and running jobs. Leave osiris-cli, quantum-ide, dnalang-core and benchmark worktrees alone. Never display credentials, private devlogs, signing material or pairing codes. Leave follow-up changes uncommitted for review.
+
+1. Fix receipt canonicalization. Inspect src/horus/worker/legacy.py and dispatch.py. The sorted json.dumps fallback can produce different bytes from RFC 8785. Use the repository's RFC 8785 implementation or dependency for receipts. If unavailable, fail closed before dispatching work that requires a receipt. Preserve the existing signed payload and phone trust. Record whether the running worker actually had rfc8785 available.
+
+Add a regression test before changing the code. For the Python object {"\ue000": 1, "\U00010000": 2}, the canonical UTF-8 hex must be 7b22f0908080223a322c22ee8080223a317d and SHA-256 must be 9d4cdc71dda603c42f9b21d88d0c2ffc31a76cd1bd461d7359406cf169845f1e. Test the unavailable-dependency path separately. Verify a real receipt using an independent calculation.
+
+2. Confirm the old health, model listing, chat, ask, enhance and signed execution contracts. Verify missing and invalid tokens are rejected for all Tailscale requests and for privileged routes over USB. Preserve legacy loopback health access. Confirm the service binds only to 127.0.0.1 and the assigned Tailscale IP. Keep the token-bearing build private. Check the branch diff and history for accidental sensitive files without printing values.
+
+3. Exercise one harmless, reversible file change in a disposable local test repo through the HORUS keyboard and worker. Verify the isolated task branch, changed path, actual diff summary and hash, test command and exit status, full receipt digest and receipt shown on the phone. Verify no change to the original checkout and no remote action. Test approval behavior with mocks only. Distinguish detected engines from verified execution. Check OpenCode setup and report any remaining blocker. Use synthetic backlog text only.
+
+4. Rerun the following from the repo root. Run each independently, capture true exit codes and report any failures by test ID. Do not mask pytest's exit with tail. Compare failures against 064cb84 under the same conditions before calling them pre-existing.
+
+PYTHONPATH=src .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_worker_8790.py
+PYTHONPATH=src .venv/bin/python -m pytest -q -p no:cacheprovider tests/test_execution_recovery.py
+PYTHONPATH=src .venv/bin/python -m pytest -q -p no:cacheprovider
+(cd android && ./gradlew :app:testDebugUnitTest :keyboard:testDebugUnitTest :execution:testDebugUnitTest :app:assembleDebug)
+
+5. Recheck USB and authenticated Tailscale health from the Fold. Separately verify app and IME failover with the PC on internet independent of the Fold, the phone on mobile data with Wi-Fi off, and no USB or ADB forwarding for the test. Confirm the worker receives exactly one request and the result returns on the phone. Do not disconnect the PC's only uplink. If the independent setup is unavailable, report 5G UNVERIFIED and finish the other checks. Keep wireless ADB TLS-only. Require unambiguous device selection before acting on an mDNS result.
+
+Return one concise status receipt with exact branch and SHA, changed paths, commands, test totals and exit codes, transport results, receipt verification, unresolved items and git status. Distinguish PASS, FAIL and UNVERIFIED. Stop before any remote action and wait for my explicit approval.

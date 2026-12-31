@@ -230,6 +230,16 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                     timeout_s=1.5,
                 )
                 litert = srv.litert_provider or LiteRTLMProvider()
+                oh_dict = asdict(ollama.health())
+                lh_dict = asdict(litert.health())
+                from horus.self_state.snapshot import (
+                    compute_package_source_digest,
+                    detect_node_identity,
+                    detect_runtime_identity,
+                )
+
+                rt_info = detect_runtime_identity()
+                src_info = compute_package_source_digest()
                 self._send_json(
                     HTTPStatus.OK,
                     {
@@ -239,11 +249,51 @@ class HorusRequestHandler(BaseHTTPRequestHandler):
                         "db_path": str(srv.db_path),
                         "counts": counts,
                         "providers": {
-                            "ollama": asdict(ollama.health()),
-                            "litert_lm": asdict(litert.health()),
+                            "ollama": oh_dict,
+                            "litert_lm": lh_dict,
+                        },
+                        "runtime_identity": {
+                            "python_executable": rt_info["executable"],
+                            "package_origin": rt_info["package_origin"],
+                            "horus_file": rt_info["horus_file"],
+                            "deployed_revision": rt_info["deployed_revision"],
+                            "source_digest": src_info["source_digest"],
+                            "stale_loaded_code": src_info["stale_loaded_code"],
+                            "node_identity": detect_node_identity(),
                         },
                     },
                 )
+                return
+
+            if path == "/api/runtime/identity":
+                try:
+                    repos = self._require_workspace_auth()
+                    from horus import link as link_mod
+                    from horus.self_state.snapshot import build_unified_runtime_identity
+
+                    query = parse_qs(urlsplit(self.path).query)
+                    inc_hashes = ((query.get("hashes") or ["0"])[0]).lower() in ("1", "true", "yes")
+                    ollama = srv.ollama_provider or OllamaInferenceProvider(
+                        allow_gpu_contend=srv.allow_gpu_contend,
+                        timeout_s=1.5,
+                    )
+                    litert = srv.litert_provider or LiteRTLMProvider()
+                    oh_dict = asdict(ollama.health())
+                    lh_dict = asdict(litert.health())
+                    repo_arg = repos[0] if repos else None
+                    self._send_json(
+                        HTTPStatus.OK,
+                        build_unified_runtime_identity(
+                            repo_arg,
+                            conn=conn,
+                            ollama_health=oh_dict,
+                            litert_available=bool(lh_dict.get("available")),
+                            phone_link_active=link_mod.serving(),
+                            include_file_hashes=inc_hashes,
+                        ),
+                    )
+                except SessionError as exc:
+                    self._send_json(exc.status, {"error": str(exc), "code": exc.code})
                 return
 
             if path == "/api/thoth/courses":

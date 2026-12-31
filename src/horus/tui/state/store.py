@@ -42,7 +42,7 @@ class TuiState:
     last_configuration: dict[str, Any] | None = None  # what the session last ran under (HORUS-CFG-006)
     substrate: str = "Node Beta · WSL2"
     provider: str = "ollama"
-    model: str = "qwen25c-7b-16k:latest"
+    model: str = "agy-bonsai-2-27b:4k"
     model_digest: str = ""
     engine_id: str = "native_horus"
     policy: str = "single"

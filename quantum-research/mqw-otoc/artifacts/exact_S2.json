@@ -1,0 +1,384 @@
+{
+  "problem": "S2",
+  "num_qubits": 16,
+  "num_circuits": 16,
+  "device": "cuda",
+  "gpu_name": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "dtype": "complex128",
+  "total_wall_seconds": 20.953,
+  "prefix_cache_used": true,
+  "common_prefix_gates": 2087,
+  "max_norm_drift": 1.5654144647214707e-14,
+  "oracle_verification": {
+    "passed": true,
+    "max_abs_diff": 6.661338147750939e-15,
+    "num_checked": 16,
+    "checks": [
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_0",
+        "qubit": 0,
+        "gpu_z": -0.015471568631370947,
+        "oracle_z": -0.015471568631370773,
+        "abs_diff": 1.734723475976807e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_1",
+        "qubit": 1,
+        "gpu_z": 0.004938743469421691,
+        "oracle_z": 0.004938743469421263,
+        "abs_diff": 4.2847669856627135e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_2",
+        "qubit": 2,
+        "gpu_z": -0.009408157092111846,
+        "oracle_z": -0.009408157092111577,
+        "abs_diff": 2.688821387764051e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_3",
+        "qubit": 3,
+        "gpu_z": -0.009464056909260221,
+        "oracle_z": -0.009464056909259985,
+        "abs_diff": 2.3592239273284576e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_4",
+        "qubit": 4,
+        "gpu_z": 0.024880719048999245,
+        "oracle_z": 0.024880719048999043,
+        "abs_diff": 2.0122792321330962e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_5",
+        "qubit": 5,
+        "gpu_z": -0.03460940351323322,
+        "oracle_z": -0.034609403513232606,
+        "abs_diff": 6.106226635438361e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_6",
+        "qubit": 6,
+        "gpu_z": -0.012455842340278134,
+        "oracle_z": -0.01245584234027816,
+        "abs_diff": 2.6020852139652106e-17
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_7",
+        "qubit": 7,
+        "gpu_z": -0.013307463091279947,
+        "oracle_z": -0.013307463091279824,
+        "abs_diff": 1.231653667943533e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_8",
+        "qubit": 8,
+        "gpu_z": -0.016291887090073343,
+        "oracle_z": -0.016291887090073218,
+        "abs_diff": 1.249000902703301e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_9",
+        "qubit": 9,
+        "gpu_z": -0.08441634058114034,
+        "oracle_z": -0.08441634058114052,
+        "abs_diff": 1.8041124150158794e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_10",
+        "qubit": 10,
+        "gpu_z": 0.1356097054162444,
+        "oracle_z": 0.135609705416245,
+        "abs_diff": 6.106226635438361e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_11",
+        "qubit": 11,
+        "gpu_z": -0.01911297223260333,
+        "oracle_z": -0.019112972232604268,
+        "abs_diff": 9.367506770274758e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_12",
+        "qubit": 12,
+        "gpu_z": 0.5270739501428345,
+        "oracle_z": 0.5270739501428302,
+        "abs_diff": 4.3298697960381105e-15
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_13",
+        "qubit": 13,
+        "gpu_z": 0.4182788733340864,
+        "oracle_z": 0.41827887333408076,
+        "abs_diff": 5.662137425588298e-15
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_14",
+        "qubit": 14,
+        "gpu_z": 0.6571406285603747,
+        "oracle_z": 0.6571406285603743,
+        "abs_diff": 4.440892098500626e-16
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S2_15",
+        "qubit": 15,
+        "gpu_z": 0.613214654085826,
+        "oracle_z": 0.6132146540858193,
+        "abs_diff": 6.661338147750939e-15
+      }
+    ]
+  },
+  "values": [
+    {
+      "qubit": 0,
+      "circuit_id": "MQW_S2_0",
+      "expectation_z": -0.015471568631370947,
+      "norm2": 0.9999999999999847,
+      "norm_drift": 1.532107773982716e-14,
+      "wall_seconds": 0.1599,
+      "qasm_sha256": "2b92576f2a874f548b62c9706eda11c01c3eb6502e5bef02f57a660f9a9375c1"
+    },
+    {
+      "qubit": 1,
+      "circuit_id": "MQW_S2_1",
+      "expectation_z": 0.004938743469421691,
+      "norm2": 0.9999999999999845,
+      "norm_drift": 1.554312234475219e-14,
+      "wall_seconds": 0.182,
+      "qasm_sha256": "b742f6efdb285b7c45fa889635649a4bbd939ef5adb2ad2881b7387abc2cac59"
+    },
+    {
+      "qubit": 2,
+      "circuit_id": "MQW_S2_2",
+      "expectation_z": -0.009408157092111846,
+      "norm2": 0.9999999999999845,
+      "norm_drift": 1.554312234475219e-14,
+      "wall_seconds": 0.1642,
+      "qasm_sha256": "dea170fdef079940c508f091ed406a789b7b3fa79a1fd6b7b90a3f314aeee46d"
+    },
+    {
+      "qubit": 3,
+      "circuit_id": "MQW_S2_3",
+      "expectation_z": -0.009464056909260221,
+      "norm2": 0.9999999999999848,
+      "norm_drift": 1.5210055437364645e-14,
+      "wall_seconds": 0.1538,
+      "qasm_sha256": "5d5546dda28749021a4dd2dbe0b620d44923b716248c3dc5420026e8d7009c9d"
+    },
+    {
+      "qubit": 4,
+      "circuit_id": "MQW_S2_4",
+      "expectation_z": 0.024880719048999245,
+      "norm2": 0.9999999999999851,
+      "norm_drift": 1.4876988529977098e-14,
+      "wall_seconds": 0.1972,
+      "qasm_sha256": "14bed3196a65db75de4f58a81d1a005f965edd51f7cf82e69322e7f829310c72"
+    },
+    {
+      "qubit": 5,
+      "circuit_id": "MQW_S2_5",
+      "expectation_z": -0.03460940351323322,
+      "norm2": 0.9999999999999847,
+      "norm_drift": 1.532107773982716e-14,
+      "wall_seconds": 0.1342,
+      "qasm_sha256": "ecd4dd3ab5a9e5c13e68e9710416eb125d061c716c4924e095dba96373c6dd92"
+    },
+    {
+      "qubit": 6,
+      "circuit_id": "MQW_S2_6",
+      "expectation_z": -0.012455842340278134,
+      "norm2": 0.9999999999999845,
+      "norm_drift": 1.554312234475219e-14,
+      "wall_seconds": 0.1423,
+      "qasm_sha256": "915e31a8da773f8c95b46aeaa9a401136f4149cbe9921b69aa836ceec427ac2d"
+    },
+    {
+      "qubit": 7,
+      "circuit_id": "MQW_S2_7",
+      "expectation_z": -0.013307463091279947,
+      "norm2": 0.9999999999999847,
+      "norm_drift": 1.532107773982716e-14,
+      "wall_seconds": 0.1395,
+      "qasm_sha256": "3a9475864d1c34c9c6cd38096a29a5090f9a27bd72e33d403988e5267987cdff"
+    },
+    {
+      "qubit": 8,
+      "circuit_id": "MQW_S2_8",
+      "expectation_z": -0.016291887090073343,
+      "norm2": 0.9999999999999843,
+      "norm_drift": 1.5654144647214707e-14,
+      "wall_seconds": 0.1684,
+      "qasm_sha256": "8b4ea05da42fee077db7f5990ab4621b3c54c1edd377f313dc4af6822b4f6c3f"
+    },
+    {
+      "qubit": 9,
+      "circuit_id": "MQW_S2_9",
+      "expectation_z": -0.08441634058114034,
+      "norm2": 0.9999999999999846,
+      "norm_drift": 1.5432100042289676e-14,
+      "wall_seconds": 0.1628,
+      "qasm_sha256": "5fb02ca2aa074a075e5bbb19eae36f10e56ce7ca27c148e92f070395abd41cd6"
+    },
+    {
+      "qubit": 10,
+      "circuit_id": "MQW_S2_10",
+      "expectation_z": 0.1356097054162444,
+      "norm2": 0.9999999999999849,
+      "norm_drift": 1.509903313490213e-14,
+      "wall_seconds": 0.1644,
+      "qasm_sha256": "39c19b770e10199691ca3271a2e121fccc9da0fab7fd83145f21e6d8c12ed988"
+    },
+    {
+      "qubit": 11,
+      "circuit_id": "MQW_S2_11",
+      "expectation_z": -0.01911297223260333,
+      "norm2": 0.9999999999999851,
+      "norm_drift": 1.4876988529977098e-14,
+      "wall_seconds": 0.1794,
+      "qasm_sha256": "581b7cf5d13cb0a16ec8c5c8a7494ebd944c9782b78059144eaad8a36366eefa"
+    },
+    {
+      "qubit": 12,
+      "circuit_id": "MQW_S2_12",
+      "expectation_z": 0.5270739501428345,
+      "norm2": 0.9999999999999845,
+      "norm_drift": 1.554312234475219e-14,
+      "wall_seconds": 0.1743,
+      "qasm_sha256": "aca6041f435b28f61c9d5c0925a30910c334eed1212873940a3ebebafcc9351c"
+    },
+    {
+      "qubit": 13,
+      "circuit_id": "MQW_S2_13",
+      "expectation_z": 0.4182788733340864,
+      "norm2": 0.9999999999999852,
+      "norm_drift": 1.4765966227514582e-14,
+      "wall_seconds": 0.1852,
+      "qasm_sha256": "715d1218440d438c3c3b0305f0e9eb53ae85b1a4f629afb48e76f5f59f297d7f"
+    },
+    {
+      "qubit": 14,
+      "circuit_id": "MQW_S2_14",
+      "expectation_z": 0.6571406285603747,
+      "norm2": 0.9999999999999849,
+      "norm_drift": 1.509903313490213e-14,
+      "wall_seconds": 0.1989,
+      "qasm_sha256": "1002fca8f56aefbdaa18003ded160749fb7f3a9174ae2a2170368ca3b0e8f277"
+    },
+    {
+      "qubit": 15,
+      "circuit_id": "MQW_S2_15",
+      "expectation_z": 0.613214654085826,
+      "norm2": 0.9999999999999857,
+      "norm_drift": 1.432187701766452e-14,
+      "wall_seconds": 0.1746,
+      "qasm_sha256": "49ca86939ae9f14862ab0d853649d88a6cc7cc445d6d321263e11dfc05a673c4"
+    }
+  ],
+  "csv_path": "/home/osiris/src/quantum-osiris/horus/quantum-research/mqw-otoc/submissions/MQW_S2.csv",
+  "csv_sha256": "1a6cdda1e28bf5fe9195746f2d287b82cd76ea6144913103849e8586ce22e9b4",
+  "forensics": {
+    "num_qubits": 16,
+    "num_circuits": 16,
+    "raw_gates_per_circuit": 5283,
+    "cz_gates_per_circuit": 1440,
+    "fused_1q_ops": 2889,
+    "fused_2q_total_ops": 458,
+    "butterfly_x_gates": [
+      [
+        689,
+        0
+      ],
+      [
+        3331,
+        0
+      ]
+    ],
+    "probe_z_positions_c0": [
+      2087
+    ],
+    "unique_cz_edges": 15,
+    "cz_edges": [
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        3,
+        4
+      ],
+      [
+        4,
+        5
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        6,
+        7
+      ],
+      [
+        7,
+        8
+      ],
+      [
+        8,
+        9
+      ],
+      [
+        9,
+        10
+      ],
+      [
+        10,
+        11
+      ],
+      [
+        11,
+        12
+      ],
+      [
+        12,
+        13
+      ],
+      [
+        13,
+        14
+      ],
+      [
+        14,
+        15
+      ]
+    ],
+    "identical_ignoring_z": true,
+    "single_z_on_probe_qubit": true,
+    "common_prefix_gates": 2087,
+    "fused_non_clifford_1q_count": 2371,
+    "pure_rz_non_clifford_angles_sample": []
+  }
+}

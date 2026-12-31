@@ -248,6 +248,54 @@ def extract_context_length(payload: dict[str, Any]) -> int | None:
 
 
 _PS_MAX_RESPONSE_BYTES = 64 * 1024
+_CUDA_OOM_FALLBACK_STEPS: tuple[int, ...] = (56, 48, 40, 32, 24)
+_ADAPTIVE_NUM_GPU_TTL_S = 600.0
+_ADAPTIVE_NUM_GPU_CAP: dict[str, tuple[int, float]] = {}
+_ADAPTIVE_NUM_GPU_LOCK = threading.Lock()
+
+
+def _is_cuda_oom_error(exc: BaseException) -> bool:
+    """Return True when Ollama / llama-server failed due to GPU VRAM exhaustion."""
+    low = str(exc).lower()
+    return (
+        "cudamalloc failed" in low
+        or "unable to allocate cuda" in low
+        or "cuda error: out of memory" in low
+        or ("llama-server" in low and "out of memory" in low)
+    )
+
+
+def clear_adaptive_num_gpu_cache() -> None:
+    """Clear cached adaptive `num_gpu` caps (used by tests or after freeing GPU VRAM)."""
+    with _ADAPTIVE_NUM_GPU_LOCK:
+        _ADAPTIVE_NUM_GPU_CAP.clear()
+
+
+def _get_cached_num_gpu(model: str) -> int | None:
+    key = normalize_model_name(model)
+    now = time.monotonic()
+    with _ADAPTIVE_NUM_GPU_LOCK:
+        entry = _ADAPTIVE_NUM_GPU_CAP.get(key)
+        if entry is None:
+            return None
+        cap, ts = entry
+        if now - ts > _ADAPTIVE_NUM_GPU_TTL_S:
+            _ADAPTIVE_NUM_GPU_CAP.pop(key, None)
+            return None
+        return cap
+
+
+def _set_cached_num_gpu(model: str, num_gpu: int) -> None:
+    key = normalize_model_name(model)
+    with _ADAPTIVE_NUM_GPU_LOCK:
+        _ADAPTIVE_NUM_GPU_CAP[key] = (int(num_gpu), time.monotonic())
+
+
+def _next_cuda_oom_num_gpu(current_num_gpu: int | None) -> int | None:
+    for step in _CUDA_OOM_FALLBACK_STEPS:
+        if current_num_gpu is None or step < current_num_gpu:
+            return step
+    return None
 
 
 class OllamaChatError(ProviderUnavailableError):
@@ -575,6 +623,43 @@ class OllamaChat:
         }
         return assembled, resp_hdrs
 
+    def warm_preload(self, model: str, *, num_ctx: int | None = None) -> bool:
+        """Pin `model` permanently in Ollama GPU VRAM (`keep_alive: -1`) without generating tokens."""
+        if is_remote_ollama_model(model):
+            return False
+        tags_map, _ = self.probe_tags_detailed()
+        resolved = resolve_model_tag(model, tags_map) if tags_map else model
+        options: dict[str, Any] = {}
+        if num_ctx:
+            options["num_ctx"] = int(num_ctx)
+        cached_gpu = _get_cached_num_gpu(resolved)
+        if cached_gpu is not None:
+            options["num_gpu"] = cached_gpu
+        payload: dict[str, Any] = {"model": resolved, "messages": [], "keep_alive": -1, "stream": False}
+        if options:
+            payload["options"] = options
+        aborts = _aborts
+        while True:
+            try:
+                self._request_with_headers(
+                    "POST",
+                    "/api/chat",
+                    payload=payload,
+                    timeout_s=max(300.0, self.timeout_s),
+                )
+                return True
+            except OllamaChatError as exc:
+                if _aborts == aborts and _is_cuda_oom_error(exc):
+                    cur_gpu = (payload.get("options") or {}).get("num_gpu")
+                    next_gpu = _next_cuda_oom_num_gpu(cur_gpu if isinstance(cur_gpu, int) else None)
+                    if next_gpu is not None:
+                        opts = dict(payload.get("options") or {})
+                        opts["num_gpu"] = next_gpu
+                        payload["options"] = opts
+                        _set_cached_num_gpu(resolved, next_gpu)
+                        continue
+                return False
+
     def chat(
         self,
         model: str,
@@ -584,6 +669,7 @@ class OllamaChat:
         temperature: float = 0.1,
         num_ctx: int = 16384,
         num_predict: int = 4096,
+        num_gpu: int | None = None,
         think: bool = False,
         on_token: Callable[[str], None] | None = None,
         on_reasoning: Callable[[str], None] | None = None,
@@ -608,22 +694,31 @@ class OllamaChat:
                         eff_messages[idx_m]["content"] = eff_messages[idx_m]["content"] + "\n/no_think"
                     break
 
+        options: dict[str, Any] = {
+            "temperature": temperature,
+            "num_ctx": num_ctx,
+            "num_predict": num_predict,
+        }
+        if num_gpu is not None:
+            options["num_gpu"] = int(num_gpu)
+        else:
+            cached_gpu = _get_cached_num_gpu(resolved_model)
+            if cached_gpu is not None:
+                options["num_gpu"] = cached_gpu
+
         payload: dict[str, Any] = {
             "model": resolved_model,
             "messages": eff_messages,
             "stream": bool(on_token is not None),
             "think": think,
-            "keep_alive": "20m",
-            "options": {
-                "temperature": temperature,
-                "num_ctx": num_ctx,
-                "num_predict": num_predict,
-            },
+            "keep_alive": -1,
+            "options": options,
         }
         if tools:
             payload["tools"] = tools
         start = time.monotonic()
-        # Goose-style transient 500/503 cold-load retry backoff for Ollama model loading
+        # Goose-style transient 500/503 cold-load retry backoff for Ollama model loading,
+        # plus immediate adaptive num_gpu step-down if CUDA0 runs short of VRAM.
         attempt = 0
         aborts = _aborts
         while True:
@@ -639,6 +734,14 @@ class OllamaChat:
                     resp, chat_hdrs = self._request_with_headers("POST", "/api/chat", payload=payload)
                 break
             except OllamaChatError as exc:
+                if num_gpu is None and _aborts == aborts and _is_cuda_oom_error(exc):
+                    cur_gpu = payload["options"].get("num_gpu")
+                    next_gpu = _next_cuda_oom_num_gpu(cur_gpu if isinstance(cur_gpu, int) else None)
+                    if next_gpu is not None:
+                        payload["options"] = {**payload["options"], "num_gpu": next_gpu}
+                        _set_cached_num_gpu(resolved_model, next_gpu)
+                        continue
+                    raise
                 classification = classify_tool_failure("ollama_chat", exc)
                 if not classification.transient or attempt >= self.cold_load_retries or _aborts != aborts:
                     raise

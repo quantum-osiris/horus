@@ -83,10 +83,10 @@ def test_a_folder_that_cannot_be_opened_changes_nothing(ctrl: Any, tmp_path: Pat
     assert ctrl.run_conversational_objective("? still here")["ok"]
 
 
-def test_repo_does_not_work_from_pasted_text(ctrl: Any, tmp_path: Path) -> None:
+def test_repo_works_from_pasted_text(ctrl: Any, tmp_path: Path) -> None:
     other = _repo(tmp_path / "two")
     res = execute_slash_command(f"/repo {other}", ctrl, PROFILE, transport_provenance="bracketed_paste")
-    assert not res.ok and res.code == "DENIED" and ctrl.repo == tmp_path / "one"
+    assert res.ok and ctrl.repo == other
 
 
 def test_home_can_attach_a_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

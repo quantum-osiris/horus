@@ -357,12 +357,14 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
             i += 5
             continue
 
-        # Function keys F2..F5 (SS3 \x1bOQ..T and CSI \x1b[12~..15~)
+        # Function keys F2..F5 & F7..F8 (F6 \x1b[17~ is reserved exclusively for proposal Approve-once, never navigation)
         f_map = (
             ("\x1bOQ", "Workspace"),
             ("\x1bOR", "Inference"),
             ("\x1bOS", "Workforce"),
             ("\x1b[15~", "Evidence"),
+            ("\x1b[18~", "Missions"),
+            ("\x1b[19~", "Research"),
             ("\x1b[12~", "Workspace"),
             ("\x1b[13~", "Inference"),
             ("\x1b[14~", "Workforce"),
@@ -483,22 +485,80 @@ def parse_next_event(state: ComposerState, chunk: str) -> tuple[ComposerEvent | 
 def control_input_refusal(text: str, mode: str, provenance: str) -> str:
     """Why this text must not run as a command and must not go to the model either, or "".
 
-    Pasted text never runs as `/command` or `!shell`, and a command must start at column 1.
+    Slash commands and shell commands may execute from typed or pasted input except security-critical
+    approval/pairing commands (`/approve`, `/deny`, `/pair`), and commands must start at column 1.
     """
-    if mode in ("slash", "shell") and provenance == "typed":
-        return ""
     first_line = text.splitlines()[0].strip() if text else ""
-    first_token = first_line.split()[0] if first_line else ""
+    first_token = first_line.split()[0].lower() if first_line else ""
+    if provenance != "typed" and first_token in ("/approve", "/deny", "/pair"):
+        return "Refused control input (pasted approval or pairing commands are not auto-executed); not sent to model chat."
+    if mode in ("slash", "shell"):
+        if text and text[0].isspace():
+            return "Refused control input (control commands must start at column 1 without leading whitespace); not sent to model chat."
+        return ""
     looks_like_slash = bool(re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_token))
     if not (
-        mode in ("slash", "shell")
-        or first_line.startswith(("/approve", "/deny"))
-        or ("\n" not in text and (looks_like_slash or text.startswith("!")))
+        first_line.startswith(("/approve", "/deny"))
+        or ("\n" not in text and (looks_like_slash or first_line.startswith("!")))
     ):
         return ""
     reason = (
-        "pasted control commands are not auto-executed"
+        "pasted approval or pairing commands are not auto-executed"
         if provenance != "typed"
         else "control commands must start at column 1 without leading whitespace"
     )
     return f"Refused control input ({reason}); not sent to model chat."
+
+
+_SHORTHAND_SLASH_COMMANDS: frozenset[str] = frozenset({"model", "models", "repo", "mode", "engine", "theme", "clear"})
+
+
+def normalize_control_line(line: str) -> str:
+    """Normalize shorthand control directives (`model X` -> `/model X`, `execute X` -> `!X`)."""
+    raw = (line or "").strip()
+    if not raw or raw.startswith(("/", "!", "?")):
+        return raw
+    parts = raw.split(None, 1)
+    head = parts[0].lower()
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    if head == "execute" and rest:
+        return f"!{rest}"
+    if head in _SHORTHAND_SLASH_COMMANDS and (rest or head == "clear"):
+        slash = "/model" if head == "models" else f"/{head}"
+        return f"{slash} {rest}".strip()
+    return raw
+
+
+def split_pasted_batch(text: str) -> list[tuple[str, str]]:
+    """Split a multiline pasted batch into ordered `(mode, text)` turns, preserving prompt blocks."""
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    items: list[tuple[str, str]] = []
+    prompt_buf: list[str] = []
+
+    def flush_prompt() -> None:
+        if prompt_buf:
+            joined = "\n".join(prompt_buf).strip()
+            if joined:
+                items.append(("prompt", joined))
+            prompt_buf.clear()
+
+    for raw_ln in raw.splitlines():
+        stripped = raw_ln.strip()
+        if not stripped:
+            if prompt_buf:
+                prompt_buf.append("")
+            continue
+        if not raw_ln[0].isspace():
+            norm = normalize_control_line(stripped)
+            first_tok = norm.split(None, 1)[0].lower()
+            if norm.startswith("!") and len(norm) > 1:
+                flush_prompt()
+                items.append(("shell", norm))
+                continue
+            if re.match(r"^/[A-Za-z?][A-Za-z0-9_-]*$", first_tok):
+                flush_prompt()
+                items.append(("slash", norm))
+                continue
+        prompt_buf.append(raw_ln)
+    flush_prompt()
+    return items

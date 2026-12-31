@@ -1,0 +1,228 @@
+{
+  "authenticated": true,
+  "competition_id_probes": {
+    "MQW_S1_0": {
+      "ok": false,
+      "error": "BQAPIError: {\"error_message\":\"Competition 'Midwest Quantum Hackathon' has ended; its circuits can no longer be run.\",\"ret\":\"FAILED\"}. HTTP response status code: 403. Request ID: 32952860-0ecc-4e3f-8f57-0b9e58c5ad4b"
+    },
+    "MQW_G1_0": {
+      "ok": false,
+      "error": "BQAPIError: {\"error_message\":\"Competition 'Midwest Quantum Hackathon' has ended; its circuits can no longer be run.\",\"ret\":\"FAILED\"}. HTTP response status code: 403. Request ID: 73577cc7-cbe7-4c81-a938-7cef59f0fe1e"
+    },
+    "MQW_G2_0": {
+      "ok": false,
+      "error": "BQAPIError: {\"error_message\":\"Competition 'Midwest Quantum Hackathon' has ended; its circuits can no longer be run.\",\"ret\":\"FAILED\"}. HTTP response status code: 403. Request ID: 88d3c850-df9e-4b39-b4d5-113696ba739d"
+    },
+    "MQW_G3_0": {
+      "ok": false,
+      "error": "BQAPIError: {\"error_message\":\"Competition 'Midwest Quantum Hackathon' has ended; its circuits can no longer be run.\",\"ret\":\"FAILED\"}. HTTP response status code: 403. Request ID: 676849fb-1965-4cde-a29b-97c8256796b6"
+    },
+    "MQW_G4_0": {
+      "ok": false,
+      "error": "BQAPIError: {\"error_message\":\"Competition 'Midwest Quantum Hackathon' has ended; its circuits can no longer be run.\",\"ret\":\"FAILED\"}. HTTP response status code: 403. Request ID: 9a144034-f477-42aa-97cd-c787223ba377"
+    }
+  },
+  "existing_jobs": [
+    {
+      "job_id": "P4LMpwLWG98jNmi4",
+      "job_name": null,
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 2,
+      "cost": 0.0,
+      "run_time_ms": 1
+    },
+    {
+      "job_id": "ztV4cSUeFo4COTUj",
+      "job_name": "horus-v2-56d966b9299c-tor_line_odd_y",
+      "run_status": "NOT_ENOUGH_FUNDS",
+      "device": "quantum",
+      "num_qubits": 19,
+      "cost": null,
+      "run_time_ms": null
+    },
+    {
+      "job_id": "kQGAwSp83l2CXYLK",
+      "job_name": "horus-v2-c402d4dfb8be-tor_line_odd_y",
+      "run_status": "NOT_ENOUGH_FUNDS",
+      "device": "quantum",
+      "num_qubits": 19,
+      "cost": null,
+      "run_time_ms": null
+    },
+    {
+      "job_id": "050AhoQCVipJc1ow",
+      "job_name": "dna-e163694d73-op_free_t2",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 15
+    },
+    {
+      "job_id": "3AtCSi3jtgfCaLqX",
+      "job_name": "dna-e163694d73-op_tilt_t2",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 18
+    },
+    {
+      "job_id": "m2zbLq4UTjt3njWQ",
+      "job_name": "dna-e163694d73-op_tilt_t1",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 8
+    },
+    {
+      "job_id": "RJhKtpccX8GnsZtX",
+      "job_name": "dna-e163694d73-op_free_t1",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 8
+    },
+    {
+      "job_id": "ZJ0qUi1Wj7PAHLTI",
+      "job_name": "dna-1fbbd677bf-tor_bent_odd_x",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 22
+    },
+    {
+      "job_id": "pxS3yUrssU9EIvhh",
+      "job_name": "dna-e163694d73-op_free_echo",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 1
+    },
+    {
+      "job_id": "V0nAE7CxWBnJKrea",
+      "job_name": "dna-1fbbd677bf-tor_line_odd_y",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 18
+    },
+    {
+      "job_id": "ZM9fN02D108ZztPO",
+      "job_name": "dna-1fbbd677bf-tor_line_odd_x",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 16
+    },
+    {
+      "job_id": "jTiWr2QtxRwsbV8u",
+      "job_name": "dna-e163694d73-op_tilt_t4",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 39
+    },
+    {
+      "job_id": "sWgZkfW7VX1JCnPt",
+      "job_name": "dna-1fbbd677bf-tor_bent_even_y",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 22
+    },
+    {
+      "job_id": "AgX4byZMxzSyphBr",
+      "job_name": "dna-e163694d73-op_tilt_echo",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 1
+    },
+    {
+      "job_id": "XEbBpo4wWoFsvfsm",
+      "job_name": "dna-1fbbd677bf-tor_bent_even_x",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 23
+    },
+    {
+      "job_id": "jHNqu7kODy155zue",
+      "job_name": "dna-1fbbd677bf-tor_pi_even",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 20
+    },
+    {
+      "job_id": "AnTjBkXMveuoeLRq",
+      "job_name": "dna-e163694d73-op_tilt_t6",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 59
+    },
+    {
+      "job_id": "U1XJoiZ79sRvnglX",
+      "job_name": "dna-1fbbd677bf-tor_line_even_y",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 20
+    },
+    {
+      "job_id": "d8sxWymJFKvD0FGp",
+      "job_name": "dna-1fbbd677bf-tor_pi_odd",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 19,
+      "cost": 0.0,
+      "run_time_ms": 16
+    },
+    {
+      "job_id": "MpqCpoOKLRRZaZah",
+      "job_name": "dna-e163694d73-op_free_t6",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "num_qubits": 18,
+      "cost": 0.0,
+      "run_time_ms": 40
+    }
+  ],
+  "live_s1_cloud_parity": {
+    "estimate_cpu": {
+      "estimated_runtime_ms": null,
+      "estimated_cost": 0.0,
+      "warning_message": "This is just an estimate; the actual runtime may be less or more."
+    },
+    "cpu": {
+      "job_id": "L7IvjJ0ByhpELPtO",
+      "run_status": "COMPLETED",
+      "device": "cpu",
+      "cost": 0.0,
+      "run_time_ms": 45,
+      "bluequbit_z": 0.7180459986312377,
+      "local_gpu_exact_z": 0.7180459182207113,
+      "abs_diff": 8.041052645957336e-08,
+      "parity_passed": true
+    },
+    "pauli-path": {
+      "error": "BQJobNotCompleteError: Job Xcg1c4fhYOWEGSHw finished with status: NOT_ENOUGH_FUNDS. To use pauli-path with less than 5e-04 truncation threshold, please top up your account to at least $25. To run larger circuits, please check out our subscription plans at https://app.bluequbit.io/billing."
+    }
+  }
+}

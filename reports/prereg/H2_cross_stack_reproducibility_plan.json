@@ -1,0 +1,37 @@
+{
+  "experiment_id": "H2_cross_stack_reproducibility_2026_12_21",
+  "tier": "IDEAL SIM",
+  "hardware": false,
+  "cost_cents": 0,
+  "question": "Do all 116 prospective dna::}{::lang circuits (P4=82, P5=9, P6=25) reproduce across dnalang compiler -> OpenQASM 3 -> Qiskit Stabilizer/Statevector -> Aer MPS -> TypeScript browser kernel within TVD <= 1e-12 while reliably flagging interleaved perturbations?",
+  "hypothesis": "All 116 canonical prospective circuits match exact analytic references within TVD <= 1e-12 (0.99+ specificity), while 24 interleaved adversarial perturbations (angle shift, dropped gate, swapped measurement bit, delay drift) are 100% detected (Fisher exact Holm-corrected p <= 1e-10).",
+  "null_hypothesis": "Cross-stack verification fails exact agreement within 1e-12 across the 116 circuits OR cannot reject adversarial circuit perturbations reliably.",
+  "independent_variables": [
+    "program_family (P4, P5, P6)",
+    "arm_type (canonical_prospective, perturbed_negative_control)",
+    "perturbation_class (angle_shift, dropped_gate, swapped_measure, delay_drift)"
+  ],
+  "dependent_variables": [
+    "canonical_tvd_pass",
+    "perturbation_detected",
+    "max_tvd"
+  ],
+  "controls": [
+    "116 canonical prospective triplets (.dna/.ir.json/.qasm)",
+    "24 interleaved perturbed negative controls (6 per perturbation class)"
+  ],
+  "classical_and_quantum_baselines": [
+    "Analytic closed-form reference amplitudes (p0 verification oracle)",
+    "Qiskit StabilizerState (Clifford-only), Statevector & Aer MPS (non-Clifford), TS engine.ts (<=12q)"
+  ],
+  "circuit_spec": "116 frozen prospective circuits from dnalang-core/research_library/prospective plus 24 synthetic adversarial mutations evaluated in memory.",
+  "backend": "dnalang 0.4.0 + Qiskit 2.6.x + Aer 0.18.4 + Node.js TS engine (IDEAL SIM, hardware=False)",
+  "shots_and_power_rationale": "Exact statevector/stabilizer/TS distributions compare exact probabilities (threshold 1e-12). Sample sizes N_pos=116 and N_neg=24 give narrow Wilson 95% CIs ([0.968, 1.000] positive; [0.862, 1.000] negative) and Fisher exact p < 1e-25 at 100% separation.",
+  "failure_criteria": [
+    "Any canonical circuit fails IR/QASM match or exceeds TVD 1e-12",
+    "Any perturbed negative control passes equivalence undetected"
+  ],
+  "replication_steps": [
+    "/home/osiris/.venvs/osiris/bin/python /home/osiris/src/quantum-osiris/horus/scripts/research_portfolio/run_portfolio.py --study H2"
+  ]
+}

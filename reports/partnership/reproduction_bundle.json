@@ -1,0 +1,54 @@
+{
+  "schema": "horus.partnership-reproduction-bundle.v1",
+  "status": "DRAFT_DO_NOT_SEND_OR_PUBLISH",
+  "generated_utc": "2026-12-22T05:30:00Z",
+  "execution_spend_usd": 0.0,
+  "repositories": {
+    "horus": {
+      "branch": "horus/takeover-2026-12-21",
+      "base_head": "ba2c0025a10463b24a05f5281e83daf3da089ae0",
+      "main_untouched": "6649bcd9bc77218fbc6dda1c684cca87b229d311"
+    },
+    "dnalang-core": {
+      "branch": "horus/takeover-2026-12-21",
+      "base_head": "65a5e5a007220a8487790ec35a6f55fa21a47919",
+      "main_untouched": "f9cf3ba08126157896572854d1b884e5eef5e663"
+    },
+    "quantum-ide": {
+      "branch": "horus/takeover-2026-12-21",
+      "base_head": "9db25899e139e70faa9a77d548a070963b9fc3ea",
+      "main_untouched": "60c58ca897370df71b93ebae895d2c2ca40ae6e2"
+    }
+  },
+  "preregistration_lock": {
+    "file": "reports/prereg/prereg_lock.json",
+    "lock_jcs_sha256": "3555bca28040cad96855ec9a45f22b2ce85208cfc728f1cbcb43e697674ec49e",
+    "H1_jcs_sha256": "3667a7a4e1296d15f611851a43067d0e8ec55b705a5ed9e1ff720ffcba92b1c2",
+    "H2_jcs_sha256": "ce065f1a2e2d8df12750bb63e8ef4f25130817757f367c3fe3f19bcfe7a89ae9",
+    "H3_jcs_sha256": "7ac40f264eb2a6587e40f4dcc75e576c3bca02466c150a2131ac179c86a201f9"
+  },
+  "verified_receipts": {
+    "H1": {
+      "tier": "IDEAL SIM",
+      "hardware": false,
+      "payload_sha256": "0edab39009a315f09684d8ee6cd495e03a4b532614e1ba3fe45cdabbd98cfdb2",
+      "verify_command": "cd /home/osiris/src/quantum-osiris/horus && .venv/bin/python -m horus.research.contracts verify-receipt /home/osiris/.horus/evidence/p0-wsl-20261221T162618Z-f68b7885/portfolio_archives/H1/receipt.json"
+    },
+    "H2": {
+      "tier": "IDEAL SIM",
+      "hardware": false,
+      "payload_sha256": "b946d544f0530894ad9c135450e9c8a3d32c65661483bb94cc23234ca4f8de64",
+      "verify_command": "cd /home/osiris/src/quantum-osiris/horus && .venv/bin/python -m horus.research.contracts verify-receipt /home/osiris/.horus/evidence/p0-wsl-20261221T162618Z-f68b7885/portfolio_archives/H2/receipt.json"
+    },
+    "neon_template_sample": {
+      "receipt": "neon-branch-receipt-template/receipts/2026-12-18-neon-run.json",
+      "key_id": "c469fc0fd966f9752143740495e27f44d5ab4126024a63d2f58c762fb5bc2e84",
+      "verify_command": "python -m nbr verify receipts/2026-12-18-neon-run.json --pubkey receipts/2026-12-18-signer.pub --plan checks/plan.json"
+    }
+  },
+  "reproduction_commands": [
+    "cd /home/osiris/src/quantum-osiris/horus && .venv/bin/python -m pytest -p no:cacheprovider -o addopts=\"\" -ra tests/test_shared_research_contracts.py tests/test_peaked_solver.py tests/test_bluequbit_adapter.py tests/test_neon_branch_receipt.py tests/test_bounded_improvement_controller.py",
+    "cd /home/osiris/src/quantum-osiris/horus && .venv/bin/python scripts/research_portfolio/run_portfolio.py --study all",
+    "cd /home/osiris/src/quantum-osiris/quantum-ide && node scripts/run-tests.mjs && npx tsc --noEmit"
+  ]
+}

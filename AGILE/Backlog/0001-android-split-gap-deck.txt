@@ -1,0 +1,1847 @@
+From fcad0be08b66049e9a0eecca10b0e8502eac2762 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 06:58:07 +0000
+Subject: [PATCH] android: AI and tools deck in the split keyboard's gap
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Before: on the unfolded Fold the gap between the two halves of the HORUS
+Keyboard was empty, and the ✨ panel above the keys offered seven text
+actions with Replace as the only way to use a result.
+
+After: the gap holds a deck sized to its width. From 200 dp it shows AI,
+Edit and HORUS tabs with labelled tiles and the result for review in the
+gap; from 120 dp short labels with the review above the keys; from 56 dp a
+rail of a few buttons; narrower, unsplit, one-handed or floating keeps the
+gap empty. Four actions are added (Enhance prompt, LinkedIn post, Generate
+code, Quantum circuit in OpenQASM 3), the review card gains Insert below,
+code and circuits are unwrapped from markdown fences, and a circuit shows a
+structure check of its text that says it was not compiled or simulated.
+
+How: CenterDeckModel (pure) decides the deck and its contents; CenterDeck
+draws it as an overlay sized to the key rows, so no key moves. AI tiles call
+the existing submitAiAction: on-device when a model is loaded, otherwise the
+PC worker on 127.0.0.1:8790 behind the existing two-tap gate. No cloud
+provider and no new key. Edit tiles use performContextMenuAction; the
+selection count comes from onUpdateSelection indices, never the text.
+Sensitive fields show only a note; terminals get cursor keys only and take
+single-line results only. A settings switch turns the deck off.
+
+Tests: CenterDeckTest (24 JVM tests) for the deck model, the new actions,
+result cleaning, the OpenQASM structure check and insertion. Compose and
+Android files were parse-checked only; no Gradle or device build here.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ android/README.md                             |  21 +
+ .../android/ime/OsirisSmartKeyboardService.kt |  39 +-
+ .../org/osiris/android/ime/ai/AiActions.kt    |  76 +++-
+ .../android/ime/ai/GeneratedResultTools.kt    | 117 ++++++
+ .../ime/hud/DualSubstrateTerminalHud.kt       |  64 +++-
+ .../android/ime/hud/ProposalInsertion.kt      |  43 +++
+ .../android/ime/prefs/ImePreferences.kt       |   8 +
+ .../ime/settings/OsirisImeSettingsActivity.kt |   6 +
+ .../osiris/android/ime/ui/AiActionsPanel.kt   | 178 ++++++---
+ .../org/osiris/android/ime/ui/CenterDeck.kt   | 359 ++++++++++++++++++
+ .../osiris/android/ime/ui/CenterDeckModel.kt  | 164 ++++++++
+ .../android/ime/ui/NexusKeyboardSurface.kt    | 134 +++++--
+ .../org/osiris/android/ime/CenterDeckTest.kt  | 274 +++++++++++++
+ 13 files changed, 1379 insertions(+), 104 deletions(-)
+ create mode 100644 android/app/src/main/kotlin/org/osiris/android/ime/ai/GeneratedResultTools.kt
+ create mode 100644 android/app/src/main/kotlin/org/osiris/android/ime/hud/ProposalInsertion.kt
+ create mode 100644 android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeck.kt
+ create mode 100644 android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeckModel.kt
+ create mode 100644 android/app/src/test/kotlin/org/osiris/android/ime/CenterDeckTest.kt
+
+diff --git a/android/README.md b/android/README.md
+index c063ee8..3d93a2a 100644
+--- a/android/README.md
++++ b/android/README.md
+@@ -14,6 +14,27 @@ HORUS to run commands in Termux in the app's permissions.
+ `osiris-android`. It has no internet permission. To hand text to HORUS, select it and choose HORUS in the
+ text menu. Its AI actions that relied on the OSIRIS app's broker are not connected yet.
+ 
++### Split-gap deck
++
++When the HORUS Keyboard is split on the unfolded Fold, the gap between the two halves holds a deck
++(Settings > Tools in the split gap turns it off). How much it shows depends on the gap width:
++
++- 200 dp and wider: tabs for AI, Edit and HORUS, labelled tiles, and the result for review in the gap.
++- 120 to 199 dp: the same tabs with short labels; the result opens above the keys.
++- 56 to 119 dp: a column of a few buttons (✨, cursor keys, select all, paste, undo).
++- Narrower, unsplit, one-handed or floating: nothing in the gap; ✨ in the toolbar still opens the panel.
++
++AI tiles: Enhance prompt, LinkedIn post, Fix grammar, Rewrite, Shorter, Professional, Generate code,
++Quantum circuit (OpenQASM 3), As prompt, Advance and Research. Each works on the selection, or the whole
++field when nothing is selected, and shows the result for review; nothing changes until Replace or Insert
++below is tapped. A quantum circuit comes with a structure check of its text (header, registers,
++measurements, gate names); it is not compiled or simulated.
++
++Where the text goes: with an on-device model loaded, nowhere; otherwise to the PC worker on 127.0.0.1:8790
++(the USB or link forward to your PC), only after a second tap on the same tile. The deck never uses the
++cloud providers and adds no API keys. Edit tiles ask the app's own field to select, copy, cut, paste or
++undo; in sensitive fields the deck shows nothing but a note, and in terminals it offers cursor keys only.
++
+ Not here yet: a terminal inside the app, job cards, and fingerprint approval.
+ 
+ ## Pairing with your PC
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/OsirisSmartKeyboardService.kt b/android/app/src/main/kotlin/org/osiris/android/ime/OsirisSmartKeyboardService.kt
+index c476625..f961842 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/OsirisSmartKeyboardService.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/OsirisSmartKeyboardService.kt
+@@ -68,6 +68,8 @@ import org.osiris.android.ime.governance.Sys021TextSanitizer
+ import org.osiris.android.ime.typing.SpellFixer
+ import org.osiris.android.ime.typing.TypingRules
+ import org.osiris.android.ime.ui.AutoShift
++import org.osiris.android.ime.ui.DeckTool
++import org.osiris.android.ime.ui.SelectionSpan
+ import org.osiris.android.ime.ui.NexusKeyboardSurface
+ import org.osiris.android.ime.voice.VoiceInput
+ import android.Manifest
+@@ -141,6 +143,8 @@ class OsirisSmartKeyboardService :
+     private lateinit var voiceInput: VoiceInput
+     private val autoShiftFlow = MutableStateFlow(AutoShift())
+     private val fieldChangeFlow = MutableStateFlow(0)
++    /** Selection indices only (from onUpdateSelection); the deck never reads the field's text. */
++    private val selectionFlow = MutableStateFlow(SelectionSpan())
+ 
+     /** The autocorrection just made, which the next backspace undoes. */
+     private data class Correction(val original: String, val applied: String)
+@@ -250,7 +254,8 @@ class OsirisSmartKeyboardService :
+                     inputConnectionProvider = { currentInputConnection },
+                     autoShiftFlow = autoShiftFlow,
+                     voiceState = voiceInput.state,
+-                    fieldChangeFlow = fieldChangeFlow
++                    fieldChangeFlow = fieldChangeFlow,
++                    selectionFlow = selectionFlow
+                 )
+             }
+         }
+@@ -273,6 +278,10 @@ class OsirisSmartKeyboardService :
+             hudController.invalidateSession()
+         }
+         currentEditorInfo = editorInfo
++        selectionFlow.value = SelectionSpan(
++            editorInfo?.initialSelStart ?: -1,
++            editorInfo?.initialSelEnd ?: -1
++        )
+         swipeDeleteAnchorEnd = -1
+         lastCorrection = null
+         voiceInput.cancel()
+@@ -289,6 +298,7 @@ class OsirisSmartKeyboardService :
+         candidatesStart: Int, candidatesEnd: Int
+     ) {
+         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
++        selectionFlow.value = SelectionSpan(newSelStart, newSelEnd)
+         refreshAutoShift()
+     }
+ 
+@@ -299,6 +309,7 @@ class OsirisSmartKeyboardService :
+ 
+     override fun onFinishInput() {
+         fieldChangeFlow.value++
++        selectionFlow.value = SelectionSpan()
+         swipeDeleteAnchorEnd = -1
+         lastCorrection = null
+         spellFixer.clear()
+@@ -704,6 +715,32 @@ class OsirisSmartKeyboardService :
+         ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
+     }
+ 
++    /**
++     * Editing tiles in the split-gap deck. They ask the app's own field to act
++     * (performContextMenuAction), so the keyboard never reads or holds the text; Copy and Cut
++     * go to the system clipboard exactly as the app's own menu would. Terminals get cursor
++     * keys only.
++     */
++    override fun onDeckTool(tool: DeckTool) {
++        val ic = currentInputConnection ?: return
++        val decision = privacyDecisionFlow.value
++        if (decision.bypass) return
++        val terminal = decision.surfaceTrust == SurfaceTrust.SOVEREIGN_LOCAL_TERMINAL ||
++            decision.targetPackage == "com.termux"
++        if (terminal && tool != DeckTool.CURSOR_LEFT && tool != DeckTool.CURSOR_RIGHT) return
++        lastCorrection = null
++        when (tool) {
++            DeckTool.CURSOR_LEFT -> onMoveCursor(-1, extendSelection = false)
++            DeckTool.CURSOR_RIGHT -> onMoveCursor(1, extendSelection = false)
++            DeckTool.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
++            DeckTool.COPY -> ic.performContextMenuAction(android.R.id.copy)
++            DeckTool.CUT -> ic.performContextMenuAction(android.R.id.cut)
++            DeckTool.PASTE -> ic.performContextMenuAction(android.R.id.paste)
++            DeckTool.UNDO -> onSendSpecialKey(KeyEvent.KEYCODE_Z, ctrl = true)
++        }
++        refreshAutoShift()
++    }
++
+     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+         // Backbone / physical controller shortcut: R2 or Mode/Select + Y launches HORUS Mission handoff
+         if (event != null && !privacyDecisionFlow.value.bypass) {
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/ai/AiActions.kt b/android/app/src/main/kotlin/org/osiris/android/ime/ai/AiActions.kt
+index 29803cd..ba062fe 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/ai/AiActions.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/ai/AiActions.kt
+@@ -1,28 +1,81 @@
+ package org.osiris.android.ime.ai
+ 
++/** Where an action sits in the split-gap deck and the ✨ panel. */
++enum class AiActionGroup { WRITE, BUILD }
++
++/** What kind of text an action returns; code and circuits are unwrapped from markdown fences. */
++enum class AiOutputKind { PROSE, CODE, QASM }
++
+ /**
+  * What the ✨ panel can do to the selected text. [preset] and [instruction] go to the PC worker's
+  * /v1/enhance; [systemPrompt] drives the on-device model when one is installed.
++ *
++ * [shortLabel] is used where the split gap is narrow; [glyph] where only a few characters fit.
+  */
+-enum class AiAction(val label: String, val preset: String, val instruction: String) {
++enum class AiAction(
++    val label: String,
++    val preset: String,
++    val instruction: String,
++    val shortLabel: String = label,
++    val glyph: String = shortLabel.take(4),
++    val group: AiActionGroup = AiActionGroup.WRITE,
++    val output: AiOutputKind = AiOutputKind.PROSE
++) {
+     FIX(
+         "Fix grammar", "grounded_sys024",
+-        "Fix spelling, punctuation and grammar only. Keep the wording, tone and meaning."
++        "Fix spelling, punctuation and grammar only. Keep the wording, tone and meaning.",
++        shortLabel = "Fix", glyph = "Fix"
+     ),
+-    REWRITE("Rewrite", "grounded_sys024", "Rewrite it so it reads clearly and naturally."),
+-    SHORTER("Shorter", "concise", ""),
+-    FORMAL("Professional", "outreach_exec", ""),
++    REWRITE(
++        "Rewrite", "grounded_sys024", "Rewrite it so it reads clearly and naturally.",
++        glyph = "Rew"
++    ),
++    SHORTER("Shorter", "concise", "", glyph = "Shrt"),
++    FORMAL("Professional", "outreach_exec", "", shortLabel = "Formal", glyph = "Pro"),
+     PROMPT(
+         "As prompt", "grounded_sys024",
+-        "Turn it into a clear, specific instruction for a coding assistant."
++        "Turn it into a clear, specific instruction for a coding assistant.",
++        glyph = "Inst", group = AiActionGroup.BUILD
+     ),
+     ADVANCE(
+         "Advance", "grounded_sys024",
+-        "Iteratively advance and tighten this technical objective into an executable HORUS engineering specification with: Objective, Constraints, Scoped Targets, and Testable Acceptance Criteria."
++        "Iteratively advance and tighten this technical objective into an executable HORUS engineering specification with: Objective, Constraints, Scoped Targets, and Testable Acceptance Criteria.",
++        glyph = "Adv", group = AiActionGroup.BUILD
+     ),
+     RESEARCH(
+         "Research", "grounded_sys024",
+-        "Transform this content into a falsifiable scientific hypothesis and reproducible DNA-Lang / classical simulator experiment proposal with controls, metric, and disconfirming outcome."
++        "Transform this content into a falsifiable scientific hypothesis and reproducible DNA-Lang / classical simulator experiment proposal with controls, metric, and disconfirming outcome.",
++        glyph = "Rsch", group = AiActionGroup.BUILD
++    ),
++    ENHANCE_PROMPT(
++        "Enhance prompt", "grounded_sys024",
++        "Improve this prompt for an AI model. Keep the author's goal. State the task, the relevant " +
++            "context, the constraints and the expected output format explicitly. " +
++            "Do not answer the prompt; return only the improved prompt.",
++        shortLabel = "Prompt+", glyph = "P+"
++    ),
++    LINKEDIN(
++        "LinkedIn post", "grounded_sys024",
++        "Rewrite it as a LinkedIn post in the author's own voice: a clear first line, short paragraphs, " +
++            "and the concrete details already in the text. Do not invent facts, numbers, names, results " +
++            "or claims. End with at most three relevant hashtags. Return only the post.",
++        shortLabel = "LinkedIn", glyph = "in"
++    ),
++    GENERATE_CODE(
++        "Generate code", "grounded_sys024",
++        "Write the code this text asks for. If the text is already code, complete or fix it. " +
++            "Use the language the text names; if it names none, use Python. " +
++            "Return only the code, with brief comments where needed.",
++        shortLabel = "Code", glyph = "</>", group = AiActionGroup.BUILD, output = AiOutputKind.CODE
++    ),
++    QUANTUM_CIRCUIT(
++        "Quantum circuit", "grounded_sys024",
++        "Write an OpenQASM 3 program for the quantum circuit this text describes. Start with " +
++            "OPENQASM 3.0; and include \"stdgates.inc\";, declare qubit and bit registers, use only " +
++            "standard gates (h, x, y, z, s, t, rx, ry, rz, cx, cz, swap) and measure into the bits. " +
++            "If the text is ambiguous, choose the smallest circuit that fits and say so in one comment line. " +
++            "Return only the program.",
++        shortLabel = "Circuit", glyph = "QC", group = AiActionGroup.BUILD, output = AiOutputKind.QASM
+     );
+ 
+     val systemPrompt: String
+@@ -33,7 +86,12 @@ enum class AiAction(val label: String, val preset: String, val instruction: Stri
+                     else -> "Rewrite the text in a clear, professional voice."
+                 }
+             }
+-            return "$task Output only the resulting text, with no preamble, quotes or markdown."
++            val format = when (output) {
++                AiOutputKind.PROSE -> "Output only the resulting text, with no preamble, quotes or markdown."
++                AiOutputKind.CODE -> "Output only the code, with no preamble and no markdown fences."
++                AiOutputKind.QASM -> "Output only the OpenQASM program, with no preamble and no markdown fences."
++            }
++            return "$task $format"
+         }
+ 
+     companion object {
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/ai/GeneratedResultTools.kt b/android/app/src/main/kotlin/org/osiris/android/ime/ai/GeneratedResultTools.kt
+new file mode 100644
+index 0000000..db87c3c
+--- /dev/null
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/ai/GeneratedResultTools.kt
+@@ -0,0 +1,117 @@
++package org.osiris.android.ime.ai
++
++/**
++ * Clean-up and a structural look at what an AI action returned, before it is shown for review.
++ * Pure Kotlin, JVM unit-testable. Nothing here compiles, runs or simulates the result.
++ */
++object GeneratedResultTools {
++
++    private val FENCE = Regex("```[^\\n`]*\\n(.*?)\\n?```", RegexOption.DOT_MATCHES_ALL)
++
++    /** The first fenced block's body when the model wrapped its answer in ``` fences; otherwise the text. */
++    fun stripCodeFences(text: String): String {
++        val trimmed = text.trim()
++        val match = FENCE.find(trimmed) ?: return trimmed
++        return match.groupValues[1].trimEnd()
++    }
++
++    /** What goes into the review card: code and circuits lose markdown fences, prose is trimmed. */
++    fun cleanForReview(action: AiAction, text: String): String = when (action.output) {
++        AiOutputKind.PROSE -> text.trim()
++        AiOutputKind.CODE, AiOutputKind.QASM -> stripCodeFences(text)
++    }
++
++    /** One line for the review card, or null when the action has nothing to check. */
++    fun reviewNote(action: AiAction, cleaned: String): String? = when (action.output) {
++        AiOutputKind.PROSE -> null
++        AiOutputKind.CODE -> "Generated code, not run or tested."
++        AiOutputKind.QASM -> QasmStructureCheck.check(cleaned).summary()
++    }
++}
++
++/** Counts and problems found by reading an OpenQASM program's text. */
++data class QasmReport(
++    val version: String?,
++    val qubits: Int,
++    val bits: Int,
++    val measurements: Int,
++    val gatesUsed: Set<String>,
++    val unknownGates: Set<String>
++) {
++    val problems: List<String>
++        get() = buildList {
++            if (version == null) add("no OPENQASM header")
++            if (qubits == 0) add("no qubits declared")
++            if (measurements == 0) add("no measurement")
++            if (unknownGates.isNotEmpty()) add("unknown gates: ${unknownGates.sorted().joinToString(", ")}")
++        }
++
++    /** Says plainly that this is a reading of the text, not a compile or simulation. */
++    fun summary(): String {
++        val head = "Structure check only, not compiled or simulated"
++        return if (problems.isEmpty()) {
++            "$head: OpenQASM $version, $qubits qubit${if (qubits == 1) "" else "s"}, " +
++                "$measurements measurement${if (measurements == 1) "" else "s"}."
++        } else {
++            "$head. Problems: ${problems.joinToString("; ")}."
++        }
++    }
++}
++
++/**
++ * Reads OpenQASM 2 or 3 text for the things a reviewer checks first: the header, declared
++ * registers, measurements, and gate names outside the standard library.
++ */
++object QasmStructureCheck {
++
++    val STANDARD_GATES: Set<String> = setOf(
++        "h", "x", "y", "z", "s", "sdg", "t", "tdg", "sx", "id", "u", "u1", "u2", "u3", "p", "phase",
++        "rx", "ry", "rz", "cx", "cnot", "cy", "cz", "ch", "cp", "crx", "cry", "crz", "cu", "swap",
++        "ccx", "cswap", "rxx", "ryy", "rzz", "U", "CX", "gphase"
++    )
++
++    /** Statements that are not gate applications. */
++    private val KEYWORDS: Set<String> = setOf(
++        "OPENQASM", "include", "qubit", "bit", "qreg", "creg", "measure", "reset", "barrier",
++        "gate", "def", "if", "else", "for", "while", "let", "const", "input", "output", "return",
++        "int", "uint", "float", "angle", "bool", "complex", "duration", "stretch", "delay", "box",
++        "array", "end", "break", "continue", "ctrl", "inv", "pow", "negctrl", "cal", "defcal"
++    )
++
++    private val VERSION = Regex("""^\s*OPENQASM\s+([0-9]+(?:\.[0-9]+)?)\s*;""", RegexOption.MULTILINE)
++    private val QUBIT_V3 = Regex("""\bqubit\s*(?:\[\s*(\d+)\s*\])?\s+[A-Za-z_]\w*\s*;""")
++    private val QREG_V2 = Regex("""\bqreg\s+[A-Za-z_]\w*\s*\[\s*(\d+)\s*\]\s*;""")
++    private val BIT_V3 = Regex("""\bbit\s*(?:\[\s*(\d+)\s*\])?\s+[A-Za-z_]\w*\s*(?:=|;)""")
++    private val CREG_V2 = Regex("""\bcreg\s+[A-Za-z_]\w*\s*\[\s*(\d+)\s*\]\s*;""")
++    private val MEASURE = Regex("""\bmeasure\b""")
++    private val GATE_DEF = Regex("""\bgate\s+([A-Za-z_]\w*)""")
++    private val STATEMENT_HEAD = Regex("""^\s*([A-Za-z_]\w*)""")
++
++    fun check(program: String): QasmReport {
++        val code = stripComments(program)
++        val version = VERSION.find(code)?.groupValues?.get(1)
++        val qubits = QUBIT_V3.findAll(code).sumOf { it.groupValues[1].ifEmpty { "1" }.toInt() } +
++            QREG_V2.findAll(code).sumOf { it.groupValues[1].toInt() }
++        val bits = BIT_V3.findAll(code).sumOf { it.groupValues[1].ifEmpty { "1" }.toInt() } +
++            CREG_V2.findAll(code).sumOf { it.groupValues[1].toInt() }
++        val measurements = MEASURE.findAll(code).count()
++        val defined = GATE_DEF.findAll(code).map { it.groupValues[1] }.toSet()
++
++        val used = mutableSetOf<String>()
++        // Braces end statements too, so gate calls inside or after a block are seen.
++        code.replace('{', ';').replace('}', ';').split(';').forEach { statement ->
++            val head = STATEMENT_HEAD.find(statement)?.groupValues?.get(1) ?: return@forEach
++            if (head in KEYWORDS) return@forEach
++            // "c[0] = measure q[0]" style assignments are not gate calls.
++            if (Regex("""^\s*[A-Za-z_]\w*\s*(\[[^\]]*\])?\s*=""").containsMatchIn(statement)) return@forEach
++            used += head
++        }
++        val unknown = used.filterTo(mutableSetOf()) { it !in STANDARD_GATES && it !in defined }
++        return QasmReport(version, qubits, bits, measurements, used, unknown)
++    }
++
++    private fun stripComments(text: String): String =
++        text.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), " ")
++            .lines()
++            .joinToString("\n") { it.substringBefore("//") }
++}
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/hud/DualSubstrateTerminalHud.kt b/android/app/src/main/kotlin/org/osiris/android/ime/hud/DualSubstrateTerminalHud.kt
+index fd3b1b2..deefa73 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/hud/DualSubstrateTerminalHud.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/hud/DualSubstrateTerminalHud.kt
+@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
+ import org.osiris.android.ime.ai.AiAction
+ import org.osiris.android.ime.ai.AiBackendRouter
+ import org.osiris.android.ime.ai.EnhanceIntent
++import org.osiris.android.ime.ai.GeneratedResultTools
+ import org.osiris.android.ime.ai.LiteRtAutoEnhanceEngine
+ import org.osiris.android.ime.ai.LocalModelStatus
+ import org.osiris.android.ime.bridge.GapDisposition
+@@ -70,6 +71,10 @@ import org.osiris.android.ime.privacy.PrivacyDecision
+ /** Longest text the ✨ actions send at once. */
+ const val MAX_AI_SOURCE_CHARS = 6_000
+ 
++/** Why a multi-line result can't go into a terminal field. */
++const val TERMINAL_MULTILINE_NOTE =
++    "This result has several lines and a terminal field takes one, so copy it instead."
++
+ data class ReviewedDiffProposal(
+     val originalText: String,
+     val proposedText: String,
+@@ -257,7 +262,8 @@ class DualSubstrateHudController(
+                 _state.update {
+                     it.copy(
+                         activeDiff = proposal.copy(
+-                            proposedText = result.trim(),
++                            // Code and circuits lose markdown fences before review; prose is trimmed.
++                            proposedText = GeneratedResultTools.cleanForReview(action, result),
+                             isStreaming = false,
+                             receiptHashPrefix = hashPrefix
+                         )
+@@ -682,6 +688,62 @@ class DualSubstrateHudController(
+         clearEphemeralBuffers()
+     }
+ 
++    /**
++     * Insert below: keep the source and put the reviewed result on a new line after it (after
++     * the selection, or at the end of the field). Same staleness and changed-text checks as
++     * Replace; in a terminal only a single-line result may go in.
++     */
++    fun insertProposalBelow(
++        ic: InputConnection?,
++        currentPackage: String,
++        terminalContext: Boolean
++    ) {
++        val proposal = _state.value.activeDiff ?: return
++        if (proposal.isStreaming || proposal.proposedText.isBlank()) return
++        if (!StaleResponseGuard.isFresh(
++                proposal.sessionId, proposal.targetPackage, sessionCounter.get(), currentPackage
++            )
++        ) {
++            _state.update {
++                it.copy(
++                    activeDiff = null,
++                    errorBanner = "Stale inference response discarded (editor/session changed)."
++                )
++            }
++            return
++        }
++        if (!ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
++            _state.update { it.copy(errorBanner = TERMINAL_MULTILINE_NOTE) }
++            return
++        }
++        if (ic == null) return
++        if (proposal.sourceAtDispatch.isNotEmpty() && !sourceUnchanged(ic, proposal)) {
++            _state.update {
++                it.copy(errorBanner = "The text changed after it was sent, so nothing was inserted.")
++            }
++            return
++        }
++        val commitText = Sys021TextSanitizer.sanitizeForCommit(proposal.proposedText, terminalContext)
++        val current = ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString().orEmpty()
++        val cursor = ProposalInsertion.insertBelowCursor(
++            hadSelection = proposal.hadExplicitSelection,
++            selectionStart = proposal.selectionStart,
++            selectionEnd = proposal.selectionEnd,
++            startOffset = proposal.startOffset,
++            fieldLength = current.length
++        )
++        val beforeIndex = cursor - proposal.startOffset - 1
++        val charBefore = if (beforeIndex in current.indices) current[beforeIndex] else null
++        ic.beginBatchEdit()
++        try {
++            ic.setSelection(cursor, cursor)
++            ic.commitText(ProposalInsertion.insertBelowText(commitText, charBefore), 1)
++        } finally {
++            ic.endBatchEdit()
++        }
++        clearEphemeralBuffers()
++    }
++
+     private fun sourceUnchanged(ic: InputConnection, proposal: ReviewedDiffProposal): Boolean {
+         val now = ic.getExtractedText(ExtractedTextRequest(), 0)?.text?.toString() ?: return false
+         return if (proposal.hadExplicitSelection) {
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/hud/ProposalInsertion.kt b/android/app/src/main/kotlin/org/osiris/android/ime/hud/ProposalInsertion.kt
+new file mode 100644
+index 0000000..36666a9
+--- /dev/null
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/hud/ProposalInsertion.kt
+@@ -0,0 +1,43 @@
++package org.osiris.android.ime.hud
++
++/**
++ * Where a reviewed AI result goes. Pure Kotlin, JVM unit-testable.
++ *
++ * Replace swaps the selection (or the whole field) for the result. Insert below keeps the
++ * source and puts the result on a new line after it, which suits code and circuits generated
++ * from a description.
++ */
++object ProposalInsertion {
++
++    /**
++     * Absolute cursor position for Insert below: just after the selection when there was one,
++     * otherwise the end of the field. [startOffset] and [fieldLength] describe the extracted text.
++     */
++    fun insertBelowCursor(
++        hadSelection: Boolean,
++        selectionStart: Int,
++        selectionEnd: Int,
++        startOffset: Int,
++        fieldLength: Int
++    ): Int {
++        val base = startOffset.coerceAtLeast(0)
++        val end = base + fieldLength.coerceAtLeast(0)
++        return if (hadSelection && selectionEnd > selectionStart) {
++            (base + selectionEnd).coerceIn(base, end)
++        } else {
++            end
++        }
++    }
++
++    /** Starts the result on its own line unless the cursor already is at a line start. */
++    fun insertBelowText(result: String, charBeforeCursor: Char?): String =
++        if (charBeforeCursor == null || charBeforeCursor == '\n') result else "\n$result"
++
++    /**
++     * In a terminal every newline is stripped before commit so nothing runs, which would
++     * flatten a multi-line result into nonsense. There, only a single-line result may go into
++     * the field; a longer one can still be copied.
++     */
++    fun mayCommit(terminalContext: Boolean, result: String): Boolean =
++        result.isNotBlank() && (!terminalContext || result.trim().none { it == '\n' || it == '\r' })
++}
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/prefs/ImePreferences.kt b/android/app/src/main/kotlin/org/osiris/android/ime/prefs/ImePreferences.kt
+index 3c900bf..d7f2ed8 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/prefs/ImePreferences.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/prefs/ImePreferences.kt
+@@ -185,6 +185,8 @@ data class ImeConfig(
+     val numberRowHeightPercent: Int = 88,
+     /** Center gap used when the split layout is shown on the folded (outer) screen. */
+     val foldedSplitGutterDp: Int = 0,
++    /** Fill the split gap with AI actions, editing tools and HORUS hand-offs. */
++    val centerDeckEnabled: Boolean = true,
+     val showNumberRow: Boolean = true,
+     val showKeyBorders: Boolean = true,
+     val showSecondaryHints: Boolean = true,
+@@ -256,6 +258,7 @@ object ImeConfigCodec {
+         const val KEYBOARD_HEIGHT_PCT = "keyboard_height_percent"
+         const val NUMBER_ROW_HEIGHT_PCT = "number_row_height_percent"
+         const val FOLDED_SPLIT_GUTTER_DP = "folded_split_gutter_dp"
++        const val CENTER_DECK_ENABLED = "center_deck_enabled"
+         const val SHOW_NUMBER_ROW = "show_number_row"
+         const val SHOW_KEY_BORDERS = "show_key_borders"
+         const val SHOW_SECONDARY_HINTS = "show_secondary_hints"
+@@ -301,6 +304,7 @@ object ImeConfigCodec {
+             numberRowHeightPercent = int(Keys.NUMBER_ROW_HEIGHT_PCT, 88).coerceIn(50, 120),
+             foldedSplitGutterDp = int(Keys.FOLDED_SPLIT_GUTTER_DP, 0)
+                 .coerceIn(ImeConfig.MIN_GUTTER_DP, ImeConfig.MAX_GUTTER_DP),
++            centerDeckEnabled = bool(Keys.CENTER_DECK_ENABLED, true),
+             showNumberRow = bool(Keys.SHOW_NUMBER_ROW, true),
+             showKeyBorders = bool(Keys.SHOW_KEY_BORDERS, true),
+             showSecondaryHints = bool(Keys.SHOW_SECONDARY_HINTS, true),
+@@ -342,6 +346,7 @@ object ImeConfigCodec {
+         put(Keys.KEYBOARD_HEIGHT_PCT, config.keyboardHeightPercent)
+         put(Keys.NUMBER_ROW_HEIGHT_PCT, config.numberRowHeightPercent)
+         put(Keys.FOLDED_SPLIT_GUTTER_DP, config.foldedSplitGutterDp)
++        put(Keys.CENTER_DECK_ENABLED, config.centerDeckEnabled)
+         put(Keys.SHOW_NUMBER_ROW, config.showNumberRow)
+         put(Keys.SHOW_KEY_BORDERS, config.showKeyBorders)
+         put(Keys.SHOW_SECONDARY_HINTS, config.showSecondaryHints)
+@@ -493,6 +498,9 @@ class ImePreferencesRepository(context: Context) {
+     fun setAutoCorrectEnabled(enabled: Boolean) =
+         write { putBoolean(ImeConfigCodec.Keys.AUTO_CORRECT, enabled) }
+ 
++    fun setCenterDeckEnabled(enabled: Boolean) =
++        write { putBoolean(ImeConfigCodec.Keys.CENTER_DECK_ENABLED, enabled) }
++
+     fun setAutoCapsEnabled(enabled: Boolean) =
+         write { putBoolean(ImeConfigCodec.Keys.AUTO_CAPS, enabled) }
+ 
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/settings/OsirisImeSettingsActivity.kt b/android/app/src/main/kotlin/org/osiris/android/ime/settings/OsirisImeSettingsActivity.kt
+index e33bd9f..d9455a1 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/settings/OsirisImeSettingsActivity.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/settings/OsirisImeSettingsActivity.kt
+@@ -344,6 +344,12 @@ fun OsirisImeSettingsScreen(
+                     valueRange = ImeConfig.MIN_GUTTER_DP.toFloat()..ImeConfig.MAX_GUTTER_DP.toFloat()
+                 )
+ 
++                PreferenceSwitchRow(
++                    title = "Tools in the split gap",
++                    subtitle = "AI actions, editing keys and HORUS hand-offs between the two halves",
++                    checked = config.centerDeckEnabled,
++                    onCheckedChange = { scope.launch { repository.setCenterDeckEnabled(it) } }
++                )
+                 Text("Split gap, folded outer screen: ${config.foldedSplitGutterDp} dp", fontWeight = FontWeight.Medium)
+                 Slider(
+                     value = config.foldedSplitGutterDp.toFloat(),
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/ui/AiActionsPanel.kt b/android/app/src/main/kotlin/org/osiris/android/ime/ui/AiActionsPanel.kt
+index 2fa3285..67fbf9d 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/ui/AiActionsPanel.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/ui/AiActionsPanel.kt
+@@ -31,13 +31,20 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontFamily
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import kotlinx.coroutines.delay
+ import org.osiris.android.ime.ai.AiAction
++import org.osiris.android.ime.ai.AiOutputKind
++import org.osiris.android.ime.ai.GeneratedResultTools
++import org.osiris.android.ime.context.KeyboardContextKind
+ import org.osiris.android.ime.hud.DualSubstrateHudController
++import org.osiris.android.ime.hud.ProposalInsertion
++import org.osiris.android.ime.hud.ReviewedDiffProposal
+ import org.osiris.android.ime.prefs.ImeThemePalette
+ import org.osiris.android.ime.privacy.PrivacyDecision
+ import org.osiris.android.ime.voice.VoiceInput
+@@ -70,7 +77,7 @@ fun AiActionsPanel(
+             horizontalArrangement = Arrangement.spacedBy(8.dp),
+             verticalAlignment = Alignment.CenterVertically
+         ) {
+-            AiAction.entries.forEach { action ->
++            CenterDeckModel.actionsFor(KeyboardContextKind.PROSE).forEach { action ->
+                 PanelButton(
+                     label = action.label,
+                     palette = palette,
+@@ -105,70 +112,117 @@ fun AiActionsPanel(
+         }
+ 
+         if (proposal != null) {
+-            Surface(
+-                shape = RoundedCornerShape(10.dp),
+-                color = palette.keyboardBackground,
+-                border = BorderStroke(1.dp, palette.actionKeyContainer),
+-                modifier = Modifier.fillMaxWidth()
++            AiReviewCard(
++                controller = controller,
++                proposal = proposal,
++                privacyDecision = privacyDecision,
++                palette = palette,
++                inputConnectionProvider = inputConnectionProvider,
++                terminalContext = false
++            )
++        }
++    }
++}
++
++/**
++ * The result of an AI action, for review before anything changes in the field: Replace swaps
++ * the source for it, Insert below keeps the source and adds it on a new line. Used by the ✨
++ * panel above the keys and by the deck in the split gap.
++ */
++@Composable
++fun AiReviewCard(
++    controller: DualSubstrateHudController,
++    proposal: ReviewedDiffProposal,
++    privacyDecision: PrivacyDecision,
++    palette: ImeThemePalette,
++    inputConnectionProvider: () -> InputConnection?,
++    terminalContext: Boolean,
++    maxTextHeight: Dp = 150.dp,
++    modifier: Modifier = Modifier
++) {
++    val context = LocalContext.current
++    val action = proposal.action
++    val codeLike = action != null && action.output != AiOutputKind.PROSE
++    val note = if (action != null && !proposal.isStreaming) {
++        GeneratedResultTools.reviewNote(action, proposal.proposedText)
++    } else {
++        null
++    }
++    Surface(
++        shape = RoundedCornerShape(10.dp),
++        color = palette.keyboardBackground,
++        border = BorderStroke(1.dp, palette.actionKeyContainer),
++        modifier = modifier.fillMaxWidth()
++    ) {
++        Column(
++            modifier = Modifier.padding(10.dp),
++            verticalArrangement = Arrangement.spacedBy(8.dp)
++        ) {
++            Text(
++                text = "${action?.label} • ${proposal.sourceBadge}" +
++                    if (proposal.isStreaming) " • working…" else "",
++                color = palette.keyLabelSecondary,
++                fontSize = 11.sp
++            )
++            if (note != null) {
++                Text(text = note, color = palette.keyLabelSecondary, fontSize = 11.sp)
++            }
++            Text(
++                text = proposal.proposedText.ifEmpty { "…" },
++                color = palette.keyLabelPrimary,
++                fontSize = if (codeLike) 13.sp else 15.sp,
++                fontFamily = if (codeLike) FontFamily.Monospace else FontFamily.Default,
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .heightIn(max = maxTextHeight)
++                    .verticalScroll(rememberScrollState())
++            )
++            Row(
++                modifier = Modifier.horizontalScroll(rememberScrollState()),
++                horizontalArrangement = Arrangement.spacedBy(8.dp)
+             ) {
+-                Column(
+-                    modifier = Modifier.padding(10.dp),
+-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+-                ) {
+-                    Text(
+-                        text = "${proposal.action?.label} • ${proposal.sourceBadge}" +
+-                            if (proposal.isStreaming) " • working…" else "",
+-                        color = palette.keyLabelSecondary,
+-                        fontSize = 11.sp
+-                    )
+-                    Text(
+-                        text = proposal.proposedText.ifEmpty { "…" },
+-                        color = palette.keyLabelPrimary,
+-                        fontSize = 15.sp,
+-                        modifier = Modifier
+-                            .fillMaxWidth()
+-                            .heightIn(max = 150.dp)
+-                            .verticalScroll(rememberScrollState())
+-                    )
+-                    Row(
+-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+-                    ) {
+-                        if (proposal.isStreaming) {
+-                            PanelButton(label = "Cancel", palette = palette) {
+-                                controller.discardProposal()
+-                            }
+-                        } else {
+-                            PanelButton(label = "Replace", palette = palette, highlighted = true) {
+-                                controller.insertExplicitlySelectedResult(
+-                                    ic = inputConnectionProvider(),
+-                                    currentPackage = privacyDecision.targetPackage,
+-                                    terminalContext = false
+-                                )
+-                            }
+-                            PanelButton(label = "Advance ↻", palette = palette) {
+-                                controller.submitAiAction(
+-                                    ic = inputConnectionProvider(),
+-                                    privacyDecision = privacyDecision,
+-                                    action = AiAction.ADVANCE,
+-                                    overrideSourceText = proposal.proposedText
+-                                )
+-                            }
+-                            PanelButton(label = "→ Mission", palette = palette) {
+-                                HorusAppHandoff.launch(context, privacyDecision, "missions", proposal.proposedText)
+-                            }
+-                            PanelButton(label = "Copy", palette = palette) {
+-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+-                                    as ClipboardManager
+-                                clipboard.setPrimaryClip(
+-                                    ClipData.newPlainText("HORUS", proposal.proposedText)
+-                                )
+-                            }
+-                            PanelButton(label = "Discard", palette = palette) {
+-                                controller.discardProposal()
+-                            }
++                if (proposal.isStreaming) {
++                    PanelButton(label = "Cancel", palette = palette) {
++                        controller.discardProposal()
++                    }
++                } else {
++                    if (ProposalInsertion.mayCommit(terminalContext, proposal.proposedText)) {
++                        PanelButton(label = "Replace", palette = palette, highlighted = true) {
++                            controller.insertExplicitlySelectedResult(
++                                ic = inputConnectionProvider(),
++                                currentPackage = privacyDecision.targetPackage,
++                                terminalContext = terminalContext
++                            )
++                        }
++                        PanelButton(label = "Insert below", palette = palette) {
++                            controller.insertProposalBelow(
++                                ic = inputConnectionProvider(),
++                                currentPackage = privacyDecision.targetPackage,
++                                terminalContext = terminalContext
++                            )
+                         }
+                     }
++                    PanelButton(label = "Advance ↻", palette = palette) {
++                        controller.submitAiAction(
++                            ic = inputConnectionProvider(),
++                            privacyDecision = privacyDecision,
++                            action = AiAction.ADVANCE,
++                            overrideSourceText = proposal.proposedText
++                        )
++                    }
++                    PanelButton(label = "→ Mission", palette = palette) {
++                        HorusAppHandoff.launch(context, privacyDecision, "missions", proposal.proposedText)
++                    }
++                    PanelButton(label = "Copy", palette = palette) {
++                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
++                            as ClipboardManager
++                        clipboard.setPrimaryClip(
++                            ClipData.newPlainText("HORUS", proposal.proposedText)
++                        )
++                    }
++                    PanelButton(label = "Discard", palette = palette) {
++                        controller.discardProposal()
++                    }
+                 }
+             }
+         }
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeck.kt b/android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeck.kt
+new file mode 100644
+index 0000000..34d9ae5
+--- /dev/null
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeck.kt
+@@ -0,0 +1,359 @@
++package org.osiris.android.ime.ui
++
++import android.view.inputmethod.InputConnection
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import org.osiris.android.ime.context.KeyboardContextKind
++import org.osiris.android.ime.hud.DualSubstrateHudController
++import org.osiris.android.ime.prefs.ImeThemePalette
++import org.osiris.android.ime.privacy.PrivacyDecision
++
++/**
++ * The deck in the gap between the two halves of the split keyboard. [CenterDeckModel] decides
++ * which [mode] fits the gap and what each mode offers; this draws it.
++ *
++ * AI tiles run the same ✨ actions as the panel above the keys, through
++ * [DualSubstrateHudController.submitAiAction]: on this phone when a model is loaded, otherwise
++ * on the PC worker (β:8790) after a second tap. Nothing changes in the field until Replace or
++ * Insert below is tapped on the review card.
++ */
++@Composable
++fun CenterDeck(
++    mode: CenterDeckMode,
++    gutterDp: Int,
++    contextKind: KeyboardContextKind,
++    privacyDecision: PrivacyDecision,
++    controller: DualSubstrateHudController,
++    palette: ImeThemePalette,
++    selection: SelectionSpan,
++    /** False while the ✨ panel or the HUD above the keys already shows the result. */
++    reviewHere: Boolean,
++    inputConnectionProvider: () -> InputConnection?,
++    onTool: (DeckTool) -> Unit,
++    onOpenAiPanel: () -> Unit,
++    onHaptic: () -> Unit
++) {
++    if (mode == CenterDeckMode.HIDDEN) return
++    val state by controller.state.collectAsState()
++    val context = LocalContext.current
++    val terminal = contextKind == KeyboardContextKind.TERMINAL
++    var page by remember { mutableStateOf(CenterDeckPage.AI) }
++    val proposal = state.activeDiff?.takeIf { it.action != null }
++    val showReview = reviewHere && CenterDeckModel.reviewInsideDeck(mode) && proposal != null
++    val columns = CenterDeckModel.columnsFor(mode, gutterDp)
++    val dense = mode == CenterDeckMode.COMPACT
++
++    Box(
++        modifier = Modifier
++            .fillMaxSize()
++            .padding(horizontal = 4.dp, vertical = 2.dp)
++            .background(palette.ribbonBackground, RoundedCornerShape(12.dp))
++            .padding(4.dp)
++    ) {
++        when {
++            privacyDecision.bypass -> Text(
++                text = if (mode == CenterDeckMode.RAIL) "Off" else CenterDeckModel.PRIVATE_FIELD_NOTE,
++                color = palette.keyLabelSecondary,
++                fontSize = 11.sp,
++                textAlign = TextAlign.Center,
++                modifier = Modifier.align(Alignment.Center)
++            )
++
++            mode == CenterDeckMode.RAIL -> Column(
++                modifier = Modifier
++                    .fillMaxSize()
++                    .verticalScroll(rememberScrollState()),
++                verticalArrangement = Arrangement.spacedBy(4.dp)
++            ) {
++                CenterDeckModel.railItems(contextKind).forEach { item ->
++                    DeckTile(
++                        label = item.glyph,
++                        palette = palette,
++                        dense = true,
++                        modifier = Modifier.fillMaxWidth(),
++                        onClick = {
++                            onHaptic()
++                            when (item) {
++                                is RailItem.OpenAiPanel -> onOpenAiPanel()
++                                is RailItem.Tool -> onTool(item.tool)
++                            }
++                        }
++                    )
++                }
++            }
++
++            showReview && proposal != null -> Column(
++                modifier = Modifier
++                    .fillMaxSize()
++                    .verticalScroll(rememberScrollState()),
++                verticalArrangement = Arrangement.spacedBy(6.dp)
++            ) {
++                state.errorBanner?.let {
++                    Text(text = it, color = palette.bypassBadgeTint, fontSize = 11.sp)
++                }
++                AiReviewCard(
++                    controller = controller,
++                    proposal = proposal,
++                    privacyDecision = privacyDecision,
++                    palette = palette,
++                    inputConnectionProvider = inputConnectionProvider,
++                    terminalContext = terminal,
++                    maxTextHeight = 140.dp
++                )
++            }
++
++            else -> Column(
++                modifier = Modifier.fillMaxSize(),
++                verticalArrangement = Arrangement.spacedBy(4.dp)
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.spacedBy(4.dp)
++                ) {
++                    CenterDeckPage.entries.forEach { p ->
++                        DeckTile(
++                            label = p.label,
++                            palette = palette,
++                            highlighted = p == page,
++                            dense = true,
++                            modifier = Modifier.weight(1f),
++                            onClick = {
++                                onHaptic()
++                                page = p
++                            }
++                        )
++                    }
++                }
++
++                Column(
++                    modifier = Modifier
++                        .weight(1f)
++                        .fillMaxWidth()
++                        .verticalScroll(rememberScrollState()),
++                    verticalArrangement = Arrangement.spacedBy(4.dp)
++                ) {
++                    when (page) {
++                        CenterDeckPage.AI -> {
++                            Text(
++                                text = CenterDeckModel.selectionSummary(selection.start, selection.end),
++                                color = palette.keyLabelSecondary,
++                                fontSize = 10.sp
++                            )
++                            Text(
++                                text = CenterDeckModel.destinationNote(state.modelStatus.ready),
++                                color = palette.keyLabelSecondary,
++                                fontSize = 10.sp
++                            )
++                            // Narrower decks and the open ✨ panel show messages above the keys.
++                            if (reviewHere && CenterDeckModel.reviewInsideDeck(mode)) {
++                                state.errorBanner?.let {
++                                    Text(text = it, color = palette.bypassBadgeTint, fontSize = 11.sp)
++                                }
++                            }
++                            if (proposal != null) {
++                                Text(
++                                    text = "Result ready above the keys",
++                                    color = palette.keyLabelPrimary,
++                                    fontSize = 11.sp
++                                )
++                            }
++                            TileGrid(
++                                tiles = CenterDeckModel.actionsFor(contextKind).map { action ->
++                                    DeckTileSpec(
++                                        label = CenterDeckModel.label(action, mode),
++                                        highlighted = state.pendingOffHandsetConfirm == "ai:${action.name}",
++                                        onClick = {
++                                            onHaptic()
++                                            controller.submitAiAction(
++                                                inputConnectionProvider(),
++                                                privacyDecision,
++                                                action
++                                            )
++                                        }
++                                    )
++                                },
++                                columns = columns,
++                                dense = dense,
++                                palette = palette
++                            )
++                        }
++
++                        CenterDeckPage.EDIT -> TileGrid(
++                            tiles = CenterDeckModel.toolsFor(contextKind).map { tool ->
++                                DeckTileSpec(
++                                    label = CenterDeckModel.label(tool, mode),
++                                    highlighted = false,
++                                    onClick = {
++                                        onHaptic()
++                                        onTool(tool)
++                                    }
++                                )
++                            },
++                            columns = columns,
++                            dense = dense,
++                            palette = palette
++                        )
++
++                        CenterDeckPage.SEND -> TileGrid(
++                            tiles = DeckHandoff.entries.map { handoff ->
++                                DeckTileSpec(
++                                    label = handoff.label,
++                                    highlighted = false,
++                                    onClick = {
++                                        onHaptic()
++                                        val payload = proposal?.proposedText?.takeIf { it.isNotBlank() }
++                                            ?: HorusAppHandoff.extractEditorOrSelection(inputConnectionProvider())
++                                        HorusAppHandoff.launch(context, privacyDecision, handoff.targetTab, payload)
++                                    }
++                                )
++                            },
++                            columns = columns,
++                            dense = dense,
++                            palette = palette
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++/**
++ * Above the keys, for decks too narrow to show a result: any message from the last action and
++ * the review card.
++ */
++@Composable
++fun DeckReviewStrip(
++    controller: DualSubstrateHudController,
++    privacyDecision: PrivacyDecision,
++    palette: ImeThemePalette,
++    inputConnectionProvider: () -> InputConnection?,
++    terminalContext: Boolean
++) {
++    val state by controller.state.collectAsState()
++    val proposal = state.activeDiff?.takeIf { it.action != null }
++    val banner = state.errorBanner
++    if (proposal == null && banner == null) return
++    Column(
++        modifier = Modifier
++            .fillMaxWidth()
++            .background(palette.ribbonBackground)
++            .padding(horizontal = 8.dp, vertical = 6.dp),
++        verticalArrangement = Arrangement.spacedBy(6.dp)
++    ) {
++        if (banner != null) {
++            Text(text = banner, color = palette.bypassBadgeTint, fontSize = 12.sp)
++        }
++        if (proposal != null) {
++            AiReviewCard(
++                controller = controller,
++                proposal = proposal,
++                privacyDecision = privacyDecision,
++                palette = palette,
++                inputConnectionProvider = inputConnectionProvider,
++                terminalContext = terminalContext
++            )
++        }
++    }
++}
++
++/** One tile: what it says, whether it is armed or selected, and what a tap does. */
++private data class DeckTileSpec(
++    val label: String,
++    val highlighted: Boolean,
++    val onClick: () -> Unit
++)
++
++/** Tiles in rows of [columns]. */
++@Composable
++private fun TileGrid(
++    tiles: List<DeckTileSpec>,
++    columns: Int,
++    dense: Boolean,
++    palette: ImeThemePalette
++) {
++    val perRow = columns.coerceAtLeast(1)
++    tiles.chunked(perRow).forEach { rowItems ->
++        Row(
++            modifier = Modifier.fillMaxWidth(),
++            horizontalArrangement = Arrangement.spacedBy(4.dp)
++        ) {
++            rowItems.forEach { tile ->
++                DeckTile(
++                    label = tile.label,
++                    palette = palette,
++                    highlighted = tile.highlighted,
++                    dense = dense,
++                    modifier = Modifier.weight(1f),
++                    onClick = tile.onClick
++                )
++            }
++            repeat(perRow - rowItems.size) {
++                Spacer(modifier = Modifier.weight(1f))
++            }
++        }
++    }
++}
++
++@Composable
++private fun DeckTile(
++    label: String,
++    palette: ImeThemePalette,
++    highlighted: Boolean = false,
++    dense: Boolean = false,
++    modifier: Modifier = Modifier,
++    onClick: () -> Unit
++) {
++    Surface(
++        shape = RoundedCornerShape(8.dp),
++        color = if (highlighted) palette.actionKeyContainer else palette.modifierKeyContainer,
++        border = BorderStroke(1.dp, palette.keyBorder),
++        modifier = modifier
++            .heightIn(min = if (dense) 32.dp else 38.dp)
++            .clickable(onClick = onClick)
++    ) {
++        Box(
++            contentAlignment = Alignment.Center,
++            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
++        ) {
++            Text(
++                text = label,
++                color = if (highlighted) palette.actionKeyLabel else palette.keyLabelPrimary,
++                fontSize = if (dense) 12.sp else 13.sp,
++                fontWeight = FontWeight.Medium,
++                maxLines = 2,
++                overflow = TextOverflow.Ellipsis,
++                textAlign = TextAlign.Center
++            )
++        }
++    }
++}
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeckModel.kt b/android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeckModel.kt
+new file mode 100644
+index 0000000..bf7a7df
+--- /dev/null
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/ui/CenterDeckModel.kt
+@@ -0,0 +1,164 @@
++package org.osiris.android.ime.ui
++
++import org.osiris.android.ime.ai.AiAction
++import org.osiris.android.ime.context.KeyboardContextKind
++
++/**
++ * The deck that fills the gap between the two halves of the split keyboard.
++ * Pure Kotlin, JVM unit-testable: which deck fits the gap, what it offers in this field,
++ * and the words it shows. The Compose side is [CenterDeck].
++ *
++ * - [CenterDeckMode.FULL]: tabs, labelled tiles and the review card inside the gap.
++ * - [CenterDeckMode.COMPACT]: tabs and short labels; the review card opens above the keys.
++ * - [CenterDeckMode.RAIL]: a column of a few short buttons; ✨ opens the panel above the keys.
++ * - [CenterDeckMode.HIDDEN]: the gap stays empty (unsplit, one-handed, floating, narrow gap,
++ *   clipboard open, or turned off in settings); the ✨ toolbar button still opens the panel.
++ */
++enum class CenterDeckMode { HIDDEN, RAIL, COMPACT, FULL }
++
++enum class CenterDeckPage(val label: String) {
++    AI("AI"),
++    EDIT("Edit"),
++    SEND("HORUS")
++}
++
++/** Editing buttons. They act through the field's own commands, not by reading its text. */
++enum class DeckTool(val label: String, val glyph: String) {
++    CURSOR_LEFT("◀ Left", "◀"),
++    CURSOR_RIGHT("Right ▶", "▶"),
++    SELECT_ALL("Select all", "All"),
++    COPY("Copy", "Copy"),
++    CUT("Cut", "Cut"),
++    PASTE("Paste", "Pst"),
++    UNDO("Undo", "Undo")
++}
++
++/** Hand the selection, or the review card's text, to the HORUS app. */
++enum class DeckHandoff(val label: String, val targetTab: String) {
++    TASK("→ Task", "missions"),
++    RESEARCH("→ Research", "research"),
++    ISIS("→ ISIS", "isis")
++}
++
++/** Selection indices as the system reports them (-1 when no field is focused). Never the text. */
++data class SelectionSpan(val start: Int = -1, val end: Int = -1)
++
++/** One button on the narrow rail: either the ✨ opener or an editing tool. */
++sealed class RailItem(val glyph: String) {
++    object OpenAiPanel : RailItem("✨")
++    data class Tool(val tool: DeckTool) : RailItem(tool.glyph)
++}
++
++object CenterDeckModel {
++
++    /** Gap widths, in dp, where each deck starts to fit. */
++    const val RAIL_MIN_DP = 56
++    const val COMPACT_MIN_DP = 120
++    const val FULL_MIN_DP = 200
++
++    /** From this gap width the FULL deck lays its tiles out in two columns. */
++    const val TWO_COLUMN_MIN_DP = 260
++
++    fun modeFor(
++        enabled: Boolean,
++        isSplit: Boolean,
++        gutterDp: Int,
++        oneHandedOrFloating: Boolean,
++        clipboardOpen: Boolean
++    ): CenterDeckMode = when {
++        !enabled || !isSplit || oneHandedOrFloating || clipboardOpen -> CenterDeckMode.HIDDEN
++        gutterDp >= FULL_MIN_DP -> CenterDeckMode.FULL
++        gutterDp >= COMPACT_MIN_DP -> CenterDeckMode.COMPACT
++        gutterDp >= RAIL_MIN_DP -> CenterDeckMode.RAIL
++        else -> CenterDeckMode.HIDDEN
++    }
++
++    /** The FULL deck shows the result for review in the gap; narrower decks show it above the keys. */
++    fun reviewInsideDeck(mode: CenterDeckMode): Boolean = mode == CenterDeckMode.FULL
++
++    fun columnsFor(mode: CenterDeckMode, gutterDp: Int): Int =
++        if (mode == CenterDeckMode.FULL && gutterDp >= TWO_COLUMN_MIN_DP) 2 else 1
++
++    /** AI actions in the order this kind of field most likely wants them. */
++    fun actionsFor(context: KeyboardContextKind): List<AiAction> = when (context) {
++        KeyboardContextKind.PROSE -> listOf(
++            AiAction.ENHANCE_PROMPT,
++            AiAction.LINKEDIN,
++            AiAction.FIX,
++            AiAction.REWRITE,
++            AiAction.SHORTER,
++            AiAction.FORMAL,
++            AiAction.GENERATE_CODE,
++            AiAction.QUANTUM_CIRCUIT,
++            AiAction.PROMPT,
++            AiAction.ADVANCE,
++            AiAction.RESEARCH
++        )
++        KeyboardContextKind.TERMINAL -> listOf(
++            AiAction.GENERATE_CODE,
++            AiAction.ENHANCE_PROMPT,
++            AiAction.PROMPT,
++            AiAction.ADVANCE,
++            AiAction.QUANTUM_CIRCUIT,
++            AiAction.RESEARCH,
++            AiAction.FIX
++        )
++    }
++
++    /**
++     * Terminals get cursor keys only: select-all, copy, cut and undo mean nothing at a shell
++     * prompt, and a paste that carries a newline would run the line.
++     */
++    fun toolsFor(context: KeyboardContextKind): List<DeckTool> = when (context) {
++        KeyboardContextKind.PROSE -> DeckTool.entries.toList()
++        KeyboardContextKind.TERMINAL -> listOf(DeckTool.CURSOR_LEFT, DeckTool.CURSOR_RIGHT)
++    }
++
++    fun railItems(context: KeyboardContextKind): List<RailItem> = buildList {
++        add(RailItem.OpenAiPanel)
++        val tools = when (context) {
++            KeyboardContextKind.PROSE -> listOf(
++                DeckTool.CURSOR_LEFT, DeckTool.CURSOR_RIGHT, DeckTool.SELECT_ALL,
++                DeckTool.PASTE, DeckTool.UNDO
++            )
++            KeyboardContextKind.TERMINAL -> toolsFor(context)
++        }
++        tools.forEach { add(RailItem.Tool(it)) }
++    }
++
++    fun label(action: AiAction, mode: CenterDeckMode): String = when (mode) {
++        CenterDeckMode.FULL -> action.label
++        CenterDeckMode.COMPACT -> action.shortLabel
++        CenterDeckMode.RAIL, CenterDeckMode.HIDDEN -> action.glyph
++    }
++
++    fun label(tool: DeckTool, mode: CenterDeckMode): String = when (mode) {
++        CenterDeckMode.FULL, CenterDeckMode.COMPACT -> tool.label
++        CenterDeckMode.RAIL, CenterDeckMode.HIDDEN -> tool.glyph
++    }
++
++    /**
++     * Built from the selection indices the system reports (onUpdateSelection), never from
++     * reading the field's text, so showing it reads nothing from the app.
++     */
++    fun selectionSummary(selectionStart: Int, selectionEnd: Int): String {
++        if (selectionStart < 0 || selectionEnd < 0) return "No text field"
++        val count = kotlin.math.abs(selectionEnd - selectionStart)
++        return when (count) {
++            0 -> "Nothing selected, so actions use the whole field"
++            1 -> "1 character selected"
++            else -> "$count characters selected"
++        }
++    }
++
++    /** Says where the text goes before anything is sent. */
++    fun destinationNote(onDeviceModelReady: Boolean): String =
++        if (onDeviceModelReady) {
++            "Runs on this phone. The text stays here."
++        } else {
++            "Sends the text to your PC (β:8790) after a second tap."
++        }
++
++    /** Shown in sensitive fields instead of any button. */
++    const val PRIVATE_FIELD_NOTE = "Private field. AI and tools are off here."
++}
+diff --git a/android/app/src/main/kotlin/org/osiris/android/ime/ui/NexusKeyboardSurface.kt b/android/app/src/main/kotlin/org/osiris/android/ime/ui/NexusKeyboardSurface.kt
+index 0d1e3ea..2ec8f70 100644
+--- a/android/app/src/main/kotlin/org/osiris/android/ime/ui/NexusKeyboardSurface.kt
++++ b/android/app/src/main/kotlin/org/osiris/android/ime/ui/NexusKeyboardSurface.kt
+@@ -159,6 +159,8 @@ interface KeyboardActionListener {
+     fun onToggleManualBypassShield()
+     fun onHapticTick(strong: Boolean = false)
+     fun onSendSpecialKey(keyCode: Int, ctrl: Boolean = false) {}
++    /** An editing tile in the split-gap deck. */
++    fun onDeckTool(tool: DeckTool) {}
+ }
+ 
+ private object SamsungFoldKeyMaps {
+@@ -263,9 +265,12 @@ fun NexusKeyboardSurface(
+     autoShiftFlow: StateFlow<AutoShift> = remember { MutableStateFlow(AutoShift()) },
+     voiceState: StateFlow<VoiceInput.State> = remember { MutableStateFlow(VoiceInput.State.Idle) },
+     /** Counts finished text fields, so per-field UI can close itself. */
+-    fieldChangeFlow: StateFlow<Int> = remember { MutableStateFlow(0) }
++    fieldChangeFlow: StateFlow<Int> = remember { MutableStateFlow(0) },
++    /** Selection indices from onUpdateSelection, for the deck's "n characters selected" line. */
++    selectionFlow: StateFlow<SelectionSpan> = remember { MutableStateFlow(SelectionSpan()) }
+ ) {
+     val autoShift by autoShiftFlow.collectAsState()
++    val selection by selectionFlow.collectAsState()
+     val voice by voiceState.collectAsState()
+     val fieldChange by fieldChangeFlow.collectAsState()
+     var autoShifted by remember { mutableStateOf(false) }
+@@ -425,6 +430,35 @@ fun NexusKeyboardSurface(
+         }
+     }
+ 
++    // The split gap: AI actions, editing keys and HORUS hand-offs between the two halves.
++    val gutterDp = config.gutterDpFor(isUnfoldedWidePosture)
++    val deckMode = CenterDeckModel.modeFor(
++        enabled = config.centerDeckEnabled,
++        isSplit = effectiveLayout == EffectiveLayout.SPLIT,
++        gutterDp = gutterDp,
++        oneHandedOrFloating = activeMode == ImeLayoutMode.ONE_HANDED_LEFT ||
++            activeMode == ImeLayoutMode.ONE_HANDED_RIGHT ||
++            activeMode == ImeLayoutMode.FLOATING,
++        clipboardOpen = showClipboardDrawer
++    )
++
++    // ✨ in the toolbar and on the deck's rail: the HUD in terminals, the panel elsewhere.
++    val triggerAiActions: () -> Unit = {
++        listener.onHapticTick(strong = true)
++        showClipboardDrawer = false
++        if (contextKind == KeyboardContextKind.TERMINAL) {
++            manualHudToggle = true
++            hudController.submitSelectedTextForProcessing(
++                ic = inputConnectionProvider(),
++                privacyDecision = privacyDecision,
++                mode = "enhance"
++            )
++        } else if (!privacyDecision.bypass) {
++            showAiPanel = !showAiPanel
++            if (showAiPanel) manualHudToggle = false else hudController.discardProposal()
++        }
++    }
++
+     val rootModifier = if (activeMode == ImeLayoutMode.FLOATING) {
+         Modifier
+             .offset { IntOffset(floatOffsetX.roundToInt(), floatOffsetY.roundToInt()) }
+@@ -494,21 +528,7 @@ fun NexusKeyboardSurface(
+                 showClipboardDrawer = false
+                 listener.onCycleActiveLayoutMode()
+             },
+-            onTriggerAutoEnhance = {
+-                listener.onHapticTick(strong = true)
+-                showClipboardDrawer = false
+-                if (contextKind == KeyboardContextKind.TERMINAL) {
+-                    manualHudToggle = true
+-                    hudController.submitSelectedTextForProcessing(
+-                        ic = inputConnectionProvider(),
+-                        privacyDecision = privacyDecision,
+-                        mode = "enhance"
+-                    )
+-                } else if (!privacyDecision.bypass) {
+-                    showAiPanel = !showAiPanel
+-                    if (showAiPanel) manualHudToggle = false else hudController.discardProposal()
+-                }
+-            },
++            onTriggerAutoEnhance = triggerAiActions,
+             onToggleTerminalHud = {
+                 listener.onHapticTick()
+                 showAiPanel = false
+@@ -604,6 +624,19 @@ fun NexusKeyboardSurface(
+             )
+         }
+ 
++        // A deck too narrow to show a result shows it here, above the keys.
++        if ((deckMode == CenterDeckMode.COMPACT || deckMode == CenterDeckMode.RAIL) &&
++            !showAiPanel && !manualHudToggle && !privacyDecision.bypass
++        ) {
++            DeckReviewStrip(
++                controller = hudController,
++                privacyDecision = privacyDecision,
++                palette = palette,
++                inputConnectionProvider = inputConnectionProvider,
++                terminalContext = contextKind == KeyboardContextKind.TERMINAL
++            )
++        }
++
+         if (showClipboardDrawer && !privacyDecision.bypass) {
+             NexusClipboardDrawer(
+                 repository = clipboardRepository,
+@@ -671,7 +704,24 @@ fun NexusKeyboardSurface(
+                         keyPage = keyPage,
+                         terminalContext = contextKind == KeyboardContextKind.TERMINAL,
+                         onKeyTap = handleKeyTap,
+-                        listener = listener
++                        listener = listener,
++                        showCenterDeck = deckMode != CenterDeckMode.HIDDEN,
++                        centerDeck = {
++                            CenterDeck(
++                                mode = deckMode,
++                                gutterDp = gutterDp,
++                                contextKind = contextKind,
++                                privacyDecision = privacyDecision,
++                                controller = hudController,
++                                palette = palette,
++                                selection = selection,
++                                reviewHere = !showAiPanel && !manualHudToggle,
++                                inputConnectionProvider = inputConnectionProvider,
++                                onTool = { tool -> listener.onDeckTool(tool) },
++                                onOpenAiPanel = triggerAiActions,
++                                onHaptic = { listener.onHapticTick() }
++                            )
++                        }
+                     )
+                 }
+ 
+@@ -924,7 +974,10 @@ private fun SamsungSplitKeyMatrix(
+     keyPage: KeyPage,
+     terminalContext: Boolean,
+     onKeyTap: (KeySpec, Boolean) -> Unit,
+-    listener: KeyboardActionListener
++    listener: KeyboardActionListener,
++    showCenterDeck: Boolean = false,
++    /** Drawn over the gap between the halves; the key rows themselves are unchanged. */
++    centerDeck: @Composable () -> Unit = {}
+ ) {
+     val rowHeight = config.keyHeightDp.dp
+     val gutterWidth = config.gutterDpFor(unfolded).dp
+@@ -971,19 +1024,38 @@ private fun SamsungSplitKeyMatrix(
+         left to right
+     }
+ 
+-    Column(
+-        modifier = Modifier
+-            .fillMaxWidth()
+-            .padding(horizontal = 4.dp, vertical = 2.5.dp)
+-    ) {
+-        leftRows.forEachIndexed { index, lrow ->
+-            val isNumberRow = index == 0 && config.showNumberRow
+-            val h = if (isNumberRow) (rowHeight * (config.numberRowHeightPercent / 100f)) else rowHeight
+-            SplitRowContainer(gutterWidth = gutterWidth, leftContent = {
+-                RenderKeyGroup(lrow, h, config, palette, shiftState, keyPage, onKeyTap, listener)
+-            }, rightContent = {
+-                RenderKeyGroup(rightRows[index], h, config, palette, shiftState, keyPage, onKeyTap, listener)
+-            })
++    Box(modifier = Modifier.fillMaxWidth()) {
++        Column(
++            modifier = Modifier
++                .fillMaxWidth()
++                .padding(horizontal = 4.dp, vertical = 2.5.dp)
++        ) {
++            leftRows.forEachIndexed { index, lrow ->
++                val isNumberRow = index == 0 && config.showNumberRow
++                val h = if (isNumberRow) (rowHeight * (config.numberRowHeightPercent / 100f)) else rowHeight
++                SplitRowContainer(gutterWidth = gutterWidth, leftContent = {
++                    RenderKeyGroup(lrow, h, config, palette, shiftState, keyPage, onKeyTap, listener)
++                }, rightContent = {
++                    RenderKeyGroup(rightRows[index], h, config, palette, shiftState, keyPage, onKeyTap, listener)
++                })
++            }
++        }
++        // Same size as the rows above and centred on the gap spacer, so it never moves a key.
++        if (showCenterDeck && gutterWidth > 0.dp) {
++            Box(
++                modifier = Modifier
++                    .matchParentSize()
++                    .padding(vertical = 2.5.dp),
++                contentAlignment = Alignment.Center
++            ) {
++                Box(
++                    modifier = Modifier
++                        .width(gutterWidth)
++                        .fillMaxHeight()
++                ) {
++                    centerDeck()
++                }
++            }
+         }
+     }
+ }
+diff --git a/android/app/src/test/kotlin/org/osiris/android/ime/CenterDeckTest.kt b/android/app/src/test/kotlin/org/osiris/android/ime/CenterDeckTest.kt
+new file mode 100644
+index 0000000..1d2a4be
+--- /dev/null
++++ b/android/app/src/test/kotlin/org/osiris/android/ime/CenterDeckTest.kt
+@@ -0,0 +1,274 @@
++package org.osiris.android.ime
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import org.osiris.android.ime.ai.AiAction
++import org.osiris.android.ime.ai.AiActionGroup
++import org.osiris.android.ime.ai.AiOutputKind
++import org.osiris.android.ime.ai.GeneratedResultTools
++import org.osiris.android.ime.ai.QasmStructureCheck
++import org.osiris.android.ime.context.KeyboardContextKind
++import org.osiris.android.ime.hud.ProposalInsertion
++import org.osiris.android.ime.ui.CenterDeckMode
++import org.osiris.android.ime.ui.CenterDeckModel
++import org.osiris.android.ime.ui.DeckTool
++import org.osiris.android.ime.ui.RailItem
++
++/** The split-gap deck: which deck fits, what it offers, and how its results are cleaned and placed. */
++class CenterDeckTest {
++
++    private fun mode(
++        gutter: Int,
++        enabled: Boolean = true,
++        split: Boolean = true,
++        oneHanded: Boolean = false,
++        clipboard: Boolean = false
++    ) = CenterDeckModel.modeFor(enabled, split, gutter, oneHanded, clipboard)
++
++    // ---- Which deck fits the gap
++
++    @Test
++    fun deckGrowsWithTheGap() {
++        assertEquals(CenterDeckMode.HIDDEN, mode(0))
++        assertEquals(CenterDeckMode.HIDDEN, mode(55))
++        assertEquals(CenterDeckMode.RAIL, mode(56))
++        assertEquals(CenterDeckMode.RAIL, mode(119))
++        assertEquals(CenterDeckMode.COMPACT, mode(120))
++        assertEquals(CenterDeckMode.COMPACT, mode(156)) // the Samsung default gap
++        assertEquals(CenterDeckMode.FULL, mode(200))
++        assertEquals(CenterDeckMode.FULL, mode(360))
++    }
++
++    @Test
++    fun deckStaysHiddenWhenThereIsNoGapToFill() {
++        assertEquals(CenterDeckMode.HIDDEN, mode(300, split = false))
++        assertEquals(CenterDeckMode.HIDDEN, mode(300, oneHanded = true))
++        assertEquals(CenterDeckMode.HIDDEN, mode(300, clipboard = true))
++        assertEquals(CenterDeckMode.HIDDEN, mode(300, enabled = false))
++    }
++
++    @Test
++    fun onlyTheFullDeckReviewsInsideTheGap() {
++        assertTrue(CenterDeckModel.reviewInsideDeck(CenterDeckMode.FULL))
++        assertFalse(CenterDeckModel.reviewInsideDeck(CenterDeckMode.COMPACT))
++        assertFalse(CenterDeckModel.reviewInsideDeck(CenterDeckMode.RAIL))
++        assertFalse(CenterDeckModel.reviewInsideDeck(CenterDeckMode.HIDDEN))
++    }
++
++    @Test
++    fun wideGapUsesTwoColumns() {
++        assertEquals(1, CenterDeckModel.columnsFor(CenterDeckMode.FULL, 220))
++        assertEquals(2, CenterDeckModel.columnsFor(CenterDeckMode.FULL, 300))
++        assertEquals(1, CenterDeckModel.columnsFor(CenterDeckMode.COMPACT, 300))
++    }
++
++    // ---- What it offers
++
++    @Test
++    fun proseFieldsLeadWithTheRequestedActions() {
++        val actions = CenterDeckModel.actionsFor(KeyboardContextKind.PROSE)
++        assertEquals(
++            listOf(AiAction.ENHANCE_PROMPT, AiAction.LINKEDIN),
++            actions.take(2)
++        )
++        assertTrue(AiAction.GENERATE_CODE in actions)
++        assertTrue(AiAction.QUANTUM_CIRCUIT in actions)
++        // Every existing ✨ action is still reachable from the deck.
++        assertEquals(AiAction.entries.toSet(), actions.toSet())
++        assertEquals(actions.size, actions.toSet().size)
++    }
++
++    @Test
++    fun terminalsLeadWithCodeAndSkipLinkedIn() {
++        val actions = CenterDeckModel.actionsFor(KeyboardContextKind.TERMINAL)
++        assertEquals(AiAction.GENERATE_CODE, actions.first())
++        assertFalse(AiAction.LINKEDIN in actions)
++    }
++
++    @Test
++    fun terminalsGetCursorKeysOnly() {
++        assertEquals(
++            listOf(DeckTool.CURSOR_LEFT, DeckTool.CURSOR_RIGHT),
++            CenterDeckModel.toolsFor(KeyboardContextKind.TERMINAL)
++        )
++        assertTrue(DeckTool.PASTE in CenterDeckModel.toolsFor(KeyboardContextKind.PROSE))
++        val railTerminal = CenterDeckModel.railItems(KeyboardContextKind.TERMINAL)
++        assertFalse(railTerminal.any { it is RailItem.Tool && it.tool == DeckTool.PASTE })
++    }
++
++    @Test
++    fun railStartsWithTheAiOpenerAndFitsItsWidth() {
++        val rail = CenterDeckModel.railItems(KeyboardContextKind.PROSE)
++        assertEquals(RailItem.OpenAiPanel, rail.first())
++        rail.forEach { assertTrue("${it.glyph} is too wide for the rail", it.glyph.length <= 4) }
++    }
++
++    @Test
++    fun labelsShortenAsTheGapNarrows() {
++        assertEquals("Enhance prompt", CenterDeckModel.label(AiAction.ENHANCE_PROMPT, CenterDeckMode.FULL))
++        assertEquals("Prompt+", CenterDeckModel.label(AiAction.ENHANCE_PROMPT, CenterDeckMode.COMPACT))
++        AiAction.entries.forEach {
++            assertTrue("${it.name} short label", CenterDeckModel.label(it, CenterDeckMode.COMPACT).length <= 12)
++            assertTrue("${it.name} glyph", CenterDeckModel.label(it, CenterDeckMode.RAIL).length <= 4)
++        }
++    }
++
++    @Test
++    fun selectionSummaryUsesIndicesOnly() {
++        assertEquals("Nothing selected, so actions use the whole field", CenterDeckModel.selectionSummary(4, 4))
++        assertEquals("1 character selected", CenterDeckModel.selectionSummary(4, 5))
++        assertEquals("12 characters selected", CenterDeckModel.selectionSummary(20, 8))
++        assertEquals("No text field", CenterDeckModel.selectionSummary(-1, -1))
++    }
++
++    @Test
++    fun destinationNoteSaysWhereTheTextGoes() {
++        assertTrue(CenterDeckModel.destinationNote(onDeviceModelReady = true).contains("stays here"))
++        val offPhone = CenterDeckModel.destinationNote(onDeviceModelReady = false)
++        assertTrue(offPhone.contains("PC"))
++        assertTrue(offPhone.contains("second tap"))
++    }
++
++    // ---- The actions themselves
++
++    @Test
++    fun existingOrderAndPromptsAreKept() {
++        assertEquals(AiAction.FIX, AiAction.entries.first())
++        AiAction.entries.forEach { assertTrue(it.name, it.systemPrompt.contains("Output only")) }
++    }
++
++    @Test
++    fun newActionsSendAnInstructionToThePc() {
++        listOf(AiAction.ENHANCE_PROMPT, AiAction.LINKEDIN, AiAction.GENERATE_CODE, AiAction.QUANTUM_CIRCUIT)
++            .forEach {
++                assertTrue("${it.name} instruction", it.instruction.isNotBlank())
++                assertTrue("${it.name} preset", it.preset.isNotBlank())
++            }
++        assertTrue(AiAction.LINKEDIN.instruction.contains("Do not invent"))
++        assertTrue(AiAction.ENHANCE_PROMPT.instruction.contains("Do not answer the prompt"))
++        assertTrue(AiAction.QUANTUM_CIRCUIT.instruction.contains("OPENQASM 3.0"))
++    }
++
++    @Test
++    fun outputKindsAndGroups() {
++        assertEquals(AiOutputKind.CODE, AiAction.GENERATE_CODE.output)
++        assertEquals(AiOutputKind.QASM, AiAction.QUANTUM_CIRCUIT.output)
++        assertEquals(AiOutputKind.PROSE, AiAction.LINKEDIN.output)
++        assertEquals(AiActionGroup.BUILD, AiAction.GENERATE_CODE.group)
++        assertEquals(AiActionGroup.WRITE, AiAction.LINKEDIN.group)
++        assertTrue(AiAction.GENERATE_CODE.systemPrompt.contains("no markdown fences"))
++    }
++
++    @Test
++    fun onlyGrammarFixesAreSentLineByLine() {
++        assertEquals(listOf("a", "b"), AiAction.splitForLineKeeping("a\nb", AiAction.FIX))
++        assertEquals(listOf("a\nb"), AiAction.splitForLineKeeping("a\nb", AiAction.GENERATE_CODE))
++        assertEquals(listOf("a\nb"), AiAction.splitForLineKeeping("a\nb", AiAction.QUANTUM_CIRCUIT))
++    }
++
++    // ---- Cleaning and checking results
++
++    @Test
++    fun codeFencesAreRemovedOnlyFromCodeAndCircuits() {
++        val fenced = "Here you go:\n```python\nprint(1)\nprint(2)\n```\nThanks"
++        assertEquals("print(1)\nprint(2)", GeneratedResultTools.cleanForReview(AiAction.GENERATE_CODE, fenced))
++        assertEquals(fenced.trim(), GeneratedResultTools.cleanForReview(AiAction.LINKEDIN, fenced))
++        assertEquals("x = 1", GeneratedResultTools.stripCodeFences("  x = 1  "))
++        assertEquals("a", GeneratedResultTools.stripCodeFences("```\na\n```\n```\nb\n```"))
++    }
++
++    private val bell = """
++        OPENQASM 3.0;
++        include "stdgates.inc";
++        // Bell pair
++        qubit[2] q;
++        bit[2] c;
++        h q[0];
++        cx q[0], q[1];
++        c[0] = measure q[0];
++        c[1] = measure q[1];
++    """.trimIndent()
++
++    @Test
++    fun bellCircuitReadsCleanly() {
++        val r = QasmStructureCheck.check(bell)
++        assertEquals("3.0", r.version)
++        assertEquals(2, r.qubits)
++        assertEquals(2, r.bits)
++        assertEquals(2, r.measurements)
++        assertEquals(setOf("h", "cx"), r.gatesUsed)
++        assertTrue(r.problems.isEmpty())
++        val summary = r.summary()
++        assertTrue(summary.startsWith("Structure check only, not compiled or simulated"))
++        assertTrue(summary.contains("2 qubits"))
++    }
++
++    @Test
++    fun qasmTwoRegistersAndArrowMeasureAreRead() {
++        val v2 = "OPENQASM 2.0;\ninclude \"qelib1.inc\";\nqreg q[3];\ncreg c[3];\nh q[0];\nccx q[0],q[1],q[2];\nmeasure q -> c;"
++        val r = QasmStructureCheck.check(v2)
++        assertEquals("2.0", r.version)
++        assertEquals(3, r.qubits)
++        assertEquals(3, r.bits)
++        assertEquals(1, r.measurements)
++        assertTrue(r.problems.isEmpty())
++    }
++
++    @Test
++    fun qasmProblemsAreNamed() {
++        val r = QasmStructureCheck.check("qubit q;\nfoo q;\nbar q;")
++        assertNull(r.version)
++        assertEquals(1, r.qubits)
++        assertEquals(setOf("foo", "bar"), r.unknownGates)
++        val summary = r.summary()
++        assertTrue(summary.contains("no OPENQASM header"))
++        assertTrue(summary.contains("no measurement"))
++        assertTrue(summary.contains("unknown gates: bar, foo"))
++    }
++
++    @Test
++    fun gatesDefinedInTheProgramAreNotUnknown() {
++        val src = "OPENQASM 3.0;\ngate bell a, b { h a; cx a, b; }\nqubit[2] q;\nbell q[0], q[1];\nmeasure q;"
++        val r = QasmStructureCheck.check(src)
++        assertTrue(r.unknownGates.isEmpty())
++        assertTrue("bell" in r.gatesUsed)
++    }
++
++    @Test
++    fun reviewNotesNeverClaimMoreThanAReading() {
++        assertNull(GeneratedResultTools.reviewNote(AiAction.LINKEDIN, "post"))
++        assertEquals("Generated code, not run or tested.", GeneratedResultTools.reviewNote(AiAction.GENERATE_CODE, "x"))
++        val note = GeneratedResultTools.reviewNote(AiAction.QUANTUM_CIRCUIT, bell)
++        assertNotNull(note)
++        assertTrue(note!!.contains("not compiled or simulated"))
++    }
++
++    // ---- Where a result goes
++
++    @Test
++    fun insertBelowGoesAfterTheSelectionOrAtTheEnd() {
++        assertEquals(15, ProposalInsertion.insertBelowCursor(true, 5, 10, startOffset = 5, fieldLength = 40))
++        assertEquals(45, ProposalInsertion.insertBelowCursor(false, 0, 0, startOffset = 5, fieldLength = 40))
++        assertEquals(45, ProposalInsertion.insertBelowCursor(true, 30, 90, startOffset = 5, fieldLength = 40))
++        assertEquals(40, ProposalInsertion.insertBelowCursor(true, 7, 7, startOffset = 0, fieldLength = 40))
++    }
++
++    @Test
++    fun insertBelowStartsOnANewLine() {
++        assertEquals("\nresult", ProposalInsertion.insertBelowText("result", 'x'))
++        assertEquals("result", ProposalInsertion.insertBelowText("result", '\n'))
++        assertEquals("result", ProposalInsertion.insertBelowText("result", null))
++    }
++
++    @Test
++    fun terminalsTakeOnlySingleLineResults() {
++        assertTrue(ProposalInsertion.mayCommit(terminalContext = true, result = "git status -sb"))
++        assertFalse(ProposalInsertion.mayCommit(terminalContext = true, result = "a\nb"))
++        assertTrue(ProposalInsertion.mayCommit(terminalContext = false, result = "a\nb"))
++        assertFalse(ProposalInsertion.mayCommit(terminalContext = false, result = "  "))
++    }
++}
+-- 
+2.43.0
+

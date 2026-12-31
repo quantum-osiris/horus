@@ -1,0 +1,374 @@
+{
+  "problem": "G4",
+  "num_qubits": 38,
+  "num_ids": 36,
+  "points": 1000,
+  "device": "pauli-path",
+  "options": {
+    "pauli_path_truncation_threshold": 0.0001,
+    "pauli_path_circuit_transpilation_level": 3
+  },
+  "asynchronous_batch": true,
+  "jobs": [
+    {
+      "qubit": 0,
+      "circuit_id": "MQW_G4_0",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZ",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 1,
+      "circuit_id": "MQW_G4_1",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZI",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 2,
+      "circuit_id": "MQW_G4_2",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 3,
+      "circuit_id": "MQW_G4_3",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 4,
+      "circuit_id": "MQW_G4_4",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 5,
+      "circuit_id": "MQW_G4_5",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 6,
+      "circuit_id": "MQW_G4_6",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 7,
+      "circuit_id": "MQW_G4_7",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIZIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 8,
+      "circuit_id": "MQW_G4_8",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIZIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 9,
+      "circuit_id": "MQW_G4_9",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIIZIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 10,
+      "circuit_id": "MQW_G4_10",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIIZIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 11,
+      "circuit_id": "MQW_G4_11",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIIZIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 12,
+      "circuit_id": "MQW_G4_12",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIIZIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 13,
+      "circuit_id": "MQW_G4_13",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIIZIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 14,
+      "circuit_id": "MQW_G4_14",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIIZIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 15,
+      "circuit_id": "MQW_G4_15",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIIZIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 16,
+      "circuit_id": "MQW_G4_16",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIIZIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 17,
+      "circuit_id": "MQW_G4_17",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIIZIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 18,
+      "circuit_id": "MQW_G4_18",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIIZIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 19,
+      "circuit_id": "MQW_G4_19",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIIZIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 20,
+      "circuit_id": "MQW_G4_20",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIIZIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 21,
+      "circuit_id": "MQW_G4_21",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIIZIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 22,
+      "circuit_id": "MQW_G4_22",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIIZIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 23,
+      "circuit_id": "MQW_G4_23",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIIZIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 24,
+      "circuit_id": "MQW_G4_24",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIIZIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 25,
+      "circuit_id": "MQW_G4_25",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIIZIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 26,
+      "circuit_id": "MQW_G4_26",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIIZIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 27,
+      "circuit_id": "MQW_G4_27",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIIZIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 28,
+      "circuit_id": "MQW_G4_28",
+      "pauli_sum": [
+        [
+          "IIIIIIIIIZIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 29,
+      "circuit_id": "MQW_G4_29",
+      "pauli_sum": [
+        [
+          "IIIIIIIIZIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 30,
+      "circuit_id": "MQW_G4_30",
+      "pauli_sum": [
+        [
+          "IIIIIIIZIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 31,
+      "circuit_id": "MQW_G4_31",
+      "pauli_sum": [
+        [
+          "IIIIIIZIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 32,
+      "circuit_id": "MQW_G4_32",
+      "pauli_sum": [
+        [
+          "IIIIIZIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 33,
+      "circuit_id": "MQW_G4_33",
+      "pauli_sum": [
+        [
+          "IIIIZIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 34,
+      "circuit_id": "MQW_G4_34",
+      "pauli_sum": [
+        [
+          "IIIZIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    },
+    {
+      "qubit": 35,
+      "circuit_id": "MQW_G4_35",
+      "pauli_sum": [
+        [
+          "IIZIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+          1.0
+        ]
+      ]
+    }
+  ]
+}

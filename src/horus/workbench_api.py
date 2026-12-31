@@ -48,7 +48,12 @@ from horus.security import SafePathGuard, is_forbidden_secret_name, normalize_re
 from horus.sessions import MAX_MESSAGE_CHARS, last_request
 from horus.task_fence import atomic
 from horus.thoth.catalog import seed_python_foundations
-from horus.workforce.service import recruit_agent
+from horus.workforce.service import (
+    HOST_OLLAMA_ENVELOPE,
+    ensure_persistent_workforce_roster,
+    list_persistent_team_missions,
+    recruit_agent,
+)
 
 _SKIP_DIRS = frozenset({
     ".git", ".hg", ".svn", ".venv", "venv", "__pycache__",
@@ -1603,8 +1608,13 @@ def workforce_overview(conn: sqlite3.Connection) -> dict[str, Any]:
         ORDER BY created_at DESC LIMIT 30
         """
     ).fetchall()]
+    persistent_roster = ensure_persistent_workforce_roster(conn)
+    team_missions = list_persistent_team_missions(conn, limit=25)
     return {
         "agents": agents,
+        "persistent_roster": persistent_roster,
+        "team_missions": team_missions,
+        "ollama_envelope": dict(HOST_OLLAMA_ENVELOPE),
         "assignments": assignments,
         "courses": courses,
         "qualifications": qualifications,
@@ -1634,6 +1644,11 @@ def workforce_action(
         fast = [m for m in ranked if not is_heavy_vram_model(m)] or ranked
         primary = fast[0] if fast else "qwen2.5-coder:7b"
         secondary = next((m for m in fast if m != primary), primary)
+        ensure_persistent_workforce_roster(
+            conn,
+            default_model=primary,
+            sync_workforce_agents=True,
+        )
 
         existing_names = {
             str(r["name"])

@@ -1,0 +1,8 @@
+{
+  "jcs_sha256": {
+    "H1_peaked_solvers_plan.json": "3667a7a4e1296d15f611851a43067d0e8ec55b705a5ed9e1ff720ffcba92b1c2",
+    "H2_cross_stack_reproducibility_plan.json": "ce065f1a2e2d8df12750bb63e8ef4f25130817757f367c3fe3f19bcfe7a89ae9",
+    "H3_cloud_hardware_deferred_plan.json": "7ac40f264eb2a6587e40f4dcc75e576c3bca02466c150a2131ac179c86a201f9"
+  },
+  "locked_at_utc": "2026-12-22T02:34:44.511071+00:00"
+}

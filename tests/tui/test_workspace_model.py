@@ -164,11 +164,25 @@ def test_a_key_pressed_too_early_is_no_approval(tmp_path: Path) -> None:
         ctrl.close()
 
 
-def test_control_input_must_be_typed() -> None:
-    assert control_input_refusal("/exit", "slash", "pasted")
-    assert control_input_refusal("!rm x", "shell", "pasted")
+def test_control_input_allows_pasted_commands_and_normalizes_shorthands() -> None:
+    from horus.tui.input.composer import normalize_control_line, split_pasted_batch
+
+    assert not control_input_refusal("/exit", "slash", "pasted")
+    assert not control_input_refusal("!pytest -q", "shell", "pasted")
     assert not control_input_refusal("/exit", "slash", "typed")
-    assert not control_input_refusal("hello", "prompt", "pasted")
+    assert control_input_refusal("  /exit", "prompt", "typed")
+    assert normalize_control_line("model agy-bonsai-2-27b:4k") == "/model agy-bonsai-2-27b:4k"
+    assert normalize_control_line("repo /home/osiris/src/quantum-osiris/dnalang-core") == "/repo /home/osiris/src/quantum-osiris/dnalang-core"
+    assert normalize_control_line("execute pytest -v tests/test_frontier_compiler.py") == "!pytest -v tests/test_frontier_compiler.py"
+    batch = split_pasted_batch(
+        "model agy-bonsai-2-27b:4k\nrepo /srv/core\nShow me the status of ADS-05\nexecute pytest -v\n"
+    )
+    assert batch == [
+        ("slash", "/model agy-bonsai-2-27b:4k"),
+        ("slash", "/repo /srv/core"),
+        ("prompt", "Show me the status of ADS-05"),
+        ("shell", "!pytest -v"),
+    ]
 
 
 # Launching

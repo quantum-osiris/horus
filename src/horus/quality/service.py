@@ -804,6 +804,15 @@ def run_eqd_pipeline(
                 step_permitted = step.get("permitted_files", permitted_files)
                 sess_path = cand_root / ".horus_eqd_session.jsonl"
                 eff_gate = bool(completion_gate) if completion_gate is not None else (pqe_chat_fn is None)
+                from horus.engine.profiles import get_profile
+
+                step_prof = get_profile(step_model)
+                explicit_max_out = settings.source("models.max_output_tokens") != "default"
+                step_predict = (
+                    int(settings.get("models.max_output_tokens"))
+                    if explicit_max_out
+                    else int(step_prof.get("num_predict") or (step_prof.get("generation") or {}).get("num_predict") or 2048)
+                )
                 _, stats = run_loop(
                     repo=cand_root,
                     task_fence=fence,
@@ -815,7 +824,7 @@ def run_eqd_pipeline(
                     max_context_length=settings.get("models.context_tokens") or None,
                     auto_compact_threshold=settings.get("models.auto_compact_threshold") or None,
                     temperature=settings.get("models.temperature"),
-                    num_predict=settings.get("models.max_output_tokens"),
+                    num_predict=step_predict,
                     protect_tests=True,
                     allow_new_tests=list(required_new_tests) if required_new_tests else allow_new,
                     required_new_tests=list(required_new_tests) if required_new_tests else None,

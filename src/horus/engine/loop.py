@@ -42,8 +42,14 @@ from .context import (
     ContextBudgetExceeded,
     detect_context_capacity,
     enforce_context_budget,
+    initial_chars_per_token,
     measure_context,
+    omit_repository_map,
+    repository_map_chars,
     tool_schema_chars,
+    REPOSITORY_MAP_HEADING,
+    REPOSITORY_MAP_OMITTED,
+    SMALL_CONTEXT_TOKENS,
 )
 from .edits import parse_search_replace_blocks
 from .ollama_chat import OllamaChat, parse_text_tool_calls
@@ -406,15 +412,19 @@ def _disk_matches_applied_action(box: Toolbox, name: str, args: dict[str, Any]) 
 
 def _user_message(objective: str, repo: Path, with_files: bool, memory_context: str = "",
                   plan: VerificationPlan | None = None, *, read_only: bool = False,
-                  limits: TraversalLimits | None = None, scan: TraversalResult | None = None) -> str:
+                  limits: TraversalLimits | None = None, scan: TraversalResult | None = None,
+                  map_chars: int = 6000) -> str:
     parts = [f"# Objective\n{objective}\n"]
     if memory_context.strip():
         parts.append(f"# Retrieved Verified Experience\n{memory_context.strip()}\n")
     result = scan or scan_repo_files(repo, limits=limits)
-    rmap, _map_coverage = build_repo_map_report(
-        repo, objective, limits=limits, scan=result, include_notice=False
-    )
-    parts.append("# Repository map (ranked by relevance)\n```\n" + (rmap or "(empty)") + "\n```\n")
+    if map_chars > 0:
+        rmap, _map_coverage = build_repo_map_report(
+            repo, objective, max_chars=map_chars, limits=limits, scan=result, include_notice=False
+        )
+    else:
+        rmap = REPOSITORY_MAP_OMITTED
+    parts.append(REPOSITORY_MAP_HEADING + (rmap or "(empty)") + "\n```\n")
     if with_files:
         files, _file_coverage = read_relevant_files_report(
             repo, objective, limits=limits, scan=result
@@ -531,7 +541,8 @@ def run_loop(
     # All later dispatches use the resolved capacity and a non-negative output reserve.
     num_ctx = capacity.capacity_tokens
     num_predict = capacity.output_budget_tokens
-    hard_context_chars = capacity.prompt_budget_tokens * 4
+    chars_per_token = initial_chars_per_token(capacity.capacity_tokens)
+    hard_context_chars = int(capacity.prompt_budget_tokens * chars_per_token)
     if context_max_chars is not None:
         if context_max_chars <= 0:
             raise ValueError("context_max_chars must be positive")
@@ -539,7 +550,7 @@ def run_loop(
     if compact_max_chars <= 0:
         raise ValueError("compact_max_chars must be positive")
     compact_target_chars = min(
-        compact_max_chars, capacity.compact_threshold_tokens * 4, hard_context_chars,
+        compact_max_chars, int(capacity.compact_threshold_tokens * chars_per_token), hard_context_chars,
     )
     gate = _AnswerGate(on_token) if read_only and on_token is not None and chat_fn is None else None
 
@@ -630,6 +641,11 @@ def run_loop(
 
         box._register_governed_tool(CHECK_TOOL_SCHEMA, _check_behavior)
     tools = [] if text_only else box.schemas()
+    # Every tool definition is sent with every request. A model they would crowd out of its own
+    # conversation gets the tools for the current phase instead of all of them.
+    phase_tools_only = dynamic_tool_exposure or (
+        capacity.capacity_tokens <= SMALL_CONTEXT_TOKENS and tool_schema_chars(tools) > hard_context_chars // 3
+    )
     req_test_targets: list[str] = [str(p).strip() for p in (required_new_tests or ()) if str(p).strip()]
     if not req_test_targets and isinstance(allow_new_tests, (list, tuple, set, frozenset)):
         req_test_targets = [str(p).strip() for p in allow_new_tests if str(p).strip()]
@@ -675,7 +691,7 @@ def run_loop(
             phase = "verify_repair"
         else:
             phase = "inspect_repair"
-        if not dynamic_tool_exposure:
+        if not phase_tools_only:
             return phase, tools
         allowed_set = _PHASE_TOOL_NAMES.get(phase, frozenset())
         filtered = [t for t in tools if isinstance(t, dict) and t.get("function", {}).get("name") in allowed_set]
@@ -702,11 +718,16 @@ def run_loop(
         um = objective if text_only else _user_message(
             objective, repo, with_files, memory_context=memory_context, plan=plan,
             read_only=read_only, limits=repository_limits, scan=repository_scan,
+            map_chars=repository_map_chars(
+                hard_context_chars,
+                measure_context(messages)["chars"] + tool_schema_chars(_select_phase_tools(0, False, None)[1])
+                + len(objective) + len(memory_context) + 500,
+            ) if capacity.capacity_tokens <= SMALL_CONTEXT_TOKENS else 6000,
         )
         messages.append({"role": "user", "content": um})
         session.event("user_message", content=um)
     elif append_user_turn:
-        messages.append({"role": "user", "content": objective})
+        messages.append({"role": "user", "content": objective, "current_objective": True})
         session.event("user_message", content=objective)
     elif messages and messages[-1].get("role") == "assistant":
         resume_msg = (
@@ -1008,6 +1029,17 @@ def run_loop(
         stats.context_checkpoints += 1
         stats.context_usage_chars = total_chars
 
+    def _correct_token_estimate(sent_chars: int, prompt_tokens: int) -> None:
+        """Tighten the character budget when the model counts more tokens than were estimated."""
+        nonlocal chars_per_token, hard_context_chars, compact_target_chars
+        if prompt_tokens < max(1, capacity.prompt_budget_tokens // 4) or sent_chars / prompt_tokens >= chars_per_token:
+            return  # a short prompt is mostly template and says little about the text that fills a context
+        chars_per_token = max(1.0, sent_chars / prompt_tokens)
+        hard_context_chars = min(hard_context_chars, int(capacity.prompt_budget_tokens * chars_per_token))
+        compact_target_chars = min(compact_target_chars, hard_context_chars)
+        session.event("context_estimate", chars_per_token=round(chars_per_token, 2),
+                      hard_context_chars=hard_context_chars)
+
     def _apply_context_budget(
         limit_chars: int, *, reason: str = "",
         tool_schemas: list[dict[str, Any]] | None = None,
@@ -1020,11 +1052,20 @@ def run_loop(
                     f"tool schemas require {schema_chars} chars; hard budget is {limit_chars}",
                     messages,
                 )
-            bounded, budget_stats = enforce_context_budget(
-                messages,
-                max(1, compact_target_chars - schema_chars),
-                hard_max_chars=limit_chars - schema_chars,
-            )
+            target_chars = max(1, compact_target_chars - schema_chars)
+            try:
+                bounded, budget_stats = enforce_context_budget(
+                    messages, target_chars, hard_max_chars=limit_chars - schema_chars,
+                )
+            except ContextBudgetExceeded:
+                # A session started on a larger model stored a map this one cannot hold.
+                lighter, omitted = omit_repository_map(messages)
+                if not omitted:
+                    raise
+                bounded, budget_stats = enforce_context_budget(
+                    lighter, target_chars, hard_max_chars=limit_chars - schema_chars,
+                )
+                session.event("repository_map_omitted", hard_context_chars=limit_chars)
         except ContextBudgetExceeded as exc:
             messages = exc.messages
             stats.failure_class = "context_exhausted"
@@ -1087,6 +1128,8 @@ def run_loop(
             messages.append({"role": "user", "content": f"Inference error: {exc}. Retry."})
             continue
         stats.prompt_tokens += resp.get("prompt_eval_count") or 0
+        _correct_token_estimate(measure_context(messages)["chars"] + tool_schema_chars(active_tools),
+                                resp.get("prompt_eval_count") or 0)
         stats.completion_tokens += resp.get("eval_count") or 0
         att = resp.get("runtime_attestation")
         if isinstance(att, dict):

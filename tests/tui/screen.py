@@ -271,7 +271,7 @@ class FakeOllama(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.tags = ["alpha:1", "beta:1"]
         if replies:  # scripted chat also needs the console default installed
-            self.tags.append("qwen25c-7b-16k:latest")
+            self.tags.extend(["agy-bonsai-2-27b:4k", "qwen25c-7b-16k:latest"])
         self.replies = list(replies)
         self.chats: list[dict[str, Any]] = []
         self.url = f"http://127.0.0.1:{self.server_port}"
@@ -300,6 +300,8 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path != "/api/chat":
             return self._json(200, {"models": []})
+        if body.get("messages") == []:
+            return self._json(200, {"model": body.get("model", "m"), "message": {"role": "assistant", "content": ""}, "done": True})
         self.server.chats.append(body)
         reply = self.server.replies.pop(0) if self.server.replies else ["ok"]
         if isinstance(reply, int):

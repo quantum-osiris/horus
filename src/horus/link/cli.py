@@ -21,17 +21,31 @@ def _run(args: argparse.Namespace) -> int:
     if args.unpair:
         print("Removed." if link.unpair(args.unpair) else "No such device.")
         return 0
+    repos = args.repo or ["."]
+    bind_host = str(getattr(args, "host", None) or "127.0.0.1")
+    use_tailscale = bool(getattr(args, "tailscale", False))
     try:
-        server = link.LinkServer(args.repo or ["."], port=args.port)
+        server = link.LinkServer(repos, port=args.port, host=bind_host)
     except OSError as exc:
         if args.pair and exc.errno == errno.EADDRINUSE and link.serving(args.port):
             print(link.pairing_text())  # the link already running reads the code from its file
             return 0
-        print(f"Cannot serve port {args.port}: {exc}", file=sys.stderr)
+        print(f"Cannot serve {bind_host}:{args.port}: {exc}", file=sys.stderr)
         return 1
+    extra_servers: list[link.LinkServer] = []
+    if use_tailscale:
+        for ts_ip in link.discover_tailscale_ipv4():
+            if ts_ip == bind_host:
+                continue
+            try:
+                ts_srv = link.LinkServer(repos, port=args.port, host=ts_ip).start()
+                extra_servers.append(ts_srv)
+                print(f"HORUS link also bound on private Tailscale {ts_ip}:{args.port}.", flush=True)
+            except OSError as exc:
+                print(f"Tailscale bind {ts_ip}:{args.port} skipped: {exc}", file=sys.stderr)
     if args.pair or (not link.devices() and sys.stdout.isatty()):  # a service has no one to show a code to
         print(link.pairing_text())
-    print(f"HORUS link ready on port {args.port}. Ctrl+C stops it.", flush=True)
+    print(f"HORUS link ready on {bind_host}:{args.port}. Ctrl+C stops it.", flush=True)
     if args.usb or args.usb_port:
         UsbTunnel({link.PHONE_PORT: args.port, **{p: p for p in args.usb_port or []}}).start()
     try:
@@ -39,6 +53,8 @@ def _run(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        for extra in extra_servers:
+            extra.stop()
         server.server_close()
         if server.sessions is not None:
             server.sessions.close()
@@ -48,7 +64,9 @@ def _run(args: argparse.Namespace) -> int:
 def register_cli(subparsers: argparse._SubParsersAction) -> None:
     p = subparsers.add_parser("link", help="Serve your paired phone over an encrypted link")
     p.add_argument("--repo", action="append", help="Repository the phone may work in (repeatable)")
+    p.add_argument("--host", default="127.0.0.1", help="Loopback or Tailscale 100.64.0.0/10 bind address")
     p.add_argument("--port", type=int, default=link.LINK_PORT)
+    p.add_argument("--tailscale", action="store_true", help="Also bind detected private Tailscale 100.64.0.0/10 interface for cellular sync")
     p.add_argument("--pair", action="store_true", help="Show a new pairing code")
     p.add_argument("--list", action="store_true", help="List paired devices")
     p.add_argument("--unpair", metavar="ID", help="Remove a paired device")

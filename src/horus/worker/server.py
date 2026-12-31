@@ -12,11 +12,13 @@ Auth:
 from __future__ import annotations
 
 import argparse
+import errno
 import hmac
 import ipaddress
 import json
 import os
 import threading
+import time
 import urllib.parse
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -156,8 +158,13 @@ def build_handler(*, token: str, dispatcher: dispatch.Dispatcher, default_repo: 
 
         def do_GET(self) -> None:
             path = urllib.parse.urlsplit(self.path).path
-            new_route = path.startswith(("/v1/agent", "/v1/backlog"))
+            new_route = path.startswith(("/v1/agent", "/v1/backlog", "/v1/runtime"))
             if not self._gate(needs_token=new_route):
+                return
+            if path == "/v1/runtime/identity":
+                from horus.self_state.snapshot import build_unified_runtime_identity
+
+                self._send_json(200, {"ok": True, "runtime_identity": build_unified_runtime_identity()})
                 return
             if path == "/v1/agent/tasks":
                 self._send_json(200, {"ok": True, "tasks": dispatcher.list(), "agents": dispatch.agent_inventory()})
@@ -230,17 +237,70 @@ def build_handler(*, token: str, dispatcher: dispatch.Dispatcher, default_repo: 
     return HorusWorkerHandler
 
 
-def serve(hosts: List[str], port: int, *, default_repo: str = "horus") -> List[ThreadingHTTPServer]:
+def serve(
+    hosts: List[str],
+    port: int,
+    *,
+    default_repo: str = "horus",
+    tailnet_retry_s: float = 5.0,
+    stop_event: Optional[threading.Event] = None,
+) -> List[ThreadingHTTPServer]:
     token = load_token()
     ident = legacy.WorkerEd25519Identity.load_or_create()
     d = dispatch.Dispatcher(signer=lambda body: ident.sign_domain_jcs("HORUS-AGENT-RECEIPT-V1", body))
     handler = build_handler(token=token, dispatcher=d, default_repo=default_repo, worker_identity=ident)
-    servers = []
-    for h in hosts:
-        srv = ThreadingHTTPServer((check_bind_host(h), port), handler)
+    servers: List[ThreadingHTTPServer] = []
+    servers_lock = threading.Lock()
+    deferred: List[str] = []
+
+    def _bind_one(bound_host: str) -> ThreadingHTTPServer:
+        srv = ThreadingHTTPServer((bound_host, port), handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        servers.append(srv)
-    print(f"[horus-worker] {WORKER_VERSION} on {', '.join(f'{h}:{port}' for h in hosts)} "
+        with servers_lock:
+            servers.append(srv)
+        return srv
+
+    for h in hosts:
+        checked = check_bind_host(h)
+        try:
+            _bind_one(checked)
+        except OSError as exc:
+            if not _is_loopback(checked) and exc.errno == errno.EADDRNOTAVAIL and tailnet_retry_s > 0:
+                deferred.append(checked)
+                print(
+                    f"[horus-worker] tailnet address {checked}:{port} not yet assigned; retrying every {tailnet_retry_s:.1f}s",
+                    flush=True,
+                )
+
+                def _retry_tailnet(target_host: str) -> None:
+                    while stop_event is None or not stop_event.is_set():
+                        if stop_event is not None:
+                            if stop_event.wait(tailnet_retry_s):
+                                return
+                        else:
+                            time.sleep(tailnet_retry_s)
+                        try:
+                            _bind_one(target_host)
+                            print(f"[horus-worker] bound deferred tailnet {target_host}:{port}", flush=True)
+                            return
+                        except OSError as retry_exc:
+                            if retry_exc.errno != errno.EADDRNOTAVAIL:
+                                print(
+                                    f"[horus-worker] stopped retrying {target_host}:{port}: {retry_exc}",
+                                    flush=True,
+                                )
+                                return
+
+                threading.Thread(target=_retry_tailnet, args=(checked,), daemon=True).start()
+            else:
+                for s in servers:
+                    s.shutdown()
+                raise
+
+    bound_desc = ", ".join(f"{s.server_address[0]}:{s.server_address[1]}" for s in servers) or "(pending)"
+    if deferred:
+        bound_desc += f" (deferred tailnet: {', '.join(deferred)})"
+    print(f"[horus-worker] {WORKER_VERSION} on {bound_desc} "
           f"(token {'set' if token else 'MISSING: non-loopback requests refused'}, "
           f"fp={ident.fingerprint_sha256[:16]})", flush=True)
     return servers

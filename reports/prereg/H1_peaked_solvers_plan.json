@@ -1,0 +1,44 @@
+{
+  "experiment_id": "H1_peaked_solvers_2026_12_21",
+  "tier": "IDEAL SIM",
+  "hardware": false,
+  "cost_cents": 0,
+  "question": "Can local structure-exploiting classical solvers (O(n) product_lightcone, polynomial clifford_stabilizer, exact <=18q statevector, and Aer MPS) recover target peak bitstrings on peaked circuits while cleanly rejecting uniform/random negative controls without paid cloud compute?",
+  "hypothesis": "Structure-aware local dispatch recovers >= 95% of planted peaked bitstrings across product (12q-40q), Clifford (12q-32q), and shallow mirror non-Clifford (8q-14q exact, 16q-20q MPS) arms with >= 95% negative-control rejection (peak_margin < 0.05 or peak_probability < 2*second_probability) at $0.00 spend and Holm-Bonferroni adjusted p <= 1e-4 vs uniform guessing.",
+  "null_hypothesis": "Local peaked-solver accuracy does not exceed uniform random guessing (p0 = 2^-n) and fails to separate planted peaked circuits from matched uniform Hadamard / random unpeaked negative controls.",
+  "independent_variables": [
+    "circuit_family (product, clifford, entangled_shallow)",
+    "n_qubits (8 to 40)",
+    "arm_type (peaked_positive, uniform_hadamard_null, random_unpeaked_negative)"
+  ],
+  "dependent_variables": [
+    "exact_target_recovery",
+    "negative_control_rejected",
+    "peak_probability",
+    "peak_margin",
+    "entropy_bits",
+    "elapsed_s",
+    "cloud_needed"
+  ],
+  "controls": [
+    "Matched uniform Hadamard negative control per family/size",
+    "Matched non-mirror random unpeaked control (8q-20q)",
+    "Interleaved deterministic positive/negative trial schedule (seed=20261221)"
+  ],
+  "classical_and_quantum_baselines": [
+    "Uniform random bitstring baseline p0 = 2^-n",
+    "Exact <=18q Statevector vs O(n) product_lightcone / polynomial StabilizerState / Aer MPS"
+  ],
+  "circuit_spec": "Deterministic OpenQASM 3.0 generated via horus.research.peaked_solver.generate_peaked_qasm and matched negative-control generators.",
+  "backend": "horus.research.peaked_solver (Qiskit Statevector / StabilizerState / AerSimulator MPS)",
+  "shots_and_power_rationale": "Exact branches (product_lightcone, <=14q stabilizer, <=14q statevector) have zero sampling variance. Sampled arms (24q-32q stabilizer, 16q-20q MPS) use shots=1024 at seed=20261221, giving >99.9% power to distinguish p_peak >= 0.60 from uniform null across N=30 positive and N=30 negative trials.",
+  "failure_criteria": [
+    "Positive arm Wilson 95% CI lower bound < 0.85",
+    "Negative-control rejection rate < 0.90",
+    "Any unauthorized spend > $0.00 or cloud_needed=True on <=20q solvable arms"
+  ],
+  "replication_steps": [
+    "cd /home/osiris/src/quantum-osiris/horus",
+    ".venv/bin/python scripts/research_portfolio/run_portfolio.py --study H1"
+  ]
+}

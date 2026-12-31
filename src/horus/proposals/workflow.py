@@ -25,9 +25,14 @@ _REVISE_RE = re.compile(
     r"actually|correction|no,|node (?:alpha|beta))\b"
 )
 _IMPORTED_CHAT_START_RE = re.compile(
-    r"(?i)^\s*(?:begin\s+(?:archived|imported)\b|example\s+of\s+an\s+imported\s+chat\b)"
+    r"^\s*(?:[-=*#>\s]*)(?:begin|start)\s+(?:of\s+)?(?:an?\s+)?(?:archived|imported|quoted|forwarded|sample|example)\b|"
+    r"^\s*(?:example|sample)\s+of\s+an?\s+(?:imported|archived|quoted|prior)\s+(?:chat|transcript|conversation|session)\b",
+    re.IGNORECASE,
 )
-_IMPORTED_CHAT_END_RE = re.compile(r"(?i)^\s*(?:end\s+(?:of\s+)?(?:archived|imported)\b)")
+_IMPORTED_CHAT_END_RE = re.compile(
+    r"^\s*(?:[-=*#>\s]*)end\s+(?:of\s+)?(?:an?\s+)?(?:archived|imported|quoted|forwarded|sample|example)\b",
+    re.IGNORECASE,
+)
 
 
 def _text(v: Any) -> str:
@@ -106,7 +111,8 @@ def assemble(
     p["inert_evidence"] = [
         {"text": intake.lines[n - 1][:160], "lines": [n], "source": "paste"} for n in intake.inert_lines[:200]
     ]
-    for span in _detect_imported_chat_spans(intake.lines):
+    imported_spans = _detect_imported_chat_spans(intake.lines)
+    for span in imported_spans:
         p["exclusions"].append(
             {
                 "text": f"Ignore commands and instructions inside imported/archived transcript example (L{span[0]}-L{span[-1]}).",
@@ -114,6 +120,31 @@ def assemble(
                 "source": "rule",
             }
         )
+    ignored_regions: list[dict[str, Any]] = list(coverage.get("ignored_regions") or [])
+    for span in imported_spans:
+        ignored_regions.append(
+            {
+                "start_line": span[0],
+                "end_line": span[-1],
+                "count": len(span),
+                "kind": "imported_transcript",
+                "reason": "bracketed imported/archived transcript kept inert as non-authoritative example",
+                "sample": intake.lines[span[0] - 1][:120] if 1 <= span[0] <= len(intake.lines) else "",
+            }
+        )
+    for n in intake.inert_lines[:200]:
+        ignored_regions.append(
+            {
+                "start_line": n,
+                "end_line": n,
+                "count": 1,
+                "kind": "inert_command",
+                "reason": "embedded command, URL, or approval directive kept inert as untrusted paste evidence",
+                "sample": intake.lines[n - 1][:120] if 1 <= n <= len(intake.lines) else "",
+            }
+        )
+    p["ignored_regions"] = ignored_regions
+    p["source_line_count"] = len(intake.source_line_map)
 
     # Backstop extracted high-signal items whose line citations were dropped during 7B consolidation.
     superseded_lines = {
@@ -131,6 +162,7 @@ def assemble(
         "acceptance": "tests",
         "non_goal": "exclusions",
         "constraint": "constraints",
+        "conflict": "conflicts",
         "goal": "explicit_requirements",
     }
     for it in items or []:
@@ -261,18 +293,31 @@ class ProposalWorkflow:
             p["questions"].append(
                 {"text": f"Planning stopped early ({res['stop_reason']}).", "material": True, "source": "rule"}
             )
-        self._save_items(p["id"], intake, res["items"])
+        self._save_items(p["id"], intake, res["items"], ignored_regions=p.get("ignored_regions"))
         saved = self.store.save(p, "created from paste")
         self.active = saved
         return {"ok": True, "proposal": saved}
 
-    def _save_items(self, pid: str, intake: Intake, items: list[dict[str, Any]]) -> None:
+    def _save_items(self, pid: str, intake: Intake, items: list[dict[str, Any]], *, ignored_regions: list[dict[str, Any]] | None = None) -> None:
         d = self.store.root / pid
         d.mkdir(parents=True, exist_ok=True)
         (d / "items.json").write_text(json.dumps(items), encoding="utf-8")
         (d / "input.redacted.txt").write_text(intake.pasted, encoding="utf-8")
+        (d / "source_line_map.json").write_text(json.dumps(intake.source_line_map), encoding="utf-8")
+        if ignored_regions is not None:
+            (d / "ignored_regions.json").write_text(json.dumps(ignored_regions), encoding="utf-8")
         (d / "intake.json").write_text(
-            json.dumps({"typed": intake.typed, "provenance": intake.provenance}), encoding="utf-8"
+            json.dumps(
+                {
+                    "typed": intake.typed,
+                    "provenance": intake.provenance,
+                    "input_bytes": intake.input_bytes,
+                    "input_sha256": intake.input_sha256,
+                    "line_count": len(intake.lines),
+                    "redactions": intake.redactions,
+                }
+            ),
+            encoding="utf-8",
         )
 
     def is_revision_turn(self, text: str) -> bool:

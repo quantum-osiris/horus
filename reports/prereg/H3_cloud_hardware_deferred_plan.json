@@ -1,0 +1,10 @@
+{
+  "experiment_id": "H3_cloud_hardware_comparison_deferred",
+  "status": "DEFERRED_PENDING_OPERATOR_APPROVAL",
+  "tier": "CLOUD SIM",
+  "hardware": false,
+  "cost_cents": 0,
+  "estimated_upper_bound_cents_if_later_approved": 400,
+  "question": "For >28-qubit non-Clifford peaked circuits exceeding local exact memory and bond<=128 Aer MPS limits, does BlueQubit mps.gpu (CLOUD SIM) improve recovered peak margin relative to free mps.cpu within <= 25% of remaining $44.88 credit ($11.22 cap)?",
+  "reason_deferred": "Studies H1 and H2 establish that free local solvers resolve <=20q entangled, 32q Clifford, and 40q product circuits at $0.00. Live paid spend requires an explicit operator approval token (R5) and a concrete circuit benchmark failing free local baselines."
+}

@@ -82,8 +82,10 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "procedure.transition",
         "worker.assigned",
         "worker.progress",  # what a running engine is doing now, shown live and never written to the journal
+        "team.planning",
         "team.planned",
         "team.part.updated",
+        "team.tool.updated",
         "team.review.completed",
         "task.updated",
         "source.mutated",

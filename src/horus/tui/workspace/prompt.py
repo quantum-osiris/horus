@@ -22,6 +22,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Static, TextArea
 
+from horus.tui.input.composer import normalize_control_line
 from horus.tui.workspace.look import MODE_LABELS, Look, shorten
 from horus.tui.workspace.stream import look_of
 
@@ -147,9 +148,10 @@ class HorusComposer(TextArea):
 
     @property
     def mode(self) -> str:
-        if self._only_text:
-            return "prompt"
-        return {"/": "slash", "!": "shell"}.get(self.text[:1], "prompt")
+        raw = self.full_text().strip()
+        if "\n" not in raw:
+            raw = normalize_control_line(raw)
+        return {"/": "slash", "!": "shell"}.get(raw[:1], "prompt")
 
     @property
     def before_cursor(self) -> str:

@@ -1,0 +1,76 @@
+HORUS test suite, 29 Dec 2026, Python 3.13.18, Linux container. Browser desktop test left out (needs Windows).
+Command per group of files: PYTHONPATH=src python3 -m pytest -q -p no:cacheprovider FILES
+
+                          passed  skipped  failed
+main b93c612                1756       52      32
+main b93c612 + patch        1823       52      29
+
+No test fails with the patch that does not also fail without it. 64 of the extra passes are the new tests.
+The other three are in tests/test_execution_recovery.py: they failed once on unchanged main in the full run and pass there when run alone, so they are unstable here, not fixed by the patch.
+
+The failures come from this container, not checked one by one: HORUS is not installed as a package, the rfc8785 package is missing, and there is no OS sandbox (bwrap) or user service manager. This is not a green run. Repeat it on Node Beta before a merge.
+
+Failing with the patch:
+FAILED tests/test_acceptance_blackbox.py::test_cli_entrypoint_outside_repo_without_upstream_dir
+FAILED tests/test_acceptance_blackbox.py::test_cli_load_automatically_upgrades_pre_work_retriever_hook
+FAILED tests/test_acceptance_blackbox.py::test_workforce_hires_to_professional_experience_cross_restart_cli_recovery
+FAILED tests/test_backend_review.py::test_review_is_digest_bound_and_offline_cli_rechecks_it
+FAILED tests/test_challenger_adversarial.py::test_horus_cli_works_from_isolated_dir_without_upstream
+FAILED tests/test_mission_enforcement.py::test_toolbox_run_command_test_op_allowed
+FAILED tests/test_service_recovery.py::test_systemd_accepts_the_unit_file
+FAILED tests/test_service_recovery.py::test_up_status_down_with_the_process_backend
+FAILED tests/test_service_recovery.py::test_up_takes_over_from_an_unmanaged_copy_only_when_told
+FAILED tests/test_team_orchestration.py::test_unified_policy_engine_f3_f4_and_scan_incomplete
+FAILED tests/test_termux_android_build.py::test_android_update_from_outside_a_checkout
+FAILED tests/test_termux_android_build.py::test_android_update_refuses_partial_download_and_non_termux
+FAILED tests/test_termux_android_build.py::test_app_update_reports_only_progress_for_this_build
+FAILED tests/test_unified_mobile_workbench_api.py::test_unified_workbench_brief_dual_missions_repo_and_checkpoint
+FAILED tests/test_worker_8790.py::test_agent_routes_need_bearer_even_on_loopback
+FAILED tests/test_worker_8790.py::test_approve_pushes_branch_and_opens_pr_with_mocks_only
+FAILED tests/test_worker_8790.py::test_approve_requires_done_task
+FAILED tests/test_worker_8790.py::test_dispatch_refuses_repo_outside_workspace
+FAILED tests/test_worker_8790.py::test_dispatch_runs_in_isolated_worktree_and_writes_receipt
+FAILED tests/test_worker_8790.py::test_health_models_over_usb_without_token
+FAILED tests/test_worker_8790.py::test_keyboard_agent_commands_over_usb_need_token
+FAILED tests/test_worker_8790.py::test_keyboard_commands_route_to_dispatcher
+FAILED tests/test_worker_8790.py::test_legacy_enhance_contract_over_usb
+FAILED tests/test_worker_8790.py::test_legacy_health_is_backward_compatible
+FAILED tests/test_worker_8790.py::test_legacy_signed_execute_contract_over_usb[/ask hello-m1]
+FAILED tests/test_worker_8790.py::test_legacy_signed_execute_contract_over_usb[/status-deterministic-status]
+FAILED tests/test_worker_8790.py::test_legacy_signed_execute_contract_over_usb[plain chat text-m1]
+FAILED tests/test_worker_8790.py::test_receipt_canonicalization_matches_rfc8785_utf16_key_order
+FAILED tests/test_worker_8790.py::test_tailnet_with_token_serves_health_and_signed_execute
+
+Failing on unchanged main:
+FAILED tests/test_acceptance_blackbox.py::test_cli_entrypoint_outside_repo_without_upstream_dir
+FAILED tests/test_acceptance_blackbox.py::test_cli_load_automatically_upgrades_pre_work_retriever_hook
+FAILED tests/test_acceptance_blackbox.py::test_workforce_hires_to_professional_experience_cross_restart_cli_recovery
+FAILED tests/test_backend_review.py::test_review_is_digest_bound_and_offline_cli_rechecks_it
+FAILED tests/test_challenger_adversarial.py::test_horus_cli_works_from_isolated_dir_without_upstream
+FAILED tests/test_execution_recovery.py::test_invalid_timeout_argument_is_not_classified_as_transient
+FAILED tests/test_execution_recovery.py::test_transient_tool_retry_exhaustion_is_terminal_and_precise
+FAILED tests/test_execution_recovery.py::test_transient_tool_retry_uses_backoff_and_clears_on_success
+FAILED tests/test_mission_enforcement.py::test_toolbox_run_command_test_op_allowed
+FAILED tests/test_service_recovery.py::test_systemd_accepts_the_unit_file
+FAILED tests/test_service_recovery.py::test_up_status_down_with_the_process_backend
+FAILED tests/test_service_recovery.py::test_up_takes_over_from_an_unmanaged_copy_only_when_told
+FAILED tests/test_team_orchestration.py::test_unified_policy_engine_f3_f4_and_scan_incomplete
+FAILED tests/test_termux_android_build.py::test_android_update_from_outside_a_checkout
+FAILED tests/test_termux_android_build.py::test_android_update_refuses_partial_download_and_non_termux
+FAILED tests/test_termux_android_build.py::test_app_update_reports_only_progress_for_this_build
+FAILED tests/test_unified_mobile_workbench_api.py::test_unified_workbench_brief_dual_missions_repo_and_checkpoint
+FAILED tests/test_worker_8790.py::test_agent_routes_need_bearer_even_on_loopback
+FAILED tests/test_worker_8790.py::test_approve_pushes_branch_and_opens_pr_with_mocks_only
+FAILED tests/test_worker_8790.py::test_approve_requires_done_task
+FAILED tests/test_worker_8790.py::test_dispatch_refuses_repo_outside_workspace
+FAILED tests/test_worker_8790.py::test_dispatch_runs_in_isolated_worktree_and_writes_receipt
+FAILED tests/test_worker_8790.py::test_health_models_over_usb_without_token
+FAILED tests/test_worker_8790.py::test_keyboard_agent_commands_over_usb_need_token
+FAILED tests/test_worker_8790.py::test_keyboard_commands_route_to_dispatcher
+FAILED tests/test_worker_8790.py::test_legacy_enhance_contract_over_usb
+FAILED tests/test_worker_8790.py::test_legacy_health_is_backward_compatible
+FAILED tests/test_worker_8790.py::test_legacy_signed_execute_contract_over_usb[/ask hello-m1]
+FAILED tests/test_worker_8790.py::test_legacy_signed_execute_contract_over_usb[/status-deterministic-status]
+FAILED tests/test_worker_8790.py::test_legacy_signed_execute_contract_over_usb[plain chat text-m1]
+FAILED tests/test_worker_8790.py::test_receipt_canonicalization_matches_rfc8785_utf16_key_order
+FAILED tests/test_worker_8790.py::test_tailnet_with_token_serves_health_and_signed_execute

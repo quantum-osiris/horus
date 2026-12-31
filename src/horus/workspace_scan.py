@@ -7,6 +7,7 @@ candidate must fail closed instead. Never sort a directory until its size is bou
 """
 from __future__ import annotations
 
+import errno
 import os
 import selectors
 import stat
@@ -54,14 +55,17 @@ def _directory(path: Path) -> Iterator[int]:
         raise ScanError("descriptor-relative workspace scanning unavailable")
     read_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     traverse_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    if ".." in path.parts:
+        raise ScanError("invalid workspace directory")
     path = path.absolute()
     if ".." in path.parts:
         raise ScanError("invalid workspace directory")
     parts = path.parts
-    fd, start = _open_top(path, read_flags)
+    fd, start = _open_top(path, traverse_flags=traverse_flags, read_flags=read_flags)
     try:
         for idx, name in enumerate(parts[start:], start):
-            child = os.open(name, read_flags if idx == len(parts) - 1 else traverse_flags, dir_fd=fd)
+            step_flags = read_flags if idx == len(parts) - 1 else traverse_flags
+            child = os.open(name, step_flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd
@@ -69,25 +73,75 @@ def _directory(path: Path) -> Iterator[int]:
         os.close(fd)
 
 
-def _open_top(path: Path, flags: int) -> tuple[int, int]:
+def _verify_top_descriptor(fd: int, top: Path, parts: tuple[str, ...], depth_idx: int) -> None:
+    """Verify the directly opened ancestor `fd` matches `top` with no symlinked prefixes or swap race."""
+    st_fd = os.fstat(fd)
+    if not stat.S_ISDIR(st_fd.st_mode):
+        raise ScanError("workspace ancestor is not a directory")
+    for k in range(1, depth_idx + 1):
+        prefix = Path(*parts[:k])
+        try:
+            st_k = os.lstat(prefix)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM) and k < depth_idx:
+                continue
+            raise
+        if stat.S_ISLNK(st_k.st_mode):
+            raise ScanError("workspace ancestor is a symlink")
+        if k == depth_idx and not os.path.samestat(st_fd, st_k):
+            raise ScanError("workspace ancestor replaced during open")
+    if os.path.realpath(top) != str(top):
+        raise ScanError("workspace ancestor is a symlink")
+    st_after = os.lstat(top)
+    if stat.S_ISLNK(st_after.st_mode) or not os.path.samestat(st_fd, st_after):
+        raise ScanError("workspace ancestor replaced during open")
+    try:
+        fd_link = os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        fd_link = ""
+    if fd_link.endswith(" (deleted)"):
+        raise ScanError("workspace directory unlinked during traversal")
+
+
+def _open_top(path: Path, flags: int | None = None, *, traverse_flags: int | None = None, read_flags: int | None = None) -> tuple[int, int]:
     """Open the highest ancestor of `path` this process may open, returning (fd, next part index).
 
-    Android denies apps `open("/")` (and other system directories), so the walk starts at the
-    first ancestor that opens. Ancestors opened directly must be symlink-free (realpath check);
-    every component below is still opened with O_NOFOLLOW relative to its parent.
+    Android SELinux denies apps `open("/", O_RDONLY)` (and other system directories), so intermediate
+    ancestors use `O_PATH | O_DIRECTORY | O_NOFOLLOW` (`traverse_flags`) while the final target
+    directory always uses `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` (`read_flags`) for `scandir`.
+    Ancestors opened directly must be symlink-free and inode-stable; every component below is
+    opened with `O_NOFOLLOW` relative to its parent descriptor.
     """
+    r_flags = read_flags if read_flags is not None else (
+        flags if flags is not None else (os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    )
+    t_flags = traverse_flags if traverse_flags is not None else (
+        flags if flags is not None else (getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW)
+    )
     parts = path.parts
+    last_perm_err: OSError | None = None
     for i in range(1, len(parts) + 1):
         top = Path(*parts[:i])
+        step_flags = r_flags if i == len(parts) else t_flags
         try:
-            fd = os.open(top, flags)
-        except PermissionError:
+            fd = os.open(top, step_flags)
+        except PermissionError as exc:
+            last_perm_err = exc
             continue
-        if os.path.realpath(top) != str(top):
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM):
+                last_perm_err = exc
+                continue
+            if exc.errno == errno.ELOOP:
+                raise ScanError("workspace ancestor is a symlink") from exc
+            raise
+        try:
+            _verify_top_descriptor(fd, top, parts, i)
+        except BaseException:
             os.close(fd)
-            raise ScanError("workspace ancestor is a symlink")
+            raise
         return fd, i
-    raise ScanError("workspace enumeration failed: Permission denied")
+    raise ScanError("workspace enumeration failed: Permission denied") from last_perm_err
 
 
 class WorkspaceScan:
@@ -168,7 +222,11 @@ class WorkspaceScan:
 
     def read(self, path: Path, *, limit: int | None = None) -> bytes:
         """Charge before allocation. Never open an enumerated file through a new link."""
-        if not path.is_relative_to(self.root) or ".." in path.parts or path == self.root:
+        if ".." in path.parts or ".." in self.root.parts:
+            raise ScanError("read outside workspace")
+        root_abs = self.root.absolute()
+        path_abs = path.absolute()
+        if not path_abs.is_relative_to(root_abs) or path_abs == root_abs:
             raise ScanError("read outside workspace")
         cap = min(self.remaining, MAX_FILE_BYTES, limit if limit is not None else MAX_FILE_BYTES)
         expected = self.info.get(path)

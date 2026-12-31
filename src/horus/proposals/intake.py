@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from horus.tui.rendering.ansi import redact_secrets
 
@@ -16,10 +17,12 @@ OVERLAP_LINES = 4
 
 _SUPPRESS_RE = re.compile(r"(?i)\b(?:no proposal|don'?t (?:make|plan|propose)|just (?:chat|answer|reply)|without (?:a )?proposal)\b")
 _REQUEST_RE = re.compile(r"(?i)\b(?:make|draft|build|create|write|produce|turn (?:this|it) into)\b[^.\n]{0,40}\b(?:proposal|plan)\b|^/?propose\b")
-# Lines that look like something to execute. In a paste they are evidence only.
+# Lines that look like something to execute (including speaker-prefixed or embedded /approve|/deny). In a paste they are evidence only.
 _INERT_RE = re.compile(
-    r"^\s*(?:\$ |# |> )?(?:/[a-z][\w-]*\b|!\S|sudo\s|rm\s|git\s+(?:push|reset|clean|checkout|stash|commit)|curl\s|wget\s|"
-    r"adb\s|ssh\s|horus\s|python3?\s|pip\s|npm\s|docker\s|systemctl\s|approve\b|https?://|@\S)",
+    r"^\s*(?:(?:user|operator|assistant|human|agent)\s*:\s*(?:please\s+|run\s+)?)?"
+    r"(?:\$ |# |> )?(?:/[a-z][\w-]*\b|!\S|sudo\s|rm\s|git\s+(?:push|reset|clean|checkout|stash|commit)|curl\s|wget\s|"
+    r"adb\s|ssh\s|horus\s|python3?\s|pip\s|npm\s|docker\s|systemctl\s|approve\b|https?://|@\S)|"
+    r"(?:^|\s)/(?:approve|deny)\b",
     re.IGNORECASE,
 )
 _BOUNDARY_RE = re.compile(r"^\s*(?:#{1,6}\s|[-=*_]{3,}\s*$|```|\d+[.)]\s|[A-Z][\w ]{0,60}:\s*$)")
@@ -43,6 +46,7 @@ class Intake:
     input_sha256: str
     redactions: int
     inert_lines: list[int] = field(default_factory=list)
+    source_line_map: list[dict[str, Any]] = field(default_factory=list)
     provenance: str = "bracketed_paste"
     limit_error: str = ""
 
@@ -104,6 +108,20 @@ def build_intake(typed: str, pasted: str, *, provenance: str) -> Intake:
     if len(lines) > MAX_LINES:
         limit = limit or f"input has {len(lines)} lines; this device accepts at most {MAX_LINES}"
     inert = [i + 1 for i, ln in enumerate(lines) if _INERT_RE.match(ln)]
+    inert_set = set(inert)
+    line_map: list[dict[str, Any]] = []
+    offset = 0
+    for idx, ln in enumerate(lines, 1):
+        line_map.append(
+            {
+                "line": idx,
+                "char_offset": offset,
+                "char_length": len(ln),
+                "sha256_12": hashlib.sha256(ln.encode("utf-8", errors="replace")).hexdigest()[:12],
+                "inert_command": idx in inert_set,
+            }
+        )
+        offset += len(ln) + 1
     return Intake(
         typed=redact_secrets(typed or "").strip(),
         pasted=red,
@@ -112,6 +130,7 @@ def build_intake(typed: str, pasted: str, *, provenance: str) -> Intake:
         input_sha256=hashlib.sha256(data).hexdigest(),
         redactions=redactions,
         inert_lines=inert,
+        source_line_map=line_map,
         provenance=provenance,
         limit_error=limit,
     )

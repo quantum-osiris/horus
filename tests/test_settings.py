@@ -33,7 +33,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "horus"
 
 def test_defaults_without_files_and_stable_digest(tmp_path: Path) -> None:
     s = load_settings(environ={})
-    assert s.get("models.default") == "qwen25c-7b-16k:latest"
+    assert s.get("models.default") == "agy-bonsai-2-27b:4k"
     assert s.source("theme") == "default"
     assert s.problems == []
     assert s.digest() == load_settings(environ={}).digest()
@@ -240,7 +240,7 @@ def test_cli_set_get_list_round_trip(isolated_horus_env: Path, capsys: pytest.Ca
 def test_console_worker_uses_settings_unless_named(isolated_horus_env: Path) -> None:
     from horus.cli import _console_worker
 
-    assert _console_worker(None, None) == ("native_horus", "qwen25c-7b-16k:latest")
+    assert _console_worker(None, None) == ("native_horus", "agy-bonsai-2-27b:4k")
     assert _console_worker("opencode", None) == ("opencode", "qwen3-8b-16k:latest")
     update_settings({"models.default": "mistral:7b", "engineering.engine": "aider"})
     assert _console_worker(None, None) == ("aider", "mistral:7b")

@@ -2410,14 +2410,24 @@ class NexusKeyboardSurface(
     }
 
     private fun hapticTap(v: View) {
-        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (!v.isHapticFeedbackEnabled) return
+        try {
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        } catch (_: RuntimeException) {
+            // Never allow missing VIBRATE permission or OEM haptic failure to interrupt typing.
+        }
     }
 
     private fun hapticTick(v: View) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            v.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
-        } else {
-            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (!v.isHapticFeedbackEnabled) return
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                v.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
+            } else {
+                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            }
+        } catch (_: RuntimeException) {
+            // Never allow missing VIBRATE permission or OEM haptic failure to interrupt cursor/swipe ticks.
         }
     }
 

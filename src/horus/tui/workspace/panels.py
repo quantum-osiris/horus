@@ -30,7 +30,9 @@ KEYS: tuple[tuple[str, str], ...] = (
     ("/  @  !", "commands, files and symbols, shell command"),
     ("Up, Down", "earlier messages (Ctrl+R searches them)"),
     ("Ctrl+P", "command palette: models, engines, projects, checks"),
-    ("Ctrl+B", "inspector: files, agents, Node Alpha, receipts"),
+    ("Ctrl+B", "inspector: system, workforce, missions, research, receipts"),
+    ("F2 / F3 / F4 / F5", "Chat / System / Workforce / Evidence"),
+    ("F7 / F8", "Missions / Research (F6: single-use proposal approval)"),
     ("Ctrl+O", "open or close all thoughts and tools"),
     ("Ctrl+Up, Ctrl+Down", "select a thought or tool; Enter opens it"),
     ("PageUp, PageDown", "scroll; End goes back to the newest line"),
@@ -186,15 +188,22 @@ class Inspector(VerticalScroll, can_focus=False):
     """
 
     def compose(self) -> ComposeResult:
-        for section in ("files", "crew", "node", "receipts"):
+        for section in ("files", "crew", "node", "receipts", "system", "missions", "research"):
             yield Static(id=f"inspect-{section}")
+
+    def focus_section(self, section: str) -> None:
+        target = self.query_one(f"#inspect-{section}", Static)
+        self.scroll_to_widget(target, top=True, animate=False)
 
     def show(self, snap: Snapshot, crew: tr.Agents | None, git: dict[str, Any] | None, adb: bool | None) -> None:
         look = look_of(self)
         self._put("files", "FILES", self._files(snap, git, look))
-        self._put("crew", "AGENTS", self._crew(crew, look))
+        self._put("crew", look.plain("AGENTS · WORKFORCE"), self._crew(snap, crew, look))
         self._put("node", "NODE ALPHA", self._node(snap, adb, look))
-        self._put("receipts", "RECEIPTS (all projects)", self._receipts(snap, look))
+        self._put("receipts", look.plain("RECEIPTS · EVIDENCE (all projects)"), self._receipts(snap, look))
+        self._put("system", "SYSTEM", self._system(snap, look))
+        self._put("missions", "MISSIONS", self._missions(snap, look))
+        self._put("research", "RESEARCH (dna::}{::lang)", self._research(snap, look))
 
     def _put(self, section: str, title: str, lines: list[Text]) -> None:
         head = Text(title, style=f"bold {look_of(self).gold}")
@@ -218,15 +227,71 @@ class Inspector(VerticalScroll, can_focus=False):
         return lines
 
     @staticmethod
-    def _crew(crew: tr.Agents | None, look: Look) -> list[Text]:
-        if crew is None or not crew.agents:
-            return [Text("None have worked in this session yet.", style=look.muted)]
-        lines = []
-        for agent in crew.agents:
-            shade = {tr.DONE: look.green, tr.RISK: look.amber}.get(
-                agent.state, look.cyan if agent.state in tr.ACTIVE_STATES else look.muted)
-            lines.append(Text.assemble((f"[{agent.role}] ", look.fg), (f"{agent.engine} ", look.muted),
-                                       (look.plain(agent.state), shade)))
+    def _system(snap: Snapshot, look: Look) -> list[Text]:
+        unknown = look.glyph("unknown")
+        speed = snap.telemetry.get("gen_tok_s")
+        vram = snap.telemetry.get("vram_mib")
+        tok_txt = f"{float(speed):.1f} tok/s" if (speed is not None and not isinstance(speed, bool)) else unknown
+        vram_txt = f"{float(vram):.1f} MiB" if (vram is not None and not isinstance(vram, bool)) else unknown
+        lines = [
+            Text(f"Model: {snap.model or unknown}", style=look.fg),
+            Text(f"Engine: {snap.engine_id or unknown} ({snap.policy})", style=look.cyan),
+            Text(f"Context: ~{snap.ctx_used}/{snap.ctx_window} tokens", style=look.muted),
+            Text(f"Throughput: {tok_txt} | VRAM: {vram_txt}", style=look.muted),
+        ]
+        if snap.proposal_armed is not None:
+            pid, rev, dig = snap.proposal_armed
+            lines.append(Text(look.plain(f"Proposal armed: {pid} rev {rev} ({dig}) [F6]"), style=look.amber))
+        return lines
+
+    @staticmethod
+    def _crew(snap: Snapshot, crew: tr.Agents | None, look: Look) -> list[Text]:
+        lines: list[Text] = []
+        if crew is not None and crew.agents:
+            for agent in crew.agents:
+                shade = {tr.DONE: look.green, tr.RISK: look.amber}.get(
+                    agent.state, look.cyan if agent.state in tr.ACTIVE_STATES else look.muted)
+                lines.append(Text.assemble((f"[{agent.role}] ", look.fg), (f"{agent.engine} ", look.muted),
+                                           (look.plain(agent.state), shade)))
+        else:
+            lines.append(Text("None have worked in this session yet.", style=look.muted))
+        if snap.persistent_roster:
+            active_names = [str(m["name"]) for m in snap.persistent_roster if m.get("available")]
+            off_names = [str(m["name"]) for m in snap.persistent_roster if not m.get("available")]
+            summary = f"Roster: {', '.join(active_names)}"
+            if off_names:
+                summary += f" (off: {', '.join(off_names)})"
+            lines.append(Text(summary, style=look.muted))
+        return lines
+
+    @staticmethod
+    def _missions(snap: Snapshot, look: Look) -> list[Text]:
+        if not snap.team_missions:
+            return [Text("No persisted TEAM missions yet.", style=look.muted)]
+        lines: list[Text] = []
+        for tm in snap.team_missions[:5]:
+            ok = bool(tm.get("accepted"))
+            lines.append(
+                Text.assemble(
+                    (f"{look.glyph('ok' if ok else 'dot')} ", look.green if ok else look.amber),
+                    (f"{tm['task_id']} ", look.fg),
+                    (str(tm.get("outcome") or ""), look.muted),
+                )
+            )
+        return lines
+
+    @staticmethod
+    def _research(snap: Snapshot, look: Look) -> list[Text]:
+        rs = snap.research_summary or {}
+        avail = bool(rs.get("available"))
+        lines = [
+            Text.assemble(
+                ("Toolchain: ", look.muted),
+                ("READY" if avail else "UNAVAILABLE", look.green if avail else look.amber),
+            )
+        ]
+        for ex in (rs.get("recent") or [])[:4]:
+            lines.append(Text(f"  {ex['id']} ({ex['circuit']}) [{ex['status']}]", style=look.muted))
         return lines
 
     @staticmethod

@@ -1,0 +1,132 @@
+{
+  "problem": "S1",
+  "num_qubits": 4,
+  "num_circuits": 4,
+  "device": "cuda",
+  "gpu_name": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+  "dtype": "complex128",
+  "total_wall_seconds": 2.174,
+  "prefix_cache_used": true,
+  "common_prefix_gates": 487,
+  "max_norm_drift": 1.0769163338864018e-14,
+  "oracle_verification": {
+    "passed": true,
+    "max_abs_diff": 3.4416913763379853e-15,
+    "num_checked": 4,
+    "checks": [
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S1_0",
+        "qubit": 0,
+        "gpu_z": 0.7180459182207113,
+        "oracle_z": 0.7180459182207086,
+        "abs_diff": 2.6645352591003757e-15
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S1_1",
+        "qubit": 1,
+        "gpu_z": -0.3017800191119499,
+        "oracle_z": -0.30178001911194724,
+        "abs_diff": 2.6645352591003757e-15
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S1_2",
+        "qubit": 2,
+        "gpu_z": 0.9813124867263813,
+        "oracle_z": 0.9813124867263783,
+        "abs_diff": 2.9976021664879227e-15
+      },
+      {
+        "oracle": "qiskit_statevector",
+        "circuit_id": "MQW_S1_3",
+        "qubit": 3,
+        "gpu_z": 0.9990472803982205,
+        "oracle_z": 0.9990472803982171,
+        "abs_diff": 3.4416913763379853e-15
+      }
+    ]
+  },
+  "values": [
+    {
+      "qubit": 0,
+      "circuit_id": "MQW_S1_0",
+      "expectation_z": 0.7180459182207113,
+      "norm2": 0.9999999999999916,
+      "norm_drift": 8.43769498715119e-15,
+      "wall_seconds": 0.1927,
+      "qasm_sha256": "29c0416397a6110ee295eaeb51036a4e50748b154651aeafc0295c0407ddb2cc"
+    },
+    {
+      "qubit": 1,
+      "circuit_id": "MQW_S1_1",
+      "expectation_z": -0.3017800191119499,
+      "norm2": 0.9999999999999916,
+      "norm_drift": 8.43769498715119e-15,
+      "wall_seconds": 0.0148,
+      "qasm_sha256": "d62b39ce76c898525258f4e5732d85df05e0becd7837be8b10639c741bedac06"
+    },
+    {
+      "qubit": 2,
+      "circuit_id": "MQW_S1_2",
+      "expectation_z": 0.9813124867263813,
+      "norm2": 0.9999999999999892,
+      "norm_drift": 1.0769163338864018e-14,
+      "wall_seconds": 0.0148,
+      "qasm_sha256": "0f28188183dc7150091ab3873ebb96cf3d21dd9265eaa00909a237d1714c223e"
+    },
+    {
+      "qubit": 3,
+      "circuit_id": "MQW_S1_3",
+      "expectation_z": 0.9990472803982205,
+      "norm2": 0.9999999999999892,
+      "norm_drift": 1.0769163338864018e-14,
+      "wall_seconds": 0.009,
+      "qasm_sha256": "1e0961fc69c053f507fdfe62f724b9a20fca1efd15fd4cb46e4a3a72d9bf0323"
+    }
+  ],
+  "csv_path": "/home/osiris/src/quantum-osiris/horus/quantum-research/mqw-otoc/submissions/MQW_S1.csv",
+  "csv_sha256": "dddfe5d2efd55569fa5b3b116289fc032f91d763311807bb283b359f9d8b91f9",
+  "forensics": {
+    "num_qubits": 4,
+    "num_circuits": 4,
+    "raw_gates_per_circuit": 1059,
+    "cz_gates_per_circuit": 192,
+    "fused_1q_ops": 283,
+    "fused_2q_total_ops": 26,
+    "butterfly_x_gates": [
+      [
+        225,
+        0
+      ],
+      [
+        755,
+        0
+      ]
+    ],
+    "probe_z_positions_c0": [
+      487
+    ],
+    "unique_cz_edges": 3,
+    "cz_edges": [
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        3
+      ]
+    ],
+    "identical_ignoring_z": true,
+    "single_z_on_probe_qubit": true,
+    "common_prefix_gates": 487,
+    "fused_non_clifford_1q_count": 155,
+    "pure_rz_non_clifford_angles_sample": []
+  }
+}

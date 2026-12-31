@@ -54,6 +54,10 @@ class Snapshot:
     receipt: str = ""  # of the independent check this session's state rests on
     receipts: tuple[dict[str, Any], ...] = ()  # the latest on this machine, whatever the project
     details_expanded: bool = False
+    proposal_armed: tuple[str, int, str] | None = None  # (proposal_id, revision, digest12) when presented
+    persistent_roster: tuple[dict[str, Any], ...] = ()
+    team_missions: tuple[dict[str, Any], ...] = ()
+    research_summary: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -101,6 +105,7 @@ class WorkspaceEngine:
         self._polling = False
         self._last_snapshot = 0.0
         self._thoth: tuple[tuple[str, str], tuple[int, int] | None] | None = None
+        self._workforce_cache: tuple[float, tuple[dict[str, Any], ...], tuple[dict[str, Any], ...], dict[str, Any]] | None = None
         self._jobs = 0
         self._closing = False
         self._jobs_lock = threading.Lock()
@@ -197,6 +202,7 @@ class WorkspaceEngine:
                     result = Stopped()
             if controller.state.session_id != session:
                 self.news.put(News("ready", self._opened(controller)))
+        self._workforce_cache = None
         self._send_snapshot(force=True)
         self.news.put(News("done", result, job=job))
         ticket.set_result(result)
@@ -250,6 +256,14 @@ class WorkspaceEngine:
             "SELECT receipt_id, outcome_class, passed_tests, collected_tests, created_at FROM verification_receipts "
             "ORDER BY created_at DESC LIMIT 5"
         ).fetchall()
+        prop_armed: tuple[str, int, str] | None = None
+        try:
+            ch = c.proposals.gate.current
+            if ch is not None:
+                prop_armed = (str(ch.pid), int(ch.revision), str(ch.digest)[:12])
+        except Exception:  # noqa: BLE001
+            prop_armed = None
+        roster_tup, missions_tup, res_sum = self._cached_workforce_and_research(c)
         return Snapshot(
             session_id=st.session_id,
             repo=str(c.repo),
@@ -275,7 +289,37 @@ class WorkspaceEngine:
             st.acceptance_state.value == "VERIFIED_SUCCESS" else "",
             receipts=tuple(dict(r) for r in rows),
             details_expanded=st.details_expanded,
+            proposal_armed=prop_armed,
+            persistent_roster=roster_tup,
+            team_missions=missions_tup,
+            research_summary=res_sum,
         )
+
+    def _cached_workforce_and_research(
+        self, c: HorusRuntimeController
+    ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...], dict[str, Any]]:
+        now = time.monotonic()
+        if self._workforce_cache is not None and (now - self._workforce_cache[0]) < 30.0:
+            return self._workforce_cache[1], self._workforce_cache[2], self._workforce_cache[3]
+        from horus.research import experiments as res_exp
+        from horus.research.toolchain import discover as discover_dnalang
+        from horus.workforce.service import ensure_persistent_workforce_roster, list_persistent_team_missions
+
+        roster = tuple(ensure_persistent_workforce_roster(c.conn, default_model=c.model))
+        missions = tuple(list_persistent_team_missions(c.conn, limit=8))
+        tc = discover_dnalang()
+        exps = res_exp.list_experiments()[:5]
+        res_sum = {
+            "available": tc.available,
+            "version": tc.dnalang_version or "",
+            "experiments_count": len(exps),
+            "recent": [
+                {"id": str(e.get("experiment_id") or ""), "circuit": str(e.get("circuit_name") or ""), "status": str(e.get("status") or "")}
+                for e in exps
+            ],
+        }
+        self._workforce_cache = (now, roster, missions, res_sum)
+        return roster, missions, res_sum
 
     def _qualifications(self, c: HorusRuntimeController) -> tuple[int, int] | None:
         from horus.thoth.competencies import inspect_pairing_qualifications

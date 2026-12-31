@@ -377,12 +377,14 @@ def _cmd_tui(args: argparse.Namespace) -> int:
 
 def _generation_settings(settings: Any) -> dict[str, Any]:
     """Model call settings for the runtime controller (0 context = the model's own profile)."""
+    explicit_predict = settings.source("models.max_output_tokens") != "default"
     return {
         "temperature": settings.get("models.temperature"),
         "num_ctx": settings.get("models.context_tokens") or None,
-        "num_predict": settings.get("models.max_output_tokens"),
+        "num_predict": settings.get("models.max_output_tokens") if explicit_predict else None,
         "task_timeout_s": settings.get("engineering.task_timeout_s"),
         "tool_details": settings.get("appearance.tool_details"),
+        "auto_approve": bool(settings.get("engineering.auto_approve")),
     }
 
 

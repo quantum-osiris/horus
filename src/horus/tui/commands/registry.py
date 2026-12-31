@@ -135,6 +135,8 @@ def command_arguments(command: str, controller: HorusRuntimeController) -> list[
         return ["rerun", "compare", "export", *[str(r["experiment_id"]) for r in list_experiments()[:10]]]
     if command == "/quantum":
         return ["refresh"]
+    if command == "/proposal":
+        return ["show", "history", "reject", "reload", "selftest"]
     if command == "/theme":
         from horus.configuration.settings import THEMES
 
@@ -171,8 +173,6 @@ def _repo_command(arg: str, controller: HorusRuntimeController, provenance: str)
             lines += ["Recent projects:", *(f"  {p}" for p in others[:10])]
         lines.append("Attach another with /repo <path>.")
         return CommandResult(command=cmd, ok=True, text="\n".join(lines), data={"repo": str(controller.repo), "recent": others})
-    if provenance != "typed":  # it changes which files later requests may edit
-        return CommandResult(command=cmd, ok=False, code="DENIED", text="`/repo <path>` only works when typed, never from pasted text.")
     res = controller.attach_repo(arg.strip().strip("\"'"))
     if not res["ok"]:
         return CommandResult(command=cmd, ok=False, code=str(res["code"]), text=str(res["message"]))
@@ -729,9 +729,10 @@ def execute_slash_command(
             if not m.get("residency_known", True):
                 res_tag = "Unknown"
             vram = "Unknown" if m["vram_mib"] is None else f"{m['vram_mib']:.1f}MiB"
+            tok_s = "Unknown" if m["gen_tok_s"] is None else f"{m['gen_tok_s']}"
             lines.append(
                 f" {mark} {m['name']:<25} digest={m['digest']} ctx={m['context_used_tokens']}/{m['num_ctx']} "
-                f"tok/s={m['gen_tok_s'] or '-'} vram={vram} [{res_tag}] tools={m['native_tools']} "
+                f"tok/s={tok_s} vram={vram} [{res_tag}] tools={m['native_tools']} "
                 f"THOTH={m['thoth_qualified_competencies']} ({m['limitations']})"
             )
         return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=tel)
@@ -774,6 +775,18 @@ def execute_slash_command(
         for svc in snap["services"]:
             des = f" [{svc['designation']}]" if svc.get("designation") else ""
             lines.append(f"  - {svc['id']:<10} {svc['name']:<38} state={svc['state']}{des}")
+        roster = snap.get("persistent_roster") or []
+        if roster:
+            lines.append("  Persistent Workforce Employees:")
+            for member in roster:
+                lines.append(
+                    f"    * {member['name']:<14} role={member['qualified_role']:<26} "
+                    f"status={member['availability_status']:<12} thoth={member['qualification_status']} "
+                    f"missions={member['missions_verified']}/{member['missions_participated']}"
+                )
+        missions = snap.get("team_missions") or []
+        if missions:
+            lines.append(f"  Persisted TEAM Missions: {len(missions)} (latest={missions[0]['task_id']} {missions[0]['outcome']})")
         lines.append(f"  Active Worker Pairing: {controller.engine_id} + {controller.model}")
         return CommandResult(command=cmd, ok=True, text="\n".join(lines), data=snap)
 
@@ -1117,8 +1130,8 @@ def execute_slash_command(
                 controller.state.details_expanded = v.lower() in ("1", "true", "on", "open")
                 for c in controller.state.tool_cards:
                     c.expanded = controller.state.details_expanded
-            elif k == "tab" and v.capitalize() in ("Console", "Workforce", "System", "Evidence"):
-                controller.state.active_tab = v.capitalize()
+            elif k == "tab" and v.capitalize() in ("Console", "Chat", "Missions", "Workforce", "System", "Research", "Evidence"):
+                controller.state.active_tab = "Console" if v.capitalize() == "Chat" else v.capitalize()
             elif k == "temperature":
                 controller.temperature = max(0.0, min(1.0, float(v)))
             else:

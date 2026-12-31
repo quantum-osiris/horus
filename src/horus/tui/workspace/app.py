@@ -39,7 +39,7 @@ from horus.tui.commands.registry import (
     list_command_names,
 )
 from horus.tui.input.completion import complete_at_reference, complete_slash_command, rank
-from horus.tui.input.composer import control_input_refusal
+from horus.tui.input.composer import control_input_refusal, normalize_control_line, split_pasted_batch
 from horus.tui.rendering.theme import RenderProfile, _appearance_settings
 from horus.tui.runtime import INTERACTION_MODES, HorusRuntimeController
 from horus.tui.workspace import transcript as tr
@@ -78,6 +78,13 @@ class HorusWorkspaceApp(App[None]):
     BINDINGS: ClassVar[list[Any]] = [
         Binding("ctrl+p", "palette", "Command Palette", priority=True),
         Binding("ctrl+b", "toggle_inspector", "Inspector", priority=True),
+        Binding("f2", "view_chat", "Chat", show=False, priority=True),
+        Binding("f3", "view_section('system')", "System", show=False, priority=True),
+        Binding("f4", "view_section('crew')", "Workforce", show=False, priority=True),
+        Binding("f5", "view_section('receipts')", "Evidence", show=False, priority=True),
+        Binding("f6", "approve_proposal_f6", "Approve Proposal", show=False, priority=True),
+        Binding("f7", "view_section('missions')", "Missions", show=False, priority=True),
+        Binding("f8", "view_section('research')", "Research", show=False, priority=True),
         Binding("ctrl+o", "toggle_details", "Toggle Thoughts/Tools", priority=True),
         Binding("shift+tab", "cycle_mode", "Cycle Mode", priority=True),
         Binding("ctrl+c", "stop_or_clear", "Interrupt", priority=True),
@@ -118,6 +125,7 @@ class HorusWorkspaceApp(App[None]):
         self._git: dict[str, Any] | None = None
         self._adb: bool | None = None
         self._joined = False
+        self._batch_queue: list[tuple[str, str, str]] = []
 
     @staticmethod
     def now() -> float:
@@ -182,6 +190,7 @@ class HorusWorkspaceApp(App[None]):
 
     def on_resize(self, event: events.Resize) -> None:
         self.screen_stack[0].set_class(event.size.width < NARROW, "narrow")
+        self._welcome()
 
     def _main(self, kind: Any) -> Any:
         """A widget of the workspace itself, also while a card lies over it."""
@@ -203,12 +212,19 @@ class HorusWorkspaceApp(App[None]):
 
     def _welcome(self) -> None:
         look = self.look
-        text = Text.assemble((f"{look.glyph('brand')} HORUS\n", f"bold {look.gold}"))
+        text = Text.assemble((f"{look.glyph('brand')} HORUS ", f"bold {look.gold}"))
+        text.append(look.plain("· Autonomous Engineering Workforce · Powered by dna::}{::lang\n"), style=look.muted)
         if self.snap.chat_only:
             text.append("No project attached. You can chat, or attach one with /repo <path>.\n", style=look.fg)
         else:
             text.append("Ask about this project or describe a change.\n", style=look.fg)
-        text.append(look.plain("Shift+Tab changes the mode · Ctrl+P finds everything · ? lists the keys"), style=look.muted)
+        wide = self.size.width >= 88
+        line3 = (
+            "Educated by THOTH · Qualified by Evidence · Agile Defense Systems LLC · CAGE 9HUP5"
+            if wide
+            else "THOTH · Qualified by Evidence · Agile Defense · CAGE 9HUP5"
+        )
+        text.append(look.plain(line3), style=look.muted)
         self._main(Welcome).update(text)
 
     def hint(self, text: str, for_s: float = 5.0) -> None:
@@ -321,6 +337,20 @@ class HorusWorkspaceApp(App[None]):
             if isinstance(result, dict) and not result.get("ok"):
                 self.hint(str(result.get("message") or result.get("error") or "The mode did not change."))
             return
+        if job == "proposal_f6":
+            self.work, self._stopping = None, False
+            if isinstance(result, dict) and result.get("ok"):
+                done = [r for r in result.get("results", []) if r.get("status") == "executed"]
+                handed = [r for r in result.get("results", []) if r.get("status") == "handed_off"]
+                msg = self.look.plain(
+                    f"[Approved once · rev {result['grant']['revision']} · digest {result['grant']['digest'][:16]} "
+                    f"· executed {len(done)} · handed to their own gate {len(handed)} · receipt {result['receipt_sha256'][:16]}]"
+                )
+                self.transcript.add(tr.Output(text=msg, ok=True))
+            else:
+                reason = result.get("reason", "no_challenge") if isinstance(result, dict) else "error"
+                self._say("warning", f"[Not approved: {reason}. Nothing was executed.]")
+            return
         self.work, self._stopping = None, False
         self.transcript.settle(now, tr.STOPPED if isinstance(result, Stopped) else "ERROR")
         if isinstance(result, Failed):
@@ -336,6 +366,9 @@ class HorusWorkspaceApp(App[None]):
             self._say("danger", str(result.get("output") or "The command did not run."))
         if self._main(Inspector).has_class("open"):
             self._look_around()
+        if self.work is None and self._batch_queue:
+            next_mode, next_text, next_prov = self._batch_queue.pop(0)
+            self._dispatch_turn(next_text, next_mode, next_prov)
 
     def _answered(self, res: dict[str, Any]) -> None:
         if not res.get("ok"):
@@ -367,7 +400,7 @@ class HorusWorkspaceApp(App[None]):
         self._doing, self._since, self._stopping = doing, self.now(), False
         self._main(HorusStreamCanvas).anchor()
 
-    def run_command(self, line: str) -> None:
+    def run_command(self, line: str, *, provenance: str = "typed") -> None:
         name = line.split()[0].lower()
         if name in ("/exit", "/quit"):
             self.action_leave()
@@ -376,13 +409,30 @@ class HorusWorkspaceApp(App[None]):
             return
         self.transcript.add(tr.Said(text=line))
         profile = self.look.profile_for(max(40, self._main(HorusStreamCanvas).size.width - 6))
-        self._begin("command", f"{name} is running", lambda c: execute_slash_command(line, c, profile, transport_provenance="typed"))
+        self._begin("command", f"{name} is running", lambda c: execute_slash_command(line, c, profile, transport_provenance=provenance))
 
     def _waiting(self) -> bool:
         if self.work is None:
             return False
         self.hint("HORUS is still working. Esc stops it. Your draft is kept.")
         return True
+
+    def _dispatch_turn(self, text: str, mode: str, provenance: str) -> None:
+        norm = normalize_control_line(text) if "\n" not in text else text
+        eff_mode = {"/": "slash", "!": "shell"}.get(norm[:1], mode) if "\n" not in norm else mode
+        refusal = control_input_refusal(norm, eff_mode, provenance)
+        if refusal:
+            self._say("danger", refusal)
+            return
+        if self._main(ApprovalBar).subject == "patch":  # going on means keeping the changes
+            self._close_bar()
+        if eff_mode == "slash":
+            self.run_command(norm, provenance=provenance)
+        elif eff_mode == "shell":
+            self._begin("shell", "Command is running", lambda c: c.execute_governed_shell(norm[1:]))
+        else:
+            self.transcript.add(tr.Said(text=norm))
+            self._begin("ask", "Working", ask(norm))
 
     @on(HorusComposer.Submitted)
     def _send(self, message: HorusComposer.Submitted) -> None:
@@ -392,21 +442,23 @@ class HorusWorkspaceApp(App[None]):
             return
         composer.reset()
         self._close_menu()
-        refusal = control_input_refusal(text, message.mode, message.provenance)
+        if message.provenance != "typed" and "\n" in text:
+            batch = split_pasted_batch(text)
+            if len(batch) > 1 and any(m in ("slash", "shell") for m, _ in batch):
+                composer.sent.append(text)
+                self.turns += 1
+                self._batch_queue = [(m, t, message.provenance) for m, t in batch[1:]]
+                self._dispatch_turn(batch[0][1], batch[0][0], message.provenance)
+                return
+        norm_single = normalize_control_line(text) if "\n" not in text else text
+        eff_mode = {"/": "slash", "!": "shell"}.get(norm_single[:1], message.mode) if "\n" not in norm_single else message.mode
+        refusal = control_input_refusal(norm_single, eff_mode, message.provenance)
         if refusal:
             self._say("danger", refusal)
             return
         composer.sent.append(text)
         self.turns += 1
-        if self._main(ApprovalBar).subject == "patch":  # going on means keeping the changes
-            self._close_bar()
-        if message.mode == "slash":
-            self.run_command(text)
-        elif message.mode == "shell":
-            self._begin("shell", "Command is running", lambda c: c.execute_governed_shell(text[1:]))
-        else:
-            self.transcript.add(tr.Said(text=text))
-            self._begin("ask", "Working", ask(text))
+        self._dispatch_turn(norm_single, eff_mode, message.provenance)
 
     @on(HorusComposer.Asked)
     def _asked(self, message: HorusComposer.Asked) -> None:
@@ -425,6 +477,8 @@ class HorusWorkspaceApp(App[None]):
             bar = self._main(ApprovalBar)
             if bar.is_open:
                 bar.focus()
+            else:
+                self.action_select(1)
 
     # Menus for / and @
 
@@ -532,10 +586,18 @@ class HorusWorkspaceApp(App[None]):
         self.transcript.add(tr.Patch(files=files, diff=diff))
         look = self.look
         verified = self.snap.acceptance == "VERIFIED_SUCCESS"
-        question = Text.assemble((f"Keep the changes to {len(files)} file{'s' * (len(files) != 1)}?  ", f"bold {look.amber}"))
-        question.append("Written" + (" and independently verified." if verified else
-                                     ", not independently verified (/verify)."), style=look.fg)
-        question.append(" Reject undoes them. Tab to answer, or keep typing.", style=look.muted)
+        if self.mode == "swarm":
+            question = Text.assemble(("Approve patch? [Y/n] or provide guidance to swarm...  ", f"bold {look.amber}"))
+            question.append(
+                f"{len(files)} file{'s' * (len(files) != 1)} changed"
+                + (" (independently verified)." if verified else " (not yet independently verified)."),
+                style=look.fg,
+            )
+        else:
+            question = Text.assemble((f"Keep the changes to {len(files)} file{'s' * (len(files) != 1)}?  ", f"bold {look.amber}"))
+            question.append("Written" + (" and independently verified." if verified else
+                                         ", not independently verified (/verify)."), style=look.fg)
+            question.append(" Reject undoes them. Tab to answer, or keep typing.", style=look.muted)
         self._main(ApprovalBar).ask("patch", "", question)
         self._bar_since = self.now()
 
@@ -643,6 +705,33 @@ class HorusWorkspaceApp(App[None]):
         if inspector.has_class("open"):
             self._show_inspector()
             self._look_around()
+
+    def action_view_chat(self) -> None:
+        if self.carded:
+            return
+        inspector = self._main(Inspector)
+        if self.screen_stack[0].has_class("narrow") and inspector.has_class("open"):
+            inspector.remove_class("open")
+            self.screen_stack[0].remove_class("inspecting")
+        self.composer.focus()
+
+    def action_view_section(self, section: str) -> None:
+        if self.carded:
+            return
+        inspector = self._main(Inspector)
+        if not inspector.has_class("open"):
+            inspector.add_class("open")
+            self.screen_stack[0].set_class(True, "inspecting")
+            self._show_inspector()
+            self._look_around()
+        else:
+            self._show_inspector()
+        inspector.focus_section(section)
+
+    def action_approve_proposal_f6(self) -> None:
+        if self.carded or self._waiting():
+            return
+        self._begin("proposal_f6", "Checking F6 proposal gate", lambda c: c.approve_proposal_gesture("terminal_key_f6"))
 
     def _show_inspector(self) -> None:
         inspector = self._main(Inspector)

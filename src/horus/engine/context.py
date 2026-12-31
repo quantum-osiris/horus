@@ -22,6 +22,9 @@ MESSAGE_OVERHEAD_CHARS = 64
 ERROR_SUMMARY_LIMIT = 10
 ERROR_SUMMARY_CHARS = 1_200
 TOOL_SHRINK_CHARS = 800
+SMALL_CONTEXT_TOKENS = 8_192
+REPOSITORY_MAP_HEADING = "# Repository map (ranked by relevance)\n```\n"
+REPOSITORY_MAP_OMITTED = "(omitted: this model's context is too small for it; use the tools to find files)"
 
 
 def _json_size(value: Any) -> int:
@@ -211,13 +214,43 @@ def _error_summary(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
     return {"role": "user", "content": "\n\n".join(lines), "context_error_summary": True}
 
 
-def _shrink_tool_payloads(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def initial_chars_per_token(capacity_tokens: int) -> float:
+    """Characters assumed per token before a model has reported a count.
+
+    Repository text measured 3.2 on Node Beta, so 4 overfills a small context and Ollama then cuts the
+    start of the prompt without saying so. A large context has the slack to begin at 4 and be corrected.
+    """
+    return 3.0 if capacity_tokens <= SMALL_CONTEXT_TOKENS else 4.0
+
+
+def repository_map_chars(prompt_chars: int, fixed_chars: int, *, maximum: int = 6_000) -> int:
+    """Map size that still leaves a third of the prompt for the conversation and tool results."""
+    room = prompt_chars - fixed_chars - prompt_chars // 3
+    return min(maximum, room) if room >= 400 else 0
+
+
+def omit_repository_map(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """The same messages without the stored repository map, the one part tools can look up again."""
+    result, changed = [], False
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") == "user" and isinstance(content, str) and REPOSITORY_MAP_HEADING in content:
+            before, rest = content.split(REPOSITORY_MAP_HEADING, 1)
+            body, fence, after = rest.partition("\n```\n")
+            if fence and body != REPOSITORY_MAP_OMITTED:
+                message = {**message, "content": before + REPOSITORY_MAP_HEADING + REPOSITORY_MAP_OMITTED + fence + after}
+                changed = True
+        result.append(message)
+    return result, changed
+
+
+def _shrink_tool_payloads(messages: list[dict[str, Any]], *, extra: int = 0) -> list[dict[str, Any]]:
     shrunk: list[dict[str, Any]] = []
     for original in messages:
         message = original
         if original.get("role") == "tool":
             content = str(original.get("content") or "")
-            limit = ERROR_SUMMARY_CHARS if _is_error_result(original) else TOOL_SHRINK_CHARS
+            limit = (ERROR_SUMMARY_CHARS if _is_error_result(original) else TOOL_SHRINK_CHARS) + extra
             if len(content) > limit:
                 digest = str(original.get("content_sha256") or tool_result_fingerprint(
                     str(original.get("name", "")), content,
@@ -244,6 +277,13 @@ def _drop_oldest_round(messages: list[dict[str, Any]], pinned_count: int) -> lis
     ]
     if not assistant_indices:
         return None
+    # The question being answered now is never dropped. Replies before it are earlier conversation, so
+    # the last of those may go; replies after it are this turn's work.
+    asked = next((index for index in range(len(messages) - 1, pinned_count - 1, -1)
+                  if messages[index].get("current_objective")), None)
+    if asked is not None and assistant_indices[0] < asked:
+        following = assistant_indices[1] if len(assistant_indices) > 1 else asked
+        return messages[:pinned_count] + messages[min(following, asked):]
     # Keep the newest assistant/tool round for corrective action.  Everything
     # before the second-oldest remaining assistant belongs to an older round,
     # including any user nudge between rounds.
@@ -251,7 +291,26 @@ def _drop_oldest_round(messages: list[dict[str, Any]], pinned_count: int) -> lis
         # Never orphan the newest tool results by removing only their call.
         return None
     drop_end = assistant_indices[1]
-    return messages[:pinned_count] + messages[drop_end:]
+    kept = [message for message in messages[pinned_count:drop_end] if message.get("current_objective")]
+    return messages[:pinned_count] + kept + messages[drop_end:]
+
+
+def _restore_newest_results(
+    working: list[dict[str, Any]], originals: dict[str, dict[str, Any]], room: int,
+) -> list[dict[str, Any]]:
+    """Give unused space back to the newest tool results, which the model has not read yet."""
+    newest = next((i for i in range(len(working) - 1, -1, -1) if working[i].get("role") == "assistant"), None)
+    if newest is None:
+        return working
+    cut = [i for i in range(newest + 1, len(working))
+           if working[i].get("live_truncated") and str(working[i].get("tool_call_id")) in originals]
+    share = room // len(cut) if cut else 0
+    if share < 200:
+        return working
+    result = list(working)
+    for index in cut:
+        result[index] = _shrink_tool_payloads([originals[str(working[index].get("tool_call_id"))]], extra=share)[0]
+    return result
 
 
 def enforce_context_budget(
@@ -291,6 +350,8 @@ def enforce_context_budget(
         pinned.append(flagged_summaries[-1])
     pinned_ids = {id(message) for message in pinned}
     remainder = [message for message in working if id(message) not in pinned_ids]
+    originals = {str(message["tool_call_id"]): message for message in remainder
+                 if message.get("role") == "tool" and message.get("tool_call_id")}
     working = _shrink_tool_payloads(pinned + remainder)
     stats["compactions"] += 1
 
@@ -301,6 +362,10 @@ def enforce_context_budget(
         working = dropped
         stats["dropped_rounds"] += 1
         stats["compactions"] += 1
+
+    restored = _restore_newest_results(working, originals, target - measure_context(working)["chars"])
+    if measure_context(restored)["chars"] <= target:
+        working = restored
 
     usage = measure_context(working)
     if usage["chars"] > hard_limit:

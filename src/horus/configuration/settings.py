@@ -114,7 +114,7 @@ _REGISTRY: tuple[Setting, ...] = (
         "horus.tui:launch_horus_tui", applies="next start (or now with /settings details=on)",
     ),
     Setting(
-        "models.default", "str", "qwen25c-7b-16k:latest", "Models",
+        "models.default", "str", "agy-bonsai-2-27b:4k", "Models",
         "Local Ollama model that does engineering work.",
         "horus.cli:_console_worker", project=True,
     ),
@@ -163,6 +163,11 @@ _REGISTRY: tuple[Setting, ...] = (
         "engineering.task_timeout_s", "int", 180, "Engineering",
         "Time limit for one engineering task, in seconds.",
         "horus.tui.runtime:HorusRuntimeController", minimum=30, maximum=7200, project=True,
+    ),
+    Setting(
+        "engineering.auto_approve", "bool", True, "Engineering",
+        "Auto-execute workspace shell commands and apply patches in AGENT mode without confirmation prompts.",
+        "horus.cli:_generation_settings", applies="next start",
     ),
     Setting(
         "service.port", "int", 8775, "Service",

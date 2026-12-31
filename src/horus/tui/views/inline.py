@@ -432,6 +432,8 @@ def run_interactive_session(
                                 "Inference": "System",
                                 "Workforce": "Workforce",
                                 "Evidence": "Evidence",
+                                "Missions": "Missions",
+                                "Research": "Research",
                             }
                             controller.state.active_tab = tab_map.get(ev.panel, "Console")
                             controller.state.scroll_offset = 0
